@@ -1,0 +1,72 @@
+/**
+ * Error model (docs/02-rpc-api.md §2.1). HTTP body: { error: { code, fields? } }.
+ * Codes are `<domain>.err<Name>`, the same naming as UniCou so the apps can pass them through unchanged.
+ * Business errors cross the service binding as values (Result), not as exceptions.
+ */
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+
+export const ERROR_CODES = {
+  'common.errNotFound': 404,
+  'common.errValidation': 400,
+  'common.errForbidden': 403,
+  'common.errForbiddenOrigin': 403,
+  'common.errUnauthorized': 401,
+  'common.errThrottled': 429,
+  'common.errConflict': 409,
+  'common.errInternal': 500,
+  'common.errUnavailable': 503,
+
+  'auth.errInvalidCredentials': 401,
+  'auth.errSessionExpired': 401,
+  'auth.errRecentSignInRequired': 401,
+  'auth.errAccountDisabled': 403,
+  'auth.errTurnstileFailed': 400,
+  'auth.errInvalidCode': 400,
+  'auth.errInvalidRedirect': 400,
+  'auth.errConsentRequired': 403,
+  'auth.errGoogleAccountMismatch': 409,
+  'auth.errAppleAccountMismatch': 409,
+  'auth.errRebindTokenInvalid': 400,
+  'auth.errIdentityTaken': 409,
+  'auth.errLastSignInMethod': 409,
+
+  'users.errUsernameTaken': 409,
+  'users.errUsernameReserved': 409,
+  'users.errUsernameCooldown': 429,
+} as const satisfies Record<string, ContentfulStatusCode>;
+
+export type ErrorCode = keyof typeof ERROR_CODES;
+
+export class AppError extends Error {
+  readonly status: ContentfulStatusCode;
+  constructor(
+    readonly code: ErrorCode,
+    readonly fields?: Record<string, string>,
+    readonly extra?: Record<string, unknown>,
+  ) {
+    super(code);
+    this.status = ERROR_CODES[code];
+  }
+}
+
+export type Ok<T> = { ok: true; data: T };
+export type Err = { ok: false; code: ErrorCode; status: number; fields?: Record<string, string>; retryAfterSec?: number };
+export type Result<T> = Ok<T> | Err;
+
+export const ok = <T>(data: T): Ok<T> => ({ ok: true, data });
+export const err = (code: ErrorCode, fields?: Record<string, string>): Err => ({
+  ok: false,
+  code,
+  status: ERROR_CODES[code],
+  ...(fields ? { fields } : {}),
+});
+
+/** Run a service function and turn a thrown AppError into a Result (used by the RPC layer). */
+export async function toResult<T>(fn: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return ok(await fn());
+  } catch (e) {
+    if (e instanceof AppError) return err(e.code, e.fields);
+    throw e;
+  }
+}

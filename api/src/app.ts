@@ -1,0 +1,21 @@
+/** Hono app. Everything lives under /account/api/v1; the rest of /account/* is static pages (added with web/). */
+import { Hono } from 'hono';
+import { secureHeaders } from 'hono/secure-headers';
+import type { AppEnv } from './env';
+import { errorHandler, notFound } from './middleware/error';
+import { configRoutes } from './routes/config';
+
+export const API_PREFIX = '/account/api/v1';
+
+const api = new Hono<AppEnv>().route('/', configRoutes).get('/health', (c) => c.json({ ok: true }));
+
+export const app = new Hono<AppEnv>()
+  .use('*', secureHeaders())
+  .use('*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  })
+  .route(API_PREFIX, api);
+
+app.onError(errorHandler);
+app.notFound(notFound);

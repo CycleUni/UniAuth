@@ -1,0 +1,11 @@
+# Copy to .dev.vars for `wrangler dev` (npm run dev does it on first run). Never commit .dev.vars.
+ENVIRONMENT=development
+SITE_ORIGIN=http://localhost:8787
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
+GOOGLE_CLIENT_IDS=
+APPLE_CLIENT_IDS=
+APPLE_SERVICES_ID=
+
+# Secrets
+SECRET_KEY=change-me-to-a-random-string-of-at-least-32-chars
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA

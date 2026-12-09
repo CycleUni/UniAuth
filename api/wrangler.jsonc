@@ -1,0 +1,39 @@
+// UniAuth Worker. Design: ../docs (00-concept, 01-schema, 02-rpc-api).
+// One Worker: HTTP API at cycleuni.com/account/api/v1/*, hosted pages at cycleuni.com/account/* (Static Assets, added with
+// the web/ project), and RPC entrypoints (UniBooksClient, UniCouClient) that the products bind to.
+// Naming: bindings UNIAUTH_*, resources uniauth-* (Analytics Engine uniauth_*). Resources are created by name on first deploy.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "uniauth",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  // Route (not a Custom Domain): cycleuni.com has other content, /account/* is only ours. Needs the zone in this account.
+  "routes": [{ "pattern": "cycleuni.com/account/*", "zone_name": "cycleuni.com" }],
+  "dev": { "port": 8787, "host": "localhost:8787" },
+  // "assets" is added when web/ exists: directory ../web/dist, run_worker_first ["/account/api/*"].
+  "vars": {
+    "ENVIRONMENT": "production",
+    "SITE_ORIGIN": "https://cycleuni.com",
+    "RP_ID": "cycleuni.com",
+    "TURNSTILE_SITE_KEY": "TODO_TURNSTILE_SITE_KEY",
+    "GOOGLE_CLIENT_IDS": "",
+    "APPLE_CLIENT_IDS": "",
+    "APPLE_SERVICES_ID": "",
+  },
+  "d1_databases": [{ "binding": "UNIAUTH_DB", "database_name": "uniauth", "migrations_dir": "src/db/migrations" }],
+  "kv_namespaces": [{ "binding": "UNIAUTH_KV" }],
+  "durable_objects": { "bindings": [{ "name": "UNIAUTH_CODE_STORE", "class_name": "CodeStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CodeStore"] }],
+  "ratelimits": [
+    { "name": "UNIAUTH_API_READ_LIMIT", "namespace_id": "3001", "simple": { "limit": 1500, "period": 60 } },
+    { "name": "UNIAUTH_API_WRITE_LIMIT", "namespace_id": "3002", "simple": { "limit": 300, "period": 60 } },
+    { "name": "UNIAUTH_LIMIT_10_PER_MIN", "namespace_id": "3003", "simple": { "limit": 10, "period": 60 } },
+    { "name": "UNIAUTH_LIMIT_30_PER_MIN", "namespace_id": "3004", "simple": { "limit": 30, "period": 60 } },
+    { "name": "UNIAUTH_LIMIT_60_PER_MIN", "namespace_id": "3005", "simple": { "limit": 60, "period": 60 } },
+  ],
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  // Added later (see docs/02-rpc-api.md §5): queues (uniauth-mail, uniauth-events-unibooks, uniauth-events-unicou),
+  // r2 (uniauth-assets), analytics_engine_datasets (uniauth_activity), triggers.crons (invite / session cleanup).
+}
