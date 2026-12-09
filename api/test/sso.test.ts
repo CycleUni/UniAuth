@@ -1,0 +1,273 @@
+import { env } from 'cloudflare:workers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { app } from '../src/app';
+import { importSchools } from '../src/services/schools';
+import { unseal } from '../src/lib/seal';
+import {
+  API,
+  books,
+  call,
+  login,
+  pkce,
+  post,
+  registerRedirect,
+  seedUser,
+  stubIdp,
+  stubTurnstile,
+  acceptAll,
+  REDIRECT,
+  type Idp,
+} from './helpers';
+
+const SCHOOL = 'TW-SSOU';
+const config = {
+  enabled: true,
+  buttonLabel: 'SSO U',
+  issuer: 'https://idp.school.test',
+  authorizationEndpoint: 'https://idp.school.test/authorize',
+  tokenEndpoint: 'https://idp.school.test/token',
+  jwksUri: 'https://idp.school.test/jwks',
+  clientId: 'uniauth-client',
+  clientSecret: 'top-secret',
+  claims: { subject: 'sub', email: 'email', name: 'name', student_no: 'student_id', affiliation: 'role' },
+  emailDomains: ['ssou.edu.tw'],
+};
+
+const get = (path: string, cookie?: string) => app.request(`${API}${path}`, { headers: cookie ? { Cookie: cookie } : {} }, env);
+const cookieOf = (res: Response, name: string) =>
+  (res.headers.getSetCookie().find((c) => c.startsWith(`${name}=`)) ?? '').split(';')[0] ?? '';
+
+let adminSession: string | undefined;
+async function admin() {
+  if (adminSession) return adminSession;
+  const known = await env.UNIAUTH_DB.prepare("SELECT 1 AS x FROM users WHERE email = 'sso-admin@example.com'").first();
+  if (!known) {
+    const id = await seedUser({ email: 'sso-admin@example.com', password: 'right-password' });
+    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+  }
+  adminSession = await login('sso-admin@example.com', 'right-password');
+  return adminSession;
+}
+
+/** Run start → provider → callback for one person; returns the callback response. */
+async function signInAt(idp: Idp, person: Record<string, unknown>, over: { binding?: boolean; state?: (s: string) => string } = {}) {
+  const start = await get(`/sso/start?school=${SCHOOL}&return_to=${encodeURIComponent('/account/me')}`);
+  expect(start.status).toBe(302);
+  const loc = new URL(start.headers.get('location') ?? '');
+  const nonce = loc.searchParams.get('nonce');
+  const state = loc.searchParams.get('state') ?? '';
+  idp.school.token = {
+    id_token: await idp.mint({ iss: 'https://idp.school.test', aud: 'uniauth-client', nonce, ...person }),
+    access_token: 'at',
+  };
+  const binding = cookieOf(start, '__Secure-ua_sso');
+  const cb = await get(
+    `/sso/callback?code=abc&state=${over.state ? over.state(state) : state}`,
+    over.binding === false ? undefined : binding,
+  );
+  return { cb, loc, state };
+}
+
+describe('school sign-in', () => {
+  let idp: Idp;
+  let adminCookie: string;
+  beforeEach(async () => {
+    stubTurnstile();
+    idp = await stubIdp();
+    await importSchools(env, [{ name: 'SSO University', email_domain: 'ssou.edu.tw', region: 'TW', code: 'SSOU' }], true);
+    adminCookie = await admin();
+    const res = await call('PUT', `/admin/schools/${SCHOOL}/sso`, config, adminCookie);
+    expect(res.status).toBe(200);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is configured by an administrator, stores the secret sealed, and never returns it', async () => {
+    const shown = await (
+      await call('GET', `/admin/schools/${SCHOOL}/sso`, undefined, adminCookie)
+    ).json<{ sso: Record<string, unknown> }>();
+    expect(shown.sso).toMatchObject({ enabled: true, hasSecret: true, clientId: 'uniauth-client' });
+    expect(JSON.stringify(shown)).not.toContain('top-secret');
+    const row = await env.UNIAUTH_DB.prepare('SELECT client_secret_sealed FROM school_sso WHERE school_id = ?')
+      .bind(SCHOOL)
+      .first<{ client_secret_sealed: string }>();
+    expect(row?.client_secret_sealed).not.toContain('top-secret');
+    expect(await unseal(env, row?.client_secret_sealed ?? '')).toBe('top-secret');
+    // leaving the secret out keeps it
+    const noSecret: Partial<typeof config> = { ...config };
+    delete noSecret.clientSecret;
+    await call('PUT', `/admin/schools/${SCHOOL}/sso`, { ...noSecret, buttonLabel: 'Renamed' }, adminCookie);
+    expect(await (await call('GET', `/admin/schools/${SCHOOL}/sso`, undefined, adminCookie)).json()).toMatchObject({
+      sso: { hasSecret: true, buttonLabel: 'Renamed' },
+    });
+
+    const plain = await login(
+      (await seedUser({ email: 'plain-sso@example.com', password: 'right-password' }), 'plain-sso@example.com'),
+      'right-password',
+    );
+    expect((await call('PUT', `/admin/schools/${SCHOOL}/sso`, config, plain)).status).toBe(403);
+    expect(
+      (await call('PUT', `/admin/schools/${SCHOOL}/sso`, { ...config, tokenEndpoint: 'http://insecure.test/token' }, adminCookie)).status,
+    ).toBe(400);
+    expect((await call('PUT', '/admin/schools/TW-NOPE/sso', config, adminCookie)).status).toBe(404);
+  });
+
+  it('lists only schools whose sign-in is on', async () => {
+    expect(await (await get('/sso/schools')).json()).toMatchObject({
+      schools: [{ id: SCHOOL, buttonLabel: 'SSO U' }],
+    });
+    await call('PUT', `/admin/schools/${SCHOOL}/sso`, { ...config, enabled: false }, adminCookie);
+    expect(await (await get('/sso/schools')).json()).toEqual({ schools: [] });
+    const start = await get(`/sso/start?school=${SCHOOL}`);
+    expect(start.headers.get('location')).toBe('/account/login?sso_error=auth.errSchoolSsoUnavailable');
+  });
+
+  it('sends the browser to the school with PKCE, state and nonce, bound by a cookie', async () => {
+    const start = await get(`/sso/start?school=${SCHOOL}`);
+    const loc = new URL(start.headers.get('location') ?? '');
+    expect(loc.origin + loc.pathname).toBe('https://idp.school.test/authorize');
+    expect(Object.fromEntries(loc.searchParams)).toMatchObject({
+      response_type: 'code',
+      client_id: 'uniauth-client',
+      redirect_uri: 'https://cycleuni.com/account/api/v1/sso/callback',
+      code_challenge_method: 'S256',
+    });
+    expect(loc.searchParams.get('state')).toBeTruthy();
+    expect(cookieOf(start, '__Secure-ua_sso')).toContain('__Secure-ua_sso=');
+  });
+
+  it('creates an account, a UniAuth session that carries the school to the products, and lands on the page asked for', async () => {
+    await registerRedirect();
+    const { cb } = await signInAt(idp, { sub: 'p-1', email: 'Stu@SSOU.edu.tw', name: 'Stu', student_id: 'B123', role: 'student' });
+    expect(cb.status).toBe(302);
+    expect(cb.headers.get('location')).toBe('/account/me');
+    const cookie = cookieOf(cb, '__Secure-ua_sid');
+    expect(await (await call('GET', '/me', undefined, cookie)).json()).toMatchObject({
+      email: 'stu@ssou.edu.tw',
+      emailVerified: true,
+      identities: [{ provider: 'sso', schoolId: SCHOOL }],
+    });
+    expect(idp.school.tokenRequests[0]?.get('client_secret')).toBe('top-secret');
+    expect(idp.school.tokenRequests[0]?.get('code_verifier')).toBeTruthy();
+
+    await acceptAll(cookie, ['cycleuni', 'unibooks']);
+    const { verifier, challenge } = await pkce();
+    const auth = await post(
+      '/authorize',
+      { client_id: 'unibooks', redirect_uri: REDIRECT, state: 's', code_challenge: challenge, code_challenge_method: 'S256' },
+      cookie,
+    );
+    const code = new URL((await auth.json<{ redirect: string }>()).redirect).searchParams.get('code') ?? '';
+    const ex = await books().exchangeCode({ code, codeVerifier: verifier, redirectUri: REDIRECT });
+    expect(ex).toMatchObject({
+      ok: true,
+      data: { ctx: { amr: ['sso'], schoolId: SCHOOL, schoolClaims: { studentNo: 'B123', affiliation: 'student' } } },
+    });
+  });
+
+  it('signs the same person into the same account next time, whatever e-mail the school now reports', async () => {
+    const first = await signInAt(idp, { sub: 'p-2', email: 'again@ssou.edu.tw', name: 'Again' });
+    const me1 = await (await call('GET', '/me', undefined, cookieOf(first.cb, '__Secure-ua_sid'))).json<{ id: string }>();
+    const second = await signInAt(idp, { sub: 'p-2', email: 'renamed@ssou.edu.tw', name: 'Again' });
+    expect((await (await call('GET', '/me', undefined, cookieOf(second.cb, '__Secure-ua_sid'))).json<{ id: string }>()).id).toBe(me1.id);
+  });
+
+  it('links to an existing account with the same school address, and strips an unconfirmed look-alike password', async () => {
+    const id = await seedUser({ email: 'squat@ssou.edu.tw', password: 'attacker-chosen' });
+    const { cb } = await signInAt(idp, { sub: 'p-3', email: 'squat@ssou.edu.tw', name: 'Real Owner' });
+    expect(cookieOf(cb, '__Secure-ua_sid')).toContain('=');
+    expect(await (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json()).toMatchObject({
+      id,
+      hasPassword: false,
+      emailVerified: true,
+    });
+    expect((await post('/auth/login', { email: 'squat@ssou.edu.tw', password: 'attacker-chosen', turnstile: 'ok' })).status).toBe(401);
+  });
+
+  it('does not take over an account through an address outside the school’s own domains', async () => {
+    await seedUser({ email: 'someone@gmail.com', password: 'right-password' });
+    const { cb } = await signInAt(idp, { sub: 'p-4', email: 'someone@gmail.com', name: 'X' });
+    expect(cb.headers.get('location')).toBe('/account/login?sso_error=auth.errSchoolSsoFailed');
+    expect(cookieOf(cb, '__Secure-ua_sid')).toBe('');
+  });
+
+  it('refuses a callback from another browser, a replayed state, a bad nonce, and a provider failure', async () => {
+    const other = await signInAt(idp, { sub: 'p-5', email: 'p5@ssou.edu.tw' }, { binding: false });
+    expect(other.cb.headers.get('location')).toContain('auth.errSchoolSsoFailed');
+    expect(cookieOf(other.cb, '__Secure-ua_sid')).toBe('');
+
+    const ok = await signInAt(idp, { sub: 'p-6', email: 'p6@ssou.edu.tw' });
+    expect(cookieOf(ok.cb, '__Secure-ua_sid')).toContain('=');
+    expect((await get(`/sso/callback?code=abc&state=${ok.state}`)).headers.get('location')).toContain('sso_error');
+
+    const bad = await get(`/sso/start?school=${SCHOOL}`);
+    const state = new URL(bad.headers.get('location') ?? '').searchParams.get('state');
+    idp.school.token = {
+      id_token: await idp.mint({
+        iss: 'https://idp.school.test',
+        aud: 'uniauth-client',
+        nonce: 'wrong',
+        sub: 'p-7',
+        email: 'p7@ssou.edu.tw',
+      }),
+    };
+    expect((await get(`/sso/callback?code=abc&state=${state}`, cookieOf(bad, '__Secure-ua_sso'))).headers.get('location')).toContain(
+      'auth.errSchoolSsoFailed',
+    );
+
+    const down = await get(`/sso/start?school=${SCHOOL}`);
+    idp.school.token = null;
+    const st = new URL(down.headers.get('location') ?? '').searchParams.get('state');
+    expect((await get(`/sso/callback?code=abc&state=${st}`, cookieOf(down, '__Secure-ua_sso'))).headers.get('location')).toContain(
+      'sso_error',
+    );
+    expect((await get('/sso/callback?error=access_denied&state=x')).headers.get('location')).toContain('sso_error');
+  });
+
+  it('needs an e-mail claim, and sends accounts that require a passkey to the sign-in page', async () => {
+    const none = await signInAt(idp, { sub: 'p-8' });
+    expect(none.cb.headers.get('location')).toBe('/account/login?sso_error=auth.errSchoolSsoNoEmail');
+
+    const first = await signInAt(idp, { sub: 'p-9', email: 'p9@ssou.edu.tw' });
+    const id = (await (await call('GET', '/me', undefined, cookieOf(first.cb, '__Secure-ua_sid'))).json<{ id: string }>()).id;
+    await env.UNIAUTH_DB.prepare(
+      "INSERT INTO passkeys (id, user_id, public_key, device_type, name, rp_id, created_at) VALUES (?, ?, 'A', 'singleDevice', 'k', 'cycleuni.com', 1)",
+    )
+      .bind(`sso-${id}`, id)
+      .run();
+    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+    const again = await signInAt(idp, { sub: 'p-9', email: 'p9@ssou.edu.tw' });
+    expect(again.cb.headers.get('location')).toBe('/account/login?sso_error=auth.errSecondFactorRequired');
+    expect(cookieOf(again.cb, '__Secure-ua_sid')).toBe('');
+  });
+
+  it('only lands inside the account pages', async () => {
+    const start = await get(`/sso/start?school=${SCHOOL}&return_to=${encodeURIComponent('https://evil.test/x')}`);
+    idp.school.token = {
+      id_token: await idp.mint({
+        iss: 'https://idp.school.test',
+        aud: 'uniauth-client',
+        nonce: new URL(start.headers.get('location') ?? '').searchParams.get('nonce'),
+        sub: 'p-10',
+        email: 'p10@ssou.edu.tw',
+      }),
+    };
+    const state = new URL(start.headers.get('location') ?? '').searchParams.get('state');
+    const cb = await get(`/sso/callback?code=abc&state=${state}`, cookieOf(start, '__Secure-ua_sso'));
+    expect(cb.headers.get('location')).toBe('/account');
+  });
+
+  it('accepts userinfo as the source of the person when the school has no keys', async () => {
+    await call(
+      'PUT',
+      `/admin/schools/${SCHOOL}/sso`,
+      { ...config, issuer: null, jwksUri: null, userinfoEndpoint: 'https://idp.school.test/userinfo' },
+      adminCookie,
+    );
+    const start = await get(`/sso/start?school=${SCHOOL}`);
+    idp.school.token = { access_token: 'at' };
+    idp.school.userinfo = { sub: 'u-1', email: 'ui@ssou.edu.tw', name: 'Via Userinfo', student_id: 'S9', role: 'staff' };
+    const state = new URL(start.headers.get('location') ?? '').searchParams.get('state');
+    const cb = await get(`/sso/callback?code=abc&state=${state}`, cookieOf(start, '__Secure-ua_sso'));
+    expect(cookieOf(cb, '__Secure-ua_sid')).toContain('=');
+  });
+});

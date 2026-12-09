@@ -7,7 +7,7 @@ import type { AuthContext, AuthUser, ClientId } from '../rpc/types';
 import { audit } from './audit';
 import { missingConsents, type ConsentDocument } from './consents';
 import { findById, requireLiveUser, toAuthUser, touchProduct } from './users';
-import type { AuthSession } from './sessions';
+import type { AuthSession, SchoolClaims } from './sessions';
 
 export const CODE_TTL = 60 * SECOND;
 /** `prompt=login` accepts only a sign-in this recent: the page makes the user sign in again, and this is the server-side proof. */
@@ -27,6 +27,7 @@ interface CodeGrant {
   challenge: string;
   authTime: number;
   amr: AuthContext['amr'];
+  school?: SchoolClaims;
   nonce?: string;
 }
 
@@ -76,6 +77,7 @@ export async function authorize(env: Env, session: AuthSession, input: Authorize
     challenge: input.codeChallenge,
     authTime: session.authTime,
     amr: session.amr,
+    ...(session.school ? { school: session.school } : {}),
     ...(input.nonce ? { nonce: input.nonce } : {}),
   };
   await (await codeStub(env, code)).put(JSON.stringify(grant), CODE_TTL);
@@ -117,7 +119,20 @@ export async function exchangeCode(
   await audit(env, { actorId: row.id, actorKind: 'client', clientId, action: 'auth.code_exchanged' });
   return {
     user: toAuthUser(row),
-    ctx: { authTime: grant.authTime, amr: grant.amr, ...(grant.nonce ? { nonce: grant.nonce } : {}) },
+    ctx: {
+      authTime: grant.authTime,
+      amr: grant.amr,
+      ...(grant.school
+        ? {
+            schoolId: grant.school.schoolId,
+            schoolClaims: {
+              ...(grant.school.studentNo ? { studentNo: grant.school.studentNo } : {}),
+              ...(grant.school.affiliation ? { affiliation: grant.school.affiliation } : {}),
+            },
+          }
+        : {}),
+      ...(grant.nonce ? { nonce: grant.nonce } : {}),
+    },
     isNewToProduct,
     consentsRequired: await missingConsents(env, row.id, client.consent_document),
   };

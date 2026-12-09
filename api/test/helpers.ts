@@ -114,6 +114,8 @@ const b64uJson = (v: unknown) => b64u(new TextEncoder().encode(JSON.stringify(v)
 export interface Idp {
   mint(claims: Record<string, unknown>, opts?: { kid?: string; key?: CryptoKey }): Promise<string>;
   otherKey: CryptoKey;
+  /** A school provider at https://idp.school.test: what its token / userinfo endpoints answer (null = HTTP 400), and what token requests it saw. */
+  school: { token: Record<string, unknown> | null; userinfo: Record<string, unknown> | null; tokenRequests: URLSearchParams[] };
 }
 
 export async function stubIdp(): Promise<Idp> {
@@ -127,11 +129,20 @@ export async function stubIdp(): Promise<Idp> {
   const good = await gen();
   const other = await gen();
   const pub = (await crypto.subtle.exportKey('jwk', good.publicKey)) as JsonWebKey;
+  const school: Idp['school'] = { token: null, userinfo: null, tokenRequests: [] };
   const jwk = { kty: pub.kty, n: pub.n, e: pub.e, kid: 'k1', alg: 'RS256', use: 'sig' };
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.startsWith('https://challenges.cloudflare.com/')) {
       return Promise.resolve(Response.json({ success: (init?.body as URLSearchParams).get('response') === 'ok' }));
+    }
+    if (url === 'https://idp.school.test/jwks') return Promise.resolve(Response.json({ keys: [jwk] }));
+    if (url === 'https://idp.school.test/token') {
+      school.tokenRequests.push(init?.body as URLSearchParams);
+      return Promise.resolve(school.token ? Response.json(school.token) : new Response('no', { status: 400 }));
+    }
+    if (url === 'https://idp.school.test/userinfo') {
+      return Promise.resolve(school.userinfo ? Response.json(school.userinfo) : new Response('no', { status: 401 }));
     }
     if (url === 'https://www.googleapis.com/oauth2/v3/certs' || url === 'https://appleid.apple.com/auth/keys') {
       return Promise.resolve(Response.json({ keys: [jwk] }));
@@ -140,6 +151,7 @@ export async function stubIdp(): Promise<Idp> {
   });
   return {
     otherKey: other.privateKey,
+    school,
     async mint(claims, opts = {}) {
       const head = b64uJson({ alg: 'RS256', kid: opts.kid ?? 'k1', typ: 'JWT' });
       const body = b64uJson({ iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600, ...claims });
