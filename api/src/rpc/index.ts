@@ -14,6 +14,7 @@ import { chunk, normalizeEmail, parse } from '../lib/validate';
 import { exchangeCode, type ExchangeResult } from '../services/authorize';
 import { missingConsents } from '../services/consents';
 import { passwordSignIn } from '../services/signin';
+import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
 import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
 import type { UserRow } from '../services/users';
@@ -58,6 +59,10 @@ const forgotInput = z.object({
 const exchangeInput = z.object({ code: z.string().min(1).max(256), codeVerifier: z.string(), redirectUri: z.url() });
 const idInput = z.object({ userId: z.string().min(1).max(64) });
 const profilesInput = z.object({ userIds: z.array(z.string().min(1).max(64)).max(200) });
+const schoolsInput = z.object({ regionCode: z.string().max(8).optional(), since: z.number().int().min(0).optional() });
+const schoolIdInput = z.object({ id: z.string().min(3).max(40) });
+const emailInput = z.object({ email: z.string().min(3).max(254) });
+const regionInput = z.object({ regionCode: z.string().min(2).max(8) });
 const usernameInput = z.object({ username: z.string().min(1).max(40) });
 
 export interface PublicProfile {
@@ -184,6 +189,28 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       }
       return out;
     });
+  }
+
+  /** The shared school registry. With `since` (a version from an earlier answer) only what changed, inactive schools included. */
+  listSchools(input: unknown) {
+    return toResult(() => listSchools(this.env, parse(schoolsInput, input ?? {})));
+  }
+
+  getSchool(input: unknown) {
+    return toResult(async () => (await getSchool(this.env, parse(schoolIdInput, input).id)) ?? null);
+  }
+
+  /** The school an address belongs to by its mailbox domain (parent domains count), or null. */
+  matchSchoolByEmail(input: unknown) {
+    return toResult(async () => matchSchoolByEmail(this.env, parse(emailInput, input).email));
+  }
+
+  listRegions() {
+    return toResult(() => listRegions(this.env));
+  }
+
+  listCities(input: unknown) {
+    return toResult(() => listCities(this.env, parse(regionInput, input).regionCode));
   }
 
   resolveUsername(input: unknown): Promise<Result<{ userId: string } | null>> {

@@ -26,12 +26,11 @@ describe('schema', () => {
   });
 
   it('requires a school id to be <region>-<code>', async () => {
-    await env.UNIAUTH_DB.prepare("INSERT INTO regions (code, name) VALUES ('TW', 'Taiwan')").run();
     const insert = (id: string) =>
       env.UNIAUTH_DB.prepare(
-        "INSERT INTO schools (id, region_code, code, name, email_domain, created_at, updated_at) VALUES (?, 'TW', 'NTU', 'NTU', ?, 1, 1)",
+        "INSERT INTO schools (id, region_code, code, name, email_domain, created_at, updated_at) VALUES (?, 'TW', 'DBT', 'DBT', ?, 1, 1)",
       ).bind(id, `${id}.edu.tw`);
     await expect(insert('WRONG').run()).rejects.toThrow();
-    await insert('TW-NTU').run();
+    await insert('TW-DBT').run();
   });
 });

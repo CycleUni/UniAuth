@@ -297,7 +297,7 @@ type AuthEvent =
 
 ## 13. 實作狀態
 
-已實作（`api/`，71 個測試）：
+已實作（`api/`，80 個測試）：
 
 | 項目 | RPC | HTTP |
 | --- | --- | --- |
@@ -312,4 +312,6 @@ type AuthEvent =
 
 安全處理：預先註冊攻擊（未確認的同 Email 帳號在被 Google／Apple 連結時先清除密碼並撤銷 session）；沒有確認 Email 的帳號不會被自動連結到別人的身分；`passkey_required=1` 的帳號在 passkey 流程完成前一律拒絕登入。
 
-尚未實作：校園 SSO、passkey、帳號中心（改 Email／密碼、連結與解除登入方式、裝置列表、合併、刪除）、`createInvite`、產品事件 Queue、學校主檔 API 與匯入、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
+| 學校主檔（匯入沿用 SchoolList 格式、依 email 網域比對學校、地區與城市）| `listSchools`（`since` 增量）、`getSchool`、`matchSchoolByEmail`、`listRegions`、`listCities` | `GET /admin/schools`、`POST /admin/schools/import`（preview／apply，僅平台管理員）|
+
+尚未實作：校園 SSO、passkey、帳號中心（改 Email／密碼、連結與解除登入方式、裝置列表、合併、刪除）、`createInvite`、產品事件 Queue、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。

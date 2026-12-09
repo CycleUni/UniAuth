@@ -1,0 +1,328 @@
+/**
+ * The shared school registry (docs/00-concept.md §5.3): one `schools` table for every product, id `<REGION>-<CODE>` (TW-NTU),
+ * email domains in `school_domains` (one domain, one school), and a counter in platform_settings that moves on every change so
+ * products can cache and ask "what changed since N".
+ */
+import { z } from 'zod';
+import type { Env } from '../env';
+import { AppError } from '../lib/errors';
+import { now } from '../lib/time';
+import { normalizeEmail } from '../lib/validate';
+
+export interface SchoolRecord {
+  id: string;
+  regionCode: string;
+  code: string;
+  name: string;
+  translations: Record<string, Record<string, string>>;
+  emailDomain: string;
+  emailDomains: string[];
+  studentEmailDomain: string;
+  googleDomains: string[];
+  cityCode: string | null;
+  isActive: boolean;
+  version: number;
+}
+
+interface SchoolRow {
+  id: string;
+  region_code: string;
+  code: string;
+  name: string;
+  translations: string;
+  email_domain: string;
+  email_domains: string;
+  student_email_domain: string;
+  google_domains: string;
+  city_code: string | null;
+  is_active: number;
+  version: number;
+}
+
+const COLUMNS =
+  'id, region_code, code, name, translations, email_domain, email_domains, student_email_domain, google_domains, city_code, is_active, version';
+
+const toRecord = (r: SchoolRow): SchoolRecord => ({
+  id: r.id,
+  regionCode: r.region_code,
+  code: r.code,
+  name: r.name,
+  translations: JSON.parse(r.translations) as SchoolRecord['translations'],
+  emailDomain: r.email_domain,
+  emailDomains: JSON.parse(r.email_domains) as string[],
+  studentEmailDomain: r.student_email_domain,
+  googleDomains: JSON.parse(r.google_domains) as string[],
+  cityCode: r.city_code,
+  isActive: r.is_active === 1,
+  version: r.version,
+});
+
+export async function schoolsVersion(env: Env): Promise<number> {
+  const row = await env.UNIAUTH_DB.prepare("SELECT value FROM platform_settings WHERE key = 'schools.version'").first<{ value: string }>();
+  return Number(row?.value ?? '0');
+}
+
+/** `since`: only schools changed after that version (a product refreshing its cache). Inactive ones are included so it can drop them. */
+export async function listSchools(env: Env, opts: { regionCode?: string | undefined; since?: number | undefined }) {
+  const where: string[] = [];
+  const binds: (string | number)[] = [];
+  if (opts.regionCode) {
+    where.push('region_code = ?');
+    binds.push(opts.regionCode);
+  }
+  if (opts.since !== undefined) {
+    where.push('version > ?');
+    binds.push(opts.since);
+  } else {
+    where.push('is_active = 1');
+  }
+  const { results } = await env.UNIAUTH_DB.prepare(
+    `SELECT ${COLUMNS} FROM schools ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY region_code, code`,
+  )
+    .bind(...binds)
+    .all<SchoolRow>();
+  return { version: await schoolsVersion(env), schools: results.map(toRecord) };
+}
+
+export async function getSchool(env: Env, id: string): Promise<SchoolRecord | null> {
+  const row = await env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM schools WHERE id = ?`).bind(id).first<SchoolRow>();
+  return row ? toRecord(row) : null;
+}
+
+/** The school whose mailbox domain this address is on, or null. `foo@cs.ntu.edu.tw` matches `ntu.edu.tw`: parent domains are tried. */
+export async function matchSchoolByEmail(env: Env, email: string): Promise<SchoolRecord | null> {
+  const domain = normalizeEmail(email).split('@')[1];
+  if (!domain) return null;
+  const labels = domain.split('.');
+  for (let i = 0; i < labels.length - 1; i++) {
+    const candidate = labels.slice(i).join('.');
+    const hit = await env.UNIAUTH_DB.prepare(
+      `SELECT ${COLUMNS.split(', ')
+        .map((c) => `s.${c}`)
+        .join(', ')} FROM school_domains d JOIN schools s ON s.id = d.school_id WHERE d.domain = ? AND s.is_active = 1`,
+    )
+      .bind(candidate)
+      .first<SchoolRow>();
+    if (hit) return toRecord(hit);
+  }
+  return null;
+}
+
+export async function listRegions(env: Env) {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    'SELECT code, name, translations FROM regions WHERE is_active = 1 ORDER BY sort_order, code',
+  ).all<{
+    code: string;
+    name: string;
+    translations: string;
+  }>();
+  return results.map((r) => ({
+    code: r.code,
+    name: r.name,
+    translations: JSON.parse(r.translations) as Record<string, Record<string, string>>,
+  }));
+}
+
+export async function listCities(env: Env, regionCode: string) {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    'SELECT code, name, translations FROM cities WHERE region_code = ? ORDER BY sort_order, code',
+  )
+    .bind(regionCode)
+    .all<{ code: string; name: string; translations: string }>();
+  return results.map((r) => ({
+    code: r.code,
+    name: r.name,
+    translations: JSON.parse(r.translations) as Record<string, Record<string, string>>,
+  }));
+}
+
+// ── bulk import (same item shape as CycleUniProject/SchoolList: matching key = email_domain, a missing key keeps what is stored) ──
+
+const domain = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/);
+
+export const importItem = z.object({
+  name: z.string().trim().min(1).max(200),
+  email_domain: domain,
+  region: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{2,3}$/),
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9][A-Z0-9_-]{0,23}$/)
+    .optional(),
+  city: z.string().trim().max(8).nullable().optional(),
+  translations: z.record(z.string(), z.record(z.string(), z.string().max(200))).optional(),
+  email_domains: z.array(domain).max(20).optional(),
+  student_email_domain: domain.or(z.literal('')).optional(),
+  google_domains: z.array(domain).max(20).optional(),
+  is_active: z.boolean().optional(),
+});
+export type ImportItem = z.infer<typeof importItem>;
+
+export interface ImportReport {
+  applied: boolean;
+  created: string[];
+  modified: { id: string; changes: string[] }[];
+  unchanged: string[];
+  errors: { index: number; email_domain: string; error: string }[];
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Plan (and, when `apply`, write) a batch of schools. Nothing is written unless every item is valid: a bad item (unknown region or
+ * city, a short code or mailbox domain another school already has) fails the whole batch, as in the old bulk endpoint.
+ */
+export async function importSchools(env: Env, rawItems: unknown[], apply: boolean): Promise<ImportReport> {
+  const report: ImportReport = { applied: false, created: [], modified: [], unchanged: [], errors: [] };
+  const regions = new Set((await env.UNIAUTH_DB.prepare('SELECT code FROM regions').all<{ code: string }>()).results.map((r) => r.code));
+  const cities = new Set(
+    (await env.UNIAUTH_DB.prepare("SELECT region_code || '/' || code AS k FROM cities").all<{ k: string }>()).results.map((r) => r.k),
+  );
+  const existing = (await env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM schools`).all<SchoolRow>()).results.map(toRecord);
+  const byDomain = new Map(existing.map((s) => [s.emailDomain, s]));
+  const domainOwner = new Map<string, string>();
+  for (const { results } of [
+    await env.UNIAUTH_DB.prepare('SELECT domain, school_id FROM school_domains').all<{ domain: string; school_id: string }>(),
+  ]) {
+    for (const r of results) domainOwner.set(r.domain, r.school_id);
+  }
+  const takenCodes = new Set(existing.map((s) => s.id));
+
+  type Plan = { next: SchoolRecord; isNew: boolean; changes: string[] };
+  const plans: Plan[] = [];
+  const fail = (index: number, email_domain: string, error: string) => report.errors.push({ index, email_domain, error });
+
+  items: for (const [index, raw] of rawItems.entries()) {
+    const parsed = importItem.safeParse(raw);
+    const label =
+      typeof (raw as { email_domain?: unknown } | null)?.email_domain === 'string' ? (raw as { email_domain: string }).email_domain : '?';
+    if (!parsed.success) {
+      fail(index, label, `invalid: ${parsed.error.issues.map((i) => i.path.join('.')).join(', ')}`);
+      continue items;
+    }
+    const item = parsed.data;
+    if (!regions.has(item.region)) {
+      fail(index, item.email_domain, 'unknown region');
+      continue items;
+    }
+    if (item.city && !cities.has(`${item.region}/${item.city}`)) {
+      fail(index, item.email_domain, 'unknown city');
+      continue items;
+    }
+
+    const current = byDomain.get(item.email_domain);
+    if (current && current.regionCode !== item.region) {
+      fail(index, item.email_domain, 'region cannot change');
+      continue items;
+    }
+    // New schools default their short code to the first label of the domain, with -2, -3… on a clash within the region.
+    let code =
+      item.code ??
+      current?.code ??
+      item.email_domain
+        .split('.')[0]
+        ?.toUpperCase()
+        .replace(/[^A-Z0-9]/g, '') ??
+      'SCHOOL';
+    if (!current && !item.code) for (let n = 2; takenCodes.has(`${item.region}-${code}`); n++) code = `${code.replace(/-\d+$/, '')}-${n}`;
+    const id = current?.id ?? `${item.region}-${code}`;
+    if (current && code !== current.code) {
+      fail(index, item.email_domain, 'short code cannot change');
+      continue items;
+    }
+    if (!current && takenCodes.has(id)) {
+      fail(index, item.email_domain, 'short code already used in this region');
+      continue items;
+    }
+
+    const next: SchoolRecord = {
+      id,
+      regionCode: item.region,
+      code,
+      name: item.name,
+      translations: item.translations ?? current?.translations ?? {},
+      emailDomain: item.email_domain,
+      emailDomains: item.email_domains ?? current?.emailDomains ?? [],
+      studentEmailDomain: item.student_email_domain ?? current?.studentEmailDomain ?? '',
+      googleDomains: item.google_domains ?? current?.googleDomains ?? [],
+      cityCode: item.city === undefined ? (current?.cityCode ?? null) : item.city,
+      isActive: item.is_active ?? current?.isActive ?? true,
+      version: current?.version ?? 0,
+    };
+    for (const d of new Set([next.emailDomain, ...next.emailDomains, ...(next.studentEmailDomain ? [next.studentEmailDomain] : [])])) {
+      const owner = domainOwner.get(d);
+      if (owner !== undefined && owner !== id) {
+        fail(index, item.email_domain, `domain ${d} belongs to ${owner}`);
+        continue items;
+      }
+      domainOwner.set(d, id);
+    }
+    takenCodes.add(id);
+    const fields = ['name', 'translations', 'emailDomains', 'studentEmailDomain', 'googleDomains', 'cityCode', 'isActive'] as const;
+    const changes = current ? fields.filter((f) => !same(current[f], next[f])) : [];
+    plans.push({ next, isNew: !current, changes: [...changes] });
+  }
+
+  for (const p of plans) {
+    if (p.isNew) report.created.push(p.next.id);
+    else if (p.changes.length) report.modified.push({ id: p.next.id, changes: p.changes });
+    else report.unchanged.push(p.next.id);
+  }
+  if (!apply || report.errors.length > 0 || plans.every((p) => !p.isNew && p.changes.length === 0)) return report;
+
+  const changed = plans.filter((p) => p.isNew || p.changes.length > 0);
+  const [{ value }] = [
+    (await env.UNIAUTH_DB.prepare(
+      "UPDATE platform_settings SET value = CAST(value AS INTEGER) + 1, updated_at = ? WHERE key = 'schools.version' RETURNING value",
+    )
+      .bind(now())
+      .first<{ value: string }>()) ?? { value: '1' },
+  ];
+  const version = Number(value);
+  const at = now();
+  const statements = changed.flatMap(({ next: s }) => [
+    env.UNIAUTH_DB.prepare(
+      `INSERT INTO schools (id, region_code, code, name, translations, email_domain, email_domains, student_email_domain, google_domains, city_code, is_active, version, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET name = excluded.name, translations = excluded.translations, email_domains = excluded.email_domains,
+         student_email_domain = excluded.student_email_domain, google_domains = excluded.google_domains, city_code = excluded.city_code,
+         is_active = excluded.is_active, version = excluded.version, updated_at = excluded.updated_at`,
+    ).bind(
+      s.id,
+      s.regionCode,
+      s.code,
+      s.name,
+      JSON.stringify(s.translations),
+      s.emailDomain,
+      JSON.stringify(s.emailDomains),
+      s.studentEmailDomain,
+      JSON.stringify(s.googleDomains),
+      s.cityCode,
+      s.isActive ? 1 : 0,
+      version,
+      at,
+      at,
+    ),
+    env.UNIAUTH_DB.prepare('DELETE FROM school_domains WHERE school_id = ?').bind(s.id),
+    ...[...new Set([s.emailDomain, ...s.emailDomains, ...(s.studentEmailDomain ? [s.studentEmailDomain] : [])])].map((d) =>
+      env.UNIAUTH_DB.prepare('INSERT INTO school_domains (domain, school_id) VALUES (?, ?)').bind(d, s.id),
+    ),
+  ]);
+  for (let i = 0; i < statements.length; i += 90) await env.UNIAUTH_DB.batch(statements.slice(i, i + 90));
+  report.applied = true;
+  return report;
+}
+
+export function requireSchool(school: SchoolRecord | null): SchoolRecord {
+  if (!school) throw new AppError('common.errNotFound');
+  return school;
+}

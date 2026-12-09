@@ -4,6 +4,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import type { AppEnv } from './env';
 import { errorHandler, notFound } from './middleware/error';
 import { sameOriginGuard } from './middleware/origin';
+import { adminRoutes } from './routes/admin';
 import { authRoutes } from './routes/auth';
 import { authorizeRoutes } from './routes/authorize';
 import { configRoutes } from './routes/config';
@@ -15,6 +16,7 @@ const api = new Hono<AppEnv>()
   .route('/', configRoutes)
   .route('/', authRoutes)
   .route('/', authorizeRoutes)
+  .route('/', adminRoutes)
   .get('/health', (c) => c.json({ ok: true }));
 
 export const app = new Hono<AppEnv>()
