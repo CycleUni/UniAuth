@@ -164,3 +164,15 @@ export function rebindTokenOf(res: { ok: boolean; extra?: Record<string, unknown
   if (typeof token !== 'string') throw new Error('no rebind token in the result');
   return token;
 }
+
+/** Any method with a JSON body and the session cookie. */
+export const call = (method: string, path: string, body?: unknown, cookie?: string) =>
+  app.request(
+    `${API}${path}`,
+    {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+    },
+    env,
+  );

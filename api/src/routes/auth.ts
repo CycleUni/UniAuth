@@ -6,10 +6,12 @@ import type { AppEnv } from '../env';
 import { pickMailLang } from '../mail/locales';
 import { parse } from '../lib/validate';
 import { passwordSchema, register, requestPasswordReset, resetPassword, verifyEmail } from '../services/accounts';
+import { requireSession } from '../middleware/session';
+import { confirmEmailChange } from '../services/profile';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
 import { SESSION_TTL, COOKIE_NAME, createSession, revokeSession } from '../services/sessions';
 import { passwordSignIn } from '../services/signin';
-import { toAuthUser, type UserRow } from '../services/users';
+import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/users';
 import type { Amr } from '../rpc/types';
 
 const loginBody = z.object({
@@ -124,6 +126,15 @@ export const authRoutes = new Hono<AppEnv>()
   })
   .post('/auth/password/reset', async (c) => {
     await resetPassword(c.env, parse(resetBody, await c.req.json()));
+    return c.body(null, 204);
+  })
+  .post('/auth/email/change', async (c) => {
+    await confirmEmailChange(c.env, parse(verifyBody, await c.req.json()));
+    return c.body(null, 204);
+  })
+  .post('/auth/logout-all', requireSession, async (c) => {
+    await invalidateAllSessions(c.env, c.get('session').userId);
+    deleteCookie(c, COOKIE_NAME, COOKIE);
     return c.body(null, 204);
   })
   .post('/auth/logout', async (c) => {

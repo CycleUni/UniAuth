@@ -13,6 +13,8 @@ export const COOKIE_NAME = '__Secure-ua_sid';
 
 export interface AuthSession {
   userId: string;
+  /** SHA-256 of the cookie value: identifies this browser's own session row. */
+  sidHash: string;
   authTime: number;
   amr: Amr[];
 }
@@ -55,7 +57,7 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
   await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET last_seen_at = ? WHERE sid_hash = ?')
     .bind(at, await sha256Hex(sid))
     .run();
-  return { userId: row.user_id, authTime: row.auth_time, amr: JSON.parse(row.amr) as Amr[] };
+  return { userId: row.user_id, sidHash: await sha256Hex(sid), authTime: row.auth_time, amr: JSON.parse(row.amr) as Amr[] };
 }
 
 export async function revokeSession(env: Env, sid: string): Promise<void> {

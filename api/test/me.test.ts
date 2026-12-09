@@ -1,0 +1,259 @@
+import { env } from 'cloudflare:workers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  call,
+  captureMail,
+  linkParams,
+  login,
+  post,
+  seedUser,
+  setAudiences,
+  stubIdp,
+  stubTurnstile,
+  GOOGLE_ISS,
+  type Idp,
+} from './helpers';
+import { app } from '../src/app';
+import { API } from './helpers';
+
+const PW = 'right-password';
+let n = 0;
+async function account(over: { password?: string | null } = {}) {
+  const email = `me${++n}@example.com`;
+  const id = await seedUser({ email, ...(over.password === null ? {} : { password: over.password ?? PW }) });
+  await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+  return { id, email, cookie: over.password === null ? '' : await login(email, over.password ?? PW) };
+}
+const age = (id: string) =>
+  env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET auth_time = ? WHERE user_id = ?')
+    .bind(Date.now() - 3_600_000, id)
+    .run();
+
+describe('account center', () => {
+  beforeEach(stubTurnstile);
+  afterEach(() => vi.restoreAllMocks());
+
+  it('needs a UniAuth session', async () => {
+    expect((await call('GET', '/me')).status).toBe(401);
+    expect((await call('PATCH', '/me', { displayName: 'x' })).status).toBe(401);
+  });
+
+  it('reads and edits the profile, and only accepts avatars from the allowed host', async () => {
+    const a = await account();
+    const me = await (await call('GET', '/me', undefined, a.cookie)).json();
+    expect(me).toMatchObject({ id: a.id, email: a.email, hasPassword: true, identities: [], passkeys: 0 });
+    const before = (me as { profileVersion: number }).profileVersion;
+    const res = await call(
+      'PATCH',
+      '/me',
+      { displayName: 'Ann', givenName: 'A', locale: 'en', avatarUrl: 'https://assets.unibooks.app/a.png' },
+      a.cookie,
+    );
+    expect(await res.json()).toMatchObject({
+      user: { displayName: 'Ann', givenName: 'A', locale: 'en', avatarUrl: 'https://assets.unibooks.app/a.png' },
+    });
+    expect(
+      (await (await call('GET', '/me', undefined, a.cookie)).json<{ profileVersion: number }>()).profileVersion,
+    ).toBeGreaterThanOrEqual(before);
+    expect((await call('PATCH', '/me', { avatarUrl: 'https://evil.test/a.png' }, a.cookie)).status).toBe(400);
+    expect((await call('PATCH', '/me', { displayName: '' }, a.cookie)).status).toBe(400);
+    expect((await call('PATCH', '/me', { avatarUrl: null }, a.cookie)).status).toBe(200);
+  });
+
+  it('sets a username once, then keeps the cooldown, reserved names and uniqueness', async () => {
+    const a = await account();
+    const b = await account();
+    expect((await call('PUT', '/me/username', { username: '@Ann_01' }, a.cookie)).status).toBe(200);
+    expect(await (await call('GET', '/me', undefined, a.cookie)).json()).toMatchObject({ username: 'ann_01' });
+    expect((await call('PUT', '/me/username', { username: 'ann_02' }, a.cookie)).status).toBe(429);
+    expect(await (await call('PUT', '/me/username', { username: 'ann_01' }, b.cookie)).json()).toEqual({
+      error: { code: 'users.errUsernameTaken' },
+    });
+    expect(await (await call('PUT', '/me/username', { username: 'admin' }, b.cookie)).json()).toEqual({
+      error: { code: 'users.errUsernameReserved' },
+    });
+    expect((await call('PUT', '/me/username', { username: 'no spaces' }, b.cookie)).status).toBe(400);
+    await env.UNIAUTH_DB.prepare('UPDATE users SET username_changed_at = 1 WHERE id = ?').bind(a.id).run();
+    expect((await call('PUT', '/me/username', { username: 'ann_02' }, a.cookie)).status).toBe(200);
+  });
+
+  it('asks for a recent sign-in for sensitive changes, and reauth makes the session recent again', async () => {
+    const a = await account();
+    await age(a.id);
+    const res = await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: PW }, a.cookie);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: { code: 'auth.errRecentSignInRequired' } });
+    expect((await call('POST', '/me/reauth', { type: 'password', password: 'wrong-one' }, a.cookie)).status).toBe(401);
+    expect((await call('POST', '/me/reauth', { type: 'password', password: PW }, a.cookie)).status).toBe(204);
+    expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: PW }, a.cookie)).status).toBe(204);
+  });
+
+  it('changes the password: current one required, other browsers signed out, this one kept, products told via token_version', async () => {
+    const a = await account();
+    const other = await login(a.email, PW);
+    expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: 'nope-nope' }, a.cookie)).status).toBe(401);
+    expect((await call('PUT', '/me/password', { password: 'brand-new-pass' }, a.cookie)).status).toBe(401);
+    expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: PW }, a.cookie)).status).toBe(204);
+    expect((await call('GET', '/me', undefined, a.cookie)).status).toBe(200);
+    expect((await call('GET', '/me', undefined, other)).status).toBe(401);
+    expect((await login(a.email, 'brand-new-pass')).length).toBeGreaterThan(0);
+    expect(
+      (await env.UNIAUTH_DB.prepare('SELECT token_version AS v FROM users WHERE id = ?').bind(a.id).first<{ v: number }>())?.v,
+    ).toBeGreaterThan(0);
+  });
+
+  it('counts wrong current passwords toward the sign-in lockout', async () => {
+    const a = await account();
+    for (let i = 0; i < 5; i++) await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: `bad-${i}` }, a.cookie);
+    expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: PW }, a.cookie)).status).toBe(429);
+    expect((await post('/auth/login', { email: a.email, password: PW, turnstile: 'ok' })).status).toBe(429);
+  });
+
+  it('lists and revokes devices, and ends other sessions when asked', async () => {
+    const a = await account();
+    const second = await login(a.email, PW);
+    const list = await (await call('GET', '/me/sessions', undefined, a.cookie)).json<{ sessions: { id: string; current: boolean }[] }>();
+    expect(list.sessions).toHaveLength(2);
+    const target = list.sessions.find((s) => !s.current);
+    expect(list.sessions.filter((s) => s.current)).toHaveLength(1);
+    expect((await call('DELETE', `/me/sessions/${target?.id}`, undefined, a.cookie)).status).toBe(204);
+    expect((await call('GET', '/me', undefined, second)).status).toBe(401);
+    expect((await call('DELETE', '/me/sessions/nope', undefined, a.cookie)).status).toBe(404);
+    const third = await login(a.email, PW);
+    expect((await call('POST', '/auth/logout-all', undefined, a.cookie)).status).toBe(204);
+    expect((await call('GET', '/me', undefined, third)).status).toBe(401);
+    expect((await call('GET', '/me', undefined, a.cookie)).status).toBe(401);
+  });
+
+  it('removes the password only when another way to sign in remains', async () => {
+    const a = await account();
+    const res = await call('DELETE', '/me/password', { current_password: PW }, a.cookie);
+    expect(await res.json()).toEqual({ error: { code: 'auth.errLastSignInMethod' } });
+    expect((await call('DELETE', '/me/password', {}, a.cookie)).status).toBe(401);
+  });
+
+  it('changes the e-mail through a link to the new mailbox, and tells a taken address nothing', async () => {
+    const mail = captureMail();
+    const a = await account();
+    const taken = await account();
+    expect((await call('POST', '/me/email', { email: a.email }, a.cookie)).status).toBe(400);
+    expect((await call('POST', '/me/email', { email: taken.email }, a.cookie)).status).toBe(202);
+    expect(mail.at(-1)).toMatchObject({ type: 'account_exists', to: taken.email });
+    expect((await call('POST', '/me/email', { email: 'New.Address@Example.com' }, a.cookie)).status).toBe(202);
+    expect(mail.at(-1)).toMatchObject({ type: 'account_link', kind: 'emailChange', to: 'new.address@example.com' });
+    const params = linkParams(mail.at(-1));
+    expect(await (await call('GET', '/me', undefined, a.cookie)).json()).toMatchObject({ email: a.email });
+    expect((await post('/auth/email/change', params)).status).toBe(204);
+    expect((await post('/auth/email/change', params)).status).toBe(400);
+    expect((await login('new.address@example.com', PW)).length).toBeGreaterThan(0);
+    expect((await post('/auth/login', { email: a.email, password: PW, turnstile: 'ok' })).status).toBe(401);
+    expect((await call('GET', '/me', undefined, a.cookie)).status).toBe(401);
+  });
+
+  it('refuses an e-mail change link whose address was taken in the meantime', async () => {
+    const mail = captureMail();
+    const a = await account();
+    await call('POST', '/me/email', { email: 'race@example.com' }, a.cookie);
+    await seedUser({ email: 'race@example.com' });
+    expect(await (await post('/auth/email/change', linkParams(mail.at(-1)))).json()).toEqual({ error: { code: 'users.errEmailTaken' } });
+  });
+
+  it('lists products and consents', async () => {
+    const a = await account();
+    await env.UNIAUTH_DB.prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 2)")
+      .bind(a.id)
+      .run();
+    expect(await (await call('GET', '/me/products', undefined, a.cookie)).json()).toMatchObject({
+      products: [{ clientId: 'unibooks', firstSeenAt: 1, lastSeenAt: 2 }],
+    });
+    const version = (
+      await env.UNIAUTH_DB.prepare("SELECT value FROM platform_settings WHERE key = 'terms.cycleuni'").first<{ value: string }>()
+    )?.value;
+    expect((await call('POST', '/me/consents', { document: 'cycleuni', version: 'old' }, a.cookie)).status).toBe(409);
+    expect((await call('POST', '/me/consents', { document: 'cycleuni', version }, a.cookie)).status).toBe(204);
+    expect(await (await call('GET', '/me/consents', undefined, a.cookie)).json()).toMatchObject({
+      consents: [{ document: 'cycleuni', version }],
+    });
+  });
+
+  it('deletes the account: needs a recent sign-in, releases the address, ends sessions, tells the products', async () => {
+    const a = await account();
+    await env.UNIAUTH_DB.prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unicou', 1, 2)")
+      .bind(a.id)
+      .run();
+    const sent: unknown[] = [];
+    vi.spyOn(env.UNIAUTH_EVENTS_UNICOU, 'send').mockImplementation((m) => {
+      sent.push(m);
+      return Promise.resolve(undefined as never);
+    });
+    await age(a.id);
+    expect((await call('DELETE', '/me', undefined, a.cookie)).status).toBe(401);
+    await call('POST', '/me/reauth', { type: 'password', password: PW }, a.cookie);
+    expect((await call('DELETE', '/me', undefined, a.cookie)).status).toBe(204);
+    expect(sent).toMatchObject([{ type: 'account.deleted', userId: a.id }]);
+    expect((await call('GET', '/me', undefined, a.cookie)).status).toBe(401);
+    expect((await post('/auth/login', { email: a.email, password: PW, turnstile: 'ok' })).status).toBe(401);
+    const row = await env.UNIAUTH_DB.prepare('SELECT deleted_at, password_hash, email FROM users WHERE id = ?')
+      .bind(a.id)
+      .first<{ deleted_at: number | null; password_hash: string | null; email: string }>();
+    expect(row?.deleted_at).not.toBeNull();
+    expect(row?.password_hash).toBeNull();
+    expect(row?.email).not.toBe(a.email);
+    await seedUser({ email: a.email }); // the address is free again
+  });
+});
+
+describe('linking sign-in methods', () => {
+  let idp: Idp;
+  beforeEach(async () => {
+    stubTurnstile();
+    await setAudiences();
+    idp = await stubIdp();
+  });
+  afterEach(() => vi.restoreAllMocks());
+  const claims = (sub: string) => ({
+    iss: GOOGLE_ISS,
+    aud: 'gid.apps.googleusercontent.com',
+    sub,
+    email: `${sub}@example.com`,
+    email_verified: true,
+  });
+  const withGoogle = { ...env, GOOGLE_CLIENT_IDS: 'gid.apps.googleusercontent.com' };
+  const send = async (method: string, path: string, body: unknown, cookie: string) =>
+    app.request(
+      `${API}${path}`,
+      { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', Cookie: cookie } },
+      withGoogle,
+    );
+
+  it('links Google, refuses one that belongs to someone else, and keeps the last method', async () => {
+    const a = await account();
+    const res = await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')) }, a.cookie);
+    expect(await res.json()).toMatchObject({ identities: [{ provider: 'google' }] });
+    expect((await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-b')) }, a.cookie)).status).toBe(409);
+
+    const b = await account();
+    expect(await (await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')) }, b.cookie)).json()).toEqual({
+      error: { code: 'auth.errIdentityTaken' },
+    });
+
+    expect(await (await call('DELETE', '/me/identities/google', undefined, a.cookie)).json()).toMatchObject({ identities: [] }); // password remains
+    await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')) }, a.cookie);
+    await call('DELETE', '/me/password', { current_password: PW }, a.cookie); // google remains
+    expect(await (await call('DELETE', '/me/identities/google', undefined, a.cookie)).json()).toEqual({
+      error: { code: 'auth.errLastSignInMethod' },
+    });
+    expect((await call('DELETE', '/me/identities/apple', undefined, a.cookie)).status).toBe(404);
+  });
+
+  it('reauthenticates with the linked Google account', async () => {
+    const a = await account();
+    await send('POST', '/me/identities/google', { credential: await idp.mint(claims('re-a')) }, a.cookie);
+    await age(a.id);
+    const stranger = await send('POST', '/me/reauth', { type: 'google', credential: await idp.mint(claims('re-other')) }, a.cookie);
+    expect(stranger.status).toBe(401);
+    const ok = await send('POST', '/me/reauth', { type: 'google', credential: await idp.mint(claims('re-a')) }, a.cookie);
+    expect(ok.status).toBe(204);
+    expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: PW }, a.cookie)).status).toBe(204);
+  });
+});

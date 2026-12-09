@@ -6,6 +6,7 @@ import { errorHandler, notFound } from './middleware/error';
 import { sameOriginGuard } from './middleware/origin';
 import { adminRoutes } from './routes/admin';
 import { authRoutes } from './routes/auth';
+import { meRoutes } from './routes/me';
 import { authorizeRoutes } from './routes/authorize';
 import { configRoutes } from './routes/config';
 
@@ -17,6 +18,7 @@ const api = new Hono<AppEnv>()
   .route('/', authRoutes)
   .route('/', authorizeRoutes)
   .route('/', adminRoutes)
+  .route('/', meRoutes)
   .get('/health', (c) => c.json({ ok: true }));
 
 export const app = new Hono<AppEnv>()

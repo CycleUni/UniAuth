@@ -1,0 +1,391 @@
+/** Account center (docs/02-rpc-api.md §6.3): everything a signed-in person does to their own CycleUni account. */
+import { z } from 'zod';
+import type { Env } from '../env';
+import { hashPassword, verifyPassword } from '../lib/crypto';
+import { AppError } from '../lib/errors';
+import { DAY, MINUTE, now } from '../lib/time';
+import { normalizeEmail } from '../lib/validate';
+import { pickMailLang } from '../mail/locales';
+import type { AuthUser } from '../rpc/types';
+import { audit } from './audit';
+import { publishEvent } from './events';
+import { verifyCredential, type Provider } from './idsignin';
+import { assertNotLockedOut, clearFailures, keyLimit, recordFailure } from './limits';
+import type { AuthSession } from './sessions';
+import { consumeToken, issueToken, voidTokens } from './tokens';
+import { findById, findLiveByEmail, invalidateAllSessions, requireLiveUser, toAuthUser, type UserRow } from './users';
+
+/** How fresh a sign-in must be for the sensitive operations marked ✔ in the design table. */
+export const RECENT_WINDOW = 10 * MINUTE;
+
+export function requireRecent(session: AuthSession): void {
+  if (now() - session.authTime > RECENT_WINDOW) throw new AppError('auth.errRecentSignInRequired');
+}
+
+const AVATAR_HOSTS = new Set(['assets.unibooks.app']);
+const RESERVED = new Set([
+  'admin',
+  'administrator',
+  'root',
+  'system',
+  'support',
+  'help',
+  'account',
+  'cycleuni',
+  'unibooks',
+  'unicou',
+  'staff',
+  'null',
+  'undefined',
+  'official',
+]);
+
+export const profilePatch = z
+  .object({
+    displayName: z.string().trim().min(1).max(50),
+    givenName: z.string().trim().max(50).nullable(),
+    familyName: z.string().trim().max(50).nullable(),
+    locale: z.enum(['zh-TW', 'en']),
+    avatarUrl: z
+      .url()
+      .max(500)
+      .refine((u) => u.startsWith('https://') && AVATAR_HOSTS.has(new URL(u).host), 'host')
+      .nullable(),
+  })
+  .partial();
+
+export interface Identity {
+  provider: string;
+  email: string | null;
+  schoolId: string | null;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+async function identitiesOf(env: Env, userId: string): Promise<Identity[]> {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    'SELECT provider, email, school_id, created_at, last_used_at FROM user_identities WHERE user_id = ? ORDER BY created_at',
+  )
+    .bind(userId)
+    .all<{ provider: string; email: string | null; school_id: string | null; created_at: number; last_used_at: number | null }>();
+  return results.map((r) => ({
+    provider: r.provider,
+    email: r.email,
+    schoolId: r.school_id,
+    createdAt: r.created_at,
+    lastUsedAt: r.last_used_at,
+  }));
+}
+
+async function passkeyCount(env: Env, userId: string): Promise<number> {
+  return (await env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').bind(userId).first<{ n: number }>())?.n ?? 0;
+}
+
+/** Sign-in methods the account has, counting each identity, the password and each passkey. */
+async function methodCount(env: Env, user: UserRow): Promise<number> {
+  return (await identitiesOf(env, user.id)).length + (user.password_hash ? 1 : 0) + (await passkeyCount(env, user.id));
+}
+
+export async function getMe(env: Env, userId: string): Promise<AuthUser & { identities: Identity[]; passkeys: number }> {
+  const user = await requireLiveUser(env, userId);
+  return { ...toAuthUser(user), identities: await identitiesOf(env, userId), passkeys: await passkeyCount(env, userId) };
+}
+
+export async function updateProfile(env: Env, userId: string, patch: z.infer<typeof profilePatch>): Promise<AuthUser> {
+  await requireLiveUser(env, userId);
+  const columns: Record<string, string> = {
+    displayName: 'display_name',
+    givenName: 'given_name',
+    familyName: 'family_name',
+    locale: 'locale',
+    avatarUrl: 'avatar_url',
+  };
+  const sets: string[] = [];
+  const binds: (string | null)[] = [];
+  for (const [key, column] of Object.entries(columns)) {
+    const value = (patch as Record<string, string | null | undefined>)[key];
+    if (value === undefined) continue;
+    sets.push(`${column} = ?`);
+    binds.push(value === '' ? null : value);
+  }
+  if (sets.length > 0) {
+    await env.UNIAUTH_DB.prepare(`UPDATE users SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`)
+      .bind(...binds, now(), userId)
+      .run();
+  }
+  return toAuthUser((await findById(env, userId)) as UserRow);
+}
+
+const usernameShape = /^[a-z0-9_]{3,20}$/;
+
+export async function setUsername(env: Env, userId: string, raw: string | null): Promise<AuthUser> {
+  const user = await requireLiveUser(env, userId);
+  const username = raw === null ? null : raw.trim().replace(/^@/, '').toLowerCase();
+  if (username !== null) {
+    if (!usernameShape.test(username)) throw new AppError('common.errValidation', { username: 'format' });
+    if (RESERVED.has(username)) throw new AppError('users.errUsernameReserved');
+  }
+  if (username === user.username) return toAuthUser(user);
+  const changedAt = (
+    await env.UNIAUTH_DB.prepare('SELECT username_changed_at AS t FROM users WHERE id = ?').bind(userId).first<{ t: number | null }>()
+  )?.t;
+  if (user.username !== null && changedAt) {
+    const days = Number(
+      (await env.UNIAUTH_DB.prepare("SELECT value FROM platform_settings WHERE key = 'username.cooldown_days'").first<{ value: string }>())
+        ?.value ?? '30',
+    );
+    if (now() - changedAt < days * DAY) throw new AppError('users.errUsernameCooldown');
+  }
+  try {
+    await env.UNIAUTH_DB.prepare('UPDATE users SET username = ?, username_changed_at = ?, updated_at = ? WHERE id = ?')
+      .bind(username, now(), now(), userId)
+      .run();
+  } catch {
+    throw new AppError('users.errUsernameTaken'); // the partial unique index
+  }
+  await audit(env, { actorId: userId, actorKind: 'user', action: 'account.username_changed' });
+  return toAuthUser((await findById(env, userId)) as UserRow);
+}
+
+// ── sign-in methods ──
+
+export async function linkProvider(
+  env: Env,
+  session: AuthSession,
+  provider: Provider,
+  credential: string,
+  nonce: string | undefined,
+  audiences: readonly string[],
+): Promise<Identity[]> {
+  requireRecent(session);
+  const user = await requireLiveUser(env, session.userId);
+  const v = await verifyCredential(provider, credential, nonce, audiences);
+  const owner = await env.UNIAUTH_DB.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
+    .bind(provider, v.sub)
+    .first<{ user_id: string }>();
+  if (owner && owner.user_id !== user.id) throw new AppError('auth.errIdentityTaken');
+  if (owner) return identitiesOf(env, user.id);
+  const have = await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM user_identities WHERE user_id = ? AND provider = ?')
+    .bind(user.id, provider)
+    .first();
+  if (have) throw new AppError('common.errConflict', { provider: 'already_linked' });
+  await env.UNIAUTH_DB.prepare(
+    'INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  )
+    .bind(provider, v.sub, user.id, v.email, v.emailVerified ? 1 : 0, now(), now())
+    .run();
+  await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider } });
+  return identitiesOf(env, user.id);
+}
+
+export async function unlinkProvider(env: Env, session: AuthSession, provider: string): Promise<Identity[]> {
+  requireRecent(session);
+  const user = await requireLiveUser(env, session.userId);
+  const mine = (await identitiesOf(env, user.id)).find((i) => i.provider === provider);
+  if (!mine) throw new AppError('common.errNotFound');
+  if ((await methodCount(env, user)) <= 1) throw new AppError('auth.errLastSignInMethod');
+  await env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ? AND provider = ?').bind(user.id, provider).run();
+  await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.unlink', detail: { provider } });
+  return identitiesOf(env, user.id);
+}
+
+/** End every other browser (and make products refuse their next refresh); this browser stays signed in. */
+async function revokeOthers(env: Env, userId: string, keepSidHash: string): Promise<void> {
+  const at = now();
+  await env.UNIAUTH_DB.batch([
+    env.UNIAUTH_DB.prepare('UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE id = ?').bind(at, userId),
+    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND sid_hash != ? AND revoked_at IS NULL').bind(
+      at,
+      userId,
+      keepSidHash,
+    ),
+  ]);
+}
+
+/** Set a first password, or change it (the current one is required then). The person keeps this browser; every other is signed out. */
+export async function setPassword(
+  env: Env,
+  session: AuthSession,
+  input: { password: string; currentPassword?: string | undefined },
+): Promise<void> {
+  requireRecent(session);
+  const user = await requireLiveUser(env, session.userId);
+  if (user.password_hash) {
+    await verifyOwnPassword(env, user, input.currentPassword);
+  }
+  await env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+    .bind(await hashPassword(input.password), now(), user.id)
+    .run();
+  await revokeOthers(env, user.id, session.sidHash);
+  await audit(env, {
+    actorId: user.id,
+    actorKind: 'user',
+    action: user.password_hash ? 'account.password_changed' : 'account.password_set',
+  });
+}
+
+export async function removePassword(env: Env, session: AuthSession, currentPassword: string | undefined): Promise<void> {
+  requireRecent(session);
+  const user = await requireLiveUser(env, session.userId);
+  if (!user.password_hash) throw new AppError('auth.errPasswordNotSet');
+  await verifyOwnPassword(env, user, currentPassword);
+  if ((await methodCount(env, user)) <= 1) throw new AppError('auth.errLastSignInMethod');
+  await env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = NULL, updated_at = ? WHERE id = ?').bind(now(), user.id).run();
+  await revokeOthers(env, user.id, session.sidHash);
+  await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_removed' });
+}
+
+/** Password proof for the signed-in person: the same failure counter as sign-in, so this is no way around the lockout. */
+async function verifyOwnPassword(env: Env, user: UserRow, password: string | undefined): Promise<void> {
+  await assertNotLockedOut(env, user.email);
+  const good = password !== undefined && user.password_hash !== null && (await verifyPassword(password, user.password_hash));
+  if (!good) {
+    await recordFailure(env, user.email);
+    throw new AppError('auth.errInvalidCredentials');
+  }
+  await clearFailures(env, user.email);
+}
+
+/** Prove it is still them (password or the provider they signed up with) to make the session "recent" again. */
+export async function reauthenticate(
+  env: Env,
+  session: AuthSession,
+  proof: { type: 'password'; password: string } | { type: Provider; credential: string; nonce?: string | undefined },
+  audiences: Record<Provider, readonly string[]>,
+): Promise<void> {
+  const user = await requireLiveUser(env, session.userId);
+  if (proof.type === 'password') {
+    await verifyOwnPassword(env, user, proof.password);
+  } else {
+    const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type]);
+    const owner = await env.UNIAUTH_DB.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
+      .bind(proof.type, v.sub)
+      .first<{ user_id: string }>();
+    if (owner?.user_id !== user.id) throw new AppError('auth.errInvalidCredentials');
+  }
+  await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET auth_time = ? WHERE sid_hash = ?').bind(now(), session.sidHash).run();
+}
+
+// ── e-mail change ──
+
+export async function requestEmailChange(env: Env, session: AuthSession, rawEmail: string): Promise<void> {
+  requireRecent(session);
+  const user = await requireLiveUser(env, session.userId);
+  await keyLimit(env, `emailchange:${user.id}`);
+  const email = normalizeEmail(rawEmail);
+  if (email === user.email) throw new AppError('common.errValidation', { email: 'same' });
+  const lang = pickMailLang(user.locale);
+  if (await findLiveByEmail(env, email)) {
+    // Not an error on the page (it would reveal who has an account); the address's owner is told instead.
+    await env.UNIAUTH_MAIL_QUEUE.send({ type: 'account_exists', to: email, name: '', lang });
+    return;
+  }
+  await voidTokens(env, 'email_change', user.id);
+  const { id, token } = await issueToken(env, 'email_change', user.id, { email });
+  await env.UNIAUTH_MAIL_QUEUE.send({
+    type: 'account_link',
+    kind: 'emailChange',
+    to: email,
+    name: user.display_name,
+    lang,
+    path: `/account/confirm-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
+  });
+}
+
+/** The link in the new mailbox. Opening it proves that mailbox, so the new address is confirmed straight away. */
+export async function confirmEmailChange(env: Env, input: { id: string; token: string }): Promise<void> {
+  const spent = await consumeToken(env, 'email_change', input.id, input.token);
+  const email = spent?.payload.email;
+  if (!spent || !email) throw new AppError('auth.errTokenInvalid');
+  const user = await findById(env, spent.userId);
+  if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
+  if (await findLiveByEmail(env, email)) throw new AppError('users.errEmailTaken');
+  try {
+    await env.UNIAUTH_DB.prepare('UPDATE users SET email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?')
+      .bind(email, now(), now(), user.id)
+      .run();
+  } catch {
+    throw new AppError('users.errEmailTaken');
+  }
+  await invalidateAllSessions(env, user.id); // the sign-in identifier changed: everyone signs in again
+  await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.email_changed' });
+}
+
+// ── devices, products, consents ──
+
+export async function listSessions(env: Env, session: AuthSession) {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    'SELECT sid_hash, user_agent, device_label, auth_time, created_at, last_seen_at FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY last_seen_at DESC',
+  )
+    .bind(session.userId, now())
+    .all<{
+      sid_hash: string;
+      user_agent: string | null;
+      device_label: string | null;
+      auth_time: number;
+      created_at: number;
+      last_seen_at: number;
+    }>();
+  return results.map((r) => ({
+    id: r.sid_hash.slice(0, 24),
+    current: r.sid_hash === session.sidHash,
+    label: r.device_label ?? r.user_agent,
+    signedInAt: r.auth_time,
+    lastSeenAt: r.last_seen_at,
+  }));
+}
+
+export async function revokeSessionById(env: Env, session: AuthSession, id: string): Promise<void> {
+  const row = await env.UNIAUTH_DB.prepare(
+    'SELECT sid_hash FROM auth_sessions WHERE user_id = ? AND substr(sid_hash, 1, 24) = ? AND revoked_at IS NULL',
+  )
+    .bind(session.userId, id)
+    .first<{ sid_hash: string }>();
+  if (!row) throw new AppError('common.errNotFound');
+  await env.UNIAUTH_DB.batch([
+    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE sid_hash = ?').bind(now(), row.sid_hash),
+    env.UNIAUTH_DB.prepare('UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE id = ?').bind(now(), session.userId),
+  ]);
+}
+
+export async function listProducts(env: Env, userId: string) {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    'SELECT p.client_id, c.name, p.first_seen_at, p.last_seen_at FROM user_products p JOIN clients c ON c.id = p.client_id WHERE p.user_id = ? ORDER BY p.first_seen_at',
+  )
+    .bind(userId)
+    .all<{ client_id: string; name: string; first_seen_at: number; last_seen_at: number }>();
+  return results.map((r) => ({ clientId: r.client_id, name: r.name, firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at }));
+}
+
+export async function listConsents(env: Env, userId: string) {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    'SELECT document, version, accepted_at FROM user_consents WHERE user_id = ? ORDER BY accepted_at DESC',
+  )
+    .bind(userId)
+    .all<{ document: string; version: string; accepted_at: number }>();
+  return results.map((r) => ({ document: r.document, version: r.version, acceptedAt: r.accepted_at }));
+}
+
+// ── deletion ──
+
+/**
+ * Soft delete (docs/01-schema.md): the row stays so products' foreign keys still point somewhere, but the address, username,
+ * name, avatar and every sign-in method are released. Products learn through `account.deleted` and anonymise their side.
+ */
+export async function deleteAccount(env: Env, session: AuthSession): Promise<void> {
+  requireRecent(session);
+  const user = await requireLiveUser(env, session.userId);
+  const at = now();
+  const id = user.id;
+  await env.UNIAUTH_DB.batch([
+    env.UNIAUTH_DB.prepare(
+      "UPDATE users SET email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Deleted user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, token_version = token_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?",
+    ).bind(`deleted-${id}@deleted.invalid`, at, at, id),
+    env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(id),
+    env.UNIAUTH_DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(id),
+    env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(id),
+    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, id),
+  ]);
+  await audit(env, { actorId: id, actorKind: 'user', action: 'account.deleted' });
+  await publishEvent(env, { type: 'account.deleted', userId: id });
+}

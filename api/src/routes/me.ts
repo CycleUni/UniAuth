@@ -1,0 +1,100 @@
+import { Hono } from 'hono';
+import { deleteCookie } from 'hono/cookie';
+import { z } from 'zod';
+import type { AppEnv } from '../env';
+import { parse } from '../lib/validate';
+import { requireSession } from '../middleware/session';
+import { passwordSchema } from '../services/accounts';
+import { acceptConsent, DOCUMENTS } from '../services/consents';
+import {
+  deleteAccount,
+  getMe,
+  linkProvider,
+  listConsents,
+  listProducts,
+  listSessions,
+  profilePatch,
+  reauthenticate,
+  removePassword,
+  requestEmailChange,
+  revokeSessionById,
+  setPassword,
+  setUsername,
+  unlinkProvider,
+  updateProfile,
+} from '../services/profile';
+import { COOKIE_NAME } from '../services/sessions';
+import type { Provider } from '../services/idsignin';
+
+const ids = (raw: string) =>
+  raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+const audiences = (env: AppEnv['Bindings']): Record<Provider, string[]> => ({
+  google: ids(env.GOOGLE_CLIENT_IDS),
+  apple: [...ids(env.APPLE_CLIENT_IDS), ...ids(env.APPLE_SERVICES_ID)],
+});
+
+const credential = z.object({ credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() });
+const reauthBody = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('password'), password: z.string().min(1).max(256) }),
+  z.object({ type: z.literal('google'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
+  z.object({ type: z.literal('apple'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
+]);
+
+export const meRoutes = new Hono<AppEnv>()
+  .use('/me', requireSession)
+  .use('/me/*', requireSession)
+  .get('/me', async (c) => c.json(await getMe(c.env, c.get('session').userId)))
+  .patch('/me', async (c) => c.json({ user: await updateProfile(c.env, c.get('session').userId, parse(profilePatch, await c.req.json())) }))
+  .put('/me/username', async (c) => {
+    const { username } = parse(z.object({ username: z.string().max(40).nullable() }), await c.req.json());
+    return c.json({ user: await setUsername(c.env, c.get('session').userId, username) });
+  })
+  .post('/me/reauth', async (c) => {
+    await reauthenticate(c.env, c.get('session'), parse(reauthBody, await c.req.json()), audiences(c.env));
+    return c.body(null, 204);
+  })
+  .get('/me/identities', async (c) => c.json({ identities: (await getMe(c.env, c.get('session').userId)).identities }))
+  .post('/me/identities/:provider', async (c) => {
+    const provider = parse(z.enum(['google', 'apple']), c.req.param('provider'));
+    const body = parse(credential, await c.req.json());
+    return c.json({
+      identities: await linkProvider(c.env, c.get('session'), provider, body.credential, body.nonce, audiences(c.env)[provider]),
+    });
+  })
+  .delete('/me/identities/:provider', async (c) =>
+    c.json({ identities: await unlinkProvider(c.env, c.get('session'), c.req.param('provider')) }),
+  )
+  .put('/me/password', async (c) => {
+    const body = parse(z.object({ password: passwordSchema, current_password: z.string().max(256).optional() }), await c.req.json());
+    await setPassword(c.env, c.get('session'), { password: body.password, currentPassword: body.current_password });
+    return c.body(null, 204);
+  })
+  .delete('/me/password', async (c) => {
+    const body = parse(z.object({ current_password: z.string().max(256).optional() }), await c.req.json().catch(() => ({})));
+    await removePassword(c.env, c.get('session'), body.current_password);
+    return c.body(null, 204);
+  })
+  .post('/me/email', async (c) => {
+    await requestEmailChange(c.env, c.get('session'), parse(z.object({ email: z.string().min(3).max(254) }), await c.req.json()).email);
+    return c.json({ status: 'pending' }, 202);
+  })
+  .get('/me/sessions', async (c) => c.json({ sessions: await listSessions(c.env, c.get('session')) }))
+  .delete('/me/sessions/:id', async (c) => {
+    await revokeSessionById(c.env, c.get('session'), c.req.param('id'));
+    return c.body(null, 204);
+  })
+  .get('/me/products', async (c) => c.json({ products: await listProducts(c.env, c.get('session').userId) }))
+  .get('/me/consents', async (c) => c.json({ consents: await listConsents(c.env, c.get('session').userId) }))
+  .post('/me/consents', async (c) => {
+    const body = parse(z.object({ document: z.enum(DOCUMENTS), version: z.string().min(1).max(32) }), await c.req.json());
+    await acceptConsent(c.env, c.get('session').userId, body.document, body.version);
+    return c.body(null, 204);
+  })
+  .delete('/me', async (c) => {
+    await deleteAccount(c.env, c.get('session'));
+    deleteCookie(c, COOKIE_NAME, { path: '/account', httpOnly: true, secure: true, sameSite: 'Lax' });
+    return c.body(null, 204);
+  });
