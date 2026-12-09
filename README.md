@@ -28,8 +28,10 @@ npm run dev        # wrangler dev（http://localhost:8787/account/api/v1/health�
 "services": [{ "binding": "AUTH", "service": "uniauth", "entrypoint": "UniBooksClient" }]  // UniCou 用 "UniCouClient"
 ```
 
-`entrypoint` 決定產品身分（見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §2），目前只有 `ping()`，其餘方法依設計文件逐步加入。
+`entrypoint` 決定產品身分（見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §2），可用的方法見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §13。
 
 ## 狀態
 
-骨架階段：Worker 啟動、`/health`、`/config`、schema migration 0001、密碼雜湊（與 UniBooks 位元組相容）、CodeStore Durable Object。登入流程、RPC 方法、學校主檔、遷移工具尚未實作。
+後端核心已可用（71 個測試）：密碼、Google、Apple 登入與換綁、註冊與 Email 確認、忘記密碼、授權碼流程、帳號狀態檢查、寄信（`account@cycleuni.com`，Mailjet）。細節與未做項目見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §13。
+
+部署前要設定的 secrets：`SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`；以及 `GOOGLE_CLIENT_IDS`、`APPLE_CLIENT_IDS`、`APPLE_SERVICES_ID`、`TURNSTILE_SITE_KEY`（vars）和 `clients` 表裡兩個產品的 `redirect_uris`、`google_audiences`、`apple_audiences`。

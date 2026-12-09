@@ -282,3 +282,34 @@ type AuthEvent =
 2. **合併範圍**：第一版僅開放「只用過同一個產品的兩個帳號」，是否接受。
 3. **刪除帳號**：採「不阻擋、產品匿名化」，UniCou 主授教師刪除時課程如何處置需與 UniCou 規格對齊。
 4. **RPC `clientIp` 信任**：產品傳入 IP 供限流，是否改由 UniAuth 只對 per-email／per-user 限流，避免產品傳錯 IP 使 per-IP 失準。
+
+## 12. 寄信（已決定並實作）
+
+設計沿用 UniBooks 的 `queues/email.ts`，差別只在品牌與寄件者。
+
+- **寄件者**：所有帳號相關信件一律由 **`account@cycleuni.com`**（顯示名稱 `CycleUni`）寄出，設定在 `wrangler.jsonc` 的 `MAIL_FROM`／`MAIL_FROM_NAME`。`cycleuni.com` 需設定 SPF、DKIM、DMARC 涵蓋 Mailjet。這個地址收到的回信由誰處理、是否另設 Reply-To，尚未決定。
+- **流程**：服務層把 `MailMessage` 放進 Queue `uniauth-mail`；consumer 依收件者語言（`zh-TW`／`en`）渲染純文字加 HTML（每個插入值都跳脫、標頭欄位去換行），經 Mailjet v3.1 送出。連結一律是 `SITE_ORIGIN` 加 `/account/...` 的站內路徑，不接受 `//` 或完整網址。
+- **可靠性**：Queue 至少一次投遞，以 `mail_sent` 去重；Mailjet 永久拒絕（4xx，除 401／403／408／429）直接 ack；暫時失敗重試（最多 5 次）。日誌不記信件內容、收件地址。
+- **本機**：沒有 Mailjet 金鑰時，`wrangler dev` 把信件（含連結）印在主控台；正式環境只警告。
+- **信件種類（目前）**：`verifyEmail`（24 小時）、`passwordReset`（1 小時）、`emailChange`（1 小時，端點待做）、`account_exists`（註冊時地址已有帳號的通知）。換 Email 完成通知、新增 passkey 通知等隨對應功能加入。
+- **註冊與確認**：確認連結帶著註冊時選的密碼雜湊，點擊時才套用；同一地址只有最新一封連結有效。因此先用別人的地址註冊（並能登入）的人，會在真正的信箱主人確認時失去密碼與 session。
+- **防列舉**：註冊與忘記密碼對任何地址都回 202 `{status:'pending'}`；已確認的地址收到 `account_exists` 通知，未確認的重寄確認信（不改密碼），不存在的地址不寄信。
+
+## 13. 實作狀態
+
+已實作（`api/`，71 個測試）：
+
+| 項目 | RPC | HTTP |
+| --- | --- | --- |
+| 密碼登入（Turnstile → IP 限流 → 每地址限流 → 失敗鎖定 5 次／15 分）| `signInWithPassword` | `POST /auth/login` |
+| 註冊、Email 確認 | `register` | `POST /auth/register`、`/auth/email/verify` |
+| 忘記／重設密碼（重設後撤銷全部 session、token_version +1）| `requestPasswordReset` | `POST /auth/password/forgot`、`/reset` |
+| Google／Apple（簽章、iss、aud、exp、nonce）| `signInWithIdToken` | `POST /auth/google`、`/auth/apple` |
+| 綁定衝突與換綁（需既有方式證明）| `rebind` | `POST /auth/rebind` |
+| 授權碼（PKCE、`prompt=login`、`max_age`、條款在發碼前）| `exchangeCode` | `POST /authorize`、`/consents` |
+| 狀態與資料 | `checkSession`、`getProfiles`、`resolveUsername` | — |
+| 寄信 Queue、Mailjet | — | — |
+
+安全處理：預先註冊攻擊（未確認的同 Email 帳號在被 Google／Apple 連結時先清除密碼並撤銷 session）；沒有確認 Email 的帳號不會被自動連結到別人的身分；`passkey_required=1` 的帳號在 passkey 流程完成前一律拒絕登入。
+
+尚未實作：校園 SSO、passkey、帳號中心（改 Email／密碼、連結與解除登入方式、裝置列表、合併、刪除）、`createInvite`、產品事件 Queue、學校主檔 API 與匯入、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。

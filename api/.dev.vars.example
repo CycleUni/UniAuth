@@ -9,3 +9,7 @@ APPLE_SERVICES_ID=
 # Secrets
 SECRET_KEY=change-me-to-a-random-string-of-at-least-32-chars
 TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+MAILJET_API_KEY=
+MAILJET_SECRET_KEY=
+MAILJET_SANDBOX=1
+# Without Mailjet keys, `wrangler dev` prints each account mail (including its link) to the console instead of sending it.

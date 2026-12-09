@@ -1,0 +1,177 @@
+import { env } from 'cloudflare:workers';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { app } from '../src/app';
+import { sha256Hex } from '../src/lib/crypto';
+import { FAIL_LIMIT } from '../src/services/limits';
+import { API, APPLE_ISS, GOOGLE_ISS, books, post, rebindTokenOf, seedUser, setAudiences, stubIdp, type Idp } from './helpers';
+
+const GID = 'gid.apps.googleusercontent.com';
+const AID = 'com.cycleuni.app';
+const google = (sub: string, over: Record<string, unknown> = {}) => ({
+  iss: GOOGLE_ISS,
+  aud: GID,
+  sub,
+  email: `${sub}@example.com`,
+  email_verified: true,
+  name: `Name ${sub}`,
+  ...over,
+});
+const ask = (credential: string, extra: Record<string, unknown> = {}) =>
+  books().signInWithIdToken({ provider: 'google', credential, clientIp: '203.0.113.7', ...extra });
+
+describe('signInWithIdToken', () => {
+  let idp: Idp;
+  beforeAll(() => setAudiences());
+  beforeEach(async () => {
+    idp = await stubIdp();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('creates a confirmed account on first Google sign-in and recognises it afterwards', async () => {
+    const first = await ask(await idp.mint(google('g1')));
+    expect(first).toMatchObject({
+      ok: true,
+      data: { isNewToProduct: true, ctx: { amr: ['google'] }, user: { email: 'g1@example.com', emailVerified: true, hasPassword: false } },
+    });
+    const id = first.ok ? first.data.user.id : '';
+    const again = await ask(await idp.mint(google('g1', { email: 'changed@example.com' })));
+    expect(again).toMatchObject({ ok: true, data: { isNewToProduct: false, user: { id } } });
+  });
+
+  it('refuses a token that is not valid for this product', async () => {
+    const bad = { ok: false, code: 'auth.errIdTokenInvalid', status: 401 };
+    expect(await ask(await idp.mint(google('a', { aud: 'someone-else' })))).toMatchObject(bad);
+    expect(await ask(await idp.mint(google('b', { iss: 'https://evil.test' })))).toMatchObject(bad);
+    expect(await ask(await idp.mint(google('c', { exp: Math.floor(Date.now() / 1000) - 3600 })))).toMatchObject(bad);
+    expect(await ask(await idp.mint(google('d'), { key: idp.otherKey }))).toMatchObject(bad); // signed with a key the provider never published
+    expect(await ask(await idp.mint(google('e'), { kid: 'unknown' }))).toMatchObject(bad);
+    expect(await ask('not.a.jwt')).toMatchObject(bad);
+  });
+
+  it('needs a verified e-mail for anything but an already linked account', async () => {
+    expect(await ask(await idp.mint(google('u1', { email_verified: false })))).toMatchObject({ code: 'auth.errEmailUnverified' });
+    expect(await ask(await idp.mint(google('u2', { email: undefined })))).toMatchObject({ code: 'auth.errEmailUnverified' });
+  });
+
+  it('binds the token to the raw nonce when it carries one (and always for Apple)', async () => {
+    const claims = google('n1', { nonce: await sha256Hex('raw-nonce') });
+    expect(await ask(await idp.mint(claims))).toMatchObject({ code: 'auth.errIdTokenInvalid' });
+    expect(await ask(await idp.mint(claims), { nonce: 'other' })).toMatchObject({ code: 'auth.errIdTokenInvalid' });
+    expect((await ask(await idp.mint(claims), { nonce: 'raw-nonce' })).ok).toBe(true);
+
+    const apple = { iss: APPLE_ISS, aud: AID, sub: 'ap1', email: 'ap1@example.com', email_verified: 'true' };
+    const call = (credential: string, nonce?: string) => books().signInWithIdToken({ provider: 'apple', credential, nonce });
+    expect(await call(await idp.mint(apple))).toMatchObject({ code: 'auth.errIdTokenInvalid' });
+    const bound = { ...apple, sub: 'ap2', email: 'ap2@example.com', nonce: await sha256Hex('apple-raw') };
+    expect(await call(await idp.mint(bound), 'apple-raw')).toMatchObject({ ok: true, data: { ctx: { amr: ['apple'] } } });
+  });
+
+  it('links to an existing confirmed account with the same e-mail, keeping its password and id', async () => {
+    const id = await seedUser({ email: 'join@example.com', password: 'right-password' });
+    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    const res = await ask(await idp.mint(google('join', { sub: 'gj', email: 'join@example.com' })));
+    expect(res).toMatchObject({ ok: true, data: { user: { id, hasPassword: true } } });
+    const identity = await env.UNIAUTH_DB.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
+      .bind('google', 'gj')
+      .first<{ user_id: string }>();
+    expect(identity?.user_id).toBe(id);
+  });
+
+  it('strips the password of an unconfirmed look-alike account before linking (pre-registration takeover)', async () => {
+    const id = await seedUser({ email: 'victim@example.com', password: 'attacker-chosen' });
+    const res = await ask(await idp.mint(google('vic', { email: 'victim@example.com' })));
+    expect(res).toMatchObject({ ok: true, data: { user: { id, hasPassword: false, emailVerified: true, tokenVersion: 1 } } });
+    expect((await post('/auth/login', { email: 'victim@example.com', password: 'attacker-chosen', turnstile: 'ok' })).status).toBe(401);
+  });
+
+  it('returns a rebind token when the account already has another Google account, and rebinds only with proof', async () => {
+    const id = await seedUser({ email: 'two@example.com', password: 'right-password' });
+    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    expect((await ask(await idp.mint(google('old', { email: 'two@example.com' })))).ok).toBe(true);
+
+    const clash = await ask(await idp.mint(google('new', { email: 'two@example.com' })));
+    expect(clash).toMatchObject({
+      ok: false,
+      code: 'auth.errGoogleAccountMismatch',
+      status: 409,
+      extra: { email: 't***@example.com', methods: ['password', 'google'] },
+    });
+    const rebindToken = rebindTokenOf(clash);
+
+    const wrong = await books().rebind({ rebindToken, proof: { type: 'password', password: 'nope' } });
+    expect(wrong).toMatchObject({ code: 'auth.errInvalidCredentials' });
+    const done = await books().rebind({ rebindToken, proof: { type: 'password', password: 'right-password' } });
+    expect(done).toMatchObject({ ok: true, data: { user: { id } } });
+
+    expect((await ask(await idp.mint(google('new', { email: 'two@example.com' })))).ok).toBe(true);
+    expect(await ask(await idp.mint(google('old', { email: 'two@example.com' })))).toMatchObject({ code: 'auth.errGoogleAccountMismatch' });
+    expect(await books().rebind({ rebindToken, proof: { type: 'password', password: 'right-password' } })).toMatchObject({
+      code: 'auth.errRebindTokenInvalid',
+    });
+  });
+
+  it('counts wrong rebind passwords toward the same lockout as sign-in', async () => {
+    const id = await seedUser({ email: 'guess@example.com', password: 'right-password' });
+    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await ask(await idp.mint(google('gu-old', { email: 'guess@example.com' })));
+    const clash = await ask(await idp.mint(google('gu-new', { email: 'guess@example.com' })));
+    const rebindToken = rebindTokenOf(clash);
+    for (let i = 0; i < FAIL_LIMIT; i++) {
+      expect(await books().rebind({ rebindToken, proof: { type: 'password', password: `wrong-${i}` } })).toMatchObject({
+        code: 'auth.errInvalidCredentials',
+      });
+    }
+    expect(await books().rebind({ rebindToken, proof: { type: 'password', password: 'right-password' } })).toMatchObject({
+      code: 'common.errThrottled',
+    });
+    expect((await post('/auth/login', { email: 'guess@example.com', password: 'right-password', turnstile: 'ok' })).status).toBe(429);
+  });
+
+  it('can rebind with the currently bound provider account as proof', async () => {
+    const id = await seedUser({ email: 'prov@example.com' });
+    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await ask(await idp.mint(google('p-old', { email: 'prov@example.com' })));
+    const clash = await ask(await idp.mint(google('p-new', { email: 'prov@example.com' })));
+    const rebindToken = rebindTokenOf(clash);
+    const proof = { type: 'google', credential: await idp.mint(google('p-old', { email: 'prov@example.com' })) };
+    expect(await books().rebind({ rebindToken, proof })).toMatchObject({ ok: true, data: { user: { id } } });
+  });
+
+  it('does not sign in a locked account or one that needs a passkey', async () => {
+    const first = await ask(await idp.mint(google('lk')));
+    const id = first.ok ? first.data.user.id : '';
+    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+    expect(await ask(await idp.mint(google('lk')))).toMatchObject({ code: 'auth.errSecondFactorRequired' });
+    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 0, is_active = 0 WHERE id = ?').bind(id).run();
+    expect(await ask(await idp.mint(google('lk')))).toMatchObject({ code: 'auth.errAccountDisabled' });
+  });
+
+  it('is not configured for a product without audiences', async () => {
+    await setAudiences([], []);
+    try {
+      expect(await ask(await idp.mint(google('nc')))).toMatchObject({ code: 'auth.errProviderNotConfigured', status: 503 });
+    } finally {
+      await setAudiences();
+    }
+  });
+});
+
+describe('POST /auth/google (hosted page)', () => {
+  let idp: Idp;
+  beforeEach(async () => {
+    idp = await stubIdp();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is unavailable until a Google client id is configured, then starts a UniAuth session', async () => {
+    const body = JSON.stringify({ credential: await idp.mint(google('web1')) });
+    const headers = { 'Content-Type': 'application/json' };
+    expect((await app.request(`${API}/auth/google`, { method: 'POST', body, headers }, env)).status).toBe(503);
+
+    const configured = { ...env, GOOGLE_CLIENT_IDS: `other,${GID}` };
+    const res = await app.request(`${API}/auth/google`, { method: 'POST', body, headers }, configured);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain('__Secure-ua_sid=');
+    expect(res.headers.get('set-cookie')).toContain('Path=/account');
+  });
+});

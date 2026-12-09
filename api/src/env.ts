@@ -1,3 +1,7 @@
+import type { CodeStore } from './durable-objects/CodeStore';
+import type { MailMessage } from './mail/types';
+import type { AuthSession } from './services/sessions';
+
 /** Worker environment. Binding names: UNIAUTH_* (see wrangler.jsonc). */
 export interface Env {
   ENVIRONMENT: 'production' | 'development' | 'test';
@@ -8,14 +12,23 @@ export interface Env {
   GOOGLE_CLIENT_IDS: string;
   APPLE_CLIENT_IDS: string;
   APPLE_SERVICES_ID: string;
+  /** Sender of every account mail (docs: account@cycleuni.com) and its display name. */
+  MAIL_FROM: string;
+  MAIL_FROM_NAME: string;
+  /** '1' = Mailjet validates but delivers nothing. */
+  MAILJET_SANDBOX?: string;
 
   // Secrets
   SECRET_KEY: string;
   TURNSTILE_SECRET: string;
+  MAILJET_API_KEY?: string;
+  MAILJET_SECRET_KEY?: string;
 
   UNIAUTH_DB: D1Database;
   UNIAUTH_KV: KVNamespace;
-  UNIAUTH_CODE_STORE: DurableObjectNamespace;
+  UNIAUTH_CODE_STORE: DurableObjectNamespace<CodeStore>;
+  UNIAUTH_MAIL_QUEUE: Queue<MailMessage>;
+  UNIAUTH_LOGIN_IP_LIMIT: RateLimit;
   UNIAUTH_API_READ_LIMIT: RateLimit;
   UNIAUTH_API_WRITE_LIMIT: RateLimit;
   UNIAUTH_LIMIT_10_PER_MIN: RateLimit;
@@ -25,6 +38,7 @@ export interface Env {
 
 export interface AppEnv {
   Bindings: Env;
+  Variables: { session: AuthSession };
 }
 
 // Make `env` from 'cloudflare:workers' (used by tests and any module-level access) carry the same bindings.

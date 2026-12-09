@@ -1,0 +1,128 @@
+import { z } from 'zod';
+import type { Env } from '../env';
+import { hashPassword } from '../lib/crypto';
+import { AppError } from '../lib/errors';
+import { verifyTurnstile } from '../lib/turnstile';
+import { normalizeEmail } from '../lib/validate';
+import { pickMailLang } from '../mail/locales';
+import type { MailLang, MailMessage } from '../mail/types';
+import { audit } from './audit';
+import { ipLimit, keyLimit } from './limits';
+import { clearFailures } from './limits';
+import { consumeToken, issueToken, voidTokens } from './tokens';
+import { createUser, findById, findLiveByEmail, invalidateAllSessions } from './users';
+
+/** Password policy: length only (no composition rules), within what PBKDF2 and the DB comfortably take. */
+export const passwordSchema = z.string().min(8).max(128);
+
+const send = (env: Env, msg: MailMessage) => env.UNIAUTH_MAIL_QUEUE.send(msg);
+
+export interface RegisterInput {
+  email: string;
+  password: string;
+  displayName: string;
+  turnstileToken?: string | undefined;
+  ip?: string | undefined;
+  locale?: string | undefined;
+}
+
+/**
+ * Self-service sign-up, open to every product's entry point (docs/00-concept.md §9). The answer never says whether the
+ * address already had an account: a new address gets a confirmation link, an unconfirmed one gets the link again (its
+ * password is not changed), and a confirmed one gets a "you already have an account" notice. All three cost the same.
+ */
+export async function register(env: Env, input: RegisterInput): Promise<void> {
+  const email = normalizeEmail(input.email);
+  if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
+  if (
+    (await env.UNIAUTH_DB.prepare("SELECT value FROM platform_settings WHERE key = 'signup.paused'").first<{ value: string }>())?.value ===
+    '1'
+  ) {
+    throw new AppError('common.errUnavailable');
+  }
+  await ipLimit(env, input.ip);
+  await keyLimit(env, `register:${email}`);
+
+  const lang: MailLang = pickMailLang(input.locale);
+  const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
+  const existing = await findLiveByEmail(env, email);
+
+  if (existing?.email_verified_at) {
+    await send(env, { type: 'account_exists', to: email, name: existing.display_name, lang });
+    return;
+  }
+  const user =
+    existing ?? (await createUser(env, { email, displayName: input.displayName, passwordHash, emailVerified: false, locale: lang }));
+  // The password chosen by whoever holds the mailbox wins: it travels in the link and is applied when the link is followed,
+  // so a stranger who registered the address first (and could already sign in) loses their password and sessions.
+  await voidTokens(env, 'verify_email', user.id);
+  const { id, token } = await issueToken(env, 'verify_email', user.id, { passwordHash });
+  await send(env, {
+    type: 'account_link',
+    kind: 'verifyEmail',
+    to: email,
+    name: user.display_name,
+    lang,
+    path: `/account/verify-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
+  });
+  if (!existing)
+    await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.register', ...(input.ip ? { ip: input.ip } : {}) });
+}
+
+export async function verifyEmail(env: Env, input: { id: string; token: string }): Promise<void> {
+  const spent = await consumeToken(env, 'verify_email', input.id, input.token);
+  if (!spent) throw new AppError('auth.errTokenInvalid');
+  const user = await findById(env, spent.userId);
+  if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
+  const chosen = spent.payload.passwordHash;
+  const replaced = chosen !== undefined && chosen !== user.password_hash;
+  await env.UNIAUTH_DB.prepare(
+    'UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), password_hash = COALESCE(?, password_hash), updated_at = ? WHERE id = ?',
+  )
+    .bind(Date.now(), replaced ? chosen : null, Date.now(), user.id)
+    .run();
+  if (replaced) await invalidateAllSessions(env, user.id);
+  await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
+}
+
+/** Always completes silently, so the response cannot be used to find out which addresses have accounts. */
+export async function requestPasswordReset(
+  env: Env,
+  input: { email: string; turnstileToken?: string | undefined; ip?: string | undefined; locale?: string | undefined },
+): Promise<void> {
+  const email = normalizeEmail(input.email);
+  if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
+  await ipLimit(env, input.ip);
+  await keyLimit(env, `forgot:${email}`);
+
+  const user = await findLiveByEmail(env, email);
+  if (!user || user.is_active !== 1) return;
+  const { id, token } = await issueToken(env, 'reset_password', user.id);
+  await send(env, {
+    type: 'account_link',
+    kind: 'passwordReset',
+    to: email,
+    name: user.display_name,
+    lang: pickMailLang(input.locale ?? user.locale),
+    path: `/account/reset-password?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
+  });
+}
+
+/**
+ * Spend a reset link and set the new password. Following the link proves the mailbox, so the address becomes confirmed; every
+ * UniAuth session ends and every product refuses its next refresh (token_version).
+ */
+export async function resetPassword(env: Env, input: { id: string; token: string; password: string }): Promise<void> {
+  const spent = await consumeToken(env, 'reset_password', input.id, input.token);
+  if (!spent) throw new AppError('auth.errTokenInvalid');
+  const user = await findById(env, spent.userId);
+  if (!user || user.deleted_at !== null || user.is_active !== 1) throw new AppError('auth.errTokenInvalid');
+  await env.UNIAUTH_DB.prepare(
+    'UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?',
+  )
+    .bind(await hashPassword(input.password), Date.now(), Date.now(), user.id)
+    .run();
+  await invalidateAllSessions(env, user.id);
+  await clearFailures(env, user.email); // they just proved the mailbox: a lockout from forgetting the old password ends here
+  await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_reset' });
+}

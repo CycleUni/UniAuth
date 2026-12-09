@@ -1,0 +1,166 @@
+import { env } from 'cloudflare:workers';
+import { vi } from 'vitest';
+import { app } from '../src/app';
+import { hashPassword, randomToken } from '../src/lib/crypto';
+import { _resetKeyCache } from '../src/lib/oidc';
+import { s256 } from '../src/lib/pkce';
+import type { MailMessage } from '../src/mail/types';
+import { UniBooksClient, UniCouClient } from '../src/rpc';
+
+export const API = '/account/api/v1';
+export const REDIRECT = 'https://unibooks.app/auth/callback';
+
+const ctx = { waitUntil() {}, passThroughOnException() {} } as never;
+export const books = () => new UniBooksClient(ctx, env);
+export const cou = () => new UniCouClient(ctx, env);
+
+/** Turnstile answers success for the token "ok" and failure for anything else; nothing else may leave the Worker. */
+export function stubTurnstile(): void {
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (!url.startsWith('https://challenges.cloudflare.com/')) throw new Error(`unexpected outbound fetch: ${url}`);
+    const token = (init?.body as URLSearchParams).get('response');
+    return Promise.resolve(Response.json({ success: token === 'ok' }));
+  });
+}
+
+export async function seedUser(opts: {
+  email: string;
+  password?: string;
+  id?: string;
+  active?: boolean;
+  username?: string;
+}): Promise<string> {
+  const id = opts.id ?? crypto.randomUUID();
+  await env.UNIAUTH_DB.prepare(
+    'INSERT INTO users (id, email, password_hash, username, display_name, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, 1)',
+  )
+    .bind(
+      id,
+      opts.email,
+      opts.password ? await hashPassword(opts.password) : null,
+      opts.username ?? null,
+      opts.email.split('@')[0],
+      opts.active === false ? 0 : 1,
+    )
+    .run();
+  return id;
+}
+
+export async function registerRedirect(clientId = 'unibooks', uri = REDIRECT): Promise<void> {
+  await env.UNIAUTH_DB.prepare('UPDATE clients SET redirect_uris = ? WHERE id = ?')
+    .bind(JSON.stringify([uri]), clientId)
+    .run();
+}
+
+export const post = (path: string, body: unknown, cookie?: string, headers: Record<string, string> = {}) =>
+  app.request(
+    `${API}${path}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...headers },
+    },
+    env,
+  );
+
+export async function login(email: string, password: string): Promise<string> {
+  const res = await post('/auth/login', { email, password, turnstile: 'ok' });
+  if (res.status !== 200) throw new Error(`login failed: ${res.status}`);
+  const setCookie = res.headers.get('set-cookie') ?? '';
+  return setCookie.split(';')[0] ?? '';
+}
+
+export async function pkce(): Promise<{ verifier: string; challenge: string }> {
+  const verifier = randomToken(32);
+  return { verifier, challenge: await s256(verifier) };
+}
+
+export async function acceptAll(cookie: string, documents: string[]): Promise<void> {
+  for (const document of documents) {
+    const row = await env.UNIAUTH_DB.prepare('SELECT value FROM platform_settings WHERE key = ?')
+      .bind(`terms.${document}`)
+      .first<{ value: string }>();
+    const res = await post('/consents', { document, version: row?.value }, cookie);
+    if (res.status !== 204) throw new Error(`consent failed: ${res.status}`);
+  }
+}
+
+/** Capture what would be queued for mail instead of queueing it. */
+export function captureMail(): MailMessage[] {
+  const sent: MailMessage[] = [];
+  vi.spyOn(env.UNIAUTH_MAIL_QUEUE, 'send').mockImplementation((msg) => {
+    sent.push(msg);
+    return Promise.resolve(undefined as never);
+  });
+  return sent;
+}
+
+/** The link of the one account_link mail sent, as { id, token } for the one-time-token endpoints. */
+export function linkParams(mail: MailMessage | undefined): { id: string; token: string } {
+  if (mail?.type !== 'account_link') throw new Error('no account_link mail');
+  const q = new URL(mail.path, 'https://x.test').searchParams;
+  return { id: q.get('id') ?? '', token: q.get('token') ?? '' };
+}
+
+// ── a fake identity provider: our own RSA key, served as the provider's published keys ──
+const b64u = (bytes: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+const b64uJson = (v: unknown) => b64u(new TextEncoder().encode(JSON.stringify(v)));
+
+export interface Idp {
+  mint(claims: Record<string, unknown>, opts?: { kid?: string; key?: CryptoKey }): Promise<string>;
+  otherKey: CryptoKey;
+}
+
+export async function stubIdp(): Promise<Idp> {
+  _resetKeyCache();
+  const gen = () =>
+    crypto.subtle.generateKey(
+      { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+      true,
+      ['sign', 'verify'],
+    ) as Promise<CryptoKeyPair>;
+  const good = await gen();
+  const other = await gen();
+  const pub = (await crypto.subtle.exportKey('jwk', good.publicKey)) as JsonWebKey;
+  const jwk = { kty: pub.kty, n: pub.n, e: pub.e, kid: 'k1', alg: 'RS256', use: 'sig' };
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.startsWith('https://challenges.cloudflare.com/')) {
+      return Promise.resolve(Response.json({ success: (init?.body as URLSearchParams).get('response') === 'ok' }));
+    }
+    if (url === 'https://www.googleapis.com/oauth2/v3/certs' || url === 'https://appleid.apple.com/auth/keys') {
+      return Promise.resolve(Response.json({ keys: [jwk] }));
+    }
+    return Promise.reject(new Error(`unexpected outbound fetch: ${url}`));
+  });
+  return {
+    otherKey: other.privateKey,
+    async mint(claims, opts = {}) {
+      const head = b64uJson({ alg: 'RS256', kid: opts.kid ?? 'k1', typ: 'JWT' });
+      const body = b64uJson({ iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600, ...claims });
+      const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', opts.key ?? good.privateKey, new TextEncoder().encode(`${head}.${body}`));
+      return `${head}.${body}.${b64u(sig)}`;
+    },
+  };
+}
+
+export const GOOGLE_ISS = 'https://accounts.google.com';
+export const APPLE_ISS = 'https://appleid.apple.com';
+
+export async function setAudiences(google = ['gid.apps.googleusercontent.com'], apple = ['com.cycleuni.app']): Promise<void> {
+  await env.UNIAUTH_DB.prepare("UPDATE clients SET google_audiences = ?, apple_audiences = ? WHERE id IN ('unibooks','unicou')")
+    .bind(JSON.stringify(google), JSON.stringify(apple))
+    .run();
+}
+
+/** The `extra.rebindToken` of a 409 mismatch result. */
+export function rebindTokenOf(res: { ok: boolean; extra?: Record<string, unknown> }): string {
+  const token = res.extra?.rebindToken;
+  if (typeof token !== 'string') throw new Error('no rebind token in the result');
+  return token;
+}

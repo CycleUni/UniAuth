@@ -1,0 +1,27 @@
+/**
+ * MAIL_QUEUE payloads (design after UniBooks queues/email.ts). Rendered by the consumer in the recipient's language; every
+ * interpolated value is HTML-escaped; links are built against the site origin. Sent from account@cycleuni.com.
+ */
+export type AccountLinkKind = 'verifyEmail' | 'passwordReset' | 'emailChange';
+
+export type MailLang = 'zh-TW' | 'en';
+
+export type MailMessage =
+  | {
+      type: 'account_link';
+      kind: AccountLinkKind;
+      /** Address the link goes to (the new address for an email change). */
+      to: string;
+      /** Display name for the To: header ('' for none). */
+      name: string;
+      lang: MailLang;
+      /** Path + query under the site origin, e.g. "/account/verify-email?id=…&token=…". */
+      path: string;
+    }
+  | {
+      /** Someone tried to register an address that already has an account: a notice instead of a "that address is taken" answer. */
+      type: 'account_exists';
+      to: string;
+      name: string;
+      lang: MailLang;
+    };

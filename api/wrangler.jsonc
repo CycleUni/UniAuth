@@ -21,12 +21,22 @@
     "GOOGLE_CLIENT_IDS": "",
     "APPLE_CLIENT_IDS": "",
     "APPLE_SERVICES_ID": "",
+    // Every account mail goes out from this address (Mailjet; SPF/DKIM/DMARC for cycleuni.com must cover it).
+    "MAIL_FROM": "account@cycleuni.com",
+    "MAIL_FROM_NAME": "CycleUni",
   },
   "d1_databases": [{ "binding": "UNIAUTH_DB", "database_name": "uniauth", "migrations_dir": "src/db/migrations" }],
   "kv_namespaces": [{ "binding": "UNIAUTH_KV" }],
   "durable_objects": { "bindings": [{ "name": "UNIAUTH_CODE_STORE", "class_name": "CodeStore" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CodeStore"] }],
+  "queues": {
+    "producers": [{ "binding": "UNIAUTH_MAIL_QUEUE", "queue": "uniauth-mail" }],
+    "consumers": [{ "queue": "uniauth-mail", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 5 }],
+  },
+  // Secrets (wrangler secret put): SECRET_KEY, TURNSTILE_SECRET, MAILJET_API_KEY, MAILJET_SECRET_KEY.
   "ratelimits": [
+    // Sign-in family per client address, sized for a campus NAT on the first day of term (same figure as UniCou LOGIN_IP_LIMIT).
+    { "name": "UNIAUTH_LOGIN_IP_LIMIT", "namespace_id": "3006", "simple": { "limit": 6000, "period": 60 } },
     { "name": "UNIAUTH_API_READ_LIMIT", "namespace_id": "3001", "simple": { "limit": 1500, "period": 60 } },
     { "name": "UNIAUTH_API_WRITE_LIMIT", "namespace_id": "3002", "simple": { "limit": 300, "period": 60 } },
     { "name": "UNIAUTH_LIMIT_10_PER_MIN", "namespace_id": "3003", "simple": { "limit": 10, "period": 60 } },
@@ -34,6 +44,6 @@
     { "name": "UNIAUTH_LIMIT_60_PER_MIN", "namespace_id": "3005", "simple": { "limit": 60, "period": 60 } },
   ],
   "observability": { "enabled": true, "head_sampling_rate": 1 },
-  // Added later (see docs/02-rpc-api.md §5): queues (uniauth-mail, uniauth-events-unibooks, uniauth-events-unicou),
+  // Added later (see docs/02-rpc-api.md §5): queues uniauth-events-unibooks / uniauth-events-unicou,
   // r2 (uniauth-assets), analytics_engine_datasets (uniauth_activity), triggers.crons (invite / session cleanup).
 }

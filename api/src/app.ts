@@ -3,11 +3,19 @@ import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import type { AppEnv } from './env';
 import { errorHandler, notFound } from './middleware/error';
+import { sameOriginGuard } from './middleware/origin';
+import { authRoutes } from './routes/auth';
+import { authorizeRoutes } from './routes/authorize';
 import { configRoutes } from './routes/config';
 
 export const API_PREFIX = '/account/api/v1';
 
-const api = new Hono<AppEnv>().route('/', configRoutes).get('/health', (c) => c.json({ ok: true }));
+const api = new Hono<AppEnv>()
+  .use('*', sameOriginGuard)
+  .route('/', configRoutes)
+  .route('/', authRoutes)
+  .route('/', authorizeRoutes)
+  .get('/health', (c) => c.json({ ok: true }));
 
 export const app = new Hono<AppEnv>()
   .use('*', secureHeaders())

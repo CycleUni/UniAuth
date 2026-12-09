@@ -3,12 +3,68 @@
  * client identity is fixed by the binding and cannot be claimed by the caller:
  *   "services": [{ "binding": "AUTH", "service": "uniauth", "entrypoint": "UniBooksClient" }]
  *
- * Skeleton: only `ping` exists. Methods are added here as thin wrappers over src/services/*.
+ * Business errors come back as values (`Result`), never as exceptions. Methods are thin wrappers over src/services/*.
  */
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { z } from 'zod';
 import type { Env } from '../env';
-import { ok, type Result } from '../lib/errors';
-import type { ClientId } from './types';
+import { ok, toResult, type Result } from '../lib/errors';
+import { now } from '../lib/time';
+import { chunk, normalizeEmail, parse } from '../lib/validate';
+import { exchangeCode, type ExchangeResult } from '../services/authorize';
+import { missingConsents } from '../services/consents';
+import { passwordSignIn } from '../services/signin';
+import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
+import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
+import type { UserRow } from '../services/users';
+import type { Amr } from './types';
+import { checkSession } from '../services/sessions';
+import { toAuthUser, touchProduct } from '../services/users';
+import type { AuthUser, ClientId, SessionCheck } from './types';
+
+const passwordInput = z.object({
+  email: z.string().min(3).max(254),
+  password: z.string().min(1).max(256),
+  turnstileToken: z.string().max(2048).optional(),
+  clientIp: z.string().max(64).optional(),
+});
+const idTokenInput = z.object({
+  provider: z.enum(['google', 'apple']),
+  credential: z.string().min(1).max(8192),
+  nonce: z.string().max(256).optional(),
+  name: z.string().max(100).optional(),
+  clientIp: z.string().max(64).optional(),
+});
+const proofSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('password'), password: z.string().min(1).max(256) }),
+  z.object({ type: z.literal('google'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
+  z.object({ type: z.literal('apple'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
+]);
+const rebindInput = z.object({ rebindToken: z.string().min(1).max(256), proof: proofSchema, clientIp: z.string().max(64).optional() });
+const registerInput = z.object({
+  email: z.email().max(254),
+  password: passwordSchema,
+  displayName: z.string().trim().min(1).max(50),
+  turnstileToken: z.string().max(2048).optional(),
+  clientIp: z.string().max(64).optional(),
+  locale: z.string().max(16).optional(),
+});
+const forgotInput = z.object({
+  email: z.string().min(3).max(254),
+  turnstileToken: z.string().max(2048).optional(),
+  clientIp: z.string().max(64).optional(),
+  locale: z.string().max(16).optional(),
+});
+const exchangeInput = z.object({ code: z.string().min(1).max(256), codeVerifier: z.string(), redirectUri: z.url() });
+const idInput = z.object({ userId: z.string().min(1).max(64) });
+const profilesInput = z.object({ userIds: z.array(z.string().min(1).max(64)).max(200) });
+const usernameInput = z.object({ username: z.string().min(1).max(40) });
+
+export interface PublicProfile {
+  displayName: string;
+  username: string | null;
+  avatarUrl: string | null;
+}
 
 abstract class ClientRpc extends WorkerEntrypoint<Env> {
   abstract readonly clientId: ClientId;
@@ -16,6 +72,128 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   /** Connectivity check; returns the identity this binding resolved to. */
   ping(): Result<{ client: ClientId; env: Env['ENVIRONMENT'] }> {
     return ok({ client: this.clientId, env: this.env.ENVIRONMENT });
+  }
+
+  /** Native apps: the product backend forwards the user's e-mail and password. Turnstile and rate limits are enforced here. */
+  signInWithPassword(input: unknown): Promise<Result<ExchangeResult>> {
+    return toResult(async () => {
+      const i = parse(passwordInput, input);
+      const row = await passwordSignIn(this.env, { ...i, ip: i.clientIp, clientId: this.clientId, email: normalizeEmail(i.email) });
+      return this.productResult(row, 'pwd');
+    });
+  }
+
+  /** What a product needs after any successful sign-in: the profile, the evidence, whether it is a first visit, and missing terms. */
+  private async productResult(row: UserRow, amr: Amr): Promise<ExchangeResult> {
+    const at = now();
+    return {
+      user: toAuthUser(row),
+      ctx: { authTime: at, amr: [amr] },
+      isNewToProduct: await touchProduct(this.env, row.id, this.clientId, at),
+      consentsRequired: await missingConsents(this.env, row.id, this.clientId),
+    };
+  }
+
+  private async audiences(): Promise<Record<Provider, string[]>> {
+    const row = await this.env.UNIAUTH_DB.prepare('SELECT google_audiences, apple_audiences FROM clients WHERE id = ? AND is_active = 1')
+      .bind(this.clientId)
+      .first<{ google_audiences: string; apple_audiences: string }>();
+    return { google: JSON.parse(row?.google_audiences ?? '[]') as string[], apple: JSON.parse(row?.apple_audiences ?? '[]') as string[] };
+  }
+
+  /**
+   * Native apps: the product backend forwards the Google or Apple ID token the app got from the platform SDK. Verified against
+   * this product's own audiences. A 409 mismatch carries `extra.rebindToken` for `rebind`.
+   */
+  signInWithIdToken(input: unknown): Promise<Result<ExchangeResult>> {
+    return toResult(async () => {
+      const i = parse(idTokenInput, input);
+      const audiences = (await this.audiences())[i.provider];
+      const { user } = await idTokenSignIn(this.env, {
+        provider: i.provider,
+        credential: i.credential,
+        nonce: i.nonce,
+        name: i.name,
+        audiences,
+        ip: i.clientIp,
+        clientId: this.clientId,
+      });
+      return this.productResult(user, i.provider);
+    });
+  }
+
+  /** Move a Google/Apple binding after a mismatch, proven with one of the account's existing sign-in methods. */
+  rebind(input: unknown): Promise<Result<ExchangeResult>> {
+    return toResult(async () => {
+      const i = parse(rebindInput, input);
+      const user = await rebind(this.env, {
+        rebindToken: i.rebindToken,
+        proof: i.proof,
+        audiences: await this.audiences(),
+        ip: i.clientIp,
+        clientId: this.clientId,
+      });
+      return this.productResult(user, i.proof.type === 'password' ? 'pwd' : i.proof.type);
+    });
+  }
+
+  /** Native sign-up. Always the same answer, whether or not the address already has an account (a mail is sent either way). */
+  register(input: unknown): Promise<Result<{ status: 'pending' }>> {
+    return toResult(async () => {
+      const i = parse(registerInput, input);
+      await register(this.env, { ...i, ip: i.clientIp });
+      return { status: 'pending' as const };
+    });
+  }
+
+  requestPasswordReset(input: unknown): Promise<Result<{ status: 'pending' }>> {
+    return toResult(async () => {
+      const i = parse(forgotInput, input);
+      await requestPasswordReset(this.env, { ...i, ip: i.clientIp });
+      return { status: 'pending' as const };
+    });
+  }
+
+  /** Web and native SSO: redeem the one-time code the browser brought back from /account/authorize. */
+  exchangeCode(input: unknown): Promise<Result<ExchangeResult>> {
+    return toResult(() => exchangeCode(this.env, this.clientId, parse(exchangeInput, input)));
+  }
+
+  /** Call at refresh-token rotation: ban/locked/deleted status, token version, outdated terms, fresh profile mirror. */
+  checkSession(input: unknown): Promise<Result<SessionCheck>> {
+    return toResult(async () => checkSession(this.env, parse(idInput, input).userId, this.clientId));
+  }
+
+  /** Public display data of other people (no e-mail). Unknown, deleted and locked accounts are simply absent. */
+  getProfiles(input: unknown): Promise<Result<Record<string, PublicProfile>>> {
+    return toResult(async () => {
+      const { userIds } = parse(profilesInput, input);
+      const out: Record<string, PublicProfile> = {};
+      if (userIds.length === 0) return out;
+      const batches = await Promise.all(
+        chunk([...new Set(userIds)]).map((ids) =>
+          this.env.UNIAUTH_DB.prepare(
+            `SELECT id, display_name, username, avatar_url FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND deleted_at IS NULL AND is_active = 1`,
+          )
+            .bind(...ids)
+            .all<{ id: string; display_name: string; username: string | null; avatar_url: string | null }>(),
+        ),
+      );
+      for (const { results } of batches) {
+        for (const r of results) out[r.id] = { displayName: r.display_name, username: r.username, avatarUrl: r.avatar_url };
+      }
+      return out;
+    });
+  }
+
+  resolveUsername(input: unknown): Promise<Result<{ userId: string } | null>> {
+    return toResult(async () => {
+      const { username } = parse(usernameInput, input);
+      const row = await this.env.UNIAUTH_DB.prepare('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL AND is_active = 1')
+        .bind(username.trim().replace(/^@/, '').toLowerCase())
+        .first<{ id: string }>();
+      return row ? { userId: row.id } : null;
+    });
   }
 }
 
@@ -26,3 +204,5 @@ export class UniBooksClient extends ClientRpc {
 export class UniCouClient extends ClientRpc {
   readonly clientId = 'unicou';
 }
+
+export type { AuthUser };

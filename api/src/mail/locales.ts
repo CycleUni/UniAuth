@@ -1,0 +1,46 @@
+import type { MailLang } from './types';
+
+export const CATALOGS: Record<MailLang, Record<string, string>> = {
+  en: {
+    'verifyEmail.subject': 'CycleUni — confirm your email address',
+    'verifyEmail.intro':
+      'Thanks for creating a CycleUni account! Follow the link below to confirm this email address (valid for 24 hours):',
+    'verifyEmail.ignore': 'If you did not sign up, ignore this email — nothing will happen.',
+    'passwordReset.subject': 'CycleUni — reset your password',
+    'passwordReset.intro': 'Follow the link below to choose a new password (valid for 1 hour):',
+    'passwordReset.ignore': 'If you did not ask for this, ignore this email — your password will not change.',
+    'emailChange.subject': 'CycleUni — confirm your new sign-in email',
+    'emailChange.intro': 'Follow the link below to move your CycleUni sign-in email to this address (valid for 1 hour):',
+    'emailChange.ignore': 'If you did not ask for this, ignore this email — nothing about your account will change.',
+    'accountExists.subject': 'CycleUni — you already have an account',
+    'accountExists.intro': 'Someone tried to create a CycleUni account with this email address, but it already has one.',
+    'accountExists.signIn': 'If it was you, sign in here:',
+    'accountExists.reset': 'Forgot your password? You can reset it here:',
+    'accountExists.ignore': 'If it was not you, you can ignore this email.',
+  },
+  'zh-TW': {
+    'verifyEmail.subject': 'CycleUni：請驗證你的 Email',
+    'verifyEmail.intro': '感謝建立 CycleUni 帳號！請按以下連結驗證這個 Email（24 小時內有效）：',
+    'verifyEmail.ignore': '如果你沒有註冊，請忽略這封信，不會有任何事發生。',
+    'passwordReset.subject': 'CycleUni：重設密碼',
+    'passwordReset.intro': '請按以下連結設定新密碼（1 小時內有效）：',
+    'passwordReset.ignore': '如果你沒有提出這個要求，請忽略這封信，你的密碼不會改變。',
+    'emailChange.subject': 'CycleUni：確認新的登入 Email',
+    'emailChange.intro': '請按以下連結，把 CycleUni 的登入 Email 改為這個地址（1 小時內有效）：',
+    'emailChange.ignore': '如果你沒有提出這個要求，請忽略這封信，你的帳號不會有任何變動。',
+    'accountExists.subject': 'CycleUni：你已經有帳號了',
+    'accountExists.intro': '有人用這個 Email 嘗試建立 CycleUni 帳號，但這個地址已經有帳號。',
+    'accountExists.signIn': '如果是你，請從這裡登入：',
+    'accountExists.reset': '忘記密碼？可以從這裡重設：',
+    'accountExists.ignore': '如果不是你，請忽略這封信。',
+  },
+};
+
+export function t(lang: MailLang, key: string): string {
+  return CATALOGS[lang][key] ?? CATALOGS.en[key] ?? key;
+}
+
+/** Accept-Language / locale tag → a mail language: any zh → zh-TW, everything else English. */
+export function pickMailLang(raw: string | null | undefined): MailLang {
+  return (raw ?? '').trim().toLowerCase().startsWith('zh') ? 'zh-TW' : 'en';
+}

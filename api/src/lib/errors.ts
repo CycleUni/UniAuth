@@ -24,6 +24,11 @@ export const ERROR_CODES = {
   'auth.errInvalidCode': 400,
   'auth.errInvalidRedirect': 400,
   'auth.errConsentRequired': 403,
+  'auth.errSecondFactorRequired': 403,
+  'auth.errTokenInvalid': 400,
+  'auth.errIdTokenInvalid': 401,
+  'auth.errProviderNotConfigured': 503,
+  'auth.errEmailUnverified': 403,
   'auth.errGoogleAccountMismatch': 409,
   'auth.errAppleAccountMismatch': 409,
   'auth.errRebindTokenInvalid': 400,
@@ -50,15 +55,24 @@ export class AppError extends Error {
 }
 
 export type Ok<T> = { ok: true; data: T };
-export type Err = { ok: false; code: ErrorCode; status: number; fields?: Record<string, string>; retryAfterSec?: number };
+export type Err = {
+  ok: false;
+  code: ErrorCode;
+  status: number;
+  fields?: Record<string, string>;
+  retryAfterSec?: number;
+  /** Structured detail the caller needs (e.g. `documents`, later `rebindToken`). Must be structured-cloneable. */
+  extra?: Record<string, unknown>;
+};
 export type Result<T> = Ok<T> | Err;
 
 export const ok = <T>(data: T): Ok<T> => ({ ok: true, data });
-export const err = (code: ErrorCode, fields?: Record<string, string>): Err => ({
+export const err = (code: ErrorCode, fields?: Record<string, string>, extra?: Record<string, unknown>): Err => ({
   ok: false,
   code,
   status: ERROR_CODES[code],
   ...(fields ? { fields } : {}),
+  ...(extra ? { extra } : {}),
 });
 
 /** Run a service function and turn a thrown AppError into a Result (used by the RPC layer). */
@@ -66,7 +80,7 @@ export async function toResult<T>(fn: () => Promise<T>): Promise<Result<T>> {
   try {
     return ok(await fn());
   } catch (e) {
-    if (e instanceof AppError) return err(e.code, e.fields);
+    if (e instanceof AppError) return err(e.code, e.fields, e.extra);
     throw e;
   }
 }

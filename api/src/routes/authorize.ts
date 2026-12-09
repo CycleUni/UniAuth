@@ -1,0 +1,42 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { AppEnv } from '../env';
+import { parse } from '../lib/validate';
+import { requireSession } from '../middleware/session';
+import { authorize } from '../services/authorize';
+import { DOCUMENTS, acceptConsent } from '../services/consents';
+
+const authorizeBody = z.object({
+  client_id: z.string().min(1).max(32),
+  redirect_uri: z.string().min(1).max(2048),
+  state: z.string().min(1).max(512),
+  code_challenge: z.string(),
+  code_challenge_method: z.literal('S256'),
+  nonce: z.string().max(256).optional(),
+  prompt: z.literal('login').optional(),
+  max_age: z.number().int().min(0).max(86_400).optional(),
+});
+const consentBody = z.object({ document: z.enum(DOCUMENTS), version: z.string().min(1).max(32) });
+
+export const authorizeRoutes = new Hono<AppEnv>()
+  .use('/authorize', requireSession)
+  .use('/consents', requireSession)
+  .post('/authorize', async (c) => {
+    const b = parse(authorizeBody, await c.req.json());
+    return c.json(
+      await authorize(c.env, c.get('session'), {
+        clientId: b.client_id,
+        redirectUri: b.redirect_uri,
+        state: b.state,
+        codeChallenge: b.code_challenge,
+        nonce: b.nonce,
+        prompt: b.prompt,
+        maxAge: b.max_age,
+      }),
+    );
+  })
+  .post('/consents', async (c) => {
+    const b = parse(consentBody, await c.req.json());
+    await acceptConsent(c.env, c.get('session').userId, b.document, b.version);
+    return c.body(null, 204);
+  });
