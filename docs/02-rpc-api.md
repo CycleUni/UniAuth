@@ -297,7 +297,7 @@ type AuthEvent =
 
 ## 13. 實作狀態
 
-已實作（`api/`，109 個測試）：
+已實作（`api/`，124 個測試）：
 
 | 項目 | RPC | HTTP |
 | --- | --- | --- |
@@ -321,4 +321,7 @@ type AuthEvent =
 
 | Passkey（RP ID cycleuni.com，`@simplewebauthn/server`）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| — | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
 
-尚未實作：校園 SSO、帳號中心的合併、passkey 與校園 SSO 的連結（`mergeToken`）、頭像上傳、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
+| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校、學號、身分別經 session → code → `ctx.schoolId／schoolClaims`；要 passkey 的帳號導回登入頁）| — | `/sso/*`、`/admin/schools/{id}/sso` |
+| 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
+
+尚未實作：、帳號中心的合併、passkey 與校園 SSO 的連結（`mergeToken`）、頭像上傳、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。

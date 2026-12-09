@@ -9,6 +9,7 @@ import { pickMailLang } from '../mail/locales';
 import type { AuthUser } from '../rpc/types';
 import { audit } from './audit';
 import { publishEvent } from './events';
+import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, recordFailure } from './limits';
 import type { AuthSession } from './sessions';
@@ -163,7 +164,10 @@ export async function linkProvider(
   const owner = await env.UNIAUTH_DB.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
     .bind(provider, v.sub)
     .first<{ user_id: string }>();
-  if (owner && owner.user_id !== user.id) throw new AppError('auth.errIdentityTaken');
+  if (owner && owner.user_id !== user.id) {
+    // The credential just proved the other account too: offer to fold it into this one (POST /me/merge).
+    throw new AppError('auth.errIdentityTaken', undefined, { mergeToken: await issueMergeToken(env, user.id, owner.user_id) });
+  }
   if (owner) return identitiesOf(env, user.id);
   const have = await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM user_identities WHERE user_id = ? AND provider = ?')
     .bind(user.id, provider)

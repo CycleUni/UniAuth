@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
 import { requireSession } from '../middleware/session';
+import { getMergeRequest, requestMerge } from '../services/merge';
 import { passwordSchema } from '../services/accounts';
 import { acceptConsent, DOCUMENTS } from '../services/consents';
 import {
@@ -118,6 +119,12 @@ export const meRoutes = new Hono<AppEnv>()
     await setPasskeyRequired(c.env, c.get('session'), parse(z.object({ required: z.boolean() }), await c.req.json()).required);
     return c.body(null, 204);
   })
+  .post('/me/merge', async (c) => {
+    const { merge_token } = parse(z.object({ merge_token: z.string().min(1).max(256) }), await c.req.json());
+    const res = await requestMerge(c.env, c.get('session'), merge_token);
+    return c.json(res, res.status === 'done' ? 200 : 202);
+  })
+  .get('/me/merge/:id', async (c) => c.json(await getMergeRequest(c.env, c.get('session').userId, c.req.param('id'))))
   .get('/me/sessions', async (c) => c.json({ sessions: await listSessions(c.env, c.get('session')) }))
   .delete('/me/sessions/:id', async (c) => {
     await revokeSessionById(c.env, c.get('session'), c.req.param('id'));

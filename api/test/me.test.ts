@@ -233,7 +233,9 @@ describe('linking sign-in methods', () => {
     expect((await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-b')) }, a.cookie)).status).toBe(409);
 
     const b = await account();
-    expect(await (await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')) }, b.cookie)).json()).toEqual({
+    expect(
+      await (await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')) }, b.cookie)).json(),
+    ).toMatchObject({
       error: { code: 'auth.errIdentityTaken' },
     });
 

@@ -1,0 +1,155 @@
+/**
+ * Merging two accounts (docs/02-rpc-api.md §5). The signed-in account survives; the other one — whose sign-in method the person
+ * just proved — is folded into it. Products own their data, so they move it first (event `account.merged`) and answer with
+ * `ackMerge`; UniAuth only then moves identities, passkeys, consents and product marks, and retires the other account.
+ * First version: at most one product may know either account (no cross-product commit to coordinate).
+ */
+import type { Env } from '../env';
+import { randomToken, sha256Hex } from '../lib/crypto';
+import { AppError } from '../lib/errors';
+import { uuidv7 } from '../lib/ids';
+import { HOUR, MINUTE, now } from '../lib/time';
+import { audit } from './audit';
+import { publishEvent } from './events';
+import { requireRecent } from './profile';
+import type { AuthSession } from './sessions';
+import { requireLiveUser } from './users';
+
+const TOKEN_TTL = 10 * MINUTE;
+export const REQUEST_TTL = HOUR;
+const key = async (token: string) => `merge:${await sha256Hex(token)}`;
+
+/** Called when linking an identity that belongs to another account: the proof of that account is the credential just verified. */
+export async function issueMergeToken(env: Env, toUserId: string, fromUserId: string): Promise<string> {
+  const token = randomToken();
+  await env.UNIAUTH_KV.put(await key(token), JSON.stringify({ toUserId, fromUserId }), { expirationTtl: TOKEN_TTL / 1000 });
+  return token;
+}
+
+const productsOf = async (env: Env, ids: string[]): Promise<string[]> => {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    `SELECT DISTINCT client_id FROM user_products WHERE user_id IN (${ids.map(() => '?').join(',')})`,
+  )
+    .bind(...ids)
+    .all<{ client_id: string }>();
+  return results.map((r) => r.client_id);
+};
+
+export async function requestMerge(
+  env: Env,
+  session: AuthSession,
+  mergeToken: string,
+): Promise<{ requestId: string; status: 'pending' | 'done' }> {
+  requireRecent(session);
+  const raw = await env.UNIAUTH_KV.get(await key(mergeToken));
+  if (!raw) throw new AppError('auth.errTokenInvalid');
+  const grant = JSON.parse(raw) as { toUserId: string; fromUserId: string };
+  if (grant.toUserId !== session.userId) throw new AppError('auth.errTokenInvalid');
+  await env.UNIAUTH_KV.delete(await key(mergeToken));
+  const to = await requireLiveUser(env, grant.toUserId);
+  const from = await env.UNIAUTH_DB.prepare('SELECT id, is_active, deleted_at FROM users WHERE id = ?')
+    .bind(grant.fromUserId)
+    .first<{ id: string; is_active: number; deleted_at: number | null }>();
+  if (!from || from.deleted_at !== null || from.id === to.id) throw new AppError('auth.errTokenInvalid');
+  if (from.is_active !== 1) throw new AppError('auth.errAccountDisabled');
+  const open = await env.UNIAUTH_DB.prepare(
+    "SELECT 1 AS x FROM merge_requests WHERE status = 'pending' AND (from_user_id IN (?, ?) OR to_user_id IN (?, ?)) AND created_at > ?",
+  )
+    .bind(from.id, to.id, from.id, to.id, now() - REQUEST_TTL)
+    .first();
+  if (open) throw new AppError('common.errConflict', { merge: 'pending' });
+
+  const products = await productsOf(env, [from.id, to.id]);
+  if (products.length > 1) throw new AppError('common.errConflict', { merge: 'cross_product' });
+
+  const id = uuidv7();
+  const at = now();
+  await env.UNIAUTH_DB.prepare(
+    'INSERT INTO merge_requests (id, from_user_id, to_user_id, status, products, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  )
+    .bind(id, from.id, to.id, 'pending', JSON.stringify(products), at, at)
+    .run();
+  if (products.length === 0) {
+    await commit(env, id);
+    return { requestId: id, status: 'done' };
+  }
+  await publishEvent(env, { type: 'account.merged', requestId: id, fromUserId: from.id, toUserId: to.id });
+  return { requestId: id, status: 'pending' };
+}
+
+interface RequestRow {
+  id: string;
+  from_user_id: string;
+  to_user_id: string;
+  status: 'pending' | 'done' | 'failed';
+  products: string;
+  reason: string | null;
+  created_at: number;
+}
+
+export async function getMergeRequest(env: Env, userId: string, id: string) {
+  const r = await env.UNIAUTH_DB.prepare('SELECT * FROM merge_requests WHERE id = ? AND to_user_id = ?')
+    .bind(id, userId)
+    .first<RequestRow>();
+  if (!r) throw new AppError('common.errNotFound');
+  const expired = r.status === 'pending' && now() - r.created_at > REQUEST_TTL;
+  return { requestId: r.id, status: expired ? 'failed' : r.status, reason: expired ? 'timeout' : r.reason };
+}
+
+/** A product says it moved its data (`ok`) or could not. Idempotent; only a product named in the request may answer. */
+export async function ackMerge(
+  env: Env,
+  clientId: string,
+  input: { requestId: string; ok: boolean; reason?: string | undefined },
+): Promise<{ status: string }> {
+  const r = await env.UNIAUTH_DB.prepare('SELECT * FROM merge_requests WHERE id = ?').bind(input.requestId).first<RequestRow>();
+  if (!r || !(JSON.parse(r.products) as string[]).includes(clientId)) throw new AppError('common.errNotFound');
+  if (r.status !== 'pending') return { status: r.status };
+  if (now() - r.created_at > REQUEST_TTL) {
+    await env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'failed', reason = 'timeout', updated_at = ? WHERE id = ?")
+      .bind(now(), r.id)
+      .run();
+    return { status: 'failed' };
+  }
+  if (!input.ok) {
+    await env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'failed', reason = ?, updated_at = ? WHERE id = ?")
+      .bind((input.reason ?? 'refused').slice(0, 200), now(), r.id)
+      .run();
+    return { status: 'failed' };
+  }
+  await commit(env, r.id);
+  return { status: 'done' };
+}
+
+/** Fold `from` into `to`. Conditional on the request still being pending, so it happens once. */
+async function commit(env: Env, requestId: string): Promise<void> {
+  const r = await env.UNIAUTH_DB.prepare('SELECT * FROM merge_requests WHERE id = ?').bind(requestId).first<RequestRow>();
+  if (!r || r.status !== 'pending') return;
+  const { from_user_id: from, to_user_id: to } = r;
+  const at = now();
+  const flip = await env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'done', updated_at = ? WHERE id = ? AND status = 'pending'")
+    .bind(at, requestId)
+    .run();
+  if (flip.meta.changes !== 1) return;
+  await env.UNIAUTH_DB.batch([
+    // One identity per provider per account: the surviving account keeps its own, takes the ones it lacks.
+    env.UNIAUTH_DB.prepare(
+      'UPDATE user_identities SET user_id = ? WHERE user_id = ? AND provider NOT IN (SELECT provider FROM user_identities WHERE user_id = ?)',
+    ).bind(to, from, to),
+    env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(from),
+    env.UNIAUTH_DB.prepare('UPDATE passkeys SET user_id = ? WHERE user_id = ?').bind(to, from),
+    env.UNIAUTH_DB.prepare(
+      'INSERT OR IGNORE INTO user_consents (user_id, document, version, accepted_at) SELECT ?, document, version, accepted_at FROM user_consents WHERE user_id = ?',
+    ).bind(to, from),
+    env.UNIAUTH_DB.prepare(
+      'INSERT OR IGNORE INTO user_products (user_id, client_id, first_seen_at, last_seen_at) SELECT ?, client_id, first_seen_at, last_seen_at FROM user_products WHERE user_id = ?',
+    ).bind(to, from),
+    env.UNIAUTH_DB.prepare(
+      "UPDATE users SET email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Merged user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, token_version = token_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?",
+    ).bind(`merged-${from}@deleted.invalid`, at, at, from),
+    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, from),
+    env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(from),
+    env.UNIAUTH_DB.prepare('UPDATE users SET updated_at = ? WHERE id = ?').bind(at, to),
+  ]);
+  await audit(env, { actorId: to, actorKind: 'user', action: 'account.merge', detail: { from, requestId } });
+}

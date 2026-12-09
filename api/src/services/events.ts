@@ -9,7 +9,7 @@ import { now } from '../lib/time';
 
 export type AuthEvent =
   | { type: 'account.deleted'; userId: string }
-  | { type: 'account.merged'; fromUserId: string; toUserId: string }
+  | { type: 'account.merged'; requestId: string; fromUserId: string; toUserId: string }
   | { type: 'account.locked'; userId: string }
   | { type: 'school.changed'; version: number }
   | { type: 'consent.changed'; document: string; version: string };
