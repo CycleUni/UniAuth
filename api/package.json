@@ -20,6 +20,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@simplewebauthn/server": "^14.2.0",
     "hono": "^4.13.19",
     "zod": "^4.6.7"
   },

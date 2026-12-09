@@ -297,7 +297,7 @@ type AuthEvent =
 
 ## 13. 實作狀態
 
-已實作（`api/`，100 個測試）：
+已實作（`api/`，109 個測試）：
 
 | 項目 | RPC | HTTP |
 | --- | --- | --- |
@@ -319,4 +319,6 @@ type AuthEvent =
 
 | 帳號中心：資料與使用者名稱、重新驗證 `POST /me/reauth`（10 分鐘內算「最近登入」）、連結／解除 Google／Apple、設定／修改／移除密碼（其他瀏覽器登出，本機保留）、改 Email（確認連結寄到新信箱，完成後全部重新登入）、登入裝置、使用過的產品、條款同意、`logout-all`、刪除帳號（軟刪除並發 `account.deleted`）| — | `/me*`、`/auth/email/change`、`/auth/logout-all` |
 
-尚未實作：校園 SSO、passkey、帳號中心的合併、passkey 與校園 SSO 的連結（`mergeToken`）、頭像上傳、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
+| Passkey（RP ID cycleuni.com，`@simplewebauthn/server`）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| — | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
+
+尚未實作：校園 SSO、帳號中心的合併、passkey 與校園 SSO 的連結（`mergeToken`）、頭像上傳、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。

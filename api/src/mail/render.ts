@@ -76,6 +76,16 @@ export function buildMail(msg: MailMessage, env: Pick<Env, 'SITE_ORIGIN'>): Rend
         t(msg.lang, 'accountExists.ignore'),
       ]);
     }
+    case 'passkey_added': {
+      if (!msg.to) return null;
+      return render(origin, msg.to, msg.name, t(msg.lang, 'passkeyAdded.subject'), [
+        t(msg.lang, 'passkeyAdded.intro'),
+        oneLine(msg.passkeyName),
+        '',
+        t(msg.lang, 'passkeyAdded.notYou'),
+        { url: `${origin}/account/forgot-password` },
+      ]);
+    }
     default:
       return null;
   }

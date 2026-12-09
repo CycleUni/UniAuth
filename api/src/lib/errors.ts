@@ -34,6 +34,10 @@ export const ERROR_CODES = {
   'auth.errRebindTokenInvalid': 400,
   'auth.errIdentityTaken': 409,
   'auth.errLastSignInMethod': 409,
+  'auth.errPasskeyChallenge': 400,
+  'auth.errPasskeyFailed': 401,
+  'auth.errPasskeyLimit': 409,
+  'auth.errPasskeyNeeded': 409,
   'auth.errPasswordNotSet': 409,
   'users.errEmailTaken': 409,
 

@@ -19,6 +19,14 @@ export type MailMessage =
       path: string;
     }
   | {
+      /** A passkey was added: the owner hears about every new way in, so a stranger's addition is noticed. */
+      type: 'passkey_added';
+      to: string;
+      name: string;
+      lang: MailLang;
+      passkeyName: string;
+    }
+  | {
       /** Someone tried to register an address that already has an account: a notice instead of a "that address is taken" answer. */
       type: 'account_exists';
       to: string;

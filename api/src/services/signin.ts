@@ -15,6 +15,7 @@ export interface PasswordLoginInput {
   turnstileToken?: string | undefined;
   ip?: string | undefined;
   clientId?: string | undefined;
+  deferSecondFactor?: boolean | undefined;
 }
 
 /** The shared checks and bookkeeping of every successful sign-in, whatever the method. */
@@ -22,11 +23,15 @@ export async function completeSignIn(
   env: Env,
   user: UserRow,
   method: Amr,
-  meta: { ip?: string | undefined; clientId?: string | undefined },
+  meta: { ip?: string | undefined; clientId?: string | undefined; deferSecondFactor?: boolean | undefined },
 ): Promise<void> {
   if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
-  // Fail closed until the passkey second step exists: a first factor alone must not open an account that requires a passkey.
-  if (user.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
+  // A first factor alone must not open an account that requires a passkey. Only the hosted sign-in page can ask for the
+  // second step (it defers and runs it); the product RPCs fail closed and send the person there.
+  if (user.passkey_required === 1) {
+    if (meta.deferSecondFactor) return;
+    throw new AppError('auth.errSecondFactorRequired');
+  }
   await env.UNIAUTH_DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id).run();
   await audit(env, {
     actorId: user.id,
@@ -35,6 +40,18 @@ export async function completeSignIn(
     action: 'auth.login',
     ...(meta.ip ? { ip: meta.ip } : {}),
     detail: { method },
+  });
+}
+
+/** The bookkeeping of a sign-in whose second step just passed (the first half was deferred). */
+export async function recordSignIn(env: Env, user: UserRow, amr: Amr[], meta: { ip?: string | undefined }): Promise<void> {
+  await env.UNIAUTH_DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id).run();
+  await audit(env, {
+    actorId: user.id,
+    actorKind: 'user',
+    action: 'auth.login',
+    ...(meta.ip ? { ip: meta.ip } : {}),
+    detail: { method: amr.join('+') },
   });
 }
 
@@ -68,7 +85,7 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
   }
   await clearFailures(env, email);
 
-  await completeSignIn(env, user, 'pwd', { ip: input.ip, clientId: input.clientId });
+  await completeSignIn(env, user, 'pwd', { ip: input.ip, clientId: input.clientId, deferSecondFactor: input.deferSecondFactor });
   if (user.password_hash && needsRehash(user.password_hash)) {
     await env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
       .bind(await hashPassword(input.password), user.id)

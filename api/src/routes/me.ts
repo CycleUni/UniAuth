@@ -23,6 +23,15 @@ import {
   unlinkProvider,
   updateProfile,
 } from '../services/profile';
+import {
+  asRegistration,
+  deletePasskey,
+  registrationResponse,
+  listPasskeys,
+  registrationOptions,
+  setPasskeyRequired,
+  verifyRegistration,
+} from '../services/passkeys';
 import { COOKIE_NAME } from '../services/sessions';
 import type { Provider } from '../services/idsignin';
 
@@ -80,6 +89,34 @@ export const meRoutes = new Hono<AppEnv>()
   .post('/me/email', async (c) => {
     await requestEmailChange(c.env, c.get('session'), parse(z.object({ email: z.string().min(3).max(254) }), await c.req.json()).email);
     return c.json({ status: 'pending' }, 202);
+  })
+  .get('/me/passkeys', async (c) => c.json({ passkeys: await listPasskeys(c.env, c.get('session').userId) }))
+  .post('/me/passkeys/register/options', async (c) => c.json(await registrationOptions(c.env, c.get('session'))))
+  .post('/me/passkeys/register/verify', async (c) => {
+    const body = parse(
+      z.object({
+        challenge_id: z.string().min(1).max(128),
+        response: registrationResponse,
+        name: z.string().max(60).optional(),
+      }),
+      await c.req.json(),
+    );
+    return c.json(
+      await verifyRegistration(c.env, c.get('session'), {
+        challengeId: body.challenge_id,
+        response: asRegistration(body.response),
+        name: body.name,
+      }),
+      201,
+    );
+  })
+  .delete('/me/passkeys/:id', async (c) => {
+    await deletePasskey(c.env, c.get('session'), c.req.param('id'));
+    return c.body(null, 204);
+  })
+  .put('/me/passkey-required', async (c) => {
+    await setPasskeyRequired(c.env, c.get('session'), parse(z.object({ required: z.boolean() }), await c.req.json()).required);
+    return c.body(null, 204);
   })
   .get('/me/sessions', async (c) => c.json({ sessions: await listSessions(c.env, c.get('session')) }))
   .delete('/me/sessions/:id', async (c) => {

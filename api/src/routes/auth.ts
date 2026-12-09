@@ -8,11 +8,20 @@ import { parse } from '../lib/validate';
 import { passwordSchema, register, requestPasswordReset, resetPassword, verifyEmail } from '../services/accounts';
 import { requireSession } from '../middleware/session';
 import { confirmEmailChange } from '../services/profile';
+import {
+  asAuthentication,
+  authenticationResponse,
+  beginSecondFactor,
+  completeSecondFactor,
+  loginOptions,
+  loginWithPasskey,
+} from '../services/passkeys';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
 import { SESSION_TTL, COOKIE_NAME, createSession, revokeSession } from '../services/sessions';
-import { passwordSignIn } from '../services/signin';
+import { passwordSignIn, recordSignIn } from '../services/signin';
 import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/users';
 import type { Amr } from '../rpc/types';
+import { ipLimit } from '../services/limits';
 
 const loginBody = z.object({
   email: z.string().min(3).max(254),
@@ -42,6 +51,7 @@ const rebindBody = z.object({
   ]),
 });
 
+const passkeyBody = z.object({ challenge_id: z.string().min(1).max(128), response: authenticationResponse });
 const COOKIE = { path: '/account', httpOnly: true, secure: true, sameSite: 'Lax' } as const;
 const ids = (raw: string) =>
   raw
@@ -54,8 +64,12 @@ const ipOf = (c: Ctx) => c.req.header('CF-Connecting-IP');
 const localeOf = (c: Ctx) => pickMailLang(c.req.header('Accept-Language')?.split(',')[0]);
 
 /** Sign in to UniAuth itself: the browser gets a UniAuth session cookie; products only ever see the result through /authorize. */
-async function startSession(c: Ctx, user: UserRow, amr: Amr) {
-  const sid = await createSession(c.env, user.id, [amr], { ip: ipOf(c), userAgent: c.req.header('User-Agent') });
+async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = []) {
+  // An account that requires a passkey is not signed in by its first factor: the page gets a challenge to answer instead.
+  if (user.passkey_required === 1 && !extra.includes('passkey')) {
+    return c.json({ secondFactor: await beginSecondFactor(c.env, user, amr) });
+  }
+  const sid = await createSession(c.env, user.id, [amr, ...extra], { ip: ipOf(c), userAgent: c.req.header('User-Agent') });
   setCookie(c, COOKIE_NAME, sid, { ...COOKIE, maxAge: SESSION_TTL / 1000 });
   return c.json({ user: toAuthUser(user) });
 }
@@ -63,7 +77,13 @@ async function startSession(c: Ctx, user: UserRow, amr: Amr) {
 export const authRoutes = new Hono<AppEnv>()
   .post('/auth/login', async (c) => {
     const body = parse(loginBody, await c.req.json());
-    const user = await passwordSignIn(c.env, { email: body.email, password: body.password, turnstileToken: body.turnstile, ip: ipOf(c) });
+    const user = await passwordSignIn(c.env, {
+      email: body.email,
+      password: body.password,
+      turnstileToken: body.turnstile,
+      ip: ipOf(c),
+      deferSecondFactor: true,
+    });
     return startSession(c, user, 'pwd');
   })
   .post('/auth/google', async (c) => {
@@ -74,6 +94,7 @@ export const authRoutes = new Hono<AppEnv>()
       audiences: ids(c.env.GOOGLE_CLIENT_IDS),
       ip: ipOf(c),
       locale: localeOf(c),
+      deferSecondFactor: true,
     });
     return startSession(c, user, 'google');
   })
@@ -85,6 +106,7 @@ export const authRoutes = new Hono<AppEnv>()
       audiences: [...ids(c.env.APPLE_CLIENT_IDS), ...ids(c.env.APPLE_SERVICES_ID)],
       ip: ipOf(c),
       locale: localeOf(c),
+      deferSecondFactor: true,
     });
     return startSession(c, user, 'apple');
   })
@@ -94,7 +116,13 @@ export const authRoutes = new Hono<AppEnv>()
       google: ids(c.env.GOOGLE_CLIENT_IDS),
       apple: [...ids(c.env.APPLE_CLIENT_IDS), ...ids(c.env.APPLE_SERVICES_ID)],
     };
-    const user = await rebind(c.env, { rebindToken: body.rebind_token, proof: body.proof, audiences, ip: ipOf(c) });
+    const user = await rebind(c.env, {
+      rebindToken: body.rebind_token,
+      proof: body.proof,
+      audiences,
+      ip: ipOf(c),
+      deferSecondFactor: true,
+    });
     return startSession(c, user, body.proof.type === 'password' ? 'pwd' : body.proof.type);
   })
   // Sign-up and password reset answer the same way whatever the address is (a mail goes out in every case that matters).
@@ -127,6 +155,27 @@ export const authRoutes = new Hono<AppEnv>()
   .post('/auth/password/reset', async (c) => {
     await resetPassword(c.env, parse(resetBody, await c.req.json()));
     return c.body(null, 204);
+  })
+  .post('/auth/passkey/options', async (c) => {
+    await ipLimit(c.env, ipOf(c));
+    return c.json(await loginOptions(c.env));
+  })
+  .post('/auth/passkey/verify', async (c) => {
+    await ipLimit(c.env, ipOf(c));
+    const body = parse(passkeyBody, await c.req.json());
+    const user = await loginWithPasskey(c.env, { challengeId: body.challenge_id, response: asAuthentication(body.response) });
+    await recordSignIn(c.env, user, ['passkey'], { ip: ipOf(c) });
+    return startSession(c, user, 'passkey', ['passkey']);
+  })
+  .post('/auth/second-factor/verify', async (c) => {
+    await ipLimit(c.env, ipOf(c));
+    const body = parse(passkeyBody, await c.req.json());
+    const { user, first } = await completeSecondFactor(c.env, {
+      challengeId: body.challenge_id,
+      response: asAuthentication(body.response),
+    });
+    await recordSignIn(c.env, user, [first, 'passkey'], { ip: ipOf(c) });
+    return startSession(c, user, first, ['passkey']);
   })
   .post('/auth/email/change', async (c) => {
     await confirmEmailChange(c.env, parse(verifyBody, await c.req.json()));
