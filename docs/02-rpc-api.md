@@ -330,6 +330,6 @@ type AuthEvent =
 
 | 託管頁面（`web/account/*`，Workers Static Assets，無框架無內嵌腳本，CSP 於 `web/_headers`）：登入（密碼、Google、passkey、校園 SSO）、註冊、忘記／重設密碼、確認 Email、確認新 Email、`/account/authorize`（產品導入口，含條款同意與重新登入）、帳號中心 | — | `/account/*` |
 
-| 產品端整合：UniCou 分支 `feat/uniauth-integration`（自 main）已加 `UNICOU_AUTH` service binding 與型別化 client（`api/src/lib/uniauth.ts`），尚未有路由使用；UniBooks 尚未動 | — | — |
+| 產品端整合：UniCou 分支 `feat/uniauth-integration`（自 main）已加 `UNICOU_AUTH` service binding 與型別化 client（`api/src/lib/uniauth.ts`），`AUTH_BACKEND=uniauth` 時 UniCou 的密碼與 Google/Apple 登入走 UniAuth（鏡像使用者列、同 id；預設 `local` 不變）；UniBooks 尚未動 | — | — |
 
-尚未實作：產品端登入切換（UniCou 的 `/auth/*` 改走 UniAuth、事件佇列消費端）、UniBooks 整合（需先開分支）、SSO 與帳號中心的連結、跨產品合併、頭像上傳、管理後台的畫面、網頁版 Apple 登入按鈕、SSO 帳號要 passkey 時的第二步頁面、頁面的自動化測試（目前只用瀏覽器手動走過登入→同意→授權碼）；RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
+尚未實作：UniCou 的 rebind／帳號中心功能改走 UniAuth、邀請改由 `createInvite` 建立（待辦名單與助教邀請目前會 409）、事件佇列消費端、UniBooks 整合（需先開分支）、SSO 與帳號中心的連結、跨產品合併、頭像上傳、管理後台的畫面、網頁版 Apple 登入按鈕、SSO 帳號要 passkey 時的第二步頁面、頁面的自動化測試（目前只用瀏覽器手動走過登入→同意→授權碼）；RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
