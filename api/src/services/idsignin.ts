@@ -131,8 +131,10 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
       });
     }
     if (existing.email_verified_at === null) {
-      await env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = NULL, email_verified_at = ?, updated_at = ? WHERE id = ?')
-        .bind(now(), now(), existing.id)
+      await env.UNIAUTH_DB.prepare(
+        'UPDATE users SET password_hash = NULL, email_verified_at = ?, activated_at = COALESCE(activated_at, ?), updated_at = ? WHERE id = ?',
+      )
+        .bind(now(), now(), now(), existing.id)
         .run();
       await invalidateAllSessions(env, existing.id);
     }

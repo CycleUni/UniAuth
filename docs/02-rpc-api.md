@@ -297,7 +297,7 @@ type AuthEvent =
 
 ## 13. 實作狀態
 
-已實作（`api/`，80 個測試）：
+已實作（`api/`，86 個測試）：
 
 | 項目 | RPC | HTTP |
 | --- | --- | --- |
@@ -314,4 +314,7 @@ type AuthEvent =
 
 | 學校主檔（匯入沿用 SchoolList 格式、依 email 網域比對學校、地區與城市）| `listSchools`（`since` 增量）、`getSchool`、`matchSchoolByEmail`、`listRegions`、`listCities` | `GET /admin/schools`、`POST /admin/schools/import`（preview／apply，僅平台管理員）|
 
-尚未實作：校園 SSO、passkey、帳號中心（改 Email／密碼、連結與解除登入方式、裝置列表、合併、刪除）、`createInvite`、產品事件 Queue、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
+| 產品事件 Queue（`uniauth-events-unibooks／unicou`，目前由 `school.changed` 觸發；`account.*`、`consent.changed` 的發送點隨帳號中心、管理後台加入）| — | — |
+| 名冊邀請（14 天，Google／Apple／Email 確認時認領）與每日清理 cron | `createInvite` | — |
+
+尚未實作：校園 SSO、passkey、帳號中心（改 Email／密碼、連結與解除登入方式、裝置列表、合併、刪除）、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。

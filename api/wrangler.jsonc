@@ -30,7 +30,12 @@
   "durable_objects": { "bindings": [{ "name": "UNIAUTH_CODE_STORE", "class_name": "CodeStore" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CodeStore"] }],
   "queues": {
-    "producers": [{ "binding": "UNIAUTH_MAIL_QUEUE", "queue": "uniauth-mail" }],
+    "producers": [
+      { "binding": "UNIAUTH_MAIL_QUEUE", "queue": "uniauth-mail" },
+      // Consumed by the product Workers (their own wrangler.jsonc lists these queues as consumers).
+      { "binding": "UNIAUTH_EVENTS_UNIBOOKS", "queue": "uniauth-events-unibooks" },
+      { "binding": "UNIAUTH_EVENTS_UNICOU", "queue": "uniauth-events-unicou" },
+    ],
     "consumers": [{ "queue": "uniauth-mail", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 5 }],
   },
   // Secrets (wrangler secret put): SECRET_KEY, TURNSTILE_SECRET, MAILJET_API_KEY, MAILJET_SECRET_KEY.
@@ -44,6 +49,6 @@
     { "name": "UNIAUTH_LIMIT_60_PER_MIN", "namespace_id": "3005", "simple": { "limit": 60, "period": 60 } },
   ],
   "observability": { "enabled": true, "head_sampling_rate": 1 },
-  // Added later (see docs/02-rpc-api.md §5): queues uniauth-events-unibooks / uniauth-events-unicou,
-  // r2 (uniauth-assets), analytics_engine_datasets (uniauth_activity), triggers.crons (invite / session cleanup).
+  "triggers": { "crons": ["17 3 * * *"] }, // unclaimed invites, spent tokens and expired sessions
+  // Added later: r2 (uniauth-assets), analytics_engine_datasets (uniauth_activity).
 }

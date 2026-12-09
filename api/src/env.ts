@@ -1,5 +1,6 @@
 import type { CodeStore } from './durable-objects/CodeStore';
 import type { MailMessage } from './mail/types';
+import type { AuthEventMessage } from './services/events';
 import type { AuthSession } from './services/sessions';
 
 /** Worker environment. Binding names: UNIAUTH_* (see wrangler.jsonc). */
@@ -28,6 +29,8 @@ export interface Env {
   UNIAUTH_KV: KVNamespace;
   UNIAUTH_CODE_STORE: DurableObjectNamespace<CodeStore>;
   UNIAUTH_MAIL_QUEUE: Queue<MailMessage>;
+  UNIAUTH_EVENTS_UNIBOOKS: Queue<AuthEventMessage>;
+  UNIAUTH_EVENTS_UNICOU: Queue<AuthEventMessage>;
   UNIAUTH_LOGIN_IP_LIMIT: RateLimit;
   UNIAUTH_API_READ_LIMIT: RateLimit;
   UNIAUTH_API_WRITE_LIMIT: RateLimit;

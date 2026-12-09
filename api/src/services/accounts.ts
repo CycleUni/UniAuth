@@ -77,9 +77,9 @@ export async function verifyEmail(env: Env, input: { id: string; token: string }
   const chosen = spent.payload.passwordHash;
   const replaced = chosen !== undefined && chosen !== user.password_hash;
   await env.UNIAUTH_DB.prepare(
-    'UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), password_hash = COALESCE(?, password_hash), updated_at = ? WHERE id = ?',
+    'UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), activated_at = COALESCE(activated_at, ?), password_hash = COALESCE(?, password_hash), updated_at = ? WHERE id = ?',
   )
-    .bind(Date.now(), replaced ? chosen : null, Date.now(), user.id)
+    .bind(Date.now(), Date.now(), replaced ? chosen : null, Date.now(), user.id)
     .run();
   if (replaced) await invalidateAllSessions(env, user.id);
   await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });

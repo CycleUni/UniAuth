@@ -8,6 +8,7 @@ import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
+import { publishEvent } from './events';
 
 export interface SchoolRecord {
   id: string;
@@ -319,6 +320,7 @@ export async function importSchools(env: Env, rawItems: unknown[], apply: boolea
   ]);
   for (let i = 0; i < statements.length; i += 90) await env.UNIAUTH_DB.batch(statements.slice(i, i + 90));
   report.applied = true;
+  await publishEvent(env, { type: 'school.changed', version });
   return report;
 }
 

@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { app } from '../src/app';
 import { sha256Hex } from '../src/lib/crypto';
 import { FAIL_LIMIT } from '../src/services/limits';
-import { API, APPLE_ISS, GOOGLE_ISS, books, post, rebindTokenOf, seedUser, setAudiences, stubIdp, type Idp } from './helpers';
+import { API, APPLE_ISS, GOOGLE_ISS, books, cou, post, rebindTokenOf, seedUser, setAudiences, stubIdp, type Idp } from './helpers';
 
 const GID = 'gid.apps.googleusercontent.com';
 const AID = 'com.cycleuni.app';
@@ -108,6 +108,17 @@ describe('signInWithIdToken', () => {
     expect(await books().rebind({ rebindToken, proof: { type: 'password', password: 'right-password' } })).toMatchObject({
       code: 'auth.errRebindTokenInvalid',
     });
+  });
+
+  it('lets the mailbox owner claim a roster invite with Google', async () => {
+    const invited = await cou().createInvite({ email: 'claim@example.com' });
+    const id = invited.ok ? invited.data.userId : '';
+    const res = await ask(await idp.mint(google('claimer', { email: 'claim@example.com' })));
+    expect(res).toMatchObject({ ok: true, data: { user: { id, emailVerified: true } } });
+    const row = await env.UNIAUTH_DB.prepare('SELECT activated_at FROM users WHERE id = ?')
+      .bind(id)
+      .first<{ activated_at: number | null }>();
+    expect(row?.activated_at).not.toBeNull();
   });
 
   it('counts wrong rebind passwords toward the same lockout as sign-in', async () => {

@@ -14,6 +14,7 @@ import { chunk, normalizeEmail, parse } from '../lib/validate';
 import { exchangeCode, type ExchangeResult } from '../services/authorize';
 import { missingConsents } from '../services/consents';
 import { passwordSignIn } from '../services/signin';
+import { createInvite } from '../services/invites';
 import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
 import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
@@ -59,6 +60,7 @@ const forgotInput = z.object({
 const exchangeInput = z.object({ code: z.string().min(1).max(256), codeVerifier: z.string(), redirectUri: z.url() });
 const idInput = z.object({ userId: z.string().min(1).max(64) });
 const profilesInput = z.object({ userIds: z.array(z.string().min(1).max(64)).max(200) });
+const inviteInput = z.object({ email: z.string().min(3).max(254), displayName: z.string().max(50).optional() });
 const schoolsInput = z.object({ regionCode: z.string().max(8).optional(), since: z.number().int().min(0).optional() });
 const schoolIdInput = z.object({ id: z.string().min(3).max(40) });
 const emailInput = z.object({ email: z.string().min(3).max(254) });
@@ -203,6 +205,14 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   /** The school an address belongs to by its mailbox domain (parent domains count), or null. */
   matchSchoolByEmail(input: unknown) {
     return toResult(async () => matchSchoolByEmail(this.env, parse(emailInput, input).email));
+  }
+
+  /** A roster invite: creates (or extends) a pending account for the address, claimed when its owner proves the mailbox. */
+  createInvite(input: unknown) {
+    return toResult(async () => {
+      const i = parse(inviteInput, input);
+      return createInvite(this.env, { email: i.email, displayName: i.displayName, clientId: this.clientId });
+    });
   }
 
   listRegions() {
