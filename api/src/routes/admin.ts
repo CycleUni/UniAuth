@@ -4,6 +4,18 @@ import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
 import { requireAdmin } from '../middleware/admin';
 import { audit } from '../services/audit';
+import {
+  clientPatch,
+  getUserDetail,
+  listClients,
+  listSettings,
+  lockUser,
+  patchClient,
+  putSetting,
+  queryAudit,
+  searchUsers,
+  unlockUser,
+} from '../services/admin';
 import { importSchools, listSchools } from '../services/schools';
 import { deleteSso, getSso, putSso, ssoInput } from '../services/sso';
 import { AppError } from '../lib/errors';
@@ -12,6 +24,41 @@ const importBody = z.object({ action: z.enum(['preview', 'apply']), items: z.arr
 
 export const adminRoutes = new Hono<AppEnv>()
   .use('/admin/*', requireAdmin)
+  .get('/admin/users', async (c) => c.json({ users: await searchUsers(c.env, c.req.query('q') ?? '') }))
+  .get('/admin/users/:id', async (c) => c.json(await getUserDetail(c.env, c.req.param('id'))))
+  .post('/admin/users/:id/lock', async (c) => {
+    const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(200) }), await c.req.json());
+    await lockUser(c.env, c.get('session').userId, c.req.param('id'), reason);
+    return c.body(null, 204);
+  })
+  .post('/admin/users/:id/unlock', async (c) => {
+    await unlockUser(c.env, c.get('session').userId, c.req.param('id'));
+    return c.body(null, 204);
+  })
+  .get('/admin/clients', async (c) => c.json({ clients: await listClients(c.env) }))
+  .patch('/admin/clients/:id', async (c) =>
+    c.json({ client: await patchClient(c.env, c.get('session').userId, c.req.param('id'), parse(clientPatch, await c.req.json())) }),
+  )
+  .get('/admin/audit', async (c) => {
+    const q = c.req.query();
+    const before = q.before === undefined ? undefined : Number(q.before);
+    if (before !== undefined && !Number.isFinite(before)) throw new AppError('common.errValidation', { before: 'invalid' });
+    return c.json({
+      events: await queryAudit(c.env, {
+        actorId: q.actor,
+        action: q.action,
+        targetId: q.target,
+        before,
+        limit: q.limit ? Number(q.limit) || undefined : undefined,
+      }),
+    });
+  })
+  .get('/admin/settings', async (c) => c.json({ settings: await listSettings(c.env) }))
+  .put('/admin/settings/:key', async (c) => {
+    const { value } = parse(z.object({ value: z.string().max(64) }), await c.req.json());
+    await putSetting(c.env, c.get('session').userId, c.req.param('key'), value);
+    return c.body(null, 204);
+  })
   .get('/admin/schools', async (c) => c.json(await listSchools(c.env, { regionCode: c.req.query('region'), since: 0 })))
   .get('/admin/schools/:id/sso', async (c) => {
     const config = await getSso(c.env, c.req.param('id'));

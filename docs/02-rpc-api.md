@@ -297,7 +297,7 @@ type AuthEvent =
 
 ## 13. 實作狀態
 
-已實作（`api/`，124 個測試）：
+已實作（`api/`，131 個測試）：
 
 | 項目 | RPC | HTTP |
 | --- | --- | --- |
@@ -324,4 +324,6 @@ type AuthEvent =
 | 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校、學號、身分別經 session → code → `ctx.schoolId／schoolClaims`；要 passkey 的帳號導回登入頁）| — | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
-尚未實作：、帳號中心的合併、passkey 與校園 SSO 的連結（`mergeToken`）、頭像上傳、管理後台、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）、每個 RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
+| 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences）、稽核查詢、設定白名單（條款版本改動會發 `consent.changed`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*` |
+
+尚未實作：SSO 與帳號中心的連結、跨產品合併、頭像上傳、管理後台的畫面、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）；RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
