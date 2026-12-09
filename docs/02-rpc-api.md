@@ -297,7 +297,7 @@ type AuthEvent =
 
 ## 13. 實作狀態
 
-已實作（`api/`，131 個測試）：
+已實作（`api/`，133 個測試）：
 
 | 項目 | RPC | HTTP |
 | --- | --- | --- |
@@ -326,4 +326,6 @@ type AuthEvent =
 
 | 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences）、稽核查詢、設定白名單（條款版本改動會發 `consent.changed`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*` |
 
-尚未實作：SSO 與帳號中心的連結、跨產品合併、頭像上傳、管理後台的畫面、遷移工具、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）；RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
+| UniBooks 遷移工具（`api/src/migrate/unibooks.ts`＋`scripts/migrate-unibooks.mjs`，手冊見 [03-unibooks-migration.md](03-unibooks-migration.md)）| — | — |
+
+尚未實作：SSO 與帳號中心的連結、跨產品合併、頭像上傳、管理後台的畫面、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）；RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
