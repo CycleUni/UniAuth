@@ -7,7 +7,7 @@ import { s256 } from '../src/lib/pkce';
 import type { MailMessage } from '../src/mail/types';
 import { UniBooksClient, UniCouClient } from '../src/rpc';
 
-export const API = '/account/api/v1';
+export const API = '/account/api';
 export const REDIRECT = 'https://unibooks.app/auth/callback';
 
 const ctx = { waitUntil() {}, passThroughOnException() {} } as never;

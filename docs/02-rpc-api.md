@@ -7,7 +7,7 @@
 | 介面 | 對象 | 位置 | 驗證 |
 | --- | --- | --- | --- |
 | **RPC**（Service Binding）| UniBooks、UniCou 的 Worker | `env.AUTH.*` | 由 binding 決定身分（§2）|
-| **HTTP API** | 託管登入頁、帳號中心、管理後台 | `https://cycleuni.com/account/api/v1/*`（Hono）| `__Secure-ua_sid` cookie（Path=/account）|
+| **HTTP API** | 託管登入頁、帳號中心、管理後台 | `https://cycleuni.com/account/api/*`（Hono）| `__Secure-ua_sid` cookie（Path=/account）|
 | **頁面** | 瀏覽器使用者 | `https://cycleuni.com/account/*`（靜態資產，SPA）| — |
 
 `/account/api/*` 先跑 Worker，其餘 `/account/*` 走 Static Assets（與兩個產品相同）。HTTP 與 RPC **共用同一組 service 層**，不各寫一份邏輯。
@@ -175,7 +175,7 @@ type AuthEvent =
 - 只送給有 `user_products` 紀錄的產品；每則帶 `eventId` 供去重，消費端必須**冪等**。
 - `account.merged` 的合併前置檢查（兩帳號同在一個產品且有衝突資料）由各產品透過 `canMerge({fromUserId, toUserId})` 回答——這是唯一一個產品→UniAuth 反向需求，所以 **UniAuth 發起合併時走 Queue 詢問不可行**；改為：合併請求先寫入 `merge_requests`，各產品在事件消費時回呼 `AUTH.ackMerge({requestId, ok, reason?})`，全部 ack 才提交（兩階段）。UniBooks 與 UniCou 目前沒有共同資料表，**第一版只開放合併「只用過同一個產品的兩個帳號」**，跨產品合併列 P2 之後。
 
-## 6. HTTP API（`/account/api/v1`）
+## 6. HTTP API（`/account/api`）
 
 通用規則：JSON；錯誤格式 `{"error":{"code":"auth.errXxx","message":"…","fields":{…}}}`；cookie 認證的寫入需檢查 `Origin`（只接受 `https://cycleuni.com`）與 `Sec-Fetch-Site`；所有回應 `Cache-Control: no-store`。
 

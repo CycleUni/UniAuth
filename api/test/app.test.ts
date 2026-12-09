@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 
 describe('app', () => {
-  it('serves /health under the /account/api/v1 prefix, uncached', async () => {
-    const res = await app.request('/account/api/v1/health', {}, env);
+  it('serves /health under the /account/api prefix, uncached', async () => {
+    const res = await app.request('/account/api/health', {}, env);
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.json()).toEqual({ ok: true });
@@ -17,7 +17,7 @@ describe('app', () => {
   });
 
   it('GET /config exposes public settings only', async () => {
-    const res = await app.request('/account/api/v1/config', {}, env);
+    const res = await app.request('/account/api/config', {}, env);
     const body = await res.json<Record<string, unknown>>();
     expect(body.turnstile_site_key).toBeTypeOf('string');
     expect(JSON.stringify(body)).not.toContain('SECRET');

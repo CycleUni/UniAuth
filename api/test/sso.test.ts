@@ -128,7 +128,7 @@ describe('school sign-in', () => {
     expect(Object.fromEntries(loc.searchParams)).toMatchObject({
       response_type: 'code',
       client_id: 'uniauth-client',
-      redirect_uri: 'https://cycleuni.com/account/api/v1/sso/callback',
+      redirect_uri: 'https://cycleuni.com/account/api/sso/callback',
       code_challenge_method: 'S256',
     });
     expect(loc.searchParams.get('state')).toBeTruthy();

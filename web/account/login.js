@@ -80,7 +80,7 @@ try {
     a.className = "button secondary";
     a.style.display = "block";
     a.style.textAlign = "center";
-    a.href = `/account/api/v1/sso/start?school=${encodeURIComponent(s.id)}&return_to=${ret}`;
+    a.href = `/account/api/sso/start?school=${encodeURIComponent(s.id)}&return_to=${ret}`;
     a.textContent =
       s.buttonLabel ??
       s.translations?.[document.documentElement.lang]?.name ??

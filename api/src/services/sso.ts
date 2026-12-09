@@ -21,7 +21,7 @@ import { findById, findLiveByEmail, invalidateAllSessions, type UserRow } from '
 
 const FLOW_TTL = 10 * MINUTE;
 const PROVIDER_TIMEOUT_MS = 8000;
-export const CALLBACK_PATH = '/account/api/v1/sso/callback';
+export const CALLBACK_PATH = '/account/api/sso/callback';
 
 export const claimMap = z.object({
   subject: z.string().min(1).max(60).default('sub'),

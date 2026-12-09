@@ -1,5 +1,5 @@
 // Shared by every page: API calls, config, translations, Turnstile, Google/Apple buttons, WebAuthn. No inline script, no dependencies.
-const API = "/account/api/v1";
+const API = "/account/api";
 
 const T = {
   "zh-TW": {

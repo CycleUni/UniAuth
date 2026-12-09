@@ -1,4 +1,4 @@
-/** Hono app. Everything lives under /account/api/v1; the rest of /account/* is static pages (added with web/). */
+/** Hono app. Everything lives under /account/api; the rest of /account/* is static pages (added with web/). */
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import type { AppEnv } from './env';
@@ -11,7 +11,7 @@ import { ssoRoutes } from './routes/sso';
 import { authorizeRoutes } from './routes/authorize';
 import { configRoutes } from './routes/config';
 
-export const API_PREFIX = '/account/api/v1';
+export const API_PREFIX = '/account/api';
 
 const api = new Hono<AppEnv>()
   .use('*', sameOriginGuard)

@@ -19,7 +19,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
                                         └─ HTTP：cycleuni.com/account（登入頁）、cycleuni.com/account/api/*（Hono API）
 ```
 
-- **網域與路徑（已決定）**：Worker 以 Workers Route `cycleuni.com/account/*` 掛在根網域下；頁面在 `/account/…`，API 一律在 `/account/api/v1/*`（前端 Static Assets 與 API 同源，與 UniBooks／UniCou 的單一 Worker 做法一致，只有 `/account/api/*` 先跑 Worker）。
+- **網域與路徑（已決定）**：Worker 以 Workers Route `cycleuni.com/account/*` 掛在根網域下；頁面在 `/account/…`，API 一律在 `/account/api/*`（前端 Static Assets 與 API 同源，與 UniBooks／UniCou 的單一 Worker 做法一致，只有 `/account/api/*` 先跑 Worker）。
 - **後端框架（已決定）**：Hono（與兩個產品相同），RPC 的 `WorkerEntrypoint` 與 HTTP 路由共用同一組 service 層。
 
 - UniAuth 獨佔自己的 D1、KV、DO（限流、challenge）、Queue（寄信）。
@@ -105,7 +105,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 - **學校主檔**：已決定合併為 UniAuth 持有的共用主檔（§5.3），SSO 設定以 `school_id` 掛在主檔上；登入結果帶回 `school_claims`（學校、學號、身分別，若 IdP 提供）。
 - **密碼登入的定位改變**：UniCou 原本把帳密當作「校園 SSO 的暫代」，校園 SSO 到位後改為一般登入方式之一（已決定長期保留）；`POST /me/identities/sso` 的「以帳密暫代 SSO」邏輯移除，`sso` identity 改為真正的 IdP `sub`。
 - **管理**：校園 SSO 設定頁在 UniAuth 管理後台（平台管理員），`client_secret` 以 UniAuth 自己的密鑰加密保存。
-- **待驗證**：各校 IdP 的 `redirect_uri` 要登記為 `https://cycleuni.com/account/api/v1/sso/callback`；現有 UniCou 的校方登記若已送出需改。
+- **待驗證**：各校 IdP 的 `redirect_uri` 要登記為 `https://cycleuni.com/account/api/sso/callback`；現有 UniCou 的校方登記若已送出需改。
 
 ### 5.3 共用學校主檔（已決定：合併）
 
@@ -165,7 +165,7 @@ UniBooks 已上線；UniCou **從未部署過遠端 D1**。
 ## 9. 待決定事項
 
 已決定：
-- **網域**：`cycleuni.com/account`，API 在 `/account/api/v1/*`；後端 Hono。
+- **網域**：`cycleuni.com/account`，API 在 `/account/api/*`；後端 Hono。
 - **停權**：只在各產品，UniAuth 不存 `is_banned`。
 - **密碼登入**：長期保留（UniCou 的「校園 SSO 暫代」定位需改寫）。
 

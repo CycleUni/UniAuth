@@ -1,5 +1,5 @@
 // UniAuth Worker. Design: ../docs (00-concept, 01-schema, 02-rpc-api).
-// One Worker: HTTP API at cycleuni.com/account/api/v1/*, hosted pages at cycleuni.com/account/* (Static Assets, added with
+// One Worker: HTTP API at cycleuni.com/account/api/*, hosted pages at cycleuni.com/account/* (Static Assets, added with
 // the web/ project), and RPC entrypoints (UniBooksClient, UniCouClient) that the products bind to.
 // Naming: bindings UNIAUTH_*, resources uniauth-* (Analytics Engine uniauth_*). Resources are created by name on first deploy.
 {
