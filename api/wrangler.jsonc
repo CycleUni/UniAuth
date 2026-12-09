@@ -12,7 +12,13 @@
   // Route (not a Custom Domain): cycleuni.com has other content, /account/* is only ours. Needs the zone in this account.
   "routes": [{ "pattern": "cycleuni.com/account/*", "zone_name": "cycleuni.com" }],
   "dev": { "port": 8787, "host": "localhost:8787" },
-  // "assets" is added when web/ exists: directory ../web/dist, run_worker_first ["/account/api/*"].
+  // Hosted pages: ../web/account/*.html etc. served as /account/<name>; only the API and SSO paths reach the Worker first.
+  "assets": {
+    "directory": "../web",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/account/api/*"],
+  },
   "vars": {
     "ENVIRONMENT": "production",
     "SITE_ORIGIN": "https://cycleuni.com",

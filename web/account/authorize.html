@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>授權 · CycleUni</title>
+    <link rel="stylesheet" href="/account/styles.css" />
+  </head>
+  <body>
+    <header class="brand"><a href="/account">CycleUni</a></header>
+    <main>
+      <div class="card">
+        <h1 id="title" data-t="continueAs">繼續</h1>
+        <div id="consents" class="stack hidden">
+          <div id="docs"></div>
+          <button class="full" id="agree" data-t="allow">同意並繼續</button>
+        </div>
+        <p id="msg" class="msg" role="status"></p>
+      </div>
+    </main>
+    <script type="module" src="/account/authorize.js"></script>
+  </body>
+</html>

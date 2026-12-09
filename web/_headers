@@ -1,0 +1,5 @@
+/account/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com; style-src 'self' https://accounts.google.com; img-src 'self' https: data:; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cache-Control: no-cache

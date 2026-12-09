@@ -328,4 +328,6 @@ type AuthEvent =
 
 | UniBooks 遷移工具（`api/src/migrate/unibooks.ts`＋`scripts/migrate-unibooks.mjs`，手冊見 [03-unibooks-migration.md](03-unibooks-migration.md)）| — | — |
 
-尚未實作：SSO 與帳號中心的連結、跨產品合併、頭像上傳、管理後台的畫面、`web/` 頁面（`GET /account/authorize` 等瀏覽器入口）；RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
+| 託管頁面（`web/account/*`，Workers Static Assets，無框架無內嵌腳本，CSP 於 `web/_headers`）：登入（密碼、Google、passkey、校園 SSO）、註冊、忘記／重設密碼、確認 Email、確認新 Email、`/account/authorize`（產品導入口，含條款同意與重新登入）、帳號中心 | — | `/account/*` |
+
+尚未實作：SSO 與帳號中心的連結、跨產品合併、頭像上傳、管理後台的畫面、網頁版 Apple 登入按鈕、SSO 帳號要 passkey 時的第二步頁面、頁面的自動化測試（目前只用瀏覽器手動走過登入→同意→授權碼）；RPC 只在測試中直接呼叫類別，未經真正的 service binding 序列化。
