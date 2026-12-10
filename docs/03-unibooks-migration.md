@@ -39,7 +39,7 @@ wrangler d1 execute UNIAUTH_DB --remote --file import.sql
 
 套用後再做：
 
-1. 把 UniBooks 切到 UniAuth（`UniAuthClient`、`/account` 登入頁導向），上線後使用者用原本的密碼／Google 登入即可。
+1. 把 UniBooks 切到 UniAuth：部署 `uniauth` Worker 後，把 UniBooks 的 `AUTH_BACKEND` 設為 `uniauth`。登入、註冊、忘記密碼、改密碼都由 UniBooks 頁面透過 Service Binding RPC 交給 UniAuth，**不跳轉**；使用者用原本的密碼／Google 登入即可。
 2. 寄通知給 `passkey-owners` 清單。
 3. 觀察 `audit_events` 的 `auth.login` 與 `auth.login_failed`。
 4. 在 UniAuth 為 UniBooks 登記 `redirect_uris`、`google_audiences`（`PATCH /admin/clients/unibooks`）。
