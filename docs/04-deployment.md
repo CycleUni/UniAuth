@@ -4,7 +4,7 @@
 
 ## 1. 順序
 
-1. 建置託管頁：`cd web && npm ci && npm run build`（產生 `web/dist`，Worker 的 Static Assets 從這裡提供 `/account/*`；沒建置就部署會缺頁面或失敗）。**管理後台**（repo 根的 `admin/`，掛在 `/account/admin`）存在時，改在 repo 根目錄執行 `npm run build`：它先建 `web/`，再建 `admin/`，最後把 `admin/dist` 併進 `web/dist/account/admin`（一個 Worker 只有一個 assets 目錄；`admin/` 還沒有時自動略過，見 [07](07-admin-roles.md) §10）。管理後台要設 `base: '/account/admin'`，自己的標頭寫在 `admin/public/_headers`（用絕對路徑 `/account/admin/*`，併入時會附加到 `web/dist/_headers`）。
+1. 建置託管頁：`cd web && npm ci && npm run build`（產生 `web/dist`，Worker 的 Static Assets 從這裡提供 `/account/*`；沒建置就部署會缺頁面或失敗）。**管理後台**（repo 根的 `admin/`，掛在 `/account/admin`）存在時，改在 repo 根目錄執行 `npm run build`：它先建 `web/`，再建 `admin/`，最後把 `admin/dist` 併進 `web/dist/account/admin`（一個 Worker 只有一個 assets 目錄；`admin/` 還沒有時自動略過，見 [07](07-admin-roles.md) §10）。管理後台是獨立的 Astro 專案（`admin/`，`base: '/account/admin'`）：先 `cd admin && npm ci`；根目錄的 `npm run build` 順序是 `sync:brand`（複製標誌，需要 `git submodule update --init`）→ `web` → `admin` → `merge:admin`。它自己的標頭寫在 `admin/public/_headers`（只有較嚴格的 CSP，絕對路徑 `/account/admin` 與 `/account/admin/*`），併入時附加到 `web/dist/_headers`；`/account/*` 的規則仍然也會套用到這些頁面，所以回應會有兩個 CSP（兩個都被瀏覽器強制執行，較嚴格者生效），其他標頭不重複。舊網址 `/account/admin-terms` 等由 `web/public/_redirects` 301 導向。部署用 `npm run build` 之後在 `api/` 執行 `wrangler deploy`（`--dry-run` 可先檢查）。
 2. 建立 Cloudflare 資源並部署 **UniAuth**（`uniauth` Worker）。
 3. 套用 UniAuth 的 D1 migration，填好 §3、§4、§5 的設定。
 4. 匯入 UniBooks 使用者（[03-unibooks-migration.md](03-unibooks-migration.md)）。
@@ -93,7 +93,7 @@
 wrangler d1 execute uniauth --remote --command "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
 ```
 
-先在 `/account` 註冊並新增一把 passkey，再執行上面的指令。之後其他人的角色都用 `POST /admin/staff`（或之後的後台畫面）授予與撤銷，並寫稽核；地區審核人員＝`student_id_reviewer`＋`scopeType:'region'`。既有的 UniBooks／UniCou 管理員用遷移工具對應成角色（03〈員工角色〉）；**遷移不會把任何人升成平台管理員**。最後一位平台管理員無法用 API 撤銷。
+先在 `/account` 註冊並新增一把 passkey，再執行上面的指令；**正式環境 `ENVIRONMENT=production` 時，沒有 passkey 的 session 一進 `/account/admin` 會看到「需要通行密鑰登入」的畫面**（API 回 403 `auth.errSecondFactorRequired`），這時用 passkey 登入（登入頁的「用通行密鑰登入」）再回到 `/account/admin`。本機開發（`ENVIRONMENT=development`）不要求 passkey。之後其他人的角色都在管理後台的「員工角色」頁（`POST /admin/staff`）授予與撤銷，並寫稽核；地區審核人員＝`student_id_reviewer`＋`scopeType:'region'`。既有的 UniBooks／UniCou 管理員用遷移工具對應成角色（03〈員工角色〉）；**遷移不會把任何人升成平台管理員**。最後一位平台管理員無法用 API 撤銷。
 
 部署時 migration `0010`（`staff_roles`）要跟程式一起套用（`npm run deploy` 會先套）；它只新增一張表，既有的 `is_platform_admin` 不動。
 

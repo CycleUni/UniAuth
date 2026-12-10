@@ -1,6 +1,6 @@
 # UniAuth 管理角色（員工角色）設計
 
-> 狀態：已實作（`api/`，migration `0010`）。管理後台畫面（`admin/`，Astro，掛在 `/account/admin`）之後由另一位實作者完成；本文件的 API、權限與 RPC 是它與各產品要接的介面。
+> 狀態：已實作（`api/`，migration `0010`）。管理後台畫面已實作於 `admin/`（Astro，掛在 `/account/admin`，設計見 [05](05-web-design.md) §15）；本文件的 API、權限與 RPC 是它與各產品要接的介面。
 > 取代 [06-school-verification.md](06-school-verification.md) §12 待決 2（地區範圍的審核人員）：**審核學生證不再只限平台管理員**。
 
 ## 1. 決定
@@ -180,7 +180,7 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 - **API**：同源呼叫 `/account/api/admin/*`（既有路由不變，只是權限更細）。先 `GET /admin/me`，依 `permissions` 畫導覽；遇到 403 `auth.errSecondFactorRequired` 導向登入頁做 passkey。
 - **資產配置**：一個 Worker 只有一個 assets 目錄（`../web/dist`），所以**建置時把 `admin/dist` 併進 `web/dist/account/admin`**。根目錄 `package.json`：`npm run build` ＝ 建 web → `build:admin`（沒有 `admin/package.json` 就略過）→ `merge:admin`（`admin/dist` → `web/dist/account/admin`，用 `fs.cpSync`；先刪舊的目標）。`npm run check` 也會在 `admin/` 存在時跑它的 `check`。Astro 每次建置會清 `web/dist`，所以**一定要在 web 之後併**（`build` 已排好順序）。
 - **標頭**：Workers assets 只讀 `dist/_headers`（根）。管理後台要自己的 CSP 時，在 `admin/public/_headers` 以**絕對路徑**寫（`/account/admin/*`），`merge:admin` 會把它**附加**到 `web/dist/_headers` 並從複製的目錄移除（重複執行不會重複附加）。
-- **路徑**：`/account/admin`、`/account/admin/…` 由 assets 直接服務（`wrangler.jsonc` 的 `run_worker_first` 只有 API 與 well-known）；與 web 既有的 `/account/admin-terms`、`admin-school-ids`、`admin-school-verifications` 不衝突（那三頁待後台完成後由後台取代）。
+- **路徑**：`/account/admin`、`/account/admin/…` 由 assets 直接服務（`wrangler.jsonc` 的 `run_worker_first` 只有 API 與 well-known）；與 web 既有的 `/account/admin-terms`、`admin-school-ids`、`admin-school-verifications` 不衝突（那三頁已由後台取代，舊網址由 `web/public/_redirects` 301 導向）。
 
 ## 11. 啟動第一位平台管理員
 
@@ -195,4 +195,4 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 - `verification_manager` 的地區範圍用在「撤銷」；**讀取** `edu_email`／學號不在列表回應中（維持 06 §7 的形狀）。
 - 授權目前**沒有到期日**；需要時加 `expires_at` 欄位（不用重建表）。
 - 「授予」沒有要求最近重新登入（`requireRecent`）；正式環境已經要求 passkey session。
-- 未驗證：管理後台畫面；產品端（UniBooks、UniCou）實際改呼叫 RPC；真實 Workers 環境中的 RPC 與事件投遞。
+- 未驗證：正式環境的 passkey 閘門（本機 `ENVIRONMENT=development` 不要求）；產品端（UniBooks、UniCou）實際改呼叫 RPC；真實 Workers 環境中的 RPC 與事件投遞。

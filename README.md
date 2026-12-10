@@ -7,6 +7,7 @@ CycleUni 帳號：UniBooks 與 UniCou 共用的登入與身分平台。
 | [`docs/`](docs) | 設計：[概念與決定](docs/00-concept.md)、[Schema](docs/01-schema.md)、[RPC 與 API](docs/02-rpc-api.md)、[UniBooks 遷移](docs/03-unibooks-migration.md)、[部署設定清單](docs/04-deployment.md) |
 | [`api/`](api) | Cloudflare Worker（Hono）：HTTP API `cycleuni.com/account/api/*`，以及給產品綁定的 RPC entrypoint |
 | [`web/`](web) | 託管登入頁與帳號中心（Astro 靜態輸出，由 Worker 的 Static Assets 提供 `/account/*`）|
+| [`admin/`](admin) | 員工管理後台（獨立的 Astro 專案，`base: '/account/admin'`；建置時併進 `web/dist/account/admin`，同一個 Static Assets 目錄）|
 
 ## 開發
 
@@ -26,18 +27,32 @@ npm run check      # astro check、i18n 測試、建置、檢查 dist 沒有內�
 npm run build      # 只建置
 ```
 
-專案根目錄的 `npm run check` 依序跑 web 與 api 的檢查。api 的測試不需要 `web/dist`。
+專案根目錄：
+
+```bash
+npm run build      # 複製標誌 → 建 web → 建 admin → 把 admin/dist 併進 web/dist/account/admin
+npm run check      # web、admin、api 的檢查（api 測試不需要 web/dist；本機有 api/.dev.vars 時有 4 個測試會因 SITE_ORIGIN 失敗，跑測試前先把它移開）
+```
+
+`wrangler dev`（`.claude/launch.json` 的 `uniauth`）只在 `web/dist` 不存在時建置 web；要看管理後台請先在根目錄跑 `npm run build`，之後每次重建都要重新載入頁面。管理後台的第一位平台管理員見 [docs/04-deployment.md](docs/04-deployment.md) §5.2。
 
 第一次 `npm run dev` 會複製 `.dev.vars.example` 為 `.dev.vars` 並套用本機 D1 migration。
 
 ### web/ 結構
 
 - `src/pages/account/*.astro`：每個頁面一個檔案，對應網址 `/account`、`/account/login` 等（`build.format: 'file'`，不帶 `.html`）。
-- 頁面一覽：`login`、`register`、`forgot-password`、`reset-password`、`verify-email`、`confirm-email`、`verify-school-email`（學校信箱確認連結）、`authorize`、帳號首頁；管理員：`admin-terms`（條款版本）、`admin-school-ids`（學生證審核）、`admin-school-verifications`（學校驗證與撤銷）。
-- `src/layouts`、`src/components`：共用版面（品牌列、`lang`、`color-scheme`）與小元件（欄位、訊息區、Turnstile、社群登入按鈕、管理員頁籤）。
+- 頁面一覽：`login`、`register`、`forgot-password`、`reset-password`、`verify-email`、`confirm-email`、`verify-school-email`（學校信箱確認連結）、`authorize`、帳號首頁；帳號首頁含唯讀的「學校」區塊（`GET /me/school`）。舊網址 `/account/admin-terms`、`admin-school-ids`、`admin-school-verifications` 由 `public/_redirects` 301 導到管理後台。
+- `src/layouts`、`src/components`：共用版面（品牌列、`lang`、`color-scheme`）與小元件（欄位、訊息區、Turnstile、社群登入按鈕）。
 - `src/scripts/*.ts`：各頁的邏輯；`src/lib/*.ts`：API client、Turnstile、Google／Apple、passkey、登入後導向。皆打包成 `/account/_astro/*.js` 外部檔，**不能內嵌**（CSP 沒有 `'unsafe-inline'`）。
 - `src/i18n`：`zh-TW.ts`、`zh-HK.ts`、`en.ts` 字典與錯誤碼對照；`test/i18n.test.ts` 在三種語言的 key 不一致時失敗。
 - `public/_headers`：CSP 等標頭，建置時複製到 `dist/`。
+- `src/styles/tokens.css`：**所有視覺值**（色彩、字型、間距、圓角、陰影）都只在這裡；`base.css`、`components.css` 只讀 token；產品情境（產品標誌、UniCou 的強調色）只在 `product.css`。
+
+### admin/ 結構
+
+- 獨立專案（自己的 `package.json`、lockfile、`tsconfig`、`vitest`），Astro 靜態輸出，無框架 island，無內嵌腳本／樣式。頁面：`index`（儀表板）、`users`、`clients`、`terms`、`settings`、`schools`、`student-ids`、`verifications`、`staff`、`audit`。導覽依 `GET /admin/me` 的權限繪製，沒有權限的項目不存在於 DOM。
+- 與 web 共用的方式是**用 import 引用，不複製**（別名 `@web` ＝ `../web/src`）：`tokens.css`／`base.css`／`components.css`（`admin/src/styles/admin.css` 以相對路徑 `@import`）、i18n 核心與語言 runtime、API client、DOM 小工具。管理後台自己的文字在 `admin/src/i18n/*`，由 `extendDictionaries()` 併入 web 的字典（key 重複會直接丟錯）。詳見 [docs/05-web-design.md](docs/05-web-design.md) §15。
+- `admin/public/_headers`：只有 CSP（較嚴格：只有 `'self'`），用絕對路徑 `/account/admin/*`，`npm run merge:admin` 附加到 `web/dist/_headers`。
 
 ## 產品如何綁定
 

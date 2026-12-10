@@ -87,12 +87,11 @@
 /account/confirm-email      確認新 Email（信中連結）
 /account/authorize          授權＋同意條款（產品導來；多半只閃過「處理中」）
 /account/verify-school-email 確認學校信箱（信中連結；只由頁面 POST，連結被掃描器 GET 不會消耗）
-/account/admin-terms        條款版本（管理員）
-/account/admin-school-ids   學生證審核（管理員）
-/account/admin-school-verifications  學校驗證與撤銷（管理員）
+/account/admin/*            管理後台（獨立專案 admin/，見 §15）
+/account/admin-terms ...    舊網址，301 到 /account/admin/terms、student-ids、verifications
 ```
 
-網址、元素 id、`data-t` key、API 呼叫皆不變。三個管理員頁共用頁籤導覽（`AdminNav`，`.admin-nav`：橫排文字連結、當前項底線 2px `--accent`）；非管理員（403）只看到「需要管理員權限」，未登入導到登入頁後回來。
+管理頁已搬到 `admin/`（§15），本文件 §5.7、§5.9、§5.10 的線框保留作行為說明，畫面以 §15 為準。
 
 全站外框：頁首（字標、語言）／內容／頁尾（字標、一句話、服務條款、隱私權聲明）。帳號首頁另有頁內導覽。
 
@@ -438,3 +437,66 @@
 6. **zh-HK 條款頁**：About 站沒有 zh-HK 版本，閱讀視窗 zh-HK 讀者看到繁中（台灣）頁。是否要補？
 7. **主題切換**：UniBooks 頁首有手動主題選單；本站只跟隨系統。要補嗎？（新增一個元素與一個本機儲存值，需 CSP 與 boot.js 配合。）
 8. **學校名稱與帳號首頁的「學校」區塊**：`POST /school/email/confirm` 只回學校 id 與地區代碼，HTTP 沒有學校清單（`GET /schools` 規劃中），所以確認頁顯示 `TW-NTU（TW）`；帳號首頁也沒有學校區塊，因為使用者自己的 HTTP session（`/me*`）目前沒有任何學校端點。要做需要 api 新增 `GET /me/school` 與學校名稱查詢。
+
+
+## 15. 管理後台（`admin/`）
+
+> 使用者決定：管理後台是**獨立的 Astro 專案**，掛在 `/account/admin`，做**跨產品**的管理（使用者、條款、產品登記、學校主檔、學生證審核、學校驗證、員工角色、稽核）；視覺是安靜、緊湊、中性的工具風格（表格、篩選、狀態標章、右側抽屜），不沿用品牌裝飾（字標字型、暖色橫幅、短線標題）。之後會由設計師重新換皮，所以**所有視覺值只在 token 檔**。
+
+### 15.1 外框與導覽
+
+```
+┌ CycleUni │ 管理後台                         <名稱>  我的帳號  [語言 ▾] ┐
+├────────────┬──────────────────────────────────────────────────┤
+│ 總覽        │  學生證審核                                          │
+│  儀表板     │  ┌ 你只能處理這些地區的項目：TW。…（範圍提示）┐       │
+│ 人員        │  [狀態 ▾] [地區 ▾] [學校代碼] [套用篩選]               │
+│  使用者     │  ┌ 送出 │ 使用者 │ 學號 │ 學校 │ 狀態 ┐ ← 表格，列可點 │
+│  員工角色   │  待審核 2 件 …                          [載入更多]     │
+│ 學校        │                              ┌ 抽屜（右側 560px）┐    │
+│  學校主檔   │                              │ 學生證申請   [關閉]│    │
+│  學生證審核 ⑤│                              └──────────────────┘    │
+│ 平台 …      │                                                      │
+└────────────┴──────────────────────────────────────────────────┘
+```
+
+- 導覽由 `GET /admin/me` 的 `permissions` 決定：沒有權限的項目與整組都**從 DOM 移除**（不是停用）。`student_id.review` 持有者在「學生證審核」旁顯示待審數。< 800px 側欄收成「選單」按鈕。
+- 每頁開頭 `enter()`（`admin/src/lib/shell.ts`）：`/admin/me` → 401 導到登入頁（`return` 回來）；403 `auth.errSecondFactorRequired` → 「需要通行密鑰登入」；其他 403 → 「這個帳號沒有管理權限」；有員工角色但缺這頁的權限 → 「你的角色看不到這個頁面」；其他錯誤 → 錯誤文字＋重試。伺服器仍每個路由再檢查一次。
+- 區域範圍：學生證審核與學校驗證的地區篩選，全域範圍給文字欄，地區範圍只給自己的地區（下拉）並顯示範圍提示；選範圍外的地區伺服器回 403 `admin.errRegionForbidden`，範圍外的單筆回 404。
+
+### 15.2 頁面與用到的 API
+
+| 頁 | 權限 | API |
+| --- | --- | --- |
+| 儀表板 | 任一員工 | `GET /admin/me`、`GET /admin/student-id-requests?limit=1`（待審數）、`GET /admin/audit?limit=8` |
+| 使用者 | `users.read`；鎖定需 `users.lock` | `GET /admin/users?q=`（至少 2 字，沒有「全部列出」）、`GET /admin/users/{id}`、`POST …/lock｜unlock` |
+| 員工角色 | `staff.read`；授予／撤銷需 `staff.manage` | `GET /admin/staff?role=&user=`、`GET /admin/staff/roles`、`POST /admin/staff`、`DELETE /admin/staff/{id}` |
+| 學校主檔 | `schools.read`；編輯／新增／匯入需 `schools.write`；SSO 需 `schools.sso` | `GET /admin/schools`、`POST /admin/schools/import`（預覽→套用，單筆編輯也走這條）、`GET／PUT／DELETE /admin/schools/{id}/sso` |
+| 學生證審核 | `student_id.review`（依地區） | `GET /admin/student-id-requests`、`…/{id}`、`…/{id}/image`（blob）、`POST …/approve｜reject` |
+| 學校驗證 | `school_verification.read`；撤銷需 `.revoke`（依地區） | `GET /admin/school-verifications`、`POST …/{id}/revoke` |
+| 產品登記 | `clients.read`；改需 `clients.write` | `GET /admin/clients`、`PATCH /admin/clients/{id}`（危險變更先確認：停用產品、拿掉 redirect URI） |
+| 條款版本 | `terms.read`；發布需 `terms.publish` | `GET /admin/terms`、`POST /admin/terms/{document}`（行為與舊頁相同） |
+| 平台設定 | `settings.read`；改需 `settings.write` | `GET /admin/settings`、`PUT /admin/settings/{key}` |
+| 稽核紀錄 | `audit.read` | `GET /admin/audit?action=&actor=&target=&before=` |
+
+**API 沒有、UI 也沒有做的**：建立或刪除 client；單一學校的 PATCH（用 import 的單筆項目代替）；列出地區／城市的管理路由（員工角色的地區選單與學校主檔的地區篩選改由 `GET /admin/schools` 推出地區，沒有 `schools.read` 時改成手動輸入代碼）；使用者的「全部列出」或依狀態篩選；稽核的日期範圍（只有 `before` 游標，同一毫秒的事件翻頁時可能被略過）；撤銷時的稽核對象是被授權者而不是授權列。
+
+### 15.3 共用樣式與程式的方式
+
+不用 npm workspaces，也不複製檔案：`admin/` 以**相對路徑與別名 import web 的檔案**，所以只有一份：
+
+- CSS：`admin/src/styles/admin.css` 以 `@import "../../../web/src/styles/{tokens,base,components}.css"` 開頭，再加管理後台自己的版面（側欄、表格、抽屜、篩選）。換皮改 `web/src/styles/tokens.css`，兩邊同時生效。
+- i18n：`@web/i18n`（`pickLang`、`translate`、`errorTextFor`、`DICTS`）與 `@web/i18n/runtime`（單一語言、無閃爍、`data-t`）原封使用；管理後台的字串在 `admin/src/i18n/{zh-TW,zh-HK,en}.ts`，`extendDictionaries()` 併入。從搬走的三頁而來的 key 已從 web 字典移到這裡，web 沒有一份副本。`admin/src/i18n/runtime.ts` 先載入自己的字典再載入 web 的 runtime（ES 模組依序執行，runtime 一載入就翻譯頁面），所以管理後台的程式一律從它 import。
+- API client、DOM 小工具：`@web/lib/api`、`@web/lib/dom`。**不**引入 web 的頁面與頁面腳本。
+- 風險與取捨：改 web 的 `components.css` 或 runtime 會影響 admin，因此 `npm run check` 兩邊都建置、測試。`astro dev` 單獨跑 admin 需要 `server.fs.allow: ['..']`（已設）並把 `/account/api` 代理到 8787；日常看畫面用根目錄 `npm run build` ＋ `wrangler dev`。
+- 標誌：`/account/admin/brand/cycleuni/*.svg`（`sync:brand` 複製）；`boot.js` 與標頭外的資源直接用 web 的 `/account/boot.js`。
+
+### 15.4 視覺 token 與產品專屬樣式在哪裡
+
+- 視覺值（色彩 `--ink --paper --signal --accent …`、字型、字級、間距、圓角、陰影、動態）：**只在** `web/src/styles/tokens.css`。品牌色 `--ink`（#1C2140）、`--paper-warm`（#F5F1E8）、`--signal`（#E5533C）依 CycleUni 標誌。`--accent` 仍是舊的深綠，待設計師決定。
+- 產品專屬：**只在** `web/src/styles/product.css`（產品標誌、`html[data-product=unicou]` 的強調色）與 `web/src/lib/products.ts`（設定 `data-product`）。管理後台沒有產品情境。
+- 還有的硬值：`account.css` 內部分排版數字（版面尺寸）與 `admin.css` 的 `min-width`、抽屜寬度等版面常數，沒有顏色與品牌值。
+
+### 15.5 文案
+
+三種語言各一份，key 見 `admin/src/i18n`；測試（`admin/test/i18n.test.ts`）檢查 key 對等、`{placeholder}` 一致、英文沒有中文、沒有雙語混排、原始碼沒有中文、每個程式用到的 key 都存在、每個員工角色與每個 `admin.err*` 錯誤碼都有自己的文字。語氣同 §10.2：說清楚後果（例：「停用 UniBooks 後，沒有人能登入它。確定停用？」「你只能處理這些地區的項目：TW。其他地區的項目不會出現，也不能開啟。」）。
