@@ -8,11 +8,11 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
 import type { Env } from '../env';
-import { ok, toResult, type Result } from '../lib/errors';
+import { AppError, ok, toResult, type Result } from '../lib/errors';
 import { now } from '../lib/time';
 import { chunk, normalizeEmail, parse } from '../lib/validate';
 import { exchangeCode, type ExchangeResult } from '../services/authorize';
-import { missingConsents } from '../services/consents';
+import { acceptConsent, currentVersion, DOCUMENTS, missingConsents, type ConsentDocument } from '../services/consents';
 import { passwordSignIn } from '../services/signin';
 import { ackMerge } from '../services/merge';
 import { createInvite } from '../services/invites';
@@ -62,6 +62,13 @@ const exchangeInput = z.object({ code: z.string().min(1).max(256), codeVerifier:
 const idInput = z.object({ userId: z.string().min(1).max(64) });
 const profilesInput = z.object({ userIds: z.array(z.string().min(1).max(64)).max(200) });
 const inviteInput = z.object({ email: z.string().min(3).max(254), displayName: z.string().max(50).optional() });
+const consentsInput = z.object({
+  userId: z.string().min(1).max(64),
+  documents: z
+    .array(z.object({ document: z.enum(DOCUMENTS), version: z.string().min(1).max(32) }))
+    .min(1)
+    .max(3),
+});
 const ackInput = z.object({ requestId: z.string().min(1).max(64), ok: z.boolean(), reason: z.string().max(200).optional() });
 const schoolsInput = z.object({ regionCode: z.string().max(8).optional(), since: z.number().int().min(0).optional() });
 const schoolIdInput = z.object({ id: z.string().min(3).max(40) });
@@ -193,6 +200,42 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       }
       return out;
     });
+  }
+
+  /** The documents this product needs accepted, with their current versions (what to show before calling acceptConsents). */
+  getTerms(): Promise<Result<{ documents: { document: ConsentDocument; version: string }[] }>> {
+    return toResult(async () => {
+      const documents = await this.requiredDocuments();
+      return {
+        documents: await Promise.all(documents.map(async (document) => ({ document, version: await currentVersion(this.env, document) }))),
+      };
+    });
+  }
+
+  /**
+   * The person accepted these documents inside the product's own screen. Only the account terms and this product's own
+   * document can be accepted here, and only at their current version (an outdated one is a conflict: the text changed).
+   * Answers what is still missing.
+   */
+  acceptConsents(input: unknown): Promise<Result<{ missing: ConsentDocument[] }>> {
+    return toResult(async () => {
+      const i = parse(consentsInput, input);
+      const allowed = await this.requiredDocuments();
+      if (i.documents.some((d) => !allowed.includes(d.document))) throw new AppError('common.errForbidden');
+      const user = await this.env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM users WHERE id = ? AND deleted_at IS NULL AND is_active = 1')
+        .bind(i.userId)
+        .first();
+      if (!user) throw new AppError('common.errNotFound');
+      for (const d of i.documents) await acceptConsent(this.env, i.userId, d.document, d.version);
+      return { missing: await missingConsents(this.env, i.userId, allowed[1]) };
+    });
+  }
+
+  private async requiredDocuments(): Promise<[ConsentDocument, ConsentDocument]> {
+    const row = await this.env.UNIAUTH_DB.prepare('SELECT consent_document FROM clients WHERE id = ?')
+      .bind(this.clientId)
+      .first<{ consent_document: ConsentDocument }>();
+    return ['cycleuni', row?.consent_document ?? this.clientId];
   }
 
   /** The shared school registry. With `since` (a version from an earlier answer) only what changed, inactive schools included. */
