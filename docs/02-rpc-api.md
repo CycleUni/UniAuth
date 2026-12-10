@@ -211,6 +211,17 @@ interface SchoolBrief {                         // 批次、給別人看的徽�
 
 審核與撤銷**不在 RPC**，在管理 API（§6.4）。通知產品的是事件（§5）。
 
+### 3.7 員工角色（[07-admin-roles.md](07-admin-roles.md)）
+
+產品的管理後台留在產品，但**角色資料在 UniAuth**。兩個 entrypoint 都有；只回答**自己產品**的角色與權限（`unibooks.*`／`unicou.*`），不會洩漏別的產品或 UniAuth 後台的角色。
+
+| 方法 | 輸入 → 輸出 |
+| --- | --- |
+| `getStaffScopes` | `{userId}` → `{roles:[{role, scopeType:'global'\|'region'\|'school', scopeValue}], permissions:{[permission]: {global:boolean, regions:string[], schools:string[]}}}`。帳號鎖定／停用／刪除或沒有角色 → 空的 `roles`／`permissions` |
+| `checkStaff` | `{userId, permission, regionCode?, schoolId?}` → `{allowed:boolean, scope: {global,regions,schools} \| null}`。`permission` 須是自己產品的（`unibooks.admin`／`unibooks.staff`；`unicou.admin`／`unicou.school_admin`），否則 `common.errForbidden`。給 `regionCode`／`schoolId` 時檢查是否在範圍內（`global` 一律通過）|
+
+產品每個管理請求直接問最簡單；要快取就只快取「允許」、TTL ≤ 60 秒，收到 `staff.changed` 就清（07 §6）。
+
 ## 4. 流程
 
 ### 4.1 網頁 SSO（authorization code + PKCE）
@@ -277,6 +288,7 @@ type AuthEvent =
  | { type: 'account.locked';  userId: string }                                   // 立即撤銷本地 session（不必等 refresh）
  | { type: 'school.changed';  version: number }                                  // 使 KV 學校快取失效
  | { type: 'consent.changed'; document: string; version: string }               // 條款改版
+ | { type: 'staff.changed'; userId: string; product: 'unibooks' | 'unicou' }      // 該產品的員工角色變了：清掉 userId 的快取，再問 getStaffScopes（07-admin-roles.md §7）
  // 學校驗證（06-school-verification.md §8）。只是訊號：收到就重讀 getSchoolStatus，不要把事件當狀態差量
  | { type: 'school.verified'; userId; regionCode; schoolId; method: 'email'|'google'|'staff'|'student_id'; verifiedAt: number; expiresAt: number | null }
  | { type: 'school.verification_revoked'; userId; regionCode; schoolId; reason: 'unbound' | 'admin' }
@@ -285,7 +297,7 @@ type AuthEvent =
 type AuthEventMessage = AuthEvent & { eventId: string; at: number };             // at 為毫秒
 ```
 
-- **收件者**：`account.deleted`／`account.locked` 與四個 `school.*` 使用者事件只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品。
+- **收件者**：`account.deleted`／`account.locked` 與四個 `school.*` 使用者事件只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品；`staff.changed` 只送給事件內 `product` 指定的那個產品（不看 `user_products`）。
 - **去重與重送**：每則帶 `eventId`，消費端必須**冪等**。Queue 拒收的訊息不會讓原動作失敗，而是存進 `event_outbox`，由 **每 10 分鐘的 cron**（`*/10 * * * *`）以**同一個 `eventId`** 重送，每次最多 100 筆，超過 7 天的丟棄。事件是快路徑而非唯一路徑：產品也在 refresh 時用 `checkSession` 對帳。
 - **學校事件的規則**：無序、可能重複；**驗證過期不發事件**（事件與 `getSchoolStatus` 都帶 `expiresAt`，產品自己判斷）；帳號合併提交後，UniAuth 對留下的帳號重發其所有有效驗證的 `school.verified` 與所有 `school.declared`（產品回 `ackMerge` 時學校資料還沒搬）。
 - **cron**：`17 3 * * *` 每日執行 outbox、清理（§5.2）與學校資料維護（§5.2）；`*/10 * * * *` 只重送事件。
@@ -300,7 +312,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 - `audit_events`：**365 天**。
 - `mail_sent`（寄信去重 id）：**7 天**。
 - 已結束（非 `pending`）的 `merge_requests`：30 天。
-- 學校資料（[06](06-school-verification.md) §5）：審核中超過 **30 天**的學生證申請自動取消並刪圖；已決定或取消的申請照片當下刪除（失敗由每日 cron 重試）；`rejected`／`cancelled` 的申請列 **365 天**後刪除（`approved` 保留，學號唯一性靠它）；bucket 內沒有任何列指向、且超過 1 天的物件（孤兒）掃除；驗證到期前 **30 天**寄一次提醒信（每個 `expires_at` 一次）。帳號刪除時全部學校資料（含已核准的學號）與照片一併刪除。
+- 學校資料（[06](06-school-verification.md) §5）：審核中超過 **30 天**的學生證申請自動取消並刪圖；已決定或取消的申請照片當下刪除（失敗由每日 cron 重試）；`rejected`／`cancelled` 的申請列 **365 天**後刪除（`approved` 保留，但學號在驗證失效滿 90 天後清除）；bucket 內沒有任何列指向、且超過 1 天的物件（孤兒）掃除；驗證到期前 **30 天**寄一次提醒信（每個 `expires_at` 一次）。驗證失效（解除、撤銷、到期未續期）滿 **90 天**清除校園信箱、學號與撤銷原因（06 §5.1）。帳號刪除時全部學校資料（含已核准的學號）與照片，以及員工角色，一併刪除。
 
 ## 6. HTTP API（`/account/api`）
 
@@ -318,10 +330,12 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | --- | --- |
 | `GET /health` | `{ok:true}` |
 | `GET /config` | 顯示用設定：`about`（三份 About 網址）、`terms`（各文件目前版本）、`turnstile_site_key`、`google_client_ids`、`apple_services_id`、`apple_enabled` |
-| `POST /school/email/confirm` | 託管頁 `/account/verify-school-email` 在使用者點信件連結後呼叫：`{id, token}` → 200 `{status:'verified'\|'already', userId, regionCode, schoolId, expiresAt}`；無效 400 `auth.errTokenInvalid`。**只接受 POST**（連結被郵件掃描器開啟不會消耗 token）；per IP 限流 |
+| `POST /school/email/confirm` | 託管頁 `/account/verify-school-email` 在使用者點信件連結後呼叫：`{id, token}` → 200 `{status:'verified'\|'already', userId, regionCode, schoolId, expiresAt, school}`，`school` ＝ `{id, regionCode, code, name, translations:{<lang>:{name}}}`（頁面顯示學校名稱；找不到時 `null`）；無效 400 `auth.errTokenInvalid`。**只接受 POST**（連結被郵件掃描器開啟不會消耗 token）；per IP 限流 |
 | `GET /sso/schools` | 登入頁選校用：已啟用校園 SSO 且學校啟用的清單 `{schools:[{id, name, regionCode, translations, buttonLabel}]}` |
 
-> **規劃中（尚未實作）**：`GET /schools?region=`（HTTP 版學校清單，學校資料目前只有 RPC 與管理員的 `GET /admin/schools`）、`GET /authorize/context`（授權頁取得 client 名稱；頁面直接用網址參數）。
+| `GET /schools?region=` | 啟用中學校的**公開名稱清單** `{version, schools:[{id, regionCode, code, name, translations:{<lang>:{name}}}]}`；不含信箱網域與 SSO；`Cache-Control: public, max-age=300, s-maxage=300`；`region` 不分大小寫，省略＝全部 |
+
+> **規劃中（尚未實作）**：`GET /authorize/context`（授權頁取得 client 名稱；頁面直接用網址參數）。
 
 ### 6.2 登入與註冊（建立／更新 `ua_sid`）
 
@@ -361,29 +375,40 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | `GET /me/passkeys`、`POST /me/passkeys/register/options｜verify`、`DELETE /me/passkeys/{id}` | 最多 10 把；verify 為 `{challenge_id, response, name?}` → 201 | 註冊／刪除 ✔ |
 | `PUT /me/passkey-required` | `{required: boolean}`，至少有一把 passkey 才能開 | ✔ |
 | `GET /me/sessions`、`DELETE /me/sessions/{id}` | UniAuth 登入裝置；撤銷時 `token_version +1`，各產品下次 refresh 失效 | — |
+| `GET /me/school` | 自己的學校狀態：`{userId, promptedAt, declared:[{regionCode, schoolId, updatedAt}], verifications:[{id, regionCode, schoolId, method, eduEmail, studentNumber, verifiedAt, lastReverifiedAt, expiresAt, active, live}], studentIdRequests:[每地區最新一筆 {id, regionCode, schoolId, studentNumber, status, rejectReason, createdAt, updatedAt, reviewedAt}], schools:{[schoolId]: {id, regionCode, code, name, translations}}}`（`schools` 是上面提到的每所學校的名稱，頁面不必再查）。信箱與學號是本人自己的資料；失效滿 90 天後會是 `null`（06 §5.1）| — |
 | `GET /me/products` | 用過哪些產品（`user_products`）| — |
 | `GET /me/consents`、`POST /me/consents` | 查詢與同意（`{document, version}` → 204）| — |
 | `DELETE /me` | 軟刪除帳號並發 `account.deleted`，見 §6.5 | ✔ |
 
 > **規劃中（尚未實作）**：`POST /me/avatar`（頭像上傳，R2）；`POST /me/identities/sso`（在帳號中心連結校園 SSO，校園 SSO 目前只能從登入頁進入）。
 
-### 6.4 管理（`is_platform_admin`；正式環境 session 須帶 passkey，否則 `auth.errSecondFactorRequired`）
+### 6.4 管理（員工角色；正式環境**所有員工**的 session 須帶 passkey，否則 `auth.errSecondFactorRequired`）
+
+每個 `/admin/*` 路由都有對應的**權限**，由員工角色授予（[07-admin-roles.md](07-admin-roles.md)）；沒有任何 UniAuth 後台權限的帳號一律 403 `common.errForbidden`，缺權限同。地區相關的路由（學生證審核、驗證查詢與撤銷）只處理員工被授權的地區：範圍外的單一物件回 404，自己指定範圍外的 `region` 回 403 `admin.errRegionForbidden`。管理後台（`admin/`，`/account/admin`）同源呼叫這些路由，先呼叫 `GET /admin/me`。
+
+| 方法 路徑 | 權限／說明 |
+| --- | --- |
+| `GET /admin/me` | 任一後台權限。`{user:{id,email,displayName}, roles:[{id,role,scopeType,scopeValue}], permissions:{[permission]:{global,regions,schools}}}`（只列 UniAuth 後台權限）|
+| `GET /admin/staff/roles` | 任一員工。角色目錄 `{roles:[{role, product, scopes, permissions}]}` |
+| `GET /admin/staff?user=&role=` | `staff.read`。`{staff:[{id, role, scopeType, scopeValue, grantedBy, createdAt, user:{id,email,displayName}}]}`（含平台管理員，`id`＝`platform_admin:<userId>`）|
+| `POST /admin/staff` `{userId, role, scopeType?, scopeValue?}` | `staff.manage`。→ 201 `{id}`；`common.errValidation`／`errNotFound`／`errConflict` |
+| `DELETE /admin/staff/{id}` | `staff.manage`。→ 204；最後一位平台管理員 → 409 `admin.errLastPlatformAdmin` |
 
 | 方法 路徑 | 說明 |
 | --- | --- |
-| `GET /admin/users?q=`、`GET /admin/users/{id}` | 查詢（Email／username／id）；**不顯示密碼雜湊與 token** |
-| `POST /admin/users/{id}/lock｜unlock` | `is_active`（帳號層鎖定，非停權）；lock 需 `{reason}`；結束其 session、寫 `audit_events` 並發 `account.locked`（lock）|
-| `GET /admin/schools?region=`、`POST /admin/schools/import` | 學校主檔（含停用）與 SchoolList 匯入：`{action:'preview'\|'apply', items[1..500]}`；有錯誤時回 422 且不寫入；每次異動 `version +1` 並發 `school.changed` |
-| `GET／PUT／DELETE /admin/schools/{id}/sso` | 校園 OIDC 設定；`client_secret` 只寫不讀（AES-GCM 密封）|
-| `GET /admin/clients`、`PATCH /admin/clients/{id}` | 產品設定：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive` |
-| `GET /admin/student-id-requests?status=&region=&school=&before=&limit=` | 學生證審核佇列 `{pendingCount, requests[]}`（`before` 為 `createdAt` 游標，`limit` ≤100）；**只有平台管理員**（地區範圍的 staff 見 06 待決 2）|
-| `GET /admin/student-id-requests/{id}`、`GET …/{id}/image` | 詳情（含同校同學號的其他帳號）；照片位元組（`private, no-store`、`nosniff`、`CSP: sandbox`，每次讀取寫稽核 `admin.student_id_image_viewed`）|
-| `POST /admin/student-id-requests/{id}/approve`、`…/reject` `{reason}` | → 204。核准與驗證寫入同一個 D1 batch；刪圖、寄信、發 `school.verified`／`school.declared`／`school.student_id_decided`。`school.errAlreadyDecided`、`school.errStudentNumberTaken`（409）|
-| `GET /admin/school-verifications?user=&region=&school=&active=`、`POST …/{id}/revoke` `{reason}` | 驗證查詢；撤銷 → 204、寄信、發 `school.verification_revoked`（`reason:'admin'`）|
-| `GET /admin/audit` | 稽核查詢：`actor`、`action`、`target`、`before`、`limit` |
-| `GET /admin/settings`、`PUT /admin/settings/{key}` | `{value}`；白名單只有 `username.cooldown_days`、`signup.paused` |
-| `GET /admin/terms` | 每份文件的目前版本、已同意人數、歷史版本 |
-| `POST /admin/terms/{document}` | 發布新版本 `{version, note?}` → 204：版本已存在回 409；發 `consent.changed`，所有人下次 `/authorize` 重新同意 |
+| `GET /admin/users?q=`、`GET /admin/users/{id}` | `users.read`。查詢（Email／username／id）；**不顯示密碼雜湊與 token** |
+| `POST /admin/users/{id}/lock｜unlock` | `users.lock`。`is_active`（帳號層鎖定，非停權）；lock 需 `{reason}`；結束其 session、寫 `audit_events` 並發 `account.locked`（lock）|
+| `GET /admin/schools?region=`、`POST /admin/schools/import` | `schools.read`／`schools.write`。學校主檔（含停用）與 SchoolList 匯入：`{action:'preview'\|'apply', items[1..500]}`；有錯誤時回 422 且不寫入；每次異動 `version +1` 並發 `school.changed` |
+| `GET／PUT／DELETE /admin/schools/{id}/sso` | `schools.sso`（僅平台管理員）。校園 OIDC 設定；`client_secret` 只寫不讀（AES-GCM 密封）|
+| `GET /admin/clients`、`PATCH /admin/clients/{id}` | `clients.read`／`clients.write`。產品設定：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive` |
+| `GET /admin/student-id-requests?status=&region=&school=&before=&limit=` | 學生證審核佇列 `{pendingCount, requests[]}`（`before` 為 `createdAt` 游標，`limit` ≤100）；`student_id.review`，**限地區範圍** |
+| `GET /admin/student-id-requests/{id}`、`GET …/{id}/image` | `student_id.review`（限地區）。詳情（含同校同學號的其他帳號）；照片位元組（`private, no-store`、`nosniff`、`CSP: sandbox`，每次讀取寫稽核 `admin.student_id_image_viewed`）|
+| `POST /admin/student-id-requests/{id}/approve`、`…/reject` `{reason}` | `student_id.review`（限地區）。→ 204。核准與驗證寫入同一個 D1 batch；刪圖、寄信、發 `school.verified`／`school.declared`／`school.student_id_decided`。`school.errAlreadyDecided`、`school.errStudentNumberTaken`（409）|
+| `GET /admin/school-verifications?user=&region=&school=&active=`、`POST …/{id}/revoke` `{reason}` | `school_verification.read`／`.revoke`（限地區）。驗證查詢；撤銷 → 204、寄信、發 `school.verification_revoked`（`reason:'admin'`）|
+| `GET /admin/audit` | `audit.read`。稽核查詢：`actor`、`action`、`target`、`before`、`limit` |
+| `GET /admin/settings`、`PUT /admin/settings/{key}` | `settings.read`／`settings.write`。`{value}`；白名單只有 `username.cooldown_days`、`signup.paused` |
+| `GET /admin/terms` | `terms.read`。每份文件的目前版本、已同意人數、歷史版本 |
+| `POST /admin/terms/{document}` | `terms.publish`。發布新版本 `{version, note?}` → 204：版本已存在回 409；發 `consent.changed`，所有人下次 `/authorize` 重新同意 |
 
 > **規劃中（尚未實作）**：`POST／PATCH /admin/schools`（逐筆新增與修改學校，目前只能用 `import`）、`POST /admin/clients`（新增產品＝新增子類與資料列，不經 API）、`POST /admin/schools/{id}/sso/test`。
 
@@ -505,4 +530,6 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 | 產品端整合：UniCou 分支 `feat/uniauth-integration`（自 main）已加 `UNICOU_AUTH` service binding 與型別化 client（`api/src/lib/uniauth.ts`），`AUTH_BACKEND=uniauth` 時 UniCou 的密碼與 Google/Apple 登入走 UniAuth（鏡像使用者列、同 id；預設 `local` 不變）；UniBooks 分支 `feat/uniauth-integration` 同樣以 `AUTH_BACKEND=uniauth` 切換密碼與 Google 登入；兩個產品都已消費事件佇列（`account.deleted`、`account.locked`；`account.merged` 兩個產品都會搬移自己的資料並回報（遇到規則拒絕時回報失敗與原因，UniAuth 保留兩個帳號）；UniCou 的 rebind 也走 UniAuth；同意畫面（`/account/authorize`）以 `?embed` 框架嵌入各 About 站的服務條款與隱私權聲明（網址由 vars `ABOUT_*` 設定；UniBooks-About 已加 embed 模式，分支 `feat/embed-mode`，CycleUni 自己的 About 站與 UniCou 網域尚未上線）；條款同意由產品畫面透過 RPC `getTerms`／`acceptConsents` 記錄到 UniAuth（UniCou 的 `POST /me/terms`；UniBooks 登入回 `terms_required`，`GET/POST /auth/terms`，Angular 畫面還沒做）），UniCou 的邀請改由 `createInvite` 取 id | — | — |
 
-尚未實作：§3 與 §6 以「規劃中（尚未實作）」標示的項目（`startSso`、`checkSessions`、`revokeAll`、`reauthProof`／`getAuthState`、`getUser`、`updateProfile`／`setUsername` RPC、RPC 版 `deleteAccount`、`GET /schools`、`GET /authorize/context`、`/me/avatar`、`/me/identities/sso`、`POST／PATCH /admin/schools`、`POST /admin/clients`、`sso/test`、跨產品合併、code 重放偵測、RPC 讀取限流、Analytics Engine）；另有產品端帳號中心功能（passkey、學校 SSO、改密碼等）改走 UniAuth、SSO 帳號要 passkey 時的第二步頁面、SSO 帳號中心連結、頭像上傳、管理後台畫面（除條款頁）、頁面的自動化測試。
+尚未實作：§3 與 §6 以「規劃中（尚未實作）」標示的項目（`startSso`、`checkSessions`、`revokeAll`、`reauthProof`／`getAuthState`、`getUser`、`updateProfile`／`setUsername` RPC、RPC 版 `deleteAccount`、`GET /authorize/context`、`/me/avatar`、`/me/identities/sso`、`POST／PATCH /admin/schools`、`POST /admin/clients`、`sso/test`、跨產品合併、code 重放偵測、RPC 讀取限流、Analytics Engine）；另有產品端帳號中心功能（passkey、學校 SSO、改密碼等）改走 UniAuth、SSO 帳號要 passkey 時的第二步頁面、SSO 帳號中心連結、頭像上傳、管理後台畫面（`admin/`，[07](07-admin-roles.md) §10；現有只有條款等三頁）、頁面的自動化測試。
+
+| 員工角色（[07](07-admin-roles.md)）：`staff_roles`（migration `0010`）、每個 `/admin/*` 路由的權限檢查、地區範圍的學生證審核與驗證撤銷、`GET /admin/me`、授予／撤銷 API、產品 RPC、`staff.changed` 事件、帳號刪除／合併的處理、既有管理員的遷移工具（`api/src/migrate/staff-roles.ts`）、公開 `GET /schools` 與 `GET /me/school`、失效驗證的 90 天清除 | `getStaffScopes`、`checkStaff` | `/admin/me`、`/admin/staff*`、`/schools`、`/me/school` |

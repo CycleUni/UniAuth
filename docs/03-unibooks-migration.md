@@ -106,3 +106,40 @@ done
 - 已搬走的資料**不會**寄任何通知信；到期提醒由 UniAuth 每日 cron 依 `expires_at` 重新計算（`expiry_reminded_for` 照搬，所以已提醒過的這一輪不會重寄）。
 
 回復：刪除 `school_verifications`（`id LIKE 'ub-rv-%'`）與清單內的 `student_id_requests`、`user_schools` 對應列，並刪除 bucket 內搬入的物件後重跑；UniBooks 在切換前仍使用自己的舊表，不受影響。
+
+## 員工角色（UniBooks 的 admin／staff、UniCou 的 admin → UniAuth）
+
+管理角色搬進 UniAuth（設計見 [07-admin-roles.md](07-admin-roles.md)）。**在使用者匯入與學校主檔匯入之後**套用（`staff_roles` 外鍵指向 `users`；地區與學校要已存在）。工具不寫資料庫，有衝突結束碼為 1。
+
+### 規則（`api/src/migrate/staff-roles.ts`）
+
+| 來源 | UniAuth 授權 |
+| --- | --- |
+| UniBooks `role='admin'` | `unibooks_admin`(global) ＋ `student_id_reviewer`(global) |
+| UniBooks `role='staff'`＋`staff_managed_regions` | 每個地區：`unibooks_staff`(region) ＋ `student_id_reviewer`(region)。沒有地區 → 不授予（備註）|
+| UniCou `admin`＋`admin_scope='platform'` | `unicou_admin`(global) |
+| UniCou `admin`＋`admin_scope='school'` | `unicou_school_admin`(school ＝ `users.school_id`)；沒有學校或不在 UniAuth → 衝突 |
+
+- **不升級**：不會有人變成 `platform_admin`；報告的 `platformAdminCandidates` 列出產品管理員，由人決定。不會自動授予 `verification_manager`、`terms_editor` 等。
+- 人的對應：id **且**信箱吻合優先；id 不存在才用信箱（必須唯一）。id 對得上但信箱不同、信箱對到多個帳號、找不到、地區不在 UniAuth → **衝突**，不猜。已停用／停權／刪除的帳號不授予（備註）。
+- `INSERT OR IGNORE`、決定性 id（`mig-<role>-<scope>-<userId>`）、`granted_by='migration'`，可重跑。
+
+### 步驟
+
+```bash
+# UniBooks（只要有角色的人）
+wrangler d1 execute <unibooks-db> --remote --json --command "SELECT id, email, role, is_active, is_banned, deleted_at FROM users WHERE role != 'user'" > exports/unibooks-users.json
+wrangler d1 execute <unibooks-db> --remote --json --command "SELECT user_id, region_code FROM staff_managed_regions" > exports/unibooks-staff-regions.json
+# UniCou（可省略；沒有檔案就跳過）
+wrangler d1 execute <unicou-db> --remote --json --command "SELECT id, email, role, admin_scope, school_id, is_active, is_banned FROM users WHERE role = 'admin'" > exports/unicou-users.json
+# UniAuth
+wrangler d1 execute uniauth --remote --json --command "SELECT id, email, is_active, deleted_at FROM users" > exports/uniauth-users.json
+wrangler d1 execute uniauth --remote --json --command "SELECT code FROM regions" > exports/uniauth-regions.json
+wrangler d1 execute uniauth --remote --json --command "SELECT id FROM schools" > exports/uniauth-schools.json
+
+node api/scripts/migrate-staff-roles.mjs exports out      # out/staff-import.sql  out/staff-report.json
+wrangler d1 execute uniauth --remote --file out/staff-import.sql
+```
+
+報告含 `counts`、`conflicts`、`platformAdminCandidates`、`notes`。套用後用 `GET /admin/staff` 核對；產品切換到 RPC 之前，舊的 `users.role`／`staff_managed_regions` 仍照舊運作。
+

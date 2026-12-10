@@ -150,12 +150,29 @@ Google ID token 的 email 必須 `email_verified`、網域在該校 `google_doma
 學生證照片與學號屬個資（PII）。
 
 - **儲存**：R2 bucket `uniauth-student-ids`（binding `UNIAUTH_STUDENT_IDS`），**不公開、沒有自訂網域、沒有 r2.dev**。key＝`student-ids/<userId>/<requestId>.<ext>`；`customMetadata` 只放 `requestId`。
-- **誰能讀**：只有 `GET /admin/student-id-requests/{id}/image`（平台管理員；正式環境 session 須帶 passkey）。回應 `Cache-Control: private, no-store`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`；每次讀取寫稽核 `admin.student_id_image_viewed`（誰、哪一筆）。**產品的 RPC 永遠不回圖片位元組**，也沒有簽章網址（單一同源端點就夠，不需要可轉傳的網址）。
+- **誰能讀**：只有 `GET /admin/student-id-requests/{id}/image`（持有 `student_id.review` 的員工，**限其地區範圍**，見 [07](07-admin-roles.md)；正式環境 session 須帶 passkey）。回應 `Cache-Control: private, no-store`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox`；每次讀取寫稽核 `admin.student_id_image_viewed`（誰、哪一筆）。**產品的 RPC 永遠不回圖片位元組**，也沒有簽章網址（單一同源端點就夠，不需要可轉傳的網址）。
 - **保留**：決定（核准／拒絕）或取消的**同一個請求**內刪除圖片並把 `image_key` 清空；R2 刪除失敗時把 key 放回列上，由每日 cron 重試（遺失 key 會讓照片永遠留在 bucket）。審核中超過 **30 天**自動取消並刪圖（cron）。每日 cron 另掃 bucket 中沒有任何列指向的孤兒物件（超過 1 天）並刪除。
-- **列的保留**：`approved` 的列保留（學號唯一性要靠它）；`rejected`／`cancelled` 滿 **365 天**刪除（cron）。
-- **帳號刪除**：`deleteAccount` 在同一個 batch 內刪掉該使用者全部 `school_verifications`、`user_schools`、`student_id_requests`（含已核准，學號隨之釋出，同一個人可用新帳號重新驗證）、`school_email` token，清 `school_prompted_at`；batch 之後刪除 `student-ids/<userId>/` 底下所有物件。稽核（`audit_events`）**不含學號與完整信箱**，只有學校 id、方式、請求 id。是否改為保留學號雜湊以防「刪帳號重驗證」的濫用，列為待決 3。
+- **列的保留**：`approved` 的列保留（學號唯一性要靠它），但**學號只在驗證仍持有它時保留**（見 §5.1）；`rejected`／`cancelled` 滿 **365 天**刪除（cron）。
+- **帳號刪除**：`deleteAccount` 在同一個 batch 內刪掉該使用者全部 `school_verifications`、`user_schools`、`student_id_requests`（含已核准，**學號隨之刪除**，同一個人可用新帳號重新驗證）、`school_email` token，清 `school_prompted_at`（有測試：`test/retention.test.ts`）；batch 之後刪除 `student-ids/<userId>/` 底下所有物件。稽核（`audit_events`）**不含學號與完整信箱**，只有學校 id、方式、請求 id。不保留學號雜湊（已決定，見 §12.3）。
 - **合併**：見 §9。
 - **日誌與稽核**：`detail_json` 不放學號、完整信箱、圖片 key。
+
+### 5.1 保留期總表（隱私聲明請整張照抄）
+
+| 資料 | 何時清除 | 清除後留下什麼 |
+| --- | --- | --- |
+| 學生證**照片** | 申請被核准／拒絕／取消的**當下**刪除（R2 失敗時由每日 cron 重試）；審核中超過 **30 天**自動取消並刪除；沒有任何申請指向的孤兒物件超過 1 天就掃除 | — |
+| **校園信箱**（`school_verifications.edu_email`）| 驗證**失效滿 90 天**：使用者解除綁定、管理員撤銷（自 `revoked_at`），或到期未續期（自 `expires_at`）；匯入而沒有 `revoked_at` 的停用列自 `updated_at` | 列保留（學校、方式、時間，**沒有**信箱、學號、撤銷原因），供稽核；信箱釋出，別的帳號可以用 |
+| **學號**（`school_verifications.student_number`）| 同上（驗證失效滿 90 天）| 同上 |
+| 學號（已核准申請列 `student_id_requests.student_number`）| 驗證仍持有同一個學號時保留（有效，或失效未滿 90 天）；否則（失效滿 90 天、或已被其他方式取代而核准已超過 90 天）改成 `cleared:<申請 id>`。注意：清除後同一學號可以再被核准，**重複使用偵測對已清除的學號不再有效** | 申請列保留（狀態、時間、審核人），沒有學號 |
+| 學號（`rejected`／`cancelled` 申請列）| 申請列 **365 天**後整列刪除（cron）| 刪除 |
+| 撤銷原因（`revoked_reason`，自由文字）| 與信箱同時清除（失效滿 90 天）| — |
+| 校園信箱確認連結（`one_time_tokens`，payload 含信箱）| 24 小時有效；過期後 1 天刪除 | — |
+| 帳號刪除 | **當下**刪除該使用者全部驗證列、宣告學校、申請列（含學號）、`school_email` token 與 `student-ids/<userId>/` 底下所有照片 | 稽核事件不含信箱與學號（365 天後刪）|
+
+每日 cron（`17 3 * * *`）執行；清除是單一 D1 batch、可重複執行。「失效」＝`is_active=0`，或 `is_active=1` 但 `expires_at` 已過且沒有續期。到期未續期的列清掉信箱後，無法再「續期已綁地址」（`school.errNoEmailToRenew`），需重新驗證一個地址。實作：`api/src/services/school-review.ts` 的 `clearInactivePii`（`INACTIVE_PII_RETENTION` ＝ 90 天）。
+
+另：同一人**以同一學號用學生證續期**時，核准會讓該人先前的已核准申請放棄這個學號（`cleared:<id>`），新的核准持有它（先前這個情況會被 `school.errStudentNumberTaken` 擋下）；別的帳號仍然不能拿。
 
 ## 6. 寄信
 
@@ -172,7 +189,7 @@ Google ID token 的 email 必須 `email_verified`、網域在該校 `google_doma
 
 ## 7. 審核流程與管理 API
 
-只有**平台管理員**（`is_platform_admin`，正式環境 session 須帶 passkey）；`/admin/*` 既有的每管理員 60/分鐘限流。UniBooks 的「地區範圍的 staff」在 UniAuth 沒有對應：見待決 2。
+需要對應的**員工權限**（[07-admin-roles.md](07-admin-roles.md)）：審核＝`student_id.review`（角色 `student_id_reviewer`，可限定地區）、驗證查詢與撤銷＝`school_verification.read`／`.revoke`（角色 `verification_manager`）；平台管理員全有。**地區範圍**：台北的審核人員看不到、也不能核准香港的申請（列表與 `pendingCount` 只含範圍內，範圍外的單一申請回 404，自行指定範圍外的 `region=` 回 403 `admin.errRegionForbidden`，照片先檢查範圍才讀取與稽核）。正式環境**所有員工**的 session 須帶 passkey；`/admin/*` 每位員工 60/分鐘限流。
 
 | 方法 路徑 | 說明 |
 | --- | --- |
@@ -184,7 +201,7 @@ Google ID token 的 email 必須 `email_verified`、網域在該校 `google_doma
 | `GET /admin/school-verifications?user=&region=&school=&active=&before=&limit=` | 驗證列表（查客服用）|
 | `POST /admin/school-verifications/{id}/revoke` `{reason}` | → 204。`is_active=0`、寫撤銷欄位、寄信、發 `school.verification_revoked`（reason `admin`）。宣告學校保留（不是要使用者重新選）|
 
-每個動作寫 `audit_events`：`admin.student_id_approved`／`rejected`／`image_viewed`、`admin.school_verification_revoked`（`actorKind:'admin'`，target 為請求或驗證 id）。管理後台頁面由 web 之後提供，這裡只有 API。
+每個動作寫 `audit_events`：`admin.student_id_approved`／`rejected`／`image_viewed`、`admin.school_verification_revoked`（`actorKind:'admin'`，target 為請求或驗證 id）。管理後台畫面在 `admin/`（掛在 `/account/admin`，另案實作），這裡是它呼叫的 API。
 
 ## 8. 事件（UniAuth → 產品）
 
@@ -232,16 +249,16 @@ Google ID token 的 email 必須 `email_verified`、網域在該校 `google_doma
 ## 12. 待決（請產品／使用者決定，不由實作者擅自答）
 
 1. **`school_prompted_at` 歸屬**：目前存在 UniAuth `users`（§2.1）。UniBooks 若認為它純屬 UI 狀態，可忽略 UniAuth 的值、只用自己的欄位，並從 `school.verified`／`school.declared` 事件補蓋。
-2. **審核人員的範圍**：UniBooks 的審核者是**地區範圍的 staff**，UniAuth 目前只有平台管理員。要不要讓 UniBooks 後台以 RPC 代理審核（需要新方法與「代表哪位 staff」的稽核欄位），或為 UniAuth 加地區範圍的審核角色？
-3. **刪帳號後的學號**：目前一併刪除（隱私優先），代價是可以「刪帳號→新帳號用同一學生證再驗證」。是否保留不可逆的學號雜湊（`school_id`＋雜湊）只用於唯一性檢查？
-4. **過期且停用的驗證列何時清**：`edu_email` 全表唯一，停用列會一直占著地址；是否設保留期（例如停用滿 N 年後釋出）？
+2. ~~審核人員的範圍~~ **已決定**：員工角色搬進 UniAuth，審核人員是 `student_id_reviewer`（可限定地區），在 UniAuth 自己的後台審核；產品後台不代理。見 [07-admin-roles.md](07-admin-roles.md)。
+3. ~~刪帳號後的學號~~ **已決定**：帳號刪除時學號與驗證、申請一併刪除（確認實作如此，有測試），**不保留雜湊**；代價是可以「刪帳號→新帳號用同一學生證再驗證」。
+4. ~~過期且停用的驗證列何時清~~ **已決定**：失效滿 **90 天**清除信箱、學號與撤銷原因（§5.1）。
 5. **跨產品**：UniCou 是否也要讀驗證（`getSchoolStatuses` 已對兩個 entrypoint 開放）？是否需要「校園 SSO 登入成功自動視為該校已驗證」（`user_identities.school_id` 已存在，這份設計**沒有**接）？
-6. **圖片格式**：沿用 UniBooks 的 JPEG／PNG／WebP／GIF、5 MiB；學生證只需要 JPEG／PNG／WebP 嗎？
+6. ~~圖片格式~~ **已決定**：不變（JPEG／PNG／WebP／GIF、5 MiB）。
 7. **Workers RPC 單次訊息大小**：5 MiB 的 `Uint8Array` 經 service binding 的實測上限尚未驗證（見報告「未驗證」）；若有問題，備案是產品直接用 `ReadableStream`。
 8. **審核通知到產品**：已提供 `school.student_id_decided` 事件；UniBooks 是否還要推播？（產品自己決定，UniAuth 已寄信。）
 
 ## 13. 對其他部分的相依
 
-- `web/`：託管頁 `/account/verify-school-email`（讀 `id`、`token`，POST 到 `/account/api/school/email/confirm`，顯示成功／已驗證／失效，三語）；管理後台頁（學生證審核列表／詳情／看圖／核准／拒絕、撤銷驗證）。
+- `web/`：託管頁 `/account/verify-school-email`（讀 `id`、`token`，POST 到 `/account/api/school/email/confirm`，顯示成功／已驗證／失效，三語）；`/account/me/school` 的資料來源是 `GET /me/school`（宣告學校、驗證、申請，附學校名稱）與公開的 `GET /schools?region=`（見 [02](02-rpc-api.md) §6）。管理後台頁（學生證審核列表／詳情／看圖／核准／拒絕、撤銷驗證）移到 `admin/`（[07](07-admin-roles.md) §10）。
 - 產品：UniBooks 改呼叫 §3 的 RPC，移除 `region_verifications`／`student_id_verifications`／`user_schools` 的寫入路徑，保留信任政策表；消費 §8 的事件；`account.merged` 的搬移不再處理這三張表。
 - 部署：建立 R2 bucket、套用 migration `0009`，見 [04-deployment.md](04-deployment.md)。

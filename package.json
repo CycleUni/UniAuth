@@ -1,9 +1,12 @@
 {
   "name": "uniauth",
   "private": true,
-  "description": "Convenience scripts over web/ and api/; each has its own package.json and lockfile.",
+  "description": "Convenience scripts over web/, admin/ and api/; each has its own package.json and lockfile. admin/ (the staff app served at /account/admin) is optional until it exists.",
   "scripts": {
-    "build": "npm --prefix web run build",
-    "check": "npm --prefix web run check && npm --prefix api run check"
+    "build": "npm --prefix web run build && npm run build:admin && npm run merge:admin",
+    "build:admin": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('admin/package.json')){console.log('admin/: no project yet, skipped');process.exit(0)}cp.execSync('npm --prefix admin run build',{stdio:'inherit'})\"",
+    "merge:admin": "node -e \"const fs=require('fs');if(!fs.existsSync('admin/dist')){console.log('admin/dist: nothing to merge');process.exit(0)}if(!fs.existsSync('web/dist'))throw new Error('build web/ first');const to='web/dist/account/admin';fs.rmSync(to,{recursive:true,force:true});fs.cpSync('admin/dist',to,{recursive:true});const h=to+'/_headers';if(fs.existsSync(h)){const t=fs.readFileSync(h,'utf8'),r='web/dist/_headers';if(!fs.existsSync(r)||!fs.readFileSync(r,'utf8').includes(t))fs.appendFileSync(r,'\\\\n'+t);fs.rmSync(h)}console.log('admin/dist merged into '+to)\"",
+    "check:admin": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('admin/package.json')){console.log('admin/: no project yet, skipped');process.exit(0)}cp.execSync('npm --prefix admin run check',{stdio:'inherit'})\"",
+    "check": "npm --prefix web run check && npm run check:admin && npm --prefix api run check"
   }
 }

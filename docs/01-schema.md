@@ -35,6 +35,7 @@
 | 學校 | `regions`、`cities`、`schools` | 共用學校主檔 |
 | | `school_sso`、`sso_flows` | 校園 OIDC 設定與流程 |
 | | `user_schools`、`school_verifications`、`student_id_requests` | 宣告的學校、信箱／學生證驗證結果、學生證申請（[06](06-school-verification.md)）|
+| 員工 | `staff_roles` | 員工角色與範圍（global／region／school），見 [07](07-admin-roles.md) |
 | 營運 | `audit_events`、`mail_sent`、`platform_settings` | 稽核、寄信去重、設定 |
 
 ## 2. 帳號
@@ -73,7 +74,7 @@ CREATE INDEX ix_users_invite_expiry   ON users (invite_expires_at) WHERE activat
 
 說明：
 - **沒有 `is_banned`**：停權只在各產品（已決定）。`is_active=0` 只代表帳號層鎖定，例如安全事件或刪除流程中。
-- **沒有 `role`**：角色在各產品；`is_platform_admin` 只用於 UniAuth 後台。
+- **沒有 `role` 欄**：員工角色在表 `staff_roles`（[07](07-admin-roles.md)）；`is_platform_admin` 是 `platform_admin` 這個角色的存放處（救援用的 SQL 啟動方式），其他角色（地區審核人員、產品管理員…）都在 `staff_roles`。
 - **`avatar_url`**：UniBooks 現有網址原樣匯入，遷移時不搬檔案；`show_avatar` 是產品偏好，留在產品。日後要集中到 UniAuth 的 R2 時，新增 `avatar_key` 再逐步轉移。
 - **UniBooks 的 `first_name／last_name／name`**：匯入時 `display_name = name`（為空則 `first_name + last_name`），`given_name／family_name` 原值帶入。
 - **邀請帳號**（UniCou 名冊匯入）：由 UniCou 呼叫 `AUTH.createInvite(email, product)` 建立 `activated_at IS NULL` 的列，14 天到期，由 Google／Apple／SSO 認領，邏輯沿用 UniCou §6.7，清理 cron 移到 UniAuth。

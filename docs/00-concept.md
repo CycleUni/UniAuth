@@ -6,7 +6,7 @@
 
 - 一個 **CycleUni 帳號**，登入 UniBooks 與 UniCou（日後可擴充更多 Uni* 產品）。
 - UniAuth 只管**身分與登入**：帳號、登入方式（密碼、Google、Apple、Passkey、校園 SSO）、工作階段驗證、稽核。
-- 各產品自己的資料（角色、學校、通知偏好、課程、訂單）**留在各產品**，以 CycleUni `user_id` 關聯。
+- 各產品自己的資料（課程內角色、通知偏好、課程、訂單）**留在各產品**；管理角色在 UniAuth（07），以 CycleUni `user_id` 關聯。
 
 ## 2. 架構：Service Binding RPC
 
@@ -84,7 +84,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 | 最後登入 | `last_login_at` | 無 | **UniAuth** | |
 | 使用者名稱 | 無 | `username`（`@handle`）| **UniAuth（已決定，全域唯一）** | 規則沿用 UniCou：3–20 字元、`a–z 0–9 _ .`、小寫、部分唯一索引、保留字清單（`RESERVED_USERNAMES` 加入 `account`、`cycleuni` 等）。見 §5.1 |
 | 服務條款同意 | 無 | `user_consents` | **UniAuth 存，文件分層** | `user_consents(user_id, document, version, accepted_at)`；`document` ＝ `cycleuni`（帳號層）、`unibooks`、`unicou`。見 §9 |
-| 角色 | `role`：user／staff／admin | `role`：student／ta／teacher／admin；`admin_scope` | **產品各自**（`product_members`）| 語意不同，不合併；UniAuth 只記是否為 CycleUni 平台管理員 |
+| 角色 | `role`：user／staff／admin | `role`：student／ta／teacher／admin；`admin_scope` | **產品各自**（`product_members`）| **已改**（[07-admin-roles.md](07-admin-roles.md)）：**管理角色（admin／staff／學校管理員、地區範圍）的資料搬進 UniAuth**（`staff_roles`），產品用 RPC `getStaffScopes`／`checkStaff` 取得並自己執行；課程內角色（teacher／ta／student）仍在 UniCou |
 | 學校 | `user_schools`、`schools`、`region_verifications`、`student_id_verifications` | `school_id`、`schools` | **UniAuth**：學校主檔（§5.3）＋學校驗證三組資料（宣告學校、信箱驗證、學生證驗證，已決定搬入，見 [06-school-verification.md](06-school-verification.md)）；交易信任政策留 UniBooks | UniCou 的 `school_id` 指向主檔 id |
 | 通知偏好 | `notify_*` | `notify_prefs_json` | **產品各自** | |
 | 推播裝置 | `push_devices` | `device_tokens` | **產品各自** | |

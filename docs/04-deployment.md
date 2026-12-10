@@ -4,7 +4,7 @@
 
 ## 1. 順序
 
-1. 建置託管頁：`cd web && npm ci && npm run build`（產生 `web/dist`，Worker 的 Static Assets 從這裡提供 `/account/*`；沒建置就部署會缺頁面或失敗）。
+1. 建置託管頁：`cd web && npm ci && npm run build`（產生 `web/dist`，Worker 的 Static Assets 從這裡提供 `/account/*`；沒建置就部署會缺頁面或失敗）。**管理後台**（repo 根的 `admin/`，掛在 `/account/admin`）存在時，改在 repo 根目錄執行 `npm run build`：它先建 `web/`，再建 `admin/`，最後把 `admin/dist` 併進 `web/dist/account/admin`（一個 Worker 只有一個 assets 目錄；`admin/` 還沒有時自動略過，見 [07](07-admin-roles.md) §10）。管理後台要設 `base: '/account/admin'`，自己的標頭寫在 `admin/public/_headers`（用絕對路徑 `/account/admin/*`，併入時會附加到 `web/dist/_headers`）。
 2. 建立 Cloudflare 資源並部署 **UniAuth**（`uniauth` Worker）。
 3. 套用 UniAuth 的 D1 migration，填好 §3、§4、§5 的設定。
 4. 匯入 UniBooks 使用者（[03-unibooks-migration.md](03-unibooks-migration.md)）。
@@ -26,7 +26,7 @@
 | R2 | `uniauth-student-ids`（binding `UNIAUTH_STUDENT_IDS`）| 學生證照片（個資）。**私有**：不要綁自訂網域、不要開 r2.dev；只有 Worker 的管理端點讀得到（`/admin/student-id-requests/{id}/image`）。照片在審核決定或取消當下刪除，審核中最久 30 天，每日 cron 另掃孤兒物件（[06](06-school-verification.md) §5）。**首次部署前先建立**：`wrangler r2 bucket create uniauth-student-ids`（其他資源會依名稱自動建立，R2 也會，但私有設定請在建立時確認）；建議在 bucket 設定開啟加密預設（R2 預設即加密）並限制只有這個 Worker 的 API token 可存取 |
 | Queue | `uniauth-mail` ＋ `uniauth-mail-dlq` | 寄信，失敗退避重試，最後進 DLQ |
 | Queue | `uniauth-events-unibooks`、`uniauth-events-unicou` | 事件給產品；**消費端在產品的 Worker**（各自的 `wrangler.jsonc` 已列為 consumer，並各有 DLQ） |
-| Cron | `17 3 * * *`、`*/10 * * * *` | 每日清理；每 10 分鐘重送被佇列拒收的事件 |
+| Cron | `17 3 * * *`、`*/10 * * * *` | 每日清理（含學校資料維護：失效驗證滿 90 天清除信箱與學號，06 §5.1）；每 10 分鐘重送被佇列拒收的事件 |
 
 ## 3. UniAuth 的變數與密鑰
 
@@ -85,15 +85,17 @@
 - Passkey 跨來源（Related Origin Requests）的瀏覽器支援：Chrome／Edge 128+、Safari 18+；Firefox 不支援；1Password 等密碼管理器可能不支援 related origins。產品必須用 `PublicKeyCredential.getClientCapabilities()` 檢查 `relatedOrigins`，不支援時隱藏 passkey 或導向 `/account` 託管頁，並保留密碼／Google／Apple 的路徑（見 `02-rpc-api.md` §3.5）。
 - 把 `isActive` 設為 `false` 會讓該產品的**所有 RPC 呼叫**立刻被拒（`common.errForbidden`）。
 
-### 5.2 第一位管理員
+### 5.2 第一位管理員與員工角色
 
-管理 API 與 `/account/admin-terms` 只給 `is_platform_admin = 1` 的使用者，**且正式環境要用 passkey 登入**。沒有介面可以授予，用 SQL：
+管理 API 與管理後台只給**有員工角色**的帳號（[07](07-admin-roles.md)），**正式環境所有員工都要用 passkey 登入**。第一位平台管理員沒有介面可以授予，用 SQL（救援方式不變，`users.is_platform_admin` 就是 `platform_admin` 角色）：
 
 ```bash
 wrangler d1 execute uniauth --remote --command "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
 ```
 
-先在 `/account` 註冊並新增一把 passkey，再執行上面的指令。
+先在 `/account` 註冊並新增一把 passkey，再執行上面的指令。之後其他人的角色都用 `POST /admin/staff`（或之後的後台畫面）授予與撤銷，並寫稽核；地區審核人員＝`student_id_reviewer`＋`scopeType:'region'`。既有的 UniBooks／UniCou 管理員用遷移工具對應成角色（03〈員工角色〉）；**遷移不會把任何人升成平台管理員**。最後一位平台管理員無法用 API 撤銷。
+
+部署時 migration `0010`（`staff_roles`）要跟程式一起套用（`npm run deploy` 會先套）；它只新增一張表，既有的 `is_platform_admin` 不動。
 
 ### 5.3 Turnstile 必須共用同一組
 
@@ -121,6 +123,8 @@ UniBooks 與 UniCou 在 `AUTH_BACKEND=uniauth` 時**不自己驗證** Turnstile�
 | UniCou | 同上 | 同上 |
 | 兩者 | service binding：`AUTH`（UniBooks，entrypoint `UniBooksClient`）、`UNICOU_AUTH`（UniCou，entrypoint `UniCouClient`） | `entrypoint` 決定產品身分，不可互換 |
 | 兩者 | queue consumer：`uniauth-events-unibooks`／`uniauth-events-unicou` | 事件消費端；用 `eventId` 去重（KV 保存 2 天） |
+
+**員工角色（管理後台權限）**：切換後，產品的管理員／staff／地區範圍以 RPC `getStaffScopes`／`checkStaff` 取得（`unibooks.admin`／`unibooks.staff`；`unicou.admin`／`unicou.school_admin`），並訂閱 `staff.changed` 清快取（[07](07-admin-roles.md) §6）。切換前先用遷移工具把既有管理員匯成角色，否則切換後沒有人是管理員。產品自己的後台仍要自己要求 passkey／二次驗證（RPC 只收 `userId`）。
 
 **切換後仍由產品自己處理**：passkey 登入、信箱變更、`/password/remove`。學校驗證（信箱、學生證、宣告的學校）改由 UniAuth 處理（RPC，見 `06-school-verification.md`），產品保留自己的信任政策。passkey 在 UniBooks 的 RP ID 是 `unibooks.app`，與 UniAuth 的 `cycleuni.com` 不同，所以不會搬進來（匯入工具會列出原本開啟 passkey 二次驗證的人，需通知他們重新新增）。
 

@@ -16,6 +16,8 @@
     { "pattern": "cycleuni.com/.well-known/webauthn", "zone_name": "cycleuni.com" },
   ],
   "dev": { "port": 8787, "host": "localhost:8787" },
+  // The staff app (../admin, built later) is served from the SAME directory: the repository root `npm run build` builds web/, then merges
+  // admin/dist into web/dist/account/admin (a Worker has one assets directory). It calls /account/api/admin/*; docs/07-admin-roles.md §10.
   // Hosted pages: the Astro build of ../web (run `npm run build` there first), dist/account/<name>.html served as /account/<name>,
   // bundles under /account/_astro/*; only the API and the well-known document reach the Worker code first.
   "assets": {
