@@ -479,7 +479,7 @@
 | 平台設定 | `settings.read`；改需 `settings.write` | `GET /admin/settings`、`PUT /admin/settings/{key}` |
 | 稽核紀錄 | `audit.read` | `GET /admin/audit?action=&actor=&target=&before=` |
 
-**API 沒有、UI 也沒有做的**：建立或刪除 client；單一學校的 PATCH（用 import 的單筆項目代替）；列出地區／城市的管理路由（員工角色的地區選單與學校主檔的地區篩選改由 `GET /admin/schools` 推出地區，沒有 `schools.read` 時改成手動輸入代碼）；使用者的「全部列出」或依狀態篩選；稽核的日期範圍（只有 `before` 游標，同一毫秒的事件翻頁時可能被略過）；撤銷時的稽核對象是被授權者而不是授權列。
+**API 沒有、UI 也沒有做的**：建立或刪除 client；單一學校的 PATCH（用 import 的單筆項目代替）；列出地區／城市的管理路由（員工角色的地區選單與學校主檔的地區篩選改由 `GET /admin/schools` 推出地區，沒有 `schools.read` 時改成手動輸入代碼）；使用者的「全部列出」或依狀態篩選；稽核的日期範圍（只有 `before` 游標，同一毫秒的事件翻頁時可能被略過）。
 
 ### 15.3 共用樣式與程式的方式
 
