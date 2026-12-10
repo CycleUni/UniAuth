@@ -13,7 +13,7 @@ $("#form").addEventListener("submit", async (ev) => {
       email: $<HTMLInputElement>("#email").value,
       turnstile: token(),
     });
-    show(msg, t("pending"));
+    show(msg, t("pending"), "ok");
   } catch (e) {
     show(msg, errorText(e), "error");
   }

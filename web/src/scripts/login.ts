@@ -1,4 +1,5 @@
-import { ssoError } from "../i18n/runtime";
+import { ssoError, t } from "../i18n/runtime";
+import { productOfReturn } from "../lib/products";
 import { $, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { finishSignIn, goto, returnTarget, type SignInResult } from "../lib/session";
@@ -9,6 +10,11 @@ import { startTurnstile } from "../lib/turnstile";
 const msg = $("#msg");
 const qs = new URLSearchParams(location.search);
 const ret = encodeURIComponent(returnTarget());
+const product = productOfReturn(returnTarget());
+if (product) {
+  $("#context").textContent = t("signInToProduct", { product });
+  $("#context").classList.remove("hidden");
+}
 $<HTMLAnchorElement>("#reg").href = `/account/register?return=${ret}`;
 if (qs.get("sso_error")) show(msg, ssoError(qs.get("sso_error")!), "error");
 
@@ -82,9 +88,7 @@ try {
   );
   for (const s of schools) {
     const a = document.createElement("a");
-    a.className = "button secondary";
-    a.style.display = "block";
-    a.style.textAlign = "center";
+    a.className = "button secondary full";
     a.href = `/account/api/sso/start?school=${encodeURIComponent(s.id)}&return_to=${ret}`;
     a.textContent = s.buttonLabel ?? s.translations?.[document.documentElement.lang]?.name ?? s.name;
     $("#schools").append(a);

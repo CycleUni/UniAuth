@@ -1,0 +1,23 @@
+// The footer links (CycleUni's own terms and privacy pages) come from the server's configuration (about.cycleuni), so no
+// address is written into the pages. Until it is known the links stay hidden.
+import { afterApply, lang } from "../i18n/runtime";
+import { config } from "../lib/api";
+
+const terms = document.querySelector<HTMLAnchorElement>("#foot-terms");
+const privacy = document.querySelector<HTMLAnchorElement>("#foot-privacy");
+let base = "";
+
+function fill(): void {
+  if (!base || !terms || !privacy) return;
+  const prefix = lang === "en" ? "en/" : ""; // the About site has Chinese at the root and English under en/
+  terms.href = `${base}${prefix}terms`;
+  privacy.href = `${base}${prefix}privacy`;
+  terms.hidden = privacy.hidden = false;
+}
+afterApply(fill);
+config()
+  .then((c) => {
+    base = c.about.cycleuni ?? "";
+    fill();
+  })
+  .catch(() => undefined);

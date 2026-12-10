@@ -1,12 +1,13 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import Msg from "../../components/Msg.astro";
+import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
-<Layout title="條款版本 · CycleUni" noindex>
-  <div class="card">
-    <h1>條款版本</h1>
-    <Msg role="status" />
+<Layout titleKey="adminTermsTitle" noindex>
+  <div class="admin">
+    <h1 data-t="adminTermsTitle">{zh.adminTermsTitle}</h1>
+    <Msg role="status" loading />
     <div id="list" class="stack"></div>
   </div>
   <script>

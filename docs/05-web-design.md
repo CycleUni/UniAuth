@@ -101,12 +101,12 @@
   [ Turnstile（需要時才佔高度）]
   [          登入          ]       ← 主要按鈕，滿版（手機）／400px
   ───────────── 或 ─────────────
-  [ Google ]                       ← 社群登入：次要按鈕（ghost），同高
+  [ Google ]                       ← 社群登入：次要按鈕（ghost），同高（有設定時才出現）
   [ 使用 passkey 登入 ]
   [ 使用學校帳號 ]
   還沒有帳號？ 建立帳號
 ```
-連結「忘記密碼」放在密碼欄標籤列右側（UniBooks 放在欄位下方；此處縮短垂直長度），與「建立帳號」皆為 44px 點擊高度。
+連結「忘記密碼」「建立帳號」放在主要按鈕下方，各為 44px 點擊高度（觸控）。
 
 ### 5.3 註冊、忘記密碼、重設密碼
 
@@ -202,7 +202,7 @@
 | `--raised` 對話框 | `#FFFFFF` | `#292723` | About `--raised`；UniBooks `--surface-raised` |
 | `--ink` | `#1F2933` | `#EDE8DE` | 三處相同 |
 | `--ink-soft` | `#4A555F` | `#C4BDB0` | 三處相同 |
-| `--muted` | `#647079`（對 paper 4.9:1） | `#9B9488` | 三處相同 |
+| `--muted` | `#647079` | `#9B9488` | 三處相同 |
 | `--line`（裝飾線） | `#D9D4CB` | `#3B382E` | 三處相同 |
 | `--line-strong`（互動邊界，≥ 3:1） | `#948A76` | `#787262` | UniBooks／UniCou 淺色；About 深色 |
 | `--accent` | `#264A7A` | `#8FB0E8` | About／UniCou（藍墨） |
@@ -308,7 +308,13 @@
 | 停用 | opacity .5，`cursor: not-allowed` |
 | 離線／服務不可用 | 沿用 `errUnavailable`／`errInternal` 訊息條 |
 
-## 12. 實作對照
+## 12. 實測對比（實作後）
+
+對比（淺／深）：內文 ink／paper 13.5／14.7；muted／paper 4.66／5.96（卡片上 5.08／5.15）；連結 accent／paper 8.2／8.1；主要按鈕 8.96／8.14；輸入框邊 line-strong／card 3.41／3.23；錯誤訊息 7.87／8.04；成功訊息 7.08／8.11；危險按鈕字／card 6.54／5.38。全部達 AA。
+
+與 UniBooks 對照（`localhost:8788/tw/terms`、登入後的畫面）吻合處：暖紙底與 1px 細線標題列、襯線字標、6px 的 ghost／primary 按鈕（`--line-strong` 邊）、對話框的紙面與輕邊框、14px 內文與 16px 觸控輸入、停用按鈕以降低不透明度表示。刻意不同處：強調色為 About 站的藍墨（UniBooks 為綠）、面板 8px 圓角且無陰影（UniBooks 卡片 16px 有陰影）。
+
+## 13. 實作對照
 
 1. `styles.css`：§7 的 token（Handout 色盤與深色）、無陰影的面板、設定列、同意列、頁首頁尾。
 2. `Layout.astro`：頁首（字標＋語言）、略過連結、`<main>`、頁尾（連結由 `shell.ts` 依 `/config` 填入）。
@@ -319,7 +325,7 @@
 
 不變：網址、元素 id、`data-t` key、API 呼叫、CSP（無內嵌 script／style／style 屬性）。
 
-## 13. 待決事項（請使用者決定，不自行發明）
+## 14. 待決事項（請使用者決定，不自行發明）
 
 1. **CycleUni 標誌**：目前沒有任何標誌檔（UniBooks 有 `logo-mark.svg`／`wordmark.svg`，About 站只有文字）。頁首暫用文字字標。是否要設計一個？
 2. **客服／說明連結與信箱**：`api` 的 `MAIL_SUPPORT` 為空。頁尾是否放「說明」？連到哪裡？

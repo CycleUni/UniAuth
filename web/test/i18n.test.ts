@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DICTS, LANGS, errorTextFor, pickLang, ssoErrorText, translate } from "../src/i18n";
+/// <reference types="vite/client" />
+import { DICTS, LANGS, asLang, errorTextFor, format, pickLang, resolveLang, ssoErrorText, translate } from "../src/i18n";
 
 describe("dictionaries", () => {
-  it("has zh-TW and en", () => {
-    expect([...LANGS].sort()).toEqual(["en", "zh-TW"]);
+  it("has zh-TW, zh-HK and en", () => {
+    expect([...LANGS].sort()).toEqual(["en", "zh-HK", "zh-TW"]);
   });
 
   // Every language must have exactly the keys of every other language: a missing key silently shows English (or the raw key),
@@ -20,20 +21,74 @@ describe("dictionaries", () => {
     });
   }
 
+  // {name} placeholders must be the same in every language, or a page fills one language's text wrongly.
+  it("uses the same placeholders in every language", () => {
+    const holders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    for (const key of Object.keys(DICTS["zh-TW"]) as (keyof (typeof DICTS)["zh-TW"])[])
+      for (const lang of LANGS) expect([key, holders(DICTS[lang][key])]).toEqual([key, holders(DICTS["zh-TW"][key])]);
+  });
+
+  it("has no bilingual 'A · B' text and no Chinese in the English texts", () => {
+    for (const lang of LANGS)
+      for (const [key, value] of Object.entries(DICTS[lang]))
+        expect([lang, key, /[\u4e00-\u9fff]\s*[·・|/]\s*[A-Za-z]|[A-Za-z]\s*[·・|/]\s*[\u4e00-\u9fff]/.test(value)]).toEqual([lang, key, false]);
+    // the language names are the one place all languages share the same native text
+    const native = new Set(["langZhTW", "langZhHK", "langEn"]);
+    for (const [key, value] of Object.entries(DICTS.en)) if (!native.has(key)) expect([key, /[\u4e00-\u9fff]/.test(value)]).toEqual([key, false]);
+  });
+
   it("has a generic error text, which the fallbacks depend on", () => {
     for (const lang of LANGS) expect(DICTS[lang].errInternal).toBeTruthy();
   });
 });
 
 describe("pickLang", () => {
-  it("uses zh-TW for any Chinese browser language and English otherwise", () => {
+  it("uses zh-HK for Hong Kong and Macau, zh-TW for any other Chinese and English otherwise", () => {
+    expect(pickLang("zh-HK")).toBe("zh-HK");
+    expect(pickLang("zh-hk")).toBe("zh-HK");
+    expect(pickLang("zh-MO")).toBe("zh-HK");
+    expect(pickLang("zh-Hant-HK")).toBe("zh-HK");
     expect(pickLang("zh-TW")).toBe("zh-TW");
+    expect(pickLang("zh-Hant-TW")).toBe("zh-TW");
+    expect(pickLang("zh-CN")).toBe("zh-TW");
     expect(pickLang("zh-Hans-CN")).toBe("zh-TW");
     expect(pickLang("ZH")).toBe("zh-TW");
     expect(pickLang("en-US")).toBe("en");
     expect(pickLang("ja")).toBe("en");
     expect(pickLang(undefined)).toBe("en");
     expect(pickLang("")).toBe("en");
+  });
+});
+
+describe("resolveLang", () => {
+  it("prefers ?lang=, then the saved choice, then the browser", () => {
+    expect(resolveLang({ query: "en", stored: "zh-HK", browser: "zh-TW" })).toBe("en");
+    expect(resolveLang({ query: null, stored: "zh-HK", browser: "en-US" })).toBe("zh-HK");
+    expect(resolveLang({ query: null, stored: null, browser: "zh-MO" })).toBe("zh-HK");
+    expect(resolveLang({ browser: "fr" })).toBe("en");
+  });
+  it("ignores a query or saved value that is not one of our languages", () => {
+    expect(resolveLang({ query: "fr", stored: "zh-TW", browser: "en" })).toBe("zh-TW");
+    expect(resolveLang({ query: "<x>", stored: "junk", browser: "zh-HK" })).toBe("zh-HK");
+    expect(asLang("ZH-hk")).toBe("zh-HK");
+    expect(asLang("zh")).toBeUndefined();
+  });
+});
+
+describe("format", () => {
+  it("fills {name} placeholders and leaves unknown ones", () => {
+    expect(format("{a} of {b} {c}", { a: 1, b: "x" })).toBe("1 of x {c}");
+    expect(format("plain")).toBe("plain");
+  });
+});
+
+// Every user-visible string lives in src/i18n. A page, component, layout or script with Chinese text of its own would show
+// that text in every language.
+describe("source text", () => {
+  const files = import.meta.glob(["../src/**/*.{ts,astro,css}", "!../src/i18n/**"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  it("has no Chinese outside src/i18n", () => {
+    expect(Object.keys(files).length).toBeGreaterThan(20);
+    expect(Object.entries(files).filter(([, text]) => /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test(text)).map(([f]) => f)).toEqual([]);
   });
 });
 

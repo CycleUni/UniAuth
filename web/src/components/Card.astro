@@ -1,14 +1,16 @@
 ---
-// The white card of the narrow pages: a title (translated by the page script through `tkey`) and the content.
+// The content block of an authentication page: an optional kicker above the title (the product being signed in to), the title
+// (from the dictionary, translated by the page script) and the content. No box: the form sits on the page.
+import { zhTW as zh, type Key } from "../i18n/zh-TW";
 interface Props {
-  title: string;
-  tkey?: string;
+  tkey: Key;
   titleId?: string;
 }
-const { title, tkey, titleId } = Astro.props;
+const { tkey, titleId } = Astro.props;
 ---
 
-<div class="card">
-  <h1 id={titleId} data-t={tkey}>{title}</h1>
+<div class="auth">
+  <slot name="kicker" />
+  <h1 id={titleId} data-t={tkey}>{zh[tkey]}</h1>
   <slot />
 </div>

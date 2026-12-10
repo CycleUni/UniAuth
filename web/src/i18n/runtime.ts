@@ -1,12 +1,67 @@
-// Browser side: picks the language from the browser and translates the `data-t` / `data-tp` elements of the page once.
+// Browser side: picks the language (?lang=, the saved choice, the browser), translates the `data-t` / `data-tp` / `data-tl` / `data-tt`
+// elements and the document title once, and wires the header language switcher.
 // Importing this module is what applies the translation, so it must be the first import of a page script.
-import { errorTextFor, pickLang, ssoErrorText, translate, type Lang } from "./index";
+import { LANG_STORAGE_KEY, asLang, errorTextFor, resolveLang, ssoErrorText, translate, type Lang } from "./index";
 
-export const lang: Lang = pickLang(navigator.language);
-export const t = (key: string): string => translate(lang, key);
+const saved = (): string | null => {
+  try {
+    return localStorage.getItem(LANG_STORAGE_KEY);
+  } catch {
+    return null; // storage blocked: the choice just does not persist
+  }
+};
+
+export let lang: Lang = resolveLang({ query: new URLSearchParams(location.search).get("lang"), stored: saved(), browser: navigator.language });
+export const t = (key: string, vars?: Record<string, string | number>): string => translate(lang, key, vars);
 export const errorTextOf = (code: string | undefined): string => errorTextFor(lang, code);
 export const ssoError = (param: string): string => ssoErrorText(lang, param);
+/** Date and time in the active language; a missing time reads "never". */
+export const fmtTime = (ms?: number | null): string => (ms ? new Date(ms).toLocaleString(lang) : t("never"));
 
-document.documentElement.lang = lang;
-for (const el of document.querySelectorAll<HTMLElement>("[data-t]")) el.textContent = t(el.dataset.t!);
-for (const el of document.querySelectorAll<HTMLInputElement>("[data-tp]")) el.placeholder = t(el.dataset.tp!);
+function apply(): void {
+  const root = document.documentElement;
+  root.lang = lang;
+  if (root.dataset.title) document.title = `${t(root.dataset.title)} | ${t("brand")}`;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-t]")) el.textContent = t(el.dataset.t!);
+  for (const el of document.querySelectorAll<HTMLInputElement>("[data-tp]")) el.placeholder = t(el.dataset.tp!);
+  for (const el of document.querySelectorAll<HTMLElement>("[data-tl]")) el.setAttribute("aria-label", t(el.dataset.tl!));
+  for (const el of document.querySelectorAll<HTMLElement>("[data-tt]")) el.title = t(el.dataset.tt!);
+  const switcher = document.querySelector<HTMLSelectElement>("#lang-switch");
+  if (switcher) switcher.value = lang;
+  root.classList.add("i18n-ready");
+  for (const fn of applied) fn();
+}
+
+const applied: (() => unknown)[] = [];
+/** Runs after every language application (shared page furniture such as the footer links). */
+export const afterApply = (fn: () => unknown): void => void applied.push(fn);
+
+const listeners: (() => unknown)[] = [];
+/** A page that can redraw its own dynamic text registers here; without one, a language change reloads the page. */
+export const onLangChange = (fn: () => unknown): void => void listeners.push(fn);
+
+/** Switch language and remember the choice. */
+export function setLang(next: string, persist = true): void {
+  const chosen = asLang(next);
+  if (!chosen) return;
+  if (persist)
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, chosen);
+    } catch {
+      /* not persisted */
+    }
+  // An explicit ?lang= would win over the new choice on reload, so it goes.
+  const url = new URL(location.href);
+  if (persist && url.searchParams.has("lang")) {
+    url.searchParams.delete("lang");
+    history.replaceState(null, "", url);
+  }
+  if (chosen === lang) return;
+  lang = chosen;
+  if (!listeners.length) return location.reload();
+  apply();
+  for (const fn of listeners) fn();
+}
+
+apply();
+document.querySelector<HTMLSelectElement>("#lang-switch")?.addEventListener("change", (ev) => setLang((ev.target as HTMLSelectElement).value));

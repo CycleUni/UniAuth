@@ -8,7 +8,7 @@ try {
     id: q.get("id") ?? "",
     token: q.get("token") ?? "",
   });
-  show($("#msg"), t("done"));
+  show($("#msg"), t("done"), "ok");
 } catch (e) {
   show($("#msg"), errorText(e), "error");
 }

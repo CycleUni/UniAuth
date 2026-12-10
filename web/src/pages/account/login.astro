@@ -8,11 +8,12 @@ import SocialButtons from "../../components/SocialButtons.astro";
 import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
-<Layout title="登入 · CycleUni">
-  <Card title={zh.signIn} tkey="signIn">
+<Layout titleKey="signIn">
+  <Card tkey="signIn">
+    <p id="context" class="kicker hidden" slot="kicker"></p>
     <form id="form" class="stack" method="post" novalidate>
-      <Field id="email" label={zh.email} tkey="email" type="email" autocomplete="username webauthn" required />
-      <Field id="password" label={zh.password} tkey="password" type="password" autocomplete="current-password" required />
+      <Field id="email" tkey="email" type="email" autocomplete="username webauthn" required />
+      <Field id="password" tkey="password" type="password" autocomplete="current-password" required />
       <TurnstileSlot />
       <button class="full" id="submit" data-t="signIn">{zh.signIn}</button>
     </form>
@@ -20,7 +21,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
     <div class="links">
       <a href="/account/forgot-password" data-t="forgot">{zh.forgot}</a><a id="reg" href="/account/register" data-t="register">{zh.register}</a>
     </div>
-    <hr />
+    <div class="or" role="separator"><span data-t="or">{zh.or}</span></div>
     <SocialButtons />
   </Card>
   <script>

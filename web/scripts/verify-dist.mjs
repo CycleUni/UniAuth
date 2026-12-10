@@ -2,6 +2,8 @@
 // every script/stylesheet is a same-origin file under /account/_astro that exists, and every page is where Static Assets expects it.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { zhTW } from '../src/i18n/zh-TW.ts';
+import { en } from '../src/i18n/en.ts';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
 const problems = [];
@@ -29,8 +31,26 @@ for (const file of htmlFiles) {
   for (const m of html.matchAll(/<script\b([^>]*)>/g)) {
     const src = m[1].match(/\ssrc="([^"]+)"/)?.[1];
     if (!src) problems.push(`${name}: inline <script>`);
-    else if (!src.startsWith('/account/_astro/') || !existsSync(join(dist, src))) problems.push(`${name}: script ${src} is not a built file under /account/_astro`);
+    else if (src === '/account/boot.js') {
+      if (!existsSync(join(dist, src))) problems.push(`${name}: ${src} is missing`);
+    } else if (!src.startsWith('/account/_astro/') || !existsSync(join(dist, src))) problems.push(`${name}: script ${src} is not a built file under /account/_astro`);
   }
+  // Language: the static text is zh-TW and must be the dictionary's own text (so the script can replace it), never a hardcoded
+  // or bilingual string; the page must load the early boot script that hides it until the language is applied.
+  if (!html.includes('src="/account/boot.js"')) problems.push(`${name}: no early boot script (/account/boot.js)`);
+  const dictionary = new Set(Object.values(zhTW));
+  const cjk = /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/;
+  const body = html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
+  for (const m of body.matchAll(/>([^<>]+)</g)) {
+    const text = m[1].trim().replace(/ \| CycleUni$/, '');
+    if (cjk.test(text) && !dictionary.has(text)) problems.push(`${name}: text not from the dictionary: ${text}`);
+    if (/·/.test(text) && cjk.test(text)) problems.push(`${name}: bilingual-looking text: ${text}`);
+  }
+  for (const m of body.matchAll(/\s(?:aria-label|title|placeholder|alt)="([^"]*)"/g))
+    if (cjk.test(m[1]) && !dictionary.has(m[1])) problems.push(`${name}: attribute text not from the dictionary: ${m[1]}`);
+  // Every data-t key must exist in both dictionaries.
+  for (const m of body.matchAll(/\sdata-(?:t|tp|tl|tt|title)="([^"]+)"/g))
+    if (!(m[1] in zhTW) || !(m[1] in en)) problems.push(`${name}: unknown i18n key ${m[1]}`);
   if (/<style\b/i.test(html)) problems.push(`${name}: inline <style>`);
   if (/\sstyle\s*=/i.test(html)) problems.push(`${name}: style attribute`);
   if (/\son[a-z]+\s*=/i.test(html)) problems.push(`${name}: event-handler attribute`);

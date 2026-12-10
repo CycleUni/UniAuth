@@ -7,13 +7,13 @@ import TurnstileSlot from "../../components/TurnstileSlot.astro";
 import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
-<Layout title="註冊 · CycleUni">
-  <Card title={zh.register} tkey="register">
+<Layout titleKey="register">
+  <Card tkey="register">
+    <p id="context" class="kicker hidden" slot="kicker"></p>
     <form id="form" class="stack" method="post" novalidate>
-      <Field id="name" label={zh.displayName} tkey="displayName" autocomplete="name" maxlength={50} required />
-      <Field id="email" label={zh.email} tkey="email" type="email" autocomplete="email" required />
-      <!-- Static text is the short label; the script shows the longer "new password" text. -->
-      <Field id="password" label="密碼" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
+      <Field id="name" tkey="displayName" autocomplete="name" maxlength={50} required />
+      <Field id="email" tkey="email" type="email" autocomplete="email" required />
+      <Field id="password" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
       <TurnstileSlot />
       <button class="full" data-t="register">{zh.register}</button>
     </form>

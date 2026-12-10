@@ -1,9 +1,11 @@
-import { t } from "../i18n/runtime";
+import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
 import { ApiError, api, errorText } from "../lib/api";
 import { goto } from "../lib/session";
 import { createCredential, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
+
+const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
 
 interface Me {
   displayName: string;
@@ -21,7 +23,6 @@ interface Me {
 const msg = $("#msg");
 let me: Me;
 
-const fmt = (ms?: number | null) => (ms ? new Date(ms).toLocaleString() : "—");
 function row(title: string, detail: string, ...buttons: HTMLElement[]): HTMLElement {
   const r = document.createElement("div");
   r.className = "row";
@@ -29,12 +30,17 @@ function row(title: string, detail: string, ...buttons: HTMLElement[]): HTMLElem
   text.textContent = title;
   if (detail) {
     const small = document.createElement("small");
-    small.style.display = "block";
     small.textContent = detail;
     text.append(small);
   }
   r.append(text, ...buttons);
   return r;
+}
+function emptyNote(text: string): HTMLElement {
+  const p = document.createElement("p");
+  p.className = "muted empty";
+  p.textContent = text;
+  return p;
 }
 function button(label: string, onClick: () => unknown, cls = "secondary"): HTMLButtonElement {
   const b = document.createElement("button");
@@ -53,9 +59,6 @@ async function withReauth<T>(fn: () => Promise<T>): Promise<T | void> {
     if (!(e instanceof ApiError) || e.code !== "auth.errRecentSignInRequired") throw e;
     if (!me.hasPassword) return goto(`/account/login?return=${encodeURIComponent("/account")}`);
     const dlg = $<HTMLDialogElement>("#reauth");
-    $("#reauth-title").textContent = t("reauthTitle");
-    $("#reauth-ok").textContent = t("confirm");
-    $("#reauth-cancel").textContent = t("cancel");
     $<HTMLInputElement>("#reauth-password").value = "";
     dlg.showModal();
     const choice = await new Promise<string>((resolve) => dlg.addEventListener("close", () => resolve(dlg.returnValue), { once: true }));
@@ -67,12 +70,13 @@ async function withReauth<T>(fn: () => Promise<T>): Promise<T | void> {
     return fn();
   }
 }
-const act = async (fn: () => Promise<unknown>, ok = t("done")) => {
+const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done")) => {
   try {
     show(msg, "");
     await withReauth(fn);
-    show(msg, ok);
-    await load();
+    show(msg, ok(), "ok");
+    onLangChange(() => load());
+await load();
   } catch (e) {
     show(msg, errorText(e), "error");
   }
@@ -87,26 +91,36 @@ async function load(): Promise<void> {
   $<HTMLInputElement>("#display").value = me.displayName;
   $<HTMLInputElement>("#given").value = me.givenName ?? "";
   $<HTMLInputElement>("#family").value = me.familyName ?? "";
-  $<HTMLSelectElement>("#locale").value = me.locale;
+  $<HTMLSelectElement>("#locale").value = lang;
   $<HTMLInputElement>("#username").value = me.username ?? "";
   $("#email").textContent = me.email;
-  $("#verified").textContent = me.emailVerified ? "✓" : "";
+  const verified = $("#verified");
+  verified.textContent = me.emailVerified ? t("emailVerified") : t("emailUnverified");
+  verified.classList.toggle("ok", me.emailVerified);
+  $("#who-name").textContent = me.displayName;
+  $("#avatar").textContent = [...me.displayName.trim()][0]?.toUpperCase() ?? "";
   $<HTMLInputElement>("#required").checked = me.passkeyRequired;
   $("#current-wrap").classList.toggle("hidden", !me.hasPassword);
   $("#drop-password").classList.toggle("hidden", !me.hasPassword);
 
   const methods = $("#method-list");
   methods.replaceChildren();
-  if (me.hasPassword) methods.append(row(t("password"), ""));
+  const names: string[] = [];
+  if (me.hasPassword) {
+    methods.append(row(t("password"), ""));
+    names.push(t("password"));
+  }
   for (const i of me.identities) {
+    names.push(i.provider === "sso" ? t("school") : (PROVIDERS[i.provider] ?? i.provider));
     methods.append(
       row(
-        i.provider === "sso" ? `${t("school")} (${i.schoolId})` : i.provider,
+        i.provider === "sso" ? `${t("school")} (${i.schoolId})` : (PROVIDERS[i.provider] ?? i.provider),
         i.email ?? "",
         button(t("remove"), () => act(() => api("DELETE", `/me/identities/${i.provider}`))),
       ),
     );
   }
+  $("#ov-methods").textContent = names.join(", ") || t("noneYet");
   const link = $("#google-link");
   link.replaceChildren();
   if (!me.identities.some((i) => i.provider === "google")) {
@@ -116,11 +130,13 @@ async function load(): Promise<void> {
   const keys = await api<{ passkeys: { id: string; name: string; createdAt?: number; lastUsedAt?: number }[] }>("GET", "/me/passkeys");
   const list = $("#passkey-list");
   list.replaceChildren();
+  $("#ov-passkeys").textContent = keys.passkeys.length ? t("passkeyCount", { count: keys.passkeys.length }) : t("noneYet");
+  if (!keys.passkeys.length) list.append(emptyNote(t("passkeyEmpty")));
   for (const k of keys.passkeys)
     list.append(
       row(
         k.name,
-        `${fmt(k.createdAt)} · ${fmt(k.lastUsedAt)}`,
+        t("passkeyMeta", { created: fmtTime(k.createdAt), used: fmtTime(k.lastUsedAt) }),
         button(t("remove"), () => act(() => api("DELETE", `/me/passkeys/${encodeURIComponent(k.id)}`))),
       ),
     );
@@ -132,27 +148,30 @@ async function load(): Promise<void> {
   for (const s of sessions) {
     devices.append(
       row(
-        s.label ?? "—",
-        `${fmt(s.lastSeenAt)}${s.current ? " · ✓" : ""}`,
+        s.label ?? t("devices"),
+        s.current ? `${t("thisDevice")}, ${t("lastActive", { time: fmtTime(s.lastSeenAt) })}` : t("lastActive", { time: fmtTime(s.lastSeenAt) }),
         ...(s.current ? [] : [button(t("remove"), () => act(() => api("DELETE", `/me/sessions/${s.id}`)))]),
       ),
     );
   }
 
   const products = (await api<{ products: { name: string }[] }>("GET", "/me/products")).products;
-  $("#product-list").textContent = products.map((p) => p.name).join(" · ") || "—";
+  $("#product-list").textContent = products.map((p) => p.name).join(", ") || t("productsEmpty");
+  $("#ov-products").textContent = products.map((p) => p.name).join(", ") || t("noneYet");
 }
 
 $("#profile-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  act(() =>
-    api("PATCH", "/me", {
+  const chosen = $<HTMLSelectElement>("#locale").value;
+  act(async () => {
+    await api("PATCH", "/me", {
       displayName: $<HTMLInputElement>("#display").value,
       givenName: $<HTMLInputElement>("#given").value || null,
       familyName: $<HTMLInputElement>("#family").value || null,
-      locale: $<HTMLSelectElement>("#locale").value,
-    }),
-  );
+      locale: chosen,
+    });
+    setLang(chosen); // the pages follow the saved choice at once
+  });
 });
 $("#username-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
@@ -164,7 +183,7 @@ $("#username-form").addEventListener("submit", (ev) => {
 });
 $("#email-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  act(() => api("POST", "/me/email", { email: $<HTMLInputElement>("#new-email").value }), t("pending"));
+  act(() => api("POST", "/me/email", { email: $<HTMLInputElement>("#new-email").value }), () => t("pending"));
 });
 $("#password-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
@@ -193,11 +212,26 @@ $("#logout-all").addEventListener("click", async () => {
   goto("/account/login");
 });
 $("#delete").addEventListener("click", () => {
-  if (!confirm("Delete this account? 刪除帳號後無法復原。")) return;
+  if (!confirm(t("deleteConfirm"))) return;
   act(async () => {
     await api("DELETE", "/me");
     goto("/account/login");
   });
 });
 
+onLangChange(() => load());
 await load();
+
+// The page navigation marks the section being read (aria-current), as a table of contents does.
+const links = [...document.querySelectorAll<HTMLAnchorElement>(".side a")];
+const sections = links.map((a) => document.querySelector(a.hash)).filter((el): el is Element => !!el);
+const spy = new IntersectionObserver(
+  (entries) => {
+    const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+    if (!top) return;
+    for (const a of links) a.toggleAttribute("aria-current", false);
+    links.find((a) => a.hash === `#${top.target.id}`)?.setAttribute("aria-current", "true");
+  },
+  { rootMargin: "-10% 0px -70% 0px" },
+);
+for (const s of sections) spy.observe(s);

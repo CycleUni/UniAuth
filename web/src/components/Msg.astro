@@ -1,10 +1,25 @@
 ---
 // Message area the page scripts fill (`show`). "alert" for forms, "status" for pages that report a result by themselves.
+// `loading` starts it as a "working" line (pages that do something as soon as they open); `dock` keeps it in view while
+// the page scrolls (the long account home).
+import { zhTW as zh } from "../i18n/zh-TW";
 interface Props {
   role?: "alert" | "status";
   id?: string;
+  loading?: boolean;
+  dock?: boolean;
 }
-const { role = "alert", id = "msg" } = Astro.props;
+const { role = "alert", id = "msg", loading = false, dock = false } = Astro.props;
 ---
 
-<p {id} class="msg" {role}></p>
+<div class:list={[dock && "msg-dock"]}>
+  {
+    loading ? (
+      <p {id} class="msg loading" {role} data-t="working">
+        {zh.working}
+      </p>
+    ) : (
+      <p {id} class="msg" {role} />
+    )
+  }
+</div>

@@ -1,22 +1,41 @@
 // Pure dictionary logic: no `navigator`/`document`, so Astro pages can use it at build time and tests can run it in Node.
 import { en } from "./en";
+import { zhHK } from "./zh-HK";
 import { zhTW, type Key } from "./zh-TW";
 
-export type Lang = "zh-TW" | "en";
+export type Lang = "zh-TW" | "zh-HK" | "en";
 export type { Key };
 
-export const DICTS: Record<Lang, Record<Key, string>> = { "zh-TW": zhTW, en };
+export const DICTS: Record<Lang, Record<Key, string>> = { "zh-TW": zhTW, "zh-HK": zhHK, en };
 export const LANGS = Object.keys(DICTS) as Lang[];
+/** localStorage key of the language the person chose. */
+export const LANG_STORAGE_KEY = "uc_lang";
 
-/** zh-TW for any Chinese browser language, English otherwise. */
-export const pickLang = (browserLanguage: string | undefined): Lang =>
-  (browserLanguage || "en").toLowerCase().startsWith("zh") ? "zh-TW" : "en";
+/** zh-HK for Hong Kong and Macau Chinese, zh-TW for any other Chinese, English otherwise. */
+export const pickLang = (browserLanguage: string | undefined): Lang => {
+  const tag = (browserLanguage || "en").toLowerCase();
+  if (/^zh(-hant)?-(hk|mo)(-|$)/.test(tag)) return "zh-HK";
+  return tag.startsWith("zh") ? "zh-TW" : "en";
+};
+
+/** A language tag of ours, whatever its case ("zh-hk"); anything else is not a choice. */
+export const asLang = (value: string | null | undefined): Lang | undefined =>
+  LANGS.find((l) => l.toLowerCase() === value?.toLowerCase());
+
+/** The language of a page view: ?lang= first, then the saved choice, then the browser's language. */
+export const resolveLang = (input: { query?: string | null; stored?: string | null; browser?: string | undefined }): Lang =>
+  asLang(input.query) ?? asLang(input.stored) ?? pickLang(input.browser);
+
+/** Replace `{name}` placeholders. */
+export const format = (text: string, vars?: Record<string, string | number>): string =>
+  vars ? text.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : text;
 
 /** Text for a key; falls back to English, then to the key itself (the page never shows `undefined`). */
-export const translate = (lang: Lang, key: string): string =>
-  (DICTS[lang] as Record<string, string>)[key] ??
-  (DICTS.en as Record<string, string>)[key] ??
-  key;
+export const translate = (lang: Lang, key: string, vars?: Record<string, string | number>): string =>
+  format(
+    (DICTS[lang] as Record<string, string>)[key] ?? (DICTS.en as Record<string, string>)[key] ?? key,
+    vars,
+  );
 
 /**
  * Text for an API error code ("domain.errName"). A code the page has no text for (or a key that is not an error code)

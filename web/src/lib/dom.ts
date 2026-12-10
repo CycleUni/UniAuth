@@ -5,10 +5,11 @@ export function $<T extends HTMLElement = HTMLElement>(sel: string, root: Parent
   return el;
 }
 
-/** Message area: text plus kind ("error" is red; anything else is the neutral/info look). */
-export function show(el: HTMLElement, text: string, kind: "info" | "error" | "ok" = "info"): void {
+/** Message area: text plus kind (error is red, ok is green, loading has a spinner, info is neutral). */
+export function show(el: HTMLElement, text: string, kind: "info" | "error" | "ok" | "loading" = "info"): void {
+  el.removeAttribute("data-t"); // the text is now the script's; a language change must not put the initial text back
   el.textContent = text;
-  el.className = kind === "error" ? "msg error" : "msg";
+  el.className = kind === "info" ? "msg" : `msg ${kind}`;
 }
 
 /** Add a third-party script once; resolves on load, rejects when it is blocked or offline. */

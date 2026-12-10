@@ -13,7 +13,7 @@ $("#form").addEventListener("submit", async (ev) => {
       token: q.get("token") ?? "",
       password: $<HTMLInputElement>("#password").value,
     });
-    show(msg, t("done"));
+    show(msg, t("done"), "ok");
     setTimeout(() => goto("/account/login"), 1200);
   } catch (e) {
     show(msg, errorText(e), "error");

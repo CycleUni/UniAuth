@@ -5,19 +5,20 @@ import Msg from "../../components/Msg.astro";
 import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
-<Layout title="授權 · CycleUni">
-  <Card title={zh.continueAs} tkey="continueAs" titleId="title">
-    <div id="consents" class="stack hidden">
-      <div id="docs"></div>
+<Layout titleKey="authorizeTitle">
+  <Card tkey="continueAs" titleId="title">
+    <div id="consents" class="hidden">
+      <p id="intro" class="lead"></p>
+      <div id="docs" class="panel"></div>
       <button class="full" id="agree" data-t="allow">{zh.allow}</button>
     </div>
-    <Msg role="status" />
+    <Msg role="status" loading />
   </Card>
-  <dialog id="reader" slot="after">
+  <dialog id="reader" slot="after" aria-labelledby="reader-title">
     <header class="reader-head">
-      <strong id="reader-title"></strong><button type="button" class="secondary" id="reader-close" data-t="cancel">關閉</button>
+      <strong id="reader-title"></strong><button type="button" class="secondary" id="reader-close" data-t="close">{zh.close}</button>
     </header>
-    <iframe id="reader-frame" title="terms" referrerpolicy="no-referrer"></iframe>
+    <iframe id="reader-frame" data-tt="termsFrameTitle" title={zh.termsFrameTitle} referrerpolicy="no-referrer"></iframe>
   </dialog>
   <script>
     import "../../scripts/authorize";

@@ -3,6 +3,7 @@ import { t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
 import { ApiError, api, config, errorText } from "../lib/api";
 import { goto } from "../lib/session";
+import { PRODUCT_NAMES } from "../lib/products";
 
 const msg = $("#msg");
 const q = new URLSearchParams(location.search);
@@ -21,16 +22,18 @@ const here = () => `/account/login?return=${encodeURIComponent(location.pathname
 // The documents are published on each product's About site (VitePress; Chinese at the root, English under en/). They are
 // read in a frame with ?embed, the way the apps embed them: the site hides its own navigation and posts link clicks
 // (`uc-link`) and the page title (`uc-title`) to the host, which opens links itself.
-const NAMES: Record<string, string> = { cycleuni: "CycleUni", unibooks: "UniBooks", unicou: "UniCou" };
+const NAMES = PRODUCT_NAMES;
 let about: Record<string, string> = {};
 const pageUrl = (doc: string, page: string) => `${about[doc]}${document.documentElement.lang === "en" ? "en/" : ""}${page}`;
 const trusted = (origin: string) => Object.values(about).some((b) => new URL(b).origin === origin);
 
 const reader = $<HTMLDialogElement>("#reader");
 const frame = $<HTMLIFrameElement>("#reader-frame");
+// The About site follows the page's color scheme (its own ?theme=light|dark).
+const theme = () => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 function openReader(url: string, title: string) {
   $("#reader-title").textContent = title;
-  frame.src = `${url}?embed=1&theme=light`;
+  frame.src = `${url}?embed=1&theme=${theme()}`;
   if (!reader.open) reader.showModal();
 }
 $("#reader-close").addEventListener("click", () => reader.close());
@@ -47,7 +50,7 @@ window.addEventListener("message", (e) => {
     }
     if (to.protocol !== "https:") return;
     // Another page of a trusted About site stays in the reader; anything else opens in a tab of its own.
-    if (trusted(to.origin)) frame.src = `${to.origin}${to.pathname}?embed=1&theme=light`;
+    if (trusted(to.origin)) frame.src = `${to.origin}${to.pathname}?embed=1&theme=${theme()}`;
     else window.open(to.href, "_blank", "noopener");
   }
 });
@@ -72,28 +75,38 @@ async function askConsent(documents: string[]): Promise<void> {
   show(msg, "");
   const { terms, about: bases } = await config();
   about = bases;
+  $("#intro").textContent = t("consentIntro", { product: NAMES[body.client_id] ?? "CycleUni" });
   const box = $("#docs");
   box.replaceChildren();
   for (const d of documents) {
     const row = document.createElement("div");
     row.className = "doc-row";
     const label = document.createElement("label");
+    label.className = "check";
     const check = document.createElement("input");
     check.type = "checkbox";
     check.dataset.doc = d;
-    label.style.color = "inherit";
-    label.append(check, ` ${t("terms")} ${NAMES[d]}`);
+    const text = document.createElement("span");
+    text.textContent = `${t("terms")} ${NAMES[d]}`;
+    label.append(check, text);
     row.append(label);
+    const version = document.createElement("span");
+    version.className = "doc-version";
+    version.textContent = t("termsVersion", { version: terms[d] ?? "" });
+    label.append(version);
+    const links = document.createElement("div");
+    links.className = "doc-links";
+    row.append(links);
     for (const [page, key] of [
       ["terms", "readTerms"],
       ["privacy", "readPrivacy"],
     ]) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "secondary";
+      b.className = "secondary small";
       b.textContent = t(key);
-      b.addEventListener("click", () => openReader(pageUrl(d, page), `${NAMES[d]} · ${t(key)}`));
-      row.append(b);
+      b.addEventListener("click", () => openReader(pageUrl(d, page), `${NAMES[d]} ${t(key)}`));
+      links.append(b);
     }
     box.append(row);
   }
@@ -115,5 +128,5 @@ async function askConsent(documents: string[]): Promise<void> {
   };
 }
 
-show(msg, t("working"));
+show(msg, t("working"), "loading");
 await attempt();
