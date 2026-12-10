@@ -169,3 +169,42 @@ dialog {
 dialog::backdrop {
   background: rgba(15, 23, 42, 0.45);
 }
+
+dialog#reader {
+  max-width: 720px;
+  width: calc(100% - 24px);
+  height: min(80vh, 760px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+dialog#reader:not([open]) {
+  display: none;
+}
+.reader-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+#reader-frame {
+  flex: 1;
+  border: 0;
+  width: 100%;
+  background: #fff;
+}
+.doc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.doc-row button {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.doc-row label {
+  display: inline;
+  margin: 0;
+}

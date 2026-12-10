@@ -20,6 +20,11 @@ describe('app', () => {
     const res = await app.request('/account/api/config', {}, env);
     const body = await res.json<Record<string, unknown>>();
     expect(body.turnstile_site_key).toBeTypeOf('string');
+    expect(body.about).toEqual({
+      cycleuni: 'https://cycleuni.com/about/',
+      unibooks: 'https://unibooks.app/about/',
+      unicou: 'https://unicou.tw/about/',
+    });
     expect(JSON.stringify(body)).not.toContain('SECRET');
   });
 });

@@ -19,6 +19,24 @@
         <p id="msg" class="msg" role="status"></p>
       </div>
     </main>
+    <dialog id="reader">
+      <header class="reader-head">
+        <strong id="reader-title"></strong
+        ><button
+          type="button"
+          class="secondary"
+          id="reader-close"
+          data-t="cancel"
+        >
+          關閉
+        </button>
+      </header>
+      <iframe
+        id="reader-frame"
+        title="terms"
+        referrerpolicy="no-referrer"
+      ></iframe>
+    </dialog>
     <script type="module" src="/account/authorize.js"></script>
   </body>
 </html>

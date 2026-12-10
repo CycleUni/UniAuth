@@ -8,6 +8,7 @@ export const configRoutes = new Hono<AppEnv>().get('/config', async (c) => {
     value: string;
   }>();
   return c.json({
+    about: { cycleuni: c.env.ABOUT_CYCLEUNI, unibooks: c.env.ABOUT_UNIBOOKS, unicou: c.env.ABOUT_UNICOU },
     terms: Object.fromEntries(rows.results.map((r) => [r.key.slice(6), r.value])),
     turnstile_site_key: c.env.TURNSTILE_SITE_KEY,
     google_client_ids: c.env.GOOGLE_CLIENT_IDS.split(',').filter(Boolean),

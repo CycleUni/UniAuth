@@ -16,13 +16,48 @@ const body = {
 const here = () =>
   `/account/login?return=${encodeURIComponent(location.pathname + location.search)}`;
 
-// Terms live on each product's site; the versions come from UniAuth.
-const TERMS = {
-  cycleuni: "https://cycleuni.com/terms",
-  unibooks: "https://unibooks.app/terms",
-  unicou: "https://unicou.app/terms",
-};
+// The documents are published on each product's About site (VitePress; Chinese at the root, English under en/). They are
+// read in a frame with ?embed, the way the apps embed them: the site hides its own navigation and posts link clicks
+// (`uc-link`) and the page title (`uc-title`) to the host, which opens links itself.
 const NAMES = { cycleuni: "CycleUni", unibooks: "UniBooks", unicou: "UniCou" };
+let about = {};
+const pageUrl = (doc, page) =>
+  `${about[doc]}${document.documentElement.lang === "en" ? "en/" : ""}${page}`;
+const trusted = (origin) =>
+  Object.values(about).some((b) => new URL(b).origin === origin);
+
+const reader = $("#reader");
+const frame = $("#reader-frame");
+function openReader(url, title) {
+  $("#reader-title").textContent = title;
+  frame.src = `${url}?embed=1&theme=light`;
+  if (!reader.open) reader.showModal();
+}
+$("#reader-close").addEventListener("click", () => reader.close());
+reader.addEventListener("close", () => (frame.src = "about:blank"));
+window.addEventListener("message", (e) => {
+  if (
+    e.source !== frame.contentWindow ||
+    !trusted(e.origin) ||
+    typeof e.data?.type !== "string"
+  )
+    return;
+  if (e.data.type === "uc-title" && typeof e.data.title === "string")
+    $("#reader-title").textContent = e.data.title;
+  if (e.data.type === "uc-link" && typeof e.data.href === "string") {
+    let to;
+    try {
+      to = new URL(e.data.href);
+    } catch {
+      return;
+    }
+    if (to.protocol !== "https:") return;
+    // Another page of a trusted About site stays in the reader; anything else opens in a tab of its own.
+    if (trusted(to.origin))
+      frame.src = `${to.origin}${to.pathname}?embed=1&theme=light`;
+    else window.open(to.href, "_blank", "noopener");
+  }
+});
 
 async function attempt() {
   try {
@@ -47,22 +82,34 @@ async function attempt() {
 
 async function askConsent(documents) {
   show(msg, "");
-  const { terms } = await api("GET", "/config");
+  const { terms, about: bases } = await api("GET", "/config");
+  about = bases;
   const box = $("#docs");
   box.replaceChildren();
   for (const d of documents) {
+    const row = document.createElement("div");
+    row.className = "doc-row";
     const label = document.createElement("label");
     const check = document.createElement("input");
     check.type = "checkbox";
     check.dataset.doc = d;
-    const a = document.createElement("a");
-    a.href = TERMS[d];
-    a.target = "_blank";
-    a.rel = "noopener";
-    a.textContent = NAMES[d];
     label.style.color = "inherit";
-    label.append(check, ` ${t("terms")} `, a);
-    box.append(label);
+    label.append(check, ` ${t("terms")} ${NAMES[d]}`);
+    row.append(label);
+    for (const [page, key] of [
+      ["terms", "readTerms"],
+      ["privacy", "readPrivacy"],
+    ]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "secondary";
+      b.textContent = t(key);
+      b.addEventListener("click", () =>
+        openReader(pageUrl(d, page), `${NAMES[d]} · ${t(key)}`),
+      );
+      row.append(b);
+    }
+    box.append(row);
   }
   $("#consents").classList.remove("hidden");
   $("#agree").onclick = async () => {

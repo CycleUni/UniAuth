@@ -13,6 +13,10 @@ export interface Env {
   GOOGLE_CLIENT_IDS: string;
   APPLE_CLIENT_IDS: string;
   APPLE_SERVICES_ID: string;
+  /** The About sites that publish each document (terms and privacy), with a trailing slash; see routes/config.ts. */
+  ABOUT_CYCLEUNI: string;
+  ABOUT_UNIBOOKS: string;
+  ABOUT_UNICOU: string;
   /** Sender of every account mail (docs: account@cycleuni.com) and its display name. */
   MAIL_FROM: string;
   MAIL_FROM_NAME: string;
