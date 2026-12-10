@@ -18,6 +18,10 @@ const body = {
   ...(q.get("max_age") ? { max_age: Number(q.get("max_age")) } : {}),
 };
 applyProduct(body.client_id);
+if (body.client_id in PRODUCT_NAMES) {
+  $("#context").textContent = t("signInToProduct", { product: PRODUCT_NAMES[body.client_id]! });
+  $("#context").classList.remove("hidden");
+}
 const here = () => `/account/login?return=${encodeURIComponent(location.pathname + location.search)}`;
 
 // The documents are published on each product's About site (VitePress; Chinese at the root, English under en/). They are

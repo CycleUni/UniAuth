@@ -1,37 +1,17 @@
 /*
- * Product context, in one place so it can be restyled or removed as a unit: the product mark (UniBooks, UniCou) in the sign-in
- * card head and in the product list, and the accent switch of a sign-in that is for UniCou (html[data-product]).
- * Set by lib/products.ts. Nothing else in the styles knows about products.
+ * Product context, in one place so it can be restyled or removed as a unit. The pages never take a product's colors: a sign-in
+ * "for UniBooks" or "for UniCou" is the same CycleUni page with one small label (the product's mark and "Signing in to X", the
+ * .kicker line) and, on the account home, the product's mark in its list. Nothing else in the styles knows about products, and
+ * nothing here changes a token, so restyling a product's mark or dropping it touches only this file and lib/products.ts.
  */
-/* A sign-in for UniCou wears UniCou's blue (set by the page script from the return target / client_id). */
-html[data-product="unicou"] {
-  --accent: #264a7a;
-  --accent-ink: #1b3659;
-  --accent-soft: #e6ecf4;
-  --on-accent: #ffffff;
-  --btn-primary-bg: #264a7a;
-  --btn-primary-ink: #ffffff;
-  --btn-primary-bg-hover: #1b3659;
-}
-@media (prefers-color-scheme: dark) {
-  html[data-product="unicou"] {
-    --accent: #8fb0e8;
-    --accent-ink: #b5cbf0;
-    --accent-soft: #1d2735;
-    --on-accent: #181716;
-    --btn-primary-bg: #36609a;
-    --btn-primary-ink: #f2f6fb;
-    --btn-primary-bg-hover: #2b4f82;
-  }
-}
 
 /* A product's mark, from the product's own brand files (public/account/brand). Set data-product on the element. */
 .product-mark {
   flex: none;
   display: inline-block;
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-s);
   background: center / contain no-repeat;
 }
 .product-mark[data-product="unibooks"] {
@@ -49,15 +29,13 @@ html[data-product="unicou"] {
   }
 }
 
-
-.auth-head .product-mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 11px;
-}
-
+/* In the account home's product list the mark is a little larger, next to the name */
 #product-list .row > div:first-child {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+}
+#product-list .product-mark {
+  width: 24px;
+  height: 24px;
 }

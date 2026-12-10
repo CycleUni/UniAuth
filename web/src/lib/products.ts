@@ -22,10 +22,9 @@ export function productOfReturn(target: string): string | undefined {
   return id ? PRODUCT_NAMES[id] : undefined;
 }
 
-/** Wear the product's brand: its accent (html[data-product]) and its mark in the card head (#product-mark). */
+/** Show which product a sign-in is for: its small mark beside the context line in the card head (#product-mark). Colors never change. */
 export function applyProduct(clientId: string | undefined): void {
   if (!clientId || !BRANDED.has(clientId)) return;
-  document.documentElement.dataset.product = clientId;
   const mark = document.querySelector<HTMLElement>("#product-mark");
   if (!mark) return;
   mark.dataset.product = clientId;

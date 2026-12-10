@@ -1,70 +1,65 @@
 /*
- * THE visual tokens of the hosted pages and the admin app (colors, type, space, shape, elevation, motion). Components and pages
- * read these only; a re-skin starts and ends here. Product-specific styling lives only in product.css.
- * Brand kit (CycleUni-logo): ink #1C2140, paper #F5F1E8, signal #E5533C. Plan and sources: docs/05-web-design.md.
+ * THE visual tokens of the hosted pages and the admin app. ONE file, imported by both projects (web/src/styles/styles.css and
+ * admin/src/styles/admin.css) so there is a single place to restyle. Components and pages read these names only; a re-skin starts
+ * and ends here. Product-specific styling (which product the visitor is signing in to) lives only in product.css and never
+ * touches these values. Reasoning, contrast numbers and usage rules: docs/05-web-design.md.
  *
- * These are UniBooks' tokens (client/src/styles.css), same names and values, so the account pages are the same family as
- * the products: white page, warm paper bands, ink text, two line weights, deep green accent, 6px controls. Components read
- * tokens only; the dark palette only swaps tokens. This file is shared by the admin pages and is meant to be lifted
- * unchanged into the separate admin project.
- *
- * Differences from UniBooks, all deliberate:
- *   - the product-specific tokens (flag, sponsor, star, special, info, brand-warm) are left out: nothing here uses them;
- *   - html[data-product="unicou"] swaps the accent to UniCou's blue (UniCou app_colors.dart seed 0xFF264A7A) on the pages
- *     that know which product the visitor is signing in to; every other page keeps the green.
+ * Built on the CycleUni brand kit (vendor/cycleuni-logo): ink navy #1C2140, off-white #F5F1E8, tomato #E5533C, Plus Jakarta Sans.
+ *   --ink / --on-ink   navy and off-white: text, the primary button, and each other's opposite in the dark theme
+ *   --signal           tomato: graphics only (the logo dot, a count dot, a focus accent). 3.7:1 on white, 4.2:1 on navy, so it
+ *                      is never used for text and never carries meaning alone
+ * Everything else is a navy-tinted neutral. No gradients, no shadows other than one dialog edge, radius 3 to 6px.
  */
+
+/* The only font file: latin subset of Plus Jakarta Sans (variable, weights 200 to 800), SIL OFL 1.1 (fonts/OFL.txt).
+   Characters outside the subset, including all CJK, fall through to the system stack. */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("./fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 :root {
   color-scheme: light dark;
 
-  /* Color: used books, kraft paper, library (UniBooks) */
-  --ink: #1c2140; /* CycleUni brand navy */
-  --ink-soft: #4a555f;
-  --muted: #647079;
-  --paper: #ffffff; /* the page */
-  --paper-warm: #f5f1e8; /* CycleUni brand off-white */ /* bands and quiet grounds */
-  --line: #d9d4cb; /* decorative rules only (1.48:1) */
-  --line-strong: #948a76; /* every edge of something interactive (3.4:1) */
-  --surface-card: #ffffff;
-  --surface-raised: #ffffff; /* dialogs, popovers */
-  --surface-raised-border: #d9d4cb;
+  /* Color roles. Contrast figures are WCAG ratios, computed (docs/05 section 3). */
+  --ink: #1c2140; /* text 15.7:1 on surface, 14.5:1 on paper */
+  --ink-2: #454b66; /* secondary text 8.6:1 */
+  --muted: #5a6078; /* tertiary text, labels 6.2:1 on surface, 5.4:1 on sunken */
+  --paper: #f5f6f8; /* the page ground */
+  --surface: #ffffff; /* panels, fields, dialogs, tables */
+  --sunken: #eceef3; /* table heads, hover rows, the secondary button */
+  --line: #dfe2ea; /* decorative rules only, 1.3:1 */
+  --line-strong: #868ca3; /* the edge of anything you can operate: 3.3:1 on surface, 3.1:1 on paper */
+  --signal: #e5533c; /* brand tomato, graphics only (see above) */
 
-  --signal: #e5533c; /* CycleUni brand tomato red: the dot of the mark; use sparingly */
-  --accent: #1e5c46;
-  --accent-ink: #14402f;
-  --accent-soft: #e7f0ea;
-  --on-accent: #ffffff;
-  --btn-primary-bg: var(--accent);
-  --btn-primary-ink: var(--paper);
-  --btn-primary-bg-hover: var(--accent-ink);
+  --on-ink: #f5f1e8; /* brand off-white, on --ink: 13.9:1 */
+  --primary: var(--ink); /* primary button ground */
+  --primary-hover: #2e3560; /* 10.4:1 with --on-ink */
 
-  --danger: #b3261e;
-  --danger-light: #fbeae8;
-  --on-danger-light: #8c1c16; /* UniCou onDangerContainer */
-  --success: #2e7d57;
-  --success-light: #ebf5f0;
-  --on-success-light: #1f5c3f; /* UniCou onSuccessContainer */
+  --danger: #b02a18; /* the tomato family, darkened for text: 6.6:1 on surface, 5.7:1 on --danger-bg */
+  --danger-bg: #fbebe8;
+  --warn: #8a5200; /* 6.4:1 on surface, 5.7:1 on --warn-bg */
+  --warn-bg: #faf0dc;
+  --ok: #17724a; /* 5.9:1 on surface, 5.2:1 on --ok-bg */
+  --ok-bg: #e6f3ec;
+  --backdrop: rgb(15 18 38 / 0.5);
 
-  --backdrop: rgb(31 41 51 / 0.5);
+  /* Type: Plus Jakarta Sans for Latin, the system CJK faces for Chinese. Sizes in px, a short scale. */
+  --font: "Plus Jakarta Sans", ui-sans-serif, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-2xl: 26px; /* the person's name on the account home */
+  --text-xl: 22px; /* page and card titles */
+  --text-lg: 17px; /* section titles */
+  --text-md: 16px; /* touch inputs (no iOS zoom) */
+  --text-base: 14px; /* body */
+  --text-sm: 13px; /* tables, secondary lines */
+  --text-xs: 12px; /* labels, badges */
 
-  /* Elevation: UniBooks --shadow-card and --shadow-card-lg */
-  --shadow-card: 0 1px 3px rgb(31 41 51 / 0.1);
-  --shadow-card-lg: 0 2px 4px rgb(31 41 51 / 0.06), 0 12px 24px -8px rgb(31 41 51 / 0.18);
-
-  /* Type: UniBooks scale. Body uses the system CJK stack (UniBooks loads Noto Sans TC from Google on desktop; here it is not
-     self-hosted, see docs/05 section 14). Serif is for the one hero line of a page; wordmarks use Fraunces. */
-  --font: "Noto Sans TC", -apple-system, "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
-  --font-serif: "Noto Serif TC", "Songti TC", "PMingLiU", Georgia, "Times New Roman", serif;
-  --text-3xl: 32px;
-  --text-2xl: 24px;
-  --text-xl: 20px;
-  --text-lg: 18px;
-  --text-md: 16px;
-  --text-base: 14px;
-  --text-sm: 13px;
-  --text-xs: 12px;
-
-  /* Space: UniBooks 8px scale */
+  /* Space: 4px unit */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -72,51 +67,50 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
-  --space-8: 64px;
+  --space-8: 72px;
 
-  /* Shape and motion: UniBooks */
-  --radius-xs: 2px; /* badges */
-  --radius-control: 6px; /* buttons, fields */
-  --radius-panel: 10px; /* panels, dialogs, the sign-in card */
-  --radius-card: 16px; /* the one big band at the top of a page */
+  /* Shape. Corners are small and the same on everything; depth comes from a hairline, not a shadow. */
+  --radius-s: 3px; /* badges, the ADMIN tag */
+  --radius: 4px; /* buttons, fields, panels, rows */
+  --radius-l: 6px; /* dialogs only */
   --tap-min: 44px;
-  --motion-fast: 0.15s;
-  --motion-base: 0.2s;
+  --motion: 0.14s;
 
-  --column: 1152px; /* UniBooks .container: 1120px column + 2 x 16px gutter */
+  /* Layout */
+  --header-h: 68px; /* header block height: every sticky offset below it derives from this */
+  --logo-h: 32px; /* visible height of the wordmark (the served files are cropped to the ink) */
+  --column: 1120px;
+  --gutter: 16px;
+}
+@media (max-width: 600px) {
+  :root {
+    --header-h: 56px;
+    --logo-h: 26px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #ede8de;
-    --signal: #ef7a66;
-    --ink-soft: #c4bdb0;
-    --muted: #9b9488;
-    --paper: #181716;
-    --paper-warm: #201f1b;
-    --line: #3b382e;
-    --line-strong: #787262; /* UniBooks uses #706a5a (2.9:1 on a card); this is 3.1:1 or more on every dark surface */
-    --surface-card: #262421;
-    --surface-raised: #292723;
-    --surface-raised-border: #4a4640;
+    --ink: #f5f1e8; /* text 15.1:1 on surface, 16.4:1 on paper */
+    --ink-2: #c5c8d6; /* 10.2:1 */
+    --muted: #9ea3ba; /* 6.8:1 on surface, 6.1:1 on sunken */
+    --paper: #0f1226;
+    --surface: #171a33;
+    --sunken: #1f2340;
+    --line: #2a2f4d;
+    --line-strong: #6f7596; /* 3.8:1 on surface, 3.4:1 on sunken */
+    --signal: #f0715c; /* 5.9:1 on surface */
 
-    --accent: #4b9c7b;
-    --accent-ink: #7fc4a6;
-    --accent-soft: #1e2b25;
-    --on-accent: #181716;
-    --btn-primary-bg: #2f7a5c;
-    --btn-primary-ink: #f2f7f4;
-    --btn-primary-bg-hover: #256349;
+    --on-ink: #1c2140; /* on --ink (inverted primary button): 13.9:1 */
+    --primary: #f5f1e8;
+    --primary-hover: #ffffff;
 
-    --danger: #e8776f;
-    --danger-light: #2e1c1a;
-    --on-danger-light: #f2a29c;
-    --success: #5fb08c;
-    --success-light: #1e2d26;
-    --on-success-light: #8fd0b2;
-
+    --danger: #f59a8c; /* 8.0:1 */
+    --danger-bg: #3a1d25;
+    --warn: #e8b25c; /* 8.9:1 */
+    --warn-bg: #33290f;
+    --ok: #6fcf9b; /* 9.0:1 */
+    --ok-bg: #12332a;
     --backdrop: rgb(0 0 0 / 0.65);
-    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 24px -12px rgb(0 0 0 / 0.6);
-    --shadow-card-lg: 0 2px 4px rgb(0 0 0 / 0.5), 0 16px 32px -10px rgb(0 0 0 / 0.7);
   }
 }
