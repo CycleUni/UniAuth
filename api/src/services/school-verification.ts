@@ -16,7 +16,7 @@ import { audit } from './audit';
 import { publishEvent, type SchoolMethod } from './events';
 import { verifyCredential } from './idsignin';
 import { keyLimit, mailCap, windowCap } from './limits';
-import { getSchool, matchSchoolByEmail, type SchoolRecord } from './schools';
+import { getSchool, matchSchoolByEmail, toPublicSchool, type PublicSchool, type SchoolRecord } from './schools';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { findById, type UserRow } from './users';
 import { chunk } from '../lib/validate';
@@ -221,6 +221,22 @@ export async function getSchoolStatus(env: Env, userId: string, regionCode?: str
     verifications: verifications.results.map((v) => toVerification(v, at)),
     studentIdRequests: [...newest.values()].map(toRequest),
   };
+}
+
+/** `GET /me/school`: the person's own status plus the names of every school it mentions, so a page needs no second call. */
+export async function getSchoolView(env: Env, userId: string) {
+  const status = await getSchoolStatus(env, userId);
+  const ids = new Set([
+    ...status.declared.map((d) => d.schoolId),
+    ...status.verifications.map((v) => v.schoolId),
+    ...status.studentIdRequests.map((r) => r.schoolId),
+  ]);
+  const schools: Record<string, PublicSchool> = {};
+  for (const id of ids) {
+    const s = await getSchool(env, id);
+    if (s) schools[id] = toPublicSchool(s);
+  }
+  return { ...status, schools };
 }
 
 export interface SchoolBrief {

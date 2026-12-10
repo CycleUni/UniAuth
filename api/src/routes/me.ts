@@ -5,6 +5,7 @@ import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
 import { userLimit } from '../middleware/limit';
 import { requireSession } from '../middleware/session';
+import { getSchoolView } from '../services/school-verification';
 import { getMergeRequest, requestMerge } from '../services/merge';
 import { passwordSchema } from '../services/accounts';
 import { acceptConsent, DOCUMENTS } from '../services/consents';
@@ -141,6 +142,8 @@ export const meRoutes = new Hono<AppEnv>()
     await revokeSessionById(c.env, c.get('session'), c.req.param('id'));
     return c.body(null, 204);
   })
+  // The signed-in person's school state with names: declared school per region, verification (method, dates, live), student-ID requests.
+  .get('/me/school', async (c) => c.json(await getSchoolView(c.env, c.get('session').userId)))
   .get('/me/products', async (c) => c.json({ products: await listProducts(c.env, c.get('session').userId) }))
   .get('/me/consents', async (c) => c.json({ consents: await listConsents(c.env, c.get('session').userId) }))
   .post('/me/consents', async (c) => {

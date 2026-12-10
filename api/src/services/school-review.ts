@@ -18,6 +18,10 @@ const clamp = (n: number | undefined, def: number, max: number) => Math.min(Math
 
 export const PENDING_MAX_AGE = 30 * DAY;
 export const DECIDED_ROW_RETENTION = 365 * DAY;
+/** How long a verification may be inactive (unbound, revoked, expired and not renewed) before its campus address and student number are cleared. */
+export const INACTIVE_PII_RETENTION = 90 * DAY;
+/** Replaces a student number whose retention ended on a kept `approved` request (the column is NOT NULL and the unique index needs a value). */
+export const CLEARED_NUMBER_PREFIX = 'cleared:';
 export const REMINDER_LEAD = 30 * DAY;
 export const MAX_REMINDERS_PER_RUN = 50;
 const ORPHAN_MIN_AGE = DAY;
@@ -241,6 +245,12 @@ export async function approveStudentIdRequest(env: Env, adminId: string, id: str
   let results;
   try {
     results = await env.UNIAUTH_DB.batch([
+      // A renewal with the same number: the same person's earlier approval gives the number up (the unique index holds it for one row).
+      env.UNIAUTH_DB.prepare(
+        `UPDATE student_id_requests SET student_number = '${CLEARED_NUMBER_PREFIX}' || id
+         WHERE school_id = ?1 AND student_number = ?2 AND user_id = ?3 AND status = 'approved' AND id != ?4
+           AND EXISTS (SELECT 1 FROM student_id_requests WHERE id = ?4 AND status = 'pending')`,
+      ).bind(r.school_id, r.student_number, r.user_id, id),
       env.UNIAUTH_DB.prepare(
         "UPDATE student_id_requests SET status = 'approved', image_key = NULL, reviewed_by = ?3, reviewed_at = ?2, updated_at = ?2 WHERE id = ?1 AND status = 'pending'",
       ).bind(id, at, adminId),
@@ -265,7 +275,7 @@ export async function approveStudentIdRequest(env: Env, adminId: string, id: str
     if (isUnique(e)) throw new AppError('school.errStudentNumberTaken');
     throw e;
   }
-  if ((results[0]?.meta.changes ?? 0) === 0) throw new AppError('school.errAlreadyDecided');
+  if ((results[1]?.meta.changes ?? 0) === 0) throw new AppError('school.errAlreadyDecided');
   await deleteRequestImage(env, id, r.image_key);
   await audit(env, {
     actorId: adminId,
@@ -462,6 +472,8 @@ export interface HousekeepingReport {
   expiredPending: number;
   retriedImages: number;
   deletedRows: number;
+  clearedVerifications: number;
+  clearedStudentNumbers: number;
   orphans: number;
   reminded: number;
 }
@@ -472,7 +484,15 @@ export interface HousekeepingReport {
  * swept; expiry reminders go out 30 days ahead, once per expiry.
  */
 export async function schoolHousekeeping(env: Env, at: number = now()): Promise<HousekeepingReport> {
-  const report: HousekeepingReport = { expiredPending: 0, retriedImages: 0, deletedRows: 0, orphans: 0, reminded: 0 };
+  const report: HousekeepingReport = {
+    expiredPending: 0,
+    retriedImages: 0,
+    deletedRows: 0,
+    clearedVerifications: 0,
+    clearedStudentNumbers: 0,
+    orphans: 0,
+    reminded: 0,
+  };
 
   const stale = await env.UNIAUTH_DB.prepare(
     "UPDATE student_id_requests SET status = 'cancelled', updated_at = ?1 WHERE status = 'pending' AND created_at < ?2 RETURNING id, image_key",
@@ -500,9 +520,35 @@ export async function schoolHousekeeping(env: Env, at: number = now()): Promise<
     .run();
   report.deletedRows = gone.meta.changes;
 
+  Object.assign(report, await clearInactivePii(env, at));
   report.orphans = await sweepOrphans(env, at);
   report.reminded = await remindExpiring(env, at);
   return report;
+}
+
+/**
+ * Retention of personal data on inactive verifications (docs/06-school-verification.md §5.1). When a verification has been inactive
+ * for 90 days — unbound or revoked (`COALESCE(revoked_at, updated_at)`), or expired and not renewed (`expires_at`) — its campus
+ * address, student number and free-text revoke reason are cleared; the row stays, without anything that identifies the person's
+ * school account, for audit. An approved request keeps its student number only while a verification still holds that same number
+ * (live, or inactive for less than 90 days); otherwise the number becomes `cleared:<id>`. Set-based and idempotent, in one batch.
+ */
+async function clearInactivePii(env: Env, at: number): Promise<{ clearedVerifications: number; clearedStudentNumbers: number }> {
+  const cut = at - INACTIVE_PII_RETENTION;
+  const [verifications, numbers] = await env.UNIAUTH_DB.batch([
+    env.UNIAUTH_DB.prepare(
+      `UPDATE school_verifications SET edu_email = NULL, student_number = NULL, revoked_reason = NULL
+       WHERE (edu_email IS NOT NULL OR student_number IS NOT NULL OR revoked_reason IS NOT NULL)
+         AND ((is_active = 0 AND COALESCE(revoked_at, updated_at) < ?1) OR (is_active = 1 AND expires_at IS NOT NULL AND expires_at < ?1))`,
+    ).bind(cut),
+    env.UNIAUTH_DB.prepare(
+      `UPDATE student_id_requests SET student_number = '${CLEARED_NUMBER_PREFIX}' || id
+       WHERE status = 'approved' AND student_number NOT LIKE '${CLEARED_NUMBER_PREFIX}%' AND COALESCE(reviewed_at, updated_at) < ?1
+         AND NOT EXISTS (SELECT 1 FROM school_verifications v WHERE v.user_id = student_id_requests.user_id
+           AND v.region_code = student_id_requests.region_code AND v.student_number = student_id_requests.student_number)`,
+    ).bind(cut),
+  ]);
+  return { clearedVerifications: verifications?.meta.changes ?? 0, clearedStudentNumbers: numbers?.meta.changes ?? 0 };
 }
 
 /** Delete the object, then clear the key; false (key kept) when R2 refuses. */

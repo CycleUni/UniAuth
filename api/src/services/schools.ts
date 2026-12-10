@@ -85,6 +85,30 @@ export async function listSchools(env: Env, opts: { regionCode?: string | undefi
   return { version: await schoolsVersion(env), schools: results.map(toRecord) };
 }
 
+/** What anyone may see of a school: names only (no mailbox domains, no sign-in provider). Translations are cut down to `name`. */
+export interface PublicSchool {
+  id: string;
+  regionCode: string;
+  code: string;
+  name: string;
+  translations: Record<string, { name: string }>;
+}
+export const toPublicSchool = (s: SchoolRecord): PublicSchool => ({
+  id: s.id,
+  regionCode: s.regionCode,
+  code: s.code,
+  name: s.name,
+  translations: Object.fromEntries(
+    Object.entries(s.translations).flatMap(([lang, t]) => (typeof t.name === 'string' ? [[lang, { name: t.name }]] : [])),
+  ),
+});
+
+/** Active schools, names only, for pages that show a school the person picked or verified (GET /schools). */
+export async function listPublicSchools(env: Env, regionCode?: string) {
+  const { version, schools } = await listSchools(env, { regionCode, since: undefined });
+  return { version, schools: schools.map(toPublicSchool) };
+}
+
 export async function getSchool(env: Env, id: string): Promise<SchoolRecord | null> {
   const row = await env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM schools WHERE id = ?`).bind(id).first<SchoolRow>();
   return row ? toRecord(row) : null;
