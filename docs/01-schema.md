@@ -34,6 +34,7 @@
 | | `link_tokens` | rebind／merge 暫存 |
 | 學校 | `regions`、`cities`、`schools` | 共用學校主檔 |
 | | `school_sso`、`sso_flows` | 校園 OIDC 設定與流程 |
+| | `user_schools`、`school_verifications`、`student_id_requests` | 宣告的學校、信箱／學生證驗證結果、學生證申請（[06](06-school-verification.md)）|
 | 營運 | `audit_events`、`mail_sent`、`platform_settings` | 稽核、寄信去重、設定 |
 
 ## 2. 帳號
@@ -138,7 +139,7 @@ CREATE TABLE one_time_tokens (
 CREATE INDEX ix_ott_user_purpose ON one_time_tokens (user_id, purpose);
 ```
 
-單次使用以 `UPDATE … WHERE consumed_at IS NULL` 消耗（承襲 UniBooks）。UniBooks 的 `register`、`edu_verify` 用途：`register` 對應 `verify_email`；`edu_verify`（學校信箱驗證）屬 UniBooks 的學生驗證流程，**留在產品**。
+單次使用以 `UPDATE … WHERE consumed_at IS NULL` 消耗（承襲 UniBooks）。UniBooks 的 `register`、`edu_verify` 用途：`register` 對應 `verify_email`；`edu_verify`（學校信箱驗證）已搬入 UniAuth，用途 `school_email`（見 [06-school-verification.md](06-school-verification.md)）。
 
 ### 2.5 `user_consents`
 
@@ -325,7 +326,7 @@ CREATE TABLE platform_settings (
 | UniBooks `refresh_tokens` | 不匯入 | 產品本地 session 照舊 |
 | UniBooks `one_time_tokens` | 不匯入 | 到期即失效，遷移時清空 |
 | UniBooks `schools／cities` | `schools／cities`＋UniBooks 擴充表的 `auth_school_id` | 以 `region_code+code` 對應；`email_domain` 衝突時停止並人工處理 |
-| UniBooks `user_schools`、驗證表 | 留在 UniBooks | 只把 `school_id` 對應到 `auth_school_id` |
+| UniBooks `user_schools`、`region_verifications`、`student_id_verifications` | `user_schools`、`school_verifications`、`student_id_requests`（migration `0009`）| 已決定搬入 UniAuth；整數學校 id 以 `region_code+code` 對應為主檔 id；待審申請的圖片搬 R2；見 [06-school-verification.md](06-school-verification.md) §10 與 [03](03-unibooks-migration.md) |
 | UniCou（未部署） | 直接採用 | 無資料要遷移 |
 
 ## 8. schema 層決定（已採用建議，可再改）

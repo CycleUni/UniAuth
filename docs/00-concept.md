@@ -85,7 +85,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 | 使用者名稱 | 無 | `username`（`@handle`）| **UniAuth（已決定，全域唯一）** | 規則沿用 UniCou：3–20 字元、`a–z 0–9 _ .`、小寫、部分唯一索引、保留字清單（`RESERVED_USERNAMES` 加入 `account`、`cycleuni` 等）。見 §5.1 |
 | 服務條款同意 | 無 | `user_consents` | **UniAuth 存，文件分層** | `user_consents(user_id, document, version, accepted_at)`；`document` ＝ `cycleuni`（帳號層）、`unibooks`、`unicou`。見 §9 |
 | 角色 | `role`：user／staff／admin | `role`：student／ta／teacher／admin；`admin_scope` | **產品各自**（`product_members`）| 語意不同，不合併；UniAuth 只記是否為 CycleUni 平台管理員 |
-| 學校 | `user_schools`、`schools`、`region_verifications`、`student_id_verifications` | `school_id`、`schools` | **產品各自** | 兩邊 schema 不相容；若日後要統一，另開 UniSchool 共用資料 |
+| 學校 | `user_schools`、`schools`、`region_verifications`、`student_id_verifications` | `school_id`、`schools` | **UniAuth**：學校主檔（§5.3）＋學校驗證三組資料（宣告學校、信箱驗證、學生證驗證，已決定搬入，見 [06-school-verification.md](06-school-verification.md)）；交易信任政策留 UniBooks | UniCou 的 `school_id` 指向主檔 id |
 | 通知偏好 | `notify_*` | `notify_prefs_json` | **產品各自** | |
 | 推播裝置 | `push_devices` | `device_tokens` | **產品各自** | |
 | 地區／顯示偏好 | `site_region`、`school_prompted_at`、`last_seen_*` | `periods_json`、`timetable_visibility` 等 | **產品各自** | |
@@ -101,7 +101,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 ### 5.2 校園登入遷到 UniAuth
 
 - **搬到 UniAuth**：`school_sso`（OIDC 設定、`client_secret_sealed`）、`sso_flows`、`sso_handoffs` 的邏輯；`user_identities` 的 `sso` provider；登入頁的學校選擇與 Email 網域比對。UniCou §22.20 的流程改由 UniAuth 的 `/account` 執行，產品只收 authorization code。
-- **留在產品**：學校的課表節次（UniCou `schools.periods_json`）、選課名冊與同步（`school_roster_sources／syncs`，屬課程資料）、UniBooks 的學校與學生證驗證。
+- **留在產品**：學校的課表節次（UniCou `schools.periods_json`）、選課名冊與同步（`school_roster_sources／syncs`，屬課程資料）、UniBooks 的交易信任政策（`requires_verification` 等，見下表）。學校信箱驗證與學生證驗證已搬到 UniAuth（[06-school-verification.md](06-school-verification.md)）。
 - **學校主檔**：已決定合併為 UniAuth 持有的共用主檔（§5.3），SSO 設定以 `school_id` 掛在主檔上；登入結果帶回 `school_claims`（學校、學號、身分別，若 IdP 提供）。
 - **密碼登入的定位改變**：UniCou 原本把帳密當作「校園 SSO 的暫代」，校園 SSO 到位後改為一般登入方式之一（已決定長期保留）；`POST /me/identities/sso` 的「以帳密暫代 SSO」邏輯移除，`sso` identity 改為真正的 IdP `sub`。
 - **管理**：校園 SSO 設定頁在 UniAuth 管理後台（平台管理員），`client_secret` 以 UniAuth 自己的密鑰加密保存。
@@ -114,7 +114,7 @@ UniAuth 持有**唯一的學校主檔**，取代 UniBooks `schools` 與 UniCou `
 | 層 | 欄位 | 來源 |
 | --- | --- | --- |
 | **主檔（UniAuth `schools`）** | `id`、`region_code`、`code`、`name`（英文正式名）、`translations`（`{"zh-TW":{"name":…}}`）、`email_domains`（含主網域、學生信箱網域、哪些是 Google Workspace）、`city_code`、`is_active`、`created_at／updated_at` | UniBooks `schools` 的共同欄位；資料來源用 SchoolList（`schools.TW/HK.json`）匯入 |
-| **UniBooks 擴充（留 UniBooks）** | `requires_verification`、`allows_student_id_verification`、`student_email_domain` 偏好、`user_schools`、`region_verifications`、`student_id_verifications`、`school_requests` | 交易信任政策，屬產品 |
+| **UniBooks 擴充（留 UniBooks）** | `requires_verification`、`allows_student_id_verification`、`student_email_domain` 偏好、`school_requests` | 交易信任政策，屬產品。`user_schools`、`region_verifications`、`student_id_verifications` **已改由 UniAuth 持有**（[06-school-verification.md](06-school-verification.md)）|
 | **UniCou 擴充（留 UniCou）** | `periods_json`（節次表）、roster 來源與同步、`users.school_id`（改為指向主檔 id） | 課務資料，屬產品 |
 
 - **ID（已決定）**：主檔用穩定的 TEXT id，格式 `<region>-<code>`，如 `TW-NTU`、`HK-HKU`，匯入後不可改（`code` 在同地區內本來就唯一，與 UniBooks 現有限制一致）。UniBooks 現有整數 `schools.id` 已被 `user_schools`、訂單等外鍵使用，**保留為本地別名**：UniBooks 擴充表多一欄 `auth_school_id`，內部外鍵暫不改寫，待穩定後再評估換成主檔 id。UniCou 尚未上線，直接採用主檔 id。
