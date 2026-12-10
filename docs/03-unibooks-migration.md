@@ -7,13 +7,14 @@ UniBooks 的帳號搬到 UniAuth，**保留使用者 id**（各表外鍵不動�
 | UniBooks | UniAuth |
 | --- | --- |
 | `id` | 同一個 `id` |
-| `email` | 轉小寫；**視為已確認**（UniBooks 要點信件連結或用 Google 才會建立帳號）；重複或格式錯誤的列列入報告，不匯入 |
+| `email` | 轉小寫；**視為已確認**（待啟用註冊除外；UniBooks 要點信件連結或用 Google 才會建立帳號）；重複或格式錯誤的列列入報告，不匯入 |
 | `password_hash` | 原樣 |
 | `name`／`first_name`／`last_name` | `display_name` 取 `name`，空則 `first_name last_name`，再空則信箱前段；`given_name`／`family_name` 照搬 |
 | `google_id` | `user_identities(provider='google', subject=google_id)` |
 | `passkey_2fa=1` | `passkey_required=0`（passkey 不搬，RP ID 不同）；使用者清單輸出到 `*.passkey-owners.json`，通知他們重新新增後再開啟 |
-| `is_active=0` | `is_active=0`（帳號層鎖定）|
-| `is_banned`、`role`、通知與地區設定 | **不搬**，留在 UniBooks |
+| `is_active=0` | **一律匯入為 `is_active=1`**（UniBooks 的 0 是「待啟用的註冊」「產品管理員停用」「刪除中」，不是平台鎖定；產品層停權留在產品，見 [08](08-account-boundary.md) §C）。分三種：**待啟用註冊**（`is_active=0`、未停權、無密碼、無 Google、從未登入）→ `email_verified_at`／`activated_at` 為 NULL（UniAuth 視為未確認的自助註冊，14 天沒完成會被清掉），報告 `pending`；**產品停用**（其他 `is_active=0`）→ 匯入為啟用，id 列入報告 `productDisabled`，UniBooks 本地 `is_active=0` 繼續擋；**合併後退役列**（email 為 `merged+<id>@invalid.unibooks`）→ 不匯入，列入報告 `skipped` |
+| `is_banned=1` | 匯入為啟用；id 列入報告 `productBanned`，UniBooks 本地繼續擋 |
+| `role`、通知與地區設定 | **不搬**，留在 UniBooks |
 | `deleted_at` | 匿名化後以刪除狀態匯入（保留 id，釋出 email）|
 | 條款同意 | 不搬；下次登入時依分層條款重新同意 |
 | `avatar_url` | 只收 https，原網址 |

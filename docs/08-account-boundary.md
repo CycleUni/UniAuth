@@ -251,7 +251,7 @@ checkSession({ userId, ref?, wantStaff?: boolean }) → {
 5. 解鎖沒有事件；也沒有「誰可以解」的分級（鎖定與解鎖共用 `users.lock`；`user_support` 可以解別人鎖的）。
 6. 產品管理員**沒有管道**請求平台層級處分（只能自己停用該產品帳號）。
 7. 沒有期限與自動解除。
-8. **遷移瑕疵（會直接違反「每產品停權留在產品」）**：`migrate/unibooks.ts` 對每個未刪除使用者 `is_active = u.is_active === 0 ? 0 : 1`（`:85`），而 UniBooks 的 `is_active=0` 同時是「待啟用的註冊」「產品管理員停用」「自刪」。結果是**產品層的停用被匯入成 UniAuth 的平台鎖定**（該人在 UniCou 也被拒），且「待啟用的註冊」被當成已啟用但鎖定的帳號（`activated_at = created`）。`is_banned` 沒被讀（`03-unibooks-migration.md` 表也寫「不搬」），但如上 UniBooks 實際用的是 `is_active`。未驗證：正式資料是否已匯入。
+8. **（匯入工具已修正，見 [03](03-unibooks-migration.md)：一律匯入為啟用，待啟用註冊匯入為未確認，產品停用／停權列入報告；已匯入過的環境仍需 C.4 第 4 點的修正腳本）遷移瑕疵（會直接違反「每產品停權留在產品」）**：`migrate/unibooks.ts` 對每個未刪除使用者 `is_active = u.is_active === 0 ? 0 : 1`（`:85`），而 UniBooks 的 `is_active=0` 同時是「待啟用的註冊」「產品管理員停用」「自刪」。結果是**產品層的停用被匯入成 UniAuth 的平台鎖定**（該人在 UniCou 也被拒），且「待啟用的註冊」被當成已啟用但鎖定的帳號（`activated_at = created`）。`is_banned` 沒被讀（`03-unibooks-migration.md` 表也寫「不搬」），但如上 UniBooks 實際用的是 `is_active`。未驗證：正式資料是否已匯入。
 9. 平台層級處分與「被停權者刪帳號再註冊」：刪除會把 email 改成 `deleted-<id>@deleted.invalid`，沒有保留可擋重註冊的雜湊。
 10. UniAuth 後台的「使用者詳情」是否顯示 `lock_reason`／誰鎖的：顯示給員工沒問題；但這個欄位與使用者視圖沒有區隔。
 

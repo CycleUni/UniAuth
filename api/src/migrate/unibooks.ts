@@ -5,6 +5,12 @@
  *   - google_id becomes a `google` identity; passkeys are not imported (the RP ID changes), so `passkey_2fa` is switched off
  *     here and the owners are listed to be told to add a passkey again.
  *   - bans, roles, notification and region settings stay in UniBooks; deleted accounts come over anonymised and deleted.
+ *   - UniBooks' is_active=0 means "pending registration", "an admin switched it off" or "being deleted", never a platform
+ *     lock (docs/08 §C): every imported account is UniAuth-active. A pending registration (inactive, not banned, no password,
+ *     no Google, never signed in) comes over unverified and unactivated, which UniAuth treats as an unconfirmed
+ *     self-registration and purges after 14 days. A switched-off or banned account is imported active and listed in the
+ *     report (productDisabled / productBanned): UniBooks' own columns stay authoritative for denying it locally.
+ *     A row retired by an account merge (address merged+<id>@invalid.unibooks) is not an account and is skipped.
  *   - consents are not imported: everyone accepts the layered terms at their next sign-in.
  */
 export interface UniBooksUser {
@@ -18,6 +24,7 @@ export interface UniBooksUser {
   google_id?: string | null;
   passkey_2fa?: number | null;
   is_active?: number | null;
+  is_banned?: number | null;
   last_login_at?: string | null;
   email_language?: string | null;
   site_language?: string | null;
@@ -33,6 +40,14 @@ export interface ImportPlan {
   googleIdentities: number;
   /** Had passkey two-step in UniBooks: tell them to add a passkey again and switch it back on. */
   passkeyOwners: string[];
+  /** Registrations never confirmed in UniBooks: imported unverified, UniAuth purges them if never completed. */
+  pending: number;
+  /** Switched off in UniBooks (is_active=0, not pending): imported active; UniBooks keeps denying them locally. */
+  productDisabled: string[];
+  /** is_banned=1 in UniBooks: imported active; UniBooks keeps denying them locally. */
+  productBanned: string[];
+  /** Rows that are not accounts (merged-away): not imported. */
+  skipped: { id: string; reason: string }[];
   errors: string[];
 }
 
@@ -47,7 +62,18 @@ const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').t
 export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId?: string } = {}): ImportPlan {
   const at = opts.now ?? Date.now();
   const client = opts.clientId ?? 'unibooks';
-  const plan: ImportPlan = { statements: [], users: 0, deleted: 0, googleIdentities: 0, passkeyOwners: [], errors: [] };
+  const plan: ImportPlan = {
+    statements: [],
+    users: 0,
+    deleted: 0,
+    googleIdentities: 0,
+    passkeyOwners: [],
+    pending: 0,
+    productDisabled: [],
+    productBanned: [],
+    skipped: [],
+    errors: [],
+  };
   const emails = new Set<string>();
   const ids = new Set<string>();
 
@@ -58,6 +84,10 @@ export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId
       continue;
     }
     ids.add(u.id);
+    if (/^merged\+.+@invalid\.unibooks$/.test(email)) {
+      plan.skipped.push({ id: u.id, reason: 'retired by an account merge' });
+      continue;
+    }
     const deleted = u.deleted_at !== null && u.deleted_at !== undefined && u.deleted_at !== '';
     if (!deleted && (email.length < 3 || email.length > 254 || !email.includes('@'))) {
       plan.errors.push(`${u.id}: invalid e-mail`);
@@ -70,6 +100,9 @@ export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId
     const created = ms(u.created_at, at);
     const display = (clean(u.name) || clean(`${u.first_name ?? ''} ${u.last_name ?? ''}`) || email.split('@')[0] || 'User').slice(0, 50);
     const locale = [u.email_language, u.site_language].some((l) => l?.toLowerCase().startsWith('en')) ? 'en' : 'zh-TW';
+    const inactive = u.is_active === 0;
+    const banned = u.is_banned === 1;
+    const pending = !deleted && inactive && !banned && !u.last_login_at && !u.google_id && !u.password_hash;
     const passkeyOn = u.passkey_2fa === 1;
     if (passkeyOn && !deleted) plan.passkeyOwners.push(u.id);
 
@@ -80,9 +113,12 @@ export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId
       );
     } else {
       emails.add(email);
+      if (pending) plan.pending++;
+      else if (inactive) plan.productDisabled.push(u.id);
+      if (banned) plan.productBanned.push(u.id);
       const lastLogin = u.last_login_at ? ms(u.last_login_at, created) : null;
       plan.statements.push(
-        `INSERT INTO users (id, email, email_verified_at, password_hash, display_name, given_name, family_name, avatar_url, locale, is_active, activated_at, last_login_at, created_at, updated_at) VALUES (${q(u.id)}, ${q(email)}, ${created}, ${q(u.password_hash || null)}, ${q(display)}, ${q(clean(u.first_name).slice(0, 50) || null)}, ${q(clean(u.last_name).slice(0, 50) || null)}, ${q(u.avatar_url?.startsWith('https://') ? u.avatar_url : null)}, ${q(locale)}, ${u.is_active === 0 ? 0 : 1}, ${created}, ${lastLogin === null ? 'NULL' : lastLogin}, ${created}, ${ms(u.updated_at, created)});`,
+        `INSERT INTO users (id, email, email_verified_at, password_hash, display_name, given_name, family_name, avatar_url, locale, is_active, activated_at, last_login_at, created_at, updated_at) VALUES (${q(u.id)}, ${q(email)}, ${pending ? 'NULL' : created}, ${q(u.password_hash || null)}, ${q(display)}, ${q(clean(u.first_name).slice(0, 50) || null)}, ${q(clean(u.last_name).slice(0, 50) || null)}, ${q(u.avatar_url?.startsWith('https://') ? u.avatar_url : null)}, ${q(locale)}, 1, ${pending ? 'NULL' : created}, ${lastLogin === null ? 'NULL' : lastLogin}, ${created}, ${ms(u.updated_at, created)});`,
       );
       if (u.google_id) {
         plan.googleIdentities++;
