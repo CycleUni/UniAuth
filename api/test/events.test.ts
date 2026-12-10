@@ -92,3 +92,36 @@ describe('roster invites', () => {
     expect(await env.UNIAUTH_DB.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first()).toBeNull();
   });
 });
+
+describe('event outbox', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('keeps an event a queue refused and sends it again, with the same eventId, once the queue works', async () => {
+    const { drainOutbox } = await import('../src/services/events');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const down = vi.spyOn(env.UNIAUTH_EVENTS_UNICOU, 'send').mockRejectedValue(new Error('down'));
+    vi.spyOn(env.UNIAUTH_EVENTS_UNIBOOKS, 'send').mockResolvedValue({ metadata: {} } as never);
+    await publishEvent(env, { type: 'consent.changed', document: 'cycleuni', version: 'outbox-1' });
+    const queued = await env.UNIAUTH_DB.prepare("SELECT id, product, payload FROM event_outbox WHERE payload LIKE '%outbox-1%'").all<{
+      id: string;
+      product: string;
+      payload: string;
+    }>();
+    expect(queued.results).toHaveLength(1);
+    expect(queued.results[0]?.product).toBe('unicou');
+    expect(await drainOutbox(env)).toBe(0); // still down: it stays
+    down.mockResolvedValue({ metadata: {} } as never);
+    expect(await drainOutbox(env)).toBeGreaterThanOrEqual(1); // plus anything an earlier test left behind
+    expect(down).toHaveBeenLastCalledWith(expect.objectContaining({ eventId: queued.results[0]?.id, version: 'outbox-1' }));
+    expect(await env.UNIAUTH_DB.prepare("SELECT 1 FROM event_outbox WHERE payload LIKE '%outbox-1%'").first()).toBeNull();
+  });
+
+  it('gives up on events older than a week', async () => {
+    const { drainOutbox } = await import('../src/services/events');
+    await env.UNIAUTH_DB.prepare("INSERT INTO event_outbox (id, product, payload, created_at) VALUES ('old-ev', 'unicou', '{}', ?)")
+      .bind(Date.now() - 8 * 86_400_000)
+      .run();
+    await drainOutbox(env);
+    expect(await env.UNIAUTH_DB.prepare("SELECT 1 FROM event_outbox WHERE id = 'old-ev'").first()).toBeNull();
+  });
+});

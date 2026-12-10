@@ -1,11 +1,12 @@
 /**
  * UniAuth → product events (docs/02-rpc-api.md §5): one Queue per product, at-least-once, every message has an `eventId`
  * so the consumer can de-duplicate. A failed send never fails the action that caused it: the products also reconcile at
- * refresh (`checkSession`), so an event is the fast path, not the only one.
+ * refresh (`checkSession`), so an event is the fast path, not the only one. A send the queue refuses is kept in
+ * `event_outbox` and sent again by the cron (`drainOutbox`) with the same eventId, until it works or is a week old.
  */
 import type { Env } from '../env';
 import { uuidv7 } from '../lib/ids';
-import { now } from '../lib/time';
+import { DAY, now } from '../lib/time';
 
 export type AuthEvent =
   | { type: 'account.deleted'; userId: string }
@@ -38,6 +39,38 @@ export async function publishEvent(env: Env, event: AuthEvent): Promise<string[]
       sent.push(product);
     } catch (e) {
       console.error(`event ${event.type} to ${product} failed`, e instanceof Error ? e.message : 'unknown');
+      await env.UNIAUTH_DB.prepare('INSERT OR IGNORE INTO event_outbox (id, product, payload, created_at) VALUES (?, ?, ?, ?)')
+        .bind(message.eventId, product, JSON.stringify(message), message.at)
+        .run()
+        .catch(() => undefined); // nothing more to try here; the products still reconcile at refresh
+    }
+  }
+  return sent;
+}
+
+const OUTBOX_MAX_AGE = 7 * DAY;
+
+/** Cron: send what the queues refused earlier. Returns how many went out. */
+export async function drainOutbox(env: Env): Promise<number> {
+  const at = now();
+  await env.UNIAUTH_DB.prepare('DELETE FROM event_outbox WHERE created_at < ?')
+    .bind(at - OUTBOX_MAX_AGE)
+    .run();
+  const { results } = await env.UNIAUTH_DB.prepare('SELECT id, product, payload FROM event_outbox ORDER BY created_at LIMIT 100').all<{
+    id: string;
+    product: keyof typeof QUEUES;
+    payload: string;
+  }>();
+  let sent = 0;
+  for (const row of results) {
+    try {
+      await env[QUEUES[row.product]].send(JSON.parse(row.payload) as AuthEventMessage);
+      await env.UNIAUTH_DB.prepare('DELETE FROM event_outbox WHERE id = ? AND product = ?').bind(row.id, row.product).run();
+      sent++;
+    } catch {
+      await env.UNIAUTH_DB.prepare('UPDATE event_outbox SET attempts = attempts + 1 WHERE id = ? AND product = ?')
+        .bind(row.id, row.product)
+        .run();
     }
   }
   return sent;

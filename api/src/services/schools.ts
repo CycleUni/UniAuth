@@ -318,9 +318,15 @@ export async function importSchools(env: Env, rawItems: unknown[], apply: boolea
       env.UNIAUTH_DB.prepare('INSERT INTO school_domains (domain, school_id) VALUES (?, ?)').bind(d, s.id),
     ),
   ]);
-  for (let i = 0; i < statements.length; i += 90) await env.UNIAUTH_DB.batch(statements.slice(i, i + 90));
-  report.applied = true;
-  await publishEvent(env, { type: 'school.changed', version });
+  // Slices of 90 statements (D1 limits one batch); each is atomic, the whole import is not. The version was raised first, so
+  // whatever was written is already what "changed since N" returns: the products are told even when a later slice fails,
+  // and running the same import again finishes it (the writes are upserts).
+  try {
+    for (let i = 0; i < statements.length; i += 90) await env.UNIAUTH_DB.batch(statements.slice(i, i + 90));
+    report.applied = true;
+  } finally {
+    await publishEvent(env, { type: 'school.changed', version });
+  }
   return report;
 }
 
