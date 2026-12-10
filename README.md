@@ -33,7 +33,8 @@ npm run build      # 只建置
 ### web/ 結構
 
 - `src/pages/account/*.astro`：每個頁面一個檔案，對應網址 `/account`、`/account/login` 等（`build.format: 'file'`，不帶 `.html`）。
-- `src/layouts`、`src/components`：共用版面（品牌列、`lang`、`color-scheme`）與小元件（欄位、訊息區、Turnstile、社群登入按鈕）。
+- 頁面一覽：`login`、`register`、`forgot-password`、`reset-password`、`verify-email`、`confirm-email`、`verify-school-email`（學校信箱確認連結）、`authorize`、帳號首頁；管理員：`admin-terms`（條款版本）、`admin-school-ids`（學生證審核）、`admin-school-verifications`（學校驗證與撤銷）。
+- `src/layouts`、`src/components`：共用版面（品牌列、`lang`、`color-scheme`）與小元件（欄位、訊息區、Turnstile、社群登入按鈕、管理員頁籤）。
 - `src/scripts/*.ts`：各頁的邏輯；`src/lib/*.ts`：API client、Turnstile、Google／Apple、passkey、登入後導向。皆打包成 `/account/_astro/*.js` 外部檔，**不能內嵌**（CSP 沒有 `'unsafe-inline'`）。
 - `src/i18n`：`zh-TW.ts`、`zh-HK.ts`、`en.ts` 字典與錯誤碼對照；`test/i18n.test.ts` 在三種語言的 key 不一致時失敗。
 - `public/_headers`：CSP 等標頭，建置時複製到 `dist/`。

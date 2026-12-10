@@ -34,6 +34,13 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   return data as T;
 }
 
+/** A binary response (a private photo): never cached, any failure is an ApiError with the API's code when it sent one. */
+export async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  const res = await fetch(API + path, { credentials: "same-origin", cache: "no-store", ...(signal ? { signal } : {}) });
+  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+  return res.blob();
+}
+
 /** Text for any thrown value: the API's error code when it has one, the generic message otherwise. */
 export const errorText = (e: unknown): string => errorTextOf(e instanceof ApiError ? e.code : undefined);
 

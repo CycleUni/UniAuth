@@ -47,6 +47,9 @@
 | 管理帳號的人 | `/account` | 看總覽 → 改資料／密碼／passkey → 看裝置 → 必要時刪除帳號 |
 | 同意條款的人 | 授權頁偵測到未同意或有新版 | 看列表 → 閱讀 → 勾選 → 同意並繼續 |
 | 管理員（極少） | `/account/admin-terms` | 看各文件現行版本與同意人數 → 發布新版（有二次確認） |
+| 收到學校信箱驗證信的人 | 信中連結 `/account/verify-school-email?id=…&token=…` | 看到處理中 → 成功（學校、地區、到期日）／已驗證過／連結失效 → 回到 UniBooks |
+| 審核學生證的管理員 | `/account/admin-school-ids` | 篩選（預設待審核）→ 開啟申請看照片與重複學號提示 → 核准，或填原因後拒絕 |
+| 處理學校驗證的管理員（客服） | `/account/admin-school-verifications` | 篩選 → 撤銷有效驗證（填原因、確認對話框）|
 
 ## 3. 資訊架構與網址
 
@@ -59,10 +62,13 @@
 /account/verify-email       確認 Email（信中連結）
 /account/confirm-email      確認新 Email（信中連結）
 /account/authorize          授權＋同意條款（產品導來；多半只閃過「處理中」）
+/account/verify-school-email 確認學校信箱（信中連結；只由頁面 POST，連結被掃描器 GET 不會消耗）
 /account/admin-terms        條款版本（管理員）
+/account/admin-school-ids   學生證審核（管理員）
+/account/admin-school-verifications  學校驗證與撤銷（管理員）
 ```
 
-網址、元素 id、`data-t` key、API 呼叫皆不變。
+網址、元素 id、`data-t` key、API 呼叫皆不變。三個管理員頁共用頁籤導覽（`AdminNav`，同帳號首頁的頁內導覽樣式，永遠橫排）；非管理員（403）只看到「需要管理員權限」，未登入導到登入頁後回來。
 
 全站外框：頁首（字標、語言）／內容／頁尾（服務條款、隱私權聲明）。帳號首頁另有頁內導覽。
 
@@ -169,6 +175,44 @@
 
 每份文件一個面板：h2「UniBooks：2026-12-01」、一行統計、發布表單（版本、說明、按鈕）、版本歷史表（版本、時間、說明）。與一般頁同樣式。
 
+### 5.8 學校信箱確認（`verify-school-email`）
+
+與 §5.4 同型。載入時讀 `id`、`token`，**立刻**用 `history.replaceState` 把兩者從網址移除，再 `POST /account/api/school/email/confirm`（只有 POST，信件掃描器 GET 連結不會消耗 token）。回應只有學校 id 與地區代碼，沒有學校名稱（HTTP 沒有學校清單，見待決 8），所以顯示 `TW-NTU（TW）`。
+
+```
+  確認學校信箱
+  ✓ 學校信箱驗證完成：TW-NTU（TW），有效至 2028/12/10 下午8:57。     ← status 'verified'（無到期日時省略「有效至」）
+  你可以回到 UniBooks 繼續使用。
+  前往帳號
+```
+已驗證過（`status:'already'`）顯示「這個學校信箱已經驗證過了：…」同樣是成功樣式；失效、過期、被新連結取代為紅色「連結已失效或已使用過。」；地址被占用、學校未支援等沿用 `school.err*` 的文案（§10.3）。
+
+### 5.9 學生證審核（`admin-school-ids`）
+
+```
+  條款版本  [學生證審核]  學校驗證          ← AdminNav
+  學生證審核
+  ┌ 篩選 ───────────────────────────────────────┐
+  │ 狀態 [待審核 ▾]  地區代碼 [__]  學校代碼 [____]  [套用篩選] │
+  └─────────────────────────────────────────────┘
+  待審核 2 件                                   ← pendingCount（全部待審，不受篩選影響）
+  ┌─────────────────────────────────────────────┐
+  │ B12345678                      [待審核] [查看] │
+  │ Amy Lin, amy@example.com                      │
+  │ TW-NTU（TW），送出於 2026/12/10 …              │
+  ├─────────────────────────────────────────────┤
+  │ …                                             │
+  └─────────────────────────────────────────────┘
+  [載入更多]                                    ← 滿 50 筆才出現；以最後一筆 createdAt 作 before
+```
+「查看」開啟對話框（≤ 640px，手機近全螢幕，可捲動）：使用者、學號、學校（名稱、id、地區）、使用者宣告的學校、狀態、送出／審核時間、拒絕原因、這位使用者的其他申請、**同校同學號的其他帳號**（重複使用提示）、學生證照片、拒絕原因欄位（必填 ≤ 500）、`核准`（原生確認）與 `拒絕`（紅邊）。已決定的申請不顯示表單與照片。
+照片：對話框開啟後才以 `fetch`（帶 cookie、`cache: 'no-store'`）取 `GET /admin/student-id-requests/{id}/image`（每次讀取伺服器端寫稽核），轉成 blob 網址放進 `<img>`；對話框關閉、改看別筆或離開頁面時 `URL.revokeObjectURL`，進行中的請求以 `AbortController` 取消。CSP 因此在 `img-src` 加 `blob:`（只有圖片，script／style 不變）。
+結果：成功關閉對話框、重載列表並在頁首顯示「已核准。」／「已拒絕。」；失敗（例如 `school.errAlreadyDecided`、`school.errStudentNumberTaken`）顯示在對話框內，對話框不關。
+
+### 5.10 學校驗證（`admin-school-verifications`）
+
+篩選：驗證狀態（預設有效）、使用者 ID、地區、學校。列：`TW-NTU（TW），學校信箱`、使用者、驗證與到期時間、（已撤銷者）撤銷時間與原因；右側狀態標章（有效／已過期／已撤銷）與 `撤銷驗證`（只有仍有效者）。撤銷開啟確認對話框：說明後果（使用者失去該地區驗證並收到通知信）、原因欄位（必填 ≤ 200）、`撤銷驗證`（紅邊）／`取消`。分頁同 §5.9。
+
 ## 6. 元件清單
 
 | 元件 | 變體／狀態 | 規格（來源） |
@@ -187,6 +231,12 @@
 | 頁內導覽 | 預設、當前 | 文字連結，當前項左側 2px `--accent` 線與 `aria-current` |
 | 對話框 | 重新驗證、閱讀 | `--card`、1px 線、12px（`--radius-dialog`）、backdrop 半透明墨色 |
 | 同意列 | 預設 | 見 §5.5 |
+| 管理員頁籤 | 預設、當前 | 同頁內導覽的樣式，永遠橫排（`AdminNav`）|
+| 篩選列 | 預設 | 面板內的欄位格（手機單欄，≥ 600px 自動多欄）＋次要按鈕 |
+| 列表列 | 預設 | 設定列的變體：主行（粗體）、`.meta` 次要行（13px muted）、標章＋按鈕 |
+| 標章 | bad | 紅色淡底（已拒絕、已撤銷、已過期）|
+| 文字區 | 預設、聚焦 | 同輸入框的邊線與圓角，可縱向調整 |
+| 寬對話框 | 預設 | `dialog.wide`：≤ 640px、可捲動（學生證詳情）|
 | 略過連結 | 聚焦才顯示 | 指向 `#main` |
 
 ## 7. Token 與來源
@@ -294,6 +344,15 @@
 | 空狀態 | 尚未新增 passkey。／尚未使用任何產品。 | 同 | No passkeys yet. / You have not used any product yet. |
 | 刪除 | 會匿名處理你在各產品的資料，無法復原。 | 同 | This anonymises your data in every product and cannot be undone. |
 | 頁尾 | 服務條款、隱私權聲明 | 服務條款、私隱政策 | Terms of Service, Privacy Policy |
+| 學校信箱確認 h1 | 確認學校信箱 | 確認學校電郵 | Confirm school email |
+| 學校信箱成功 | 學校信箱驗證完成：{school}（{region}），有效至 {expires}。 | 學校電郵驗證完成：…（同） | School email verified: {school} ({region}), valid until {expires}. |
+| 已驗證過 | 這個學校信箱已經驗證過了：{school}（{region}）。 | 這個學校電郵已經驗證過了：… | This school email is already verified: … |
+| 回產品 | 你可以回到 UniBooks 繼續使用。 | 同 | You can return to UniBooks. |
+| 管理頁籤 | 條款版本／學生證審核／學校驗證 | 同 | Terms versions / Student ID review / School verifications |
+| 審核動作 | 核准／拒絕／拒絕原因（必填，最多 500 字） | 同 | Approve / Reject / Reason for rejecting (required, 500 characters at most) |
+| 撤銷 | 撤銷驗證／撤銷原因（必填，最多 200 字） | 同 | Revoke / Reason for revoking (required, 200 characters at most) |
+| 狀態 | 待審核、已核准、已拒絕、已取消；有效、已過期、已撤銷 | 同 | Pending, Approved, Rejected, Cancelled; Active, Expired, Revoked |
+| `school.err*` | 15 個錯誤碼各有專屬文案（例：這份申請已經有結果了。） | 同（用語：電郵、帳戶、相片） | e.g. This request has already been decided. |
 
 完整字串以字典檔為準。
 
@@ -323,7 +382,9 @@
 5. 授權頁：同意列表（含版本）。
 6. i18n：新增字串三語同步；測試與 `verify-dist.mjs` 持續把關（無 CJK 硬編碼、無「A · B」雙語、key 一致）。
 
-不變：網址、元素 id、`data-t` key、API 呼叫、CSP（無內嵌 script／style／style 屬性）。
+不變：網址、元素 id、`data-t` key、API 呼叫、CSP（無內嵌 script／style／style 屬性；唯一調整是 `img-src` 加 `blob:`，給學生證照片的 blob 網址）。
+
+7. 學校驗證頁（`verify-school-email`、`admin-school-ids`、`admin-school-verifications`）：共用 `lib/admin.ts`（403／401 處理、列表元件）、`AdminNav`；`test/i18n.test.ts` 另檢查 API `school.err*` 每個碼在三語都有專屬文案（不落到通用訊息）。
 
 ## 14. 待決事項（請使用者決定，不自行發明）
 
@@ -334,3 +395,4 @@
 5. **授權頁產品識別**：是否要顯示產品圖示（UniBooks 有標誌，UniCou 有 `favicon.png`）？目前只用文字名稱。
 6. **zh-HK 條款頁**：About 站沒有 zh-HK 版本，閱讀視窗 zh-HK 讀者看到繁中（台灣）頁。是否要補？
 7. **主題切換**：目前只跟隨系統，是否要像 UniBooks 在頁尾提供手動切換？
+8. **學校名稱與帳號首頁的「學校」區塊**：`POST /school/email/confirm` 只回學校 id 與地區代碼，HTTP 沒有學校清單（`GET /schools` 規劃中），所以確認頁顯示 `TW-NTU（TW）`；帳號首頁也沒有學校區塊，因為使用者自己的 HTTP session（`/me*`）目前沒有任何學校端點（只有產品 RPC `getSchoolStatus`）。要做需要 api 新增 `GET /me/school`（宣告學校、各地區驗證的方式／日期／到期，不含學號與完整信箱以外的內部欄位）與學校名稱查詢。

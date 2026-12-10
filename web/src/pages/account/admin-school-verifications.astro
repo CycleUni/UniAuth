@@ -1,0 +1,61 @@
+---
+// School verifications (platform administrators): filters, list with paging, revoke with a required reason.
+import Layout from "../../layouts/Layout.astro";
+import Msg from "../../components/Msg.astro";
+import AdminNav from "../../components/AdminNav.astro";
+import { zhTW as zh } from "../../i18n/zh-TW";
+---
+
+<Layout titleKey="adminSchoolVerificationsTitle" noindex wide>
+  <div class="admin">
+    <AdminNav current="school-verifications" />
+    <h1 data-t="adminSchoolVerificationsTitle">{zh.adminSchoolVerificationsTitle}</h1>
+    <Msg role="status" loading />
+    <div id="content" hidden>
+      <form id="filters" class="filters panel">
+        <div class="field">
+          <label for="f-active" data-t="filterActive">{zh.filterActive}</label>
+          <select id="f-active">
+            <option value="" data-t="filterAll">{zh.filterAll}</option>
+            <option value="1" data-t="stateActive" selected>{zh.stateActive}</option>
+            <option value="0" data-t="stateRevoked">{zh.stateRevoked}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="f-user" data-t="filterUser">{zh.filterUser}</label>
+          <input id="f-user" type="text" maxlength="64" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="f-region" data-t="filterRegion">{zh.filterRegion}</label>
+          <input id="f-region" type="text" maxlength="8" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="f-school" data-t="filterSchool">{zh.filterSchool}</label>
+          <input id="f-school" type="text" maxlength="40" autocomplete="off" />
+        </div>
+        <button type="submit" class="secondary" data-t="filterApply">{zh.filterApply}</button>
+      </form>
+      <div class="panel"><div id="items" class="list"></div></div>
+      <p class="more"><button id="more" type="button" class="secondary" data-t="loadMore" hidden>{zh.loadMore}</button></p>
+    </div>
+  </div>
+
+  <dialog id="revoke" slot="after" aria-labelledby="revoke-title">
+    <form id="revoke-form" class="stack">
+      <h2 id="revoke-title" data-t="revokeTitle">{zh.revokeTitle}</h2>
+      <p id="revoke-text"></p>
+      <p id="revoke-msg" class="msg" role="alert"></p>
+      <div class="field">
+        <label for="revoke-reason" data-t="revokeReason">{zh.revokeReason}</label>
+        <textarea id="revoke-reason" rows="3" maxlength="200"></textarea>
+      </div>
+      <div class="actions">
+        <button id="revoke-ok" type="submit" class="danger" data-t="revoke">{zh.revoke}</button>
+        <button id="revoke-cancel" type="button" class="secondary" data-t="cancel">{zh.cancel}</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    import "../../scripts/admin-school-verifications";
+  </script>
+</Layout>

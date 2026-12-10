@@ -1,0 +1,19 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import Card from "../../components/Card.astro";
+import Msg from "../../components/Msg.astro";
+import { zhTW as zh } from "../../i18n/zh-TW";
+---
+
+<Layout titleKey="verifySchoolEmail" noindex>
+  <Card tkey="verifySchoolEmail">
+    <Msg role="status" loading />
+    <p id="back" class="lead" data-t="returnToUniBooks" hidden>{zh.returnToUniBooks}</p>
+    <div class="links">
+      <a href="/account" data-t="goAccount">{zh.goAccount}</a>
+    </div>
+  </Card>
+  <script>
+    import "../../scripts/verify-school-email";
+  </script>
+</Layout>

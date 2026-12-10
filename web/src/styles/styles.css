@@ -306,6 +306,10 @@ a:hover {
   margin-bottom: var(--space-4);
   color: var(--ink-soft);
 }
+.msg + .lead,
+.msg + .links {
+  margin-top: var(--space-3);
+}
 
 /* Authentication pages: the form sits on the paper */
 .auth > h1 {
@@ -352,6 +356,19 @@ select {
   font: inherit;
   transition: border-color var(--motion-fast);
 }
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 80px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+textarea:focus-visible,
 input:focus-visible,
 select:focus-visible {
   border-color: var(--accent);
@@ -764,7 +781,7 @@ button:not(:disabled):active {
     gap: var(--space-7);
     align-items: start;
   }
-  .side {
+  .home > .side {
     position: sticky;
     top: var(--space-5);
     flex-direction: column;
@@ -773,14 +790,14 @@ button:not(:disabled):active {
     border-bottom: 0;
     border-left: 1px solid var(--line);
   }
-  .side a {
+  .home > .side a {
     min-height: 36px;
     padding-left: var(--space-3);
     border-bottom: 0;
     border-left: 2px solid transparent;
     margin: 0 0 0 -1px;
   }
-  .side a[aria-current="true"] {
+  .home > .side a[aria-current="true"] {
     border-left-color: var(--accent);
   }
 }
@@ -838,6 +855,61 @@ ul.history {
 }
 .admin > h1 {
   margin-bottom: var(--space-5);
+}
+.admin > .side {
+  margin-bottom: var(--space-5);
+}
+.admin.narrow #list {
+  max-width: 560px;
+}
+.filters {
+  display: grid;
+  gap: var(--space-3);
+  align-items: end;
+  margin-bottom: var(--space-4);
+}
+.filters .field label {
+  margin-bottom: var(--space-1);
+}
+@media (min-width: 601px) {
+  .filters {
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  }
+}
+.meta {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.row .actions {
+  align-items: center;
+}
+.more {
+  margin-top: var(--space-4);
+}
+.badge.bad {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+}
+.photo img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  margin-top: var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  object-fit: contain;
+}
+dialog.wide {
+  max-width: 640px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+dialog .facts > div {
+  padding: var(--space-2) 0;
 }
 
 /* Dialogs (UniCou AppRadius.dialog) */

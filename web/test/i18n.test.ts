@@ -116,6 +116,17 @@ describe("errorTextFor", () => {
   });
 });
 
+describe("school error codes", () => {
+  // Every school.err* code of the API (and the confirmation link's invalid-token code) must have its own text in every language.
+  const source = Object.values(import.meta.glob("../../api/src/lib/errors.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>)[0] ?? "";
+  const codes = [...source.matchAll(/'(school\.err\w+)'/g)].map((m) => m[1]!);
+  it("finds the codes", () => expect(codes.length).toBeGreaterThanOrEqual(15));
+  for (const lang of LANGS)
+    it(`${lang} has a specific text for each`, () => {
+      for (const code of [...codes, "auth.errTokenInvalid"]) expect([code, errorTextFor(lang, code)]).not.toEqual([code, DICTS[lang].errInternal]);
+    });
+});
+
 describe("ssoErrorText", () => {
   it("looks up only a plain err… key and falls back to the generic message otherwise", () => {
     expect(ssoErrorText("en", "auth.errSchoolSsoFailed")).toBe(DICTS.en.errSchoolSsoFailed);
