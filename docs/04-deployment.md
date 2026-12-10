@@ -23,6 +23,7 @@
 | D1 | `uniauth` | `api/src/db/migrations` 全部套用：`wrangler d1 migrations apply uniauth --remote` |
 | KV | `UNIAUTH_KV` | 登入失敗計數、合併權杖、換綁權杖、信件頻率 |
 | Durable Object | `CodeStore` | 授權碼、WebAuthn 挑戰、SSO state（單次使用） |
+| R2 | `uniauth-student-ids`（binding `UNIAUTH_STUDENT_IDS`）| 學生證照片（個資）。**私有**：不要綁自訂網域、不要開 r2.dev；只有 Worker 的管理端點讀得到（`/admin/student-id-requests/{id}/image`）。照片在審核決定或取消當下刪除，審核中最久 30 天，每日 cron 另掃孤兒物件（[06](06-school-verification.md) §5）。**首次部署前先建立**：`wrangler r2 bucket create uniauth-student-ids`（其他資源會依名稱自動建立，R2 也會，但私有設定請在建立時確認）；建議在 bucket 設定開啟加密預設（R2 預設即加密）並限制只有這個 Worker 的 API token 可存取 |
 | Queue | `uniauth-mail` ＋ `uniauth-mail-dlq` | 寄信，失敗退避重試，最後進 DLQ |
 | Queue | `uniauth-events-unibooks`、`uniauth-events-unicou` | 事件給產品；**消費端在產品的 Worker**（各自的 `wrangler.jsonc` 已列為 consumer，並各有 DLQ） |
 | Cron | `17 3 * * *`、`*/10 * * * *` | 每日清理；每 10 分鐘重送被佇列拒收的事件 |
@@ -121,7 +122,7 @@ UniBooks 與 UniCou 在 `AUTH_BACKEND=uniauth` 時**不自己驗證** Turnstile�
 | 兩者 | service binding：`AUTH`（UniBooks，entrypoint `UniBooksClient`）、`UNICOU_AUTH`（UniCou，entrypoint `UniCouClient`） | `entrypoint` 決定產品身分，不可互換 |
 | 兩者 | queue consumer：`uniauth-events-unibooks`／`uniauth-events-unicou` | 事件消費端；用 `eventId` 去重（KV 保存 2 天） |
 
-**切換後仍由產品自己處理**：passkey 登入、信箱變更、學校驗證、`/password/remove`。passkey 在 UniBooks 的 RP ID 是 `unibooks.app`，與 UniAuth 的 `cycleuni.com` 不同，所以不會搬進來（匯入工具會列出原本開啟 passkey 二次驗證的人，需通知他們重新新增）。
+**切換後仍由產品自己處理**：passkey 登入、信箱變更、`/password/remove`。學校驗證（信箱、學生證、宣告的學校）改由 UniAuth 處理（RPC，見 `06-school-verification.md`），產品保留自己的信任政策。passkey 在 UniBooks 的 RP ID 是 `unibooks.app`，與 UniAuth 的 `cycleuni.com` 不同，所以不會搬進來（匯入工具會列出原本開啟 passkey 二次驗證的人，需通知他們重新新增）。
 
 ## 6. 本機驗證 RPC
 
@@ -146,3 +147,5 @@ cd ../../UniBooks/server
 - 三個 DLQ（`uniauth-mail-dlq`、`uniauth-events-*-dlq`）有沒有訊息。
 - `event_outbox` 有沒有累積（佇列長期拒收的徵兆）：`SELECT COUNT(*) FROM event_outbox`。
 - 稽核紀錄保留 365 天、信件編號 7 天、未確認且未登入的註冊 14 天，由每日 cron 清理（與隱私權聲明一致）。
+- 學校驗證資料的保留（每日 cron，[06](06-school-verification.md) §5；**隱私權聲明需同步寫明**）：學生證照片＝審核決定或取消當下刪除，審核中最久 30 天；已拒絕／取消的申請列 365 天後刪；已核准的申請列與驗證列保留到帳號刪除（刪帳號時連同學號、校園信箱一併刪除）。`SELECT COUNT(*) FROM student_id_requests WHERE image_key IS NOT NULL AND status != 'pending'` 應該長期為 0（不為 0＝R2 刪除失敗，等待重試）；`wrangler r2 object` 清單與 `student_id_requests.image_key` 的差集即為孤兒（cron 會掃除）。
+- 學生證審核佇列：`SELECT COUNT(*) FROM student_id_requests WHERE status = 'pending'`（管理 API 的 `pendingCount` 也有）；沒有審核畫面前請由平台管理員直接呼叫管理 API。

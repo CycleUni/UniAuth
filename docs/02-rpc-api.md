@@ -165,6 +165,52 @@ Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unib
 
 > **規劃中（尚未實作）**：`updateProfile`、`setUsername`、`acceptConsent`（單數；現為 `acceptConsents`）、`getRequiredConsents`（現為 `getTerms`）、`deleteAccount`（RPC 版；刪除目前只有 HTTP `DELETE /me`）。
 
+### 3.6 學校驗證（信箱、學生證、宣告的學校）
+
+設計與規則見 [06-school-verification.md](06-school-verification.md)。**使用者資料寫入不開 RPC 的原則（§3.5 末）對這一組是例外**：這些操作發生在產品畫面內（賣書前驗證、設定頁），而且資料是 UniBooks 原有的功能。與 `changePassword`、`acceptConsents` 同一信任模型：`userId` 由產品擔保它已確認自己的 session；UniAuth 只檢查該帳號存在且啟用。圖片位元組**永遠不會**經 RPC 回傳給產品。
+
+時間皆 epoch 毫秒；`regionCode` 大小寫不拘（回傳一律大寫）；學校 id 是主檔 id（`TW-NTU`）。
+
+```ts
+type SchoolMethod = 'email' | 'google' | 'staff' | 'student_id';
+interface VerificationView {            // 單一使用者自己看的完整資料
+  id: string; regionCode: string; schoolId: string; method: SchoolMethod;
+  eduEmail: string | null; studentNumber: string | null;
+  verifiedAt: number; lastReverifiedAt: number | null; expiresAt: number | null;
+  active: boolean;                       // 沒被解除或撤銷
+  live: boolean;                         // active 且尚未過 expiresAt（過期不會發事件，產品自己判斷）
+}
+interface StudentIdRequestView {
+  id: string; regionCode: string; schoolId: string; studentNumber: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  rejectReason: string; createdAt: number; updatedAt: number; reviewedAt: number | null;
+}
+interface SchoolStatus {
+  userId: string; promptedAt: number | null;
+  declared: { regionCode: string; schoolId: string; updatedAt: number }[];
+  verifications: VerificationView[];
+  studentIdRequests: StudentIdRequestView[];   // 每個地區最新一筆
+}
+interface SchoolBrief {                         // 批次、給別人看的徽章用：只有有效的驗證，沒有信箱與學號
+  declared: { regionCode: string; schoolId: string }[];
+  verifications: { regionCode: string; schoolId: string; method: SchoolMethod; expiresAt: number | null }[];
+}
+```
+
+| 方法 | 輸入 → 輸出 |
+| --- | --- |
+| `getSchoolStatus` | `{userId, regionCode?}` → `SchoolStatus`。使用者不存在或已刪除 → `common.errNotFound` |
+| `getSchoolStatuses` | `{userIds[≤200], regionCode?}` → `Record<userId, SchoolBrief>`。**沒有任何資料的使用者不出現**；只含**有效**驗證與宣告學校（賣家徽章、`isVerifiedIn` 的批次版）|
+| `declareSchool` | `{userId, regionCode, schoolId: string \| null, skip?: boolean}` → `{declared: {regionCode, schoolId} \| null, promptedAt}`。`skip:true`（不需 `schoolId`）只記錄「已問過」。有**有效驗證**的地區：改成別校或清除 → `school.errLockedByVerification`；學校不存在／停用／不屬該地區 → `school.errUnknownSchool`；地區不存在 → `common.errValidation`（`fields.regionCode`）|
+| `startSchoolEmailVerification` | `{userId, eduEmail?, regionCode?, locale?}` → `{status:'sent', eduEmail, schoolId}` 或 `{status:'verified', eduEmail, schoolId, verification}`。給 `eduEmail`：寄連結到**校園信箱**（`account_link` kind `schoolEmail`，24 小時）；該地址若就是帳號**已確認**的登入信箱則立即驗證（不寄信）。省略 `eduEmail`、給 `regionCode`：續期已綁地址（沒有 → `school.errNoEmailToRenew`）。錯誤：`school.errNotSupported`（網域無對應學校）、`school.errEmailTaken`、`common.errThrottled`（每使用者 10/分鐘、每校園地址 6/小時、每使用者 6/小時）、`common.errValidation`（`fields.eduEmail`：不是單一合法地址）|
+| `confirmSchoolEmail` | `{id, token}` → `{status:'verified'\|'already', userId, regionCode, schoolId, expiresAt}`。無效／過期／被新連結取代 → `auth.errTokenInvalid`；確認當下地址已被別人占用 → `school.errEmailTaken`。託管頁用的是同一個函式的 HTTP 版（§6.1）|
+| `verifySchoolEmailWithGoogle` | `{userId, credential, nonce?}` → `VerificationView`。以該產品的 `google_audiences` 驗 token；要求 `email_verified`、信箱網域在該校 `google_domains`、且 `hd` 為該校網域（個人 Google 帳號沒有 `hd`，一律拒絕）。錯誤：`school.errGoogleDomain`、`auth.errEmailUnverified`、`auth.errIdTokenInvalid`、`school.errEmailTaken`（該 Google 帳號已是別人的登入方式，或地址被占用）|
+| `unbindSchoolVerification` | `{userId, regionCode}` → `{status:'unbound'}`。沒有有效綁定 → `school.errNotVerified`。宣告學校保留；該信箱仍屬於這一列（別的帳號不能用）|
+| `submitStudentIdVerification` | `{userId, schoolId, studentNumber, contentType: 'image/jpeg'\|'image/png'\|'image/webp'\|'image/gif', image: Uint8Array \| ArrayBuffer}` → `StudentIdRequestView`（`status:'pending'`）。**產品先檢查自己的政策（該校是否開放學生證驗證）**。檢查順序與錯誤：`school.errUnknownSchool`、`school.errInvalidStudentNumber`（去空白、大寫後 `^[A-Z0-9-]{4,20}$`）、`school.errAlreadyVerified`（該地區已有有效驗證）、`school.errPending`、`common.errThrottled`（每使用者 24 小時 5 次）、`school.errImageType`（類型不支援，或位元組的魔術數字與 `contentType` 不符）、`school.errImageInvalid`（空）、`school.errImageTooLarge`（> 5 MiB）|
+| `cancelStudentIdVerification` | `{userId, regionCode}` → `{status:'cancelled'}`；沒有審核中 → `school.errNoPending`。刪除照片 |
+
+審核與撤銷**不在 RPC**，在管理 API（§6.4）。通知產品的是事件（§5）。
+
 ## 4. 流程
 
 ### 4.1 網頁 SSO（authorization code + PKCE）
@@ -230,13 +276,19 @@ type AuthEvent =
  | { type: 'account.merged';  requestId: string; fromUserId: string; toUserId: string } // 產品搬資料，失敗要重試且須冪等；搬完呼叫 AUTH.ackMerge
  | { type: 'account.locked';  userId: string }                                   // 立即撤銷本地 session（不必等 refresh）
  | { type: 'school.changed';  version: number }                                  // 使 KV 學校快取失效
- | { type: 'consent.changed'; document: string; version: string };              // 條款改版
+ | { type: 'consent.changed'; document: string; version: string }               // 條款改版
+ // 學校驗證（06-school-verification.md §8）。只是訊號：收到就重讀 getSchoolStatus，不要把事件當狀態差量
+ | { type: 'school.verified'; userId; regionCode; schoolId; method: 'email'|'google'|'staff'|'student_id'; verifiedAt: number; expiresAt: number | null }
+ | { type: 'school.verification_revoked'; userId; regionCode; schoolId; reason: 'unbound' | 'admin' }
+ | { type: 'school.declared'; userId; regionCode; schoolId: string | null }
+ | { type: 'school.student_id_decided'; userId; regionCode; requestId; status: 'approved' | 'rejected'; rejectReason?: string };
 type AuthEventMessage = AuthEvent & { eventId: string; at: number };             // at 為毫秒
 ```
 
-- **收件者**：`account.deleted`／`account.locked` 只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品。
+- **收件者**：`account.deleted`／`account.locked` 與四個 `school.*` 使用者事件只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品。
 - **去重與重送**：每則帶 `eventId`，消費端必須**冪等**。Queue 拒收的訊息不會讓原動作失敗，而是存進 `event_outbox`，由 **每 10 分鐘的 cron**（`*/10 * * * *`）以**同一個 `eventId`** 重送，每次最多 100 筆，超過 7 天的丟棄。事件是快路徑而非唯一路徑：產品也在 refresh 時用 `checkSession` 對帳。
-- **cron**：`17 3 * * *` 每日執行 outbox 與清理（§5.2）；`*/10 * * * *` 只重送事件。
+- **學校事件的規則**：無序、可能重複；**驗證過期不發事件**（事件與 `getSchoolStatus` 都帶 `expiresAt`，產品自己判斷）；帳號合併提交後，UniAuth 對留下的帳號重發其所有有效驗證的 `school.verified` 與所有 `school.declared`（產品回 `ackMerge` 時學校資料還沒搬）。
+- **cron**：`17 3 * * *` 每日執行 outbox、清理（§5.2）與學校資料維護（§5.2）；`*/10 * * * *` 只重送事件。
 - **合併（目前實作）**：`POST /me/merge` 建立 `merge_requests`（1 小時逾時）。UniBooks 與 UniCou 目前沒有共同資料表，所以**第一版最多只有一個產品知道這兩個帳號**：兩個帳號都沒有產品使用紀錄時立即完成（`status:'done'`）；剛好一個產品時發 `account.merged`，等該產品 `ackMerge` 後才提交；兩個以上產品回 409 `common.errConflict`（`fields.merge='cross_product'`）；已有進行中的合併回 409（`fields.merge='pending'`）。`ackMerge(ok=false)` 或逾時 → 請求 `failed`，兩個帳號都保留。跨產品合併（需要多個產品兩階段 ack）列 P2 之後，**規劃中（尚未實作）**；`canMerge` 詢問也沒有實作。
 - **合併是原子的**：提交時身分、passkey、同意紀錄、產品使用紀錄的搬移、被併帳號的退役、撤銷其 session，與把請求標為 `done` 在**同一個 D1 batch** 內，任一步失敗則請求仍是 `pending` 可重試。
 - **有 passkey 保護（`passkey_required`）的帳號不能被併入**：連結對方的 Google／Apple 時，或呼叫 `POST /me/merge` 時，來源帳號要求 passkey 都回 409 `auth.errPasskeyNeeded`（只憑一個 Google／Apple token 不足以吸收它）。
@@ -248,6 +300,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 - `audit_events`：**365 天**。
 - `mail_sent`（寄信去重 id）：**7 天**。
 - 已結束（非 `pending`）的 `merge_requests`：30 天。
+- 學校資料（[06](06-school-verification.md) §5）：審核中超過 **30 天**的學生證申請自動取消並刪圖；已決定或取消的申請照片當下刪除（失敗由每日 cron 重試）；`rejected`／`cancelled` 的申請列 **365 天**後刪除（`approved` 保留，學號唯一性靠它）；bucket 內沒有任何列指向、且超過 1 天的物件（孤兒）掃除；驗證到期前 **30 天**寄一次提醒信（每個 `expires_at` 一次）。帳號刪除時全部學校資料（含已核准的學號）與照片一併刪除。
 
 ## 6. HTTP API（`/account/api`）
 
@@ -265,6 +318,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | --- | --- |
 | `GET /health` | `{ok:true}` |
 | `GET /config` | 顯示用設定：`about`（三份 About 網址）、`terms`（各文件目前版本）、`turnstile_site_key`、`google_client_ids`、`apple_services_id`、`apple_enabled` |
+| `POST /school/email/confirm` | 託管頁 `/account/verify-school-email` 在使用者點信件連結後呼叫：`{id, token}` → 200 `{status:'verified'\|'already', userId, regionCode, schoolId, expiresAt}`；無效 400 `auth.errTokenInvalid`。**只接受 POST**（連結被郵件掃描器開啟不會消耗 token）；per IP 限流 |
 | `GET /sso/schools` | 登入頁選校用：已啟用校園 SSO 且學校啟用的清單 `{schools:[{id, name, regionCode, translations, buttonLabel}]}` |
 
 > **規劃中（尚未實作）**：`GET /schools?region=`（HTTP 版學校清單，學校資料目前只有 RPC 與管理員的 `GET /admin/schools`）、`GET /authorize/context`（授權頁取得 client 名稱；頁面直接用網址參數）。
@@ -322,6 +376,10 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | `GET /admin/schools?region=`、`POST /admin/schools/import` | 學校主檔（含停用）與 SchoolList 匯入：`{action:'preview'\|'apply', items[1..500]}`；有錯誤時回 422 且不寫入；每次異動 `version +1` 並發 `school.changed` |
 | `GET／PUT／DELETE /admin/schools/{id}/sso` | 校園 OIDC 設定；`client_secret` 只寫不讀（AES-GCM 密封）|
 | `GET /admin/clients`、`PATCH /admin/clients/{id}` | 產品設定：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive` |
+| `GET /admin/student-id-requests?status=&region=&school=&before=&limit=` | 學生證審核佇列 `{pendingCount, requests[]}`（`before` 為 `createdAt` 游標，`limit` ≤100）；**只有平台管理員**（地區範圍的 staff 見 06 待決 2）|
+| `GET /admin/student-id-requests/{id}`、`GET …/{id}/image` | 詳情（含同校同學號的其他帳號）；照片位元組（`private, no-store`、`nosniff`、`CSP: sandbox`，每次讀取寫稽核 `admin.student_id_image_viewed`）|
+| `POST /admin/student-id-requests/{id}/approve`、`…/reject` `{reason}` | → 204。核准與驗證寫入同一個 D1 batch；刪圖、寄信、發 `school.verified`／`school.declared`／`school.student_id_decided`。`school.errAlreadyDecided`、`school.errStudentNumberTaken`（409）|
+| `GET /admin/school-verifications?user=&region=&school=&active=`、`POST …/{id}/revoke` `{reason}` | 驗證查詢；撤銷 → 204、寄信、發 `school.verification_revoked`（`reason:'admin'`）|
 | `GET /admin/audit` | 稽核查詢：`actor`、`action`、`target`、`before`、`limit` |
 | `GET /admin/settings`、`PUT /admin/settings/{key}` | `{value}`；白名單只有 `username.cooldown_days`、`signup.paused` |
 | `GET /admin/terms` | 每份文件的目前版本、已同意人數、歷史版本 |
@@ -345,6 +403,8 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | 換綁（`rebind`）、申請改 Email（`POST /me/email`）| per user／帳號 **10/min** | |
 | `/me/*` | per user：讀 **60/min**、寫 **30/min** | |
 | `/admin/*` | per user **60/min**（讀寫合計）| |
+| 學校驗證：`startSchoolEmailVerification` | 每使用者 10/分鐘；每校園地址 6/小時（`mailCap`）；每使用者 6/小時（KV）| 見 06 §11 |
+| 學校驗證：`submitStudentIdVerification` | 每使用者 24 小時 5 次（KV）| |
 | RPC 讀取（`getProfiles`、`listSchools` 等）| **沒有限流** | 原設計的「per binding 600/min」未實作；`wrangler.jsonc` 另有 `UNIAUTH_API_READ_LIMIT`／`UNIAUTH_API_WRITE_LIMIT` 兩個 binding，但程式碼沒有使用 |
 | `/config`、`/sso/schools`、`POST /authorize`、`/consents` | 無 | `/authorize` 需有效 session |
 
@@ -437,7 +497,9 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 | 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences、啟用狀態；只有列表與修改）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |
 
-| UniBooks 遷移工具（`api/src/migrate/unibooks.ts`＋`scripts/migrate-unibooks.mjs`，手冊見 [03-unibooks-migration.md](03-unibooks-migration.md)）| — | — |
+| 學校驗證（[06](06-school-verification.md)）：宣告學校、信箱與 Google 驗證、學生證申請與審核、撤銷、到期提醒、事件、合併與刪除處理、每日維護（migration `0009`、R2 `UNIAUTH_STUDENT_IDS`）| `getSchoolStatus`、`getSchoolStatuses`、`declareSchool`、`startSchoolEmailVerification`、`confirmSchoolEmail`、`verifySchoolEmailWithGoogle`、`unbindSchoolVerification`、`submitStudentIdVerification`、`cancelStudentIdVerification` | `POST /school/email/confirm`、`/admin/student-id-requests*`、`/admin/school-verifications*` |
+
+| UniBooks 遷移工具（`api/src/migrate/unibooks.ts`、`unibooks-school.ts`＋`scripts/migrate-unibooks.mjs`，手冊見 [03-unibooks-migration.md](03-unibooks-migration.md)）| — | — |
 
 | 託管頁面（`web/`，Astro 靜態輸出到 `web/dist`，Workers Static Assets，無 UI 框架、無內嵌腳本，CSP 於 `web/public/_headers`）：登入（密碼、Google、passkey、校園 SSO）、註冊、忘記／重設密碼、確認 Email、確認新 Email、`/account/authorize`（產品導入口，含條款同意與重新登入）、帳號中心、`/account/admin-terms` | — | `/account/*` |
 
