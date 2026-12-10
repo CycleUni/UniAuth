@@ -1,203 +1,330 @@
-# 託管頁視覺與體驗設計
+# 託管頁設計規劃
 
-範圍：`web/` 的 CycleUni 帳號託管頁（登入、註冊、忘記／重設密碼、確認 Email、授權／同意條款、帳號首頁、條款管理）。本文件定義**怎麼看起來、怎麼用起來**；行為、網址、元素 id、CSP、i18n key 都不因視覺改版而變（見 §11 的不變條件）。
+範圍：`web/` 的 CycleUni 帳號託管頁（`cycleuni.com/account/*`）。本文件是整個託管頁的設計規劃：目標、使用者與旅程、資訊架構、逐頁線框、元件、token、深色模式、響應式、無障礙、文案（zh-TW／zh-HK／en）、狀態與待決事項。
 
-## 1. 誰在用，在什麼情境
+**一句話**：CycleUni 是 UniBooks 與 UniCou 共同的母帳號，頁面要看起來像同一家人，但**不搶產品的戲**：紙與墨，一條條細線，沒有卡片陰影、漸層、膠囊按鈕、裝飾圖示。
 
-| 使用者 | 怎麼來的 | 想做的事 | 設計含意 |
+## 0. 設計依據（先看過現有的設計系統）
+
+本規劃不另創風格，依下列既有來源（路徑相對於 `GitHub/`）：
+
+| 來源 | 看到什麼 | 怎麼用 |
+| --- | --- | --- |
+| `CycleUniProject/About/docs/.vitepress/theme/custom.css` | CycleUni 自己的網站（服務條款、隱私權聲明，授權頁的閱讀視窗就嵌這個）。採 UniCou 的「Handout」方向：暖紙、墨色文字、**以 1px 線條取代陰影**、**無陰影、無漸層、無膠囊**、一個藍墨強調色、標題用 Noto Serif TC Bold、內文 Noto Sans TC、tabular-nums。 | **主要依據**：帳號頁與它同一個網站家族，調性、色盤、圓角、深色都直接採用 |
+| `UniCou/app/lib/core/theme/tokens.dart`、`app_colors.dart` | Handout 的原始 token：`AppRadius`（button／input 6、card 8、dialog 12、tag 2）、色盤、語意色三件組（色／淡底／淡底上的字） | 圓角與語意色來源 |
+| `UniBooks/client/src/styles.css` | 全站 token：色彩、`--space-1..8`（4／8／12／16／24／32／48／64）、字級 `--text-xs..3xl`（12／13／14／16／18／20／24／32）、`--tap-min: 44px`、`--motion-fast/base`、全域 `:focus-visible`（2px accent 外框、offset 2）、`--line` 只作裝飾、**互動邊界一律用 `--line-strong`**（WCAG 1.4.11） | 色彩共同值、間距、字級、焦點環、「線的兩種粗細」規則 |
+| `UniBooks/client/src/app/shared/ui/button.component.ts`、`input.component.ts` | 按鈕：最小高 40px（觸控裝置 44px）、14px／500、圓角 6px、變體 primary／ghost／secondary／danger／outline；輸入框：40px、1px `--line-strong`、6px | 按鈕與輸入框規格 |
+| `UniBooks/client/src/app/features/auth/auth-form.component.*` | 產品端登入頁：400px 欄、標籤 14px／500 在輸入框上、欄位提示 12px muted、「登入即表示同意…」一行小字、Turnstile 預設零高度 | 登入表單結構與細節 |
+| `UniBooks/client/src/app/shared/ui/layout.component.*` | 標題列（標誌＋Fraunces／Noto Serif TC 字樣 20px 600）、頁尾（品牌＋一句話＋服務條款／隱私權連結＋語言／主題選擇） | 頁首與頁尾外框 |
+| `UniBooks/client/src/app/core/about-site.ts` | CycleUni 的服務條款與隱私權在 `https://cycleuni.com/about/`（中文在根、英文在 `en/`） | 頁尾連結（實際網址由 `/config` 的 `about.cycleuni` 給，不寫死） |
+| `UniBooks/client/AGENTS.md` | 顏色、陰影、圓角、字級一律用 CSS 變數；工程不得自創品牌色 | 本專案同規則：元件只讀 token |
+
+**不採用的**：UniBooks 的綠色強調色與 16px 的浮動卡片（那是 UniBooks 自己的個性；帳號頁屬 CycleUni，與 About 站一致用藍墨與 8px／線條）；UniBooks 的暖橘 `--brand-warm`（產品色）；Fraunces 字型（只用在 UniBooks 字樣）。
+
+**沒有的**：CycleUni **沒有自己的標誌或字標檔案**（UniBooks 有 `public/icons/logo-mark.svg`、`wordmark.svg`，About 站只有文字標題「CycleUni 帳號」）。本設計**不自創標誌**：頁首用文字字標「CycleUni」，見待決事項 Q1。
+
+## 1. 目標與非目標
+
+目標
+
+1. 學生從產品跳來登入，**三步內回到產品**；知道自己是在登入哪個產品。
+2. 信中連結的頁面（確認 Email、重設密碼）永遠有明確結果與下一步。
+3. 帳號管理頁讓人一眼看到「我是誰、有哪些登入方式」，再往下改。
+4. 與 UniBooks／UniCou／About 看起來是同一家人。
+5. 繁中（台灣）、繁中（香港）、英文各自完整，**同一時間只顯示一種語言**，無語言閃爍。
+6. WCAG 2.2 AA。
+
+非目標：不做品牌行銷頁；不做主題切換按鈕（跟隨系統）；不在帳號頁內加入產品功能；不引入 UI 框架、網路字型或圖示庫（CSP：`default-src 'self'`、無 `unsafe-inline`）。
+
+## 2. 使用者與旅程
+
+| 使用者 | 從哪來 | 旅程 |
+| --- | --- | --- |
+| 學生（多數，手機為主） | 產品的「登入」→ `/account/login?return=/account/authorize?client_id=…` | 登入（密碼／Google／Apple／passkey／學校）→ 授權頁自動導回產品；第一次或條款更新時多一步同意 |
+| 新使用者 | 登入頁的「建立帳號」 | 註冊 → 收驗證信 → 點連結確認 → 登入 |
+| 忘記密碼的人 | 登入頁 | 填 Email → 收信 → 點連結 → 設新密碼 → 登入 |
+| 收信的人 | 信中連結 | `/verify-email`、`/confirm-email`、`/reset-password`：看到處理中 → 成功或失敗 → 下一步 |
+| 管理帳號的人 | `/account` | 看總覽 → 改資料／密碼／passkey → 看裝置 → 必要時刪除帳號 |
+| 同意條款的人 | 授權頁偵測到未同意或有新版 | 看列表 → 閱讀 → 勾選 → 同意並繼續 |
+| 管理員（極少） | `/account/admin-terms` | 看各文件現行版本與同意人數 → 發布新版（有二次確認） |
+
+## 3. 資訊架構與網址
+
+```
+/account                    帳號首頁（需登入；未登入導到 login，return 回來）
+/account/login              登入
+/account/register           註冊
+/account/forgot-password    忘記密碼
+/account/reset-password     重設密碼（信中連結）
+/account/verify-email       確認 Email（信中連結）
+/account/confirm-email      確認新 Email（信中連結）
+/account/authorize          授權＋同意條款（產品導來；多半只閃過「處理中」）
+/account/admin-terms        條款版本（管理員）
+```
+
+網址、元素 id、`data-t` key、API 呼叫皆不變。
+
+全站外框：頁首（字標、語言）／內容／頁尾（服務條款、隱私權聲明）。帳號首頁另有頁內導覽。
+
+## 4. 版面原則
+
+- **紙與線**：頁面底 `--paper`，區塊用 1px `--line` 分隔；需要「面」的地方（表單面板、對話框）用 `--card` ＋ 1px 邊線，**不用陰影**。
+- **內容優先**：認證頁沒有「浮在色塊上的卡片」，表單直接坐在紙上，靠標題、細線和間距建立層次。
+- **層次**：標題（襯線）> 區塊標題 > 欄位標籤 > 說明。每頁只有一個主要按鈕。
+- **對齊**：左對齊（登入頁沿用 UniBooks 的 400px 欄，但不置中標題）。
+- **不放**：副標題行銷句、重複說明、裝飾圖示／emoji、漸層、光暈、膠囊按鈕。
+
+## 5. 逐頁線框
+
+### 5.1 外框
+
+```
+┌───────────────────────────────────────────────────────────┐
+│ CycleUni 帳號                              [ 繁體中文(台灣) ▾ ] │  ← 頁首 56px，底線 1px
+├───────────────────────────────────────────────────────────┤
+│                         (內容)                              │
+├───────────────────────────────────────────────────────────┤
+│ CycleUni   服務條款  隱私權聲明                              │  ← 頁尾：頂線 1px，14px
+└───────────────────────────────────────────────────────────┘
+```
+字標「CycleUni」用標題字（襯線 700，18px，字距 .01em，同 About 的 `VPNavBarTitle`），後接 muted 的頁面領域「帳號」。頁尾連結由 `/config.about.cycleuni` 組成，取得前隱藏（不放死網址）。
+
+### 5.2 登入（`login`）
+
+```
+  登入以繼續使用 UniBooks            ← 只在 return 指向授權且 client_id 已知時出現（kicker，13px muted）
+  登入                              ← h1 襯線 24px
+  Email
+  [______________________]
+  密碼                      忘記密碼
+  [______________________]
+  [ Turnstile（需要時才佔高度）]
+  [          登入          ]       ← 主要按鈕，滿版（手機）／400px
+  ───────────── 或 ─────────────
+  [ Google ]                       ← 社群登入：次要按鈕（ghost），同高
+  [ 使用 passkey 登入 ]
+  [ 使用學校帳號 ]
+  還沒有帳號？ 建立帳號
+```
+連結「忘記密碼」放在密碼欄標籤列右側（UniBooks 放在欄位下方；此處縮短垂直長度），與「建立帳號」皆為 44px 點擊高度。
+
+### 5.3 註冊、忘記密碼、重設密碼
+
+同登入的單欄結構：h1、欄位（顯示名稱、Email、新密碼；密碼規則在標籤上）、Turnstile、主要按鈕、訊息、底部一個連結（登入）。重設密碼只有新密碼一欄。
+
+### 5.4 單一目的頁（確認 Email／確認新 Email）
+
+```
+  確認 Email
+  ⟳ 處理中…                         ← 訊息條（loading）；結果出來後變 成功／失敗
+  登入                              ← 下一步連結（主要樣式的連結按鈕）
+```
+載入時就有「處理中」，不出現空白頁。
+
+### 5.5 授權與同意（`authorize`）
+
+大多數情況只看到「處理中」並跳回產品。需要同意時：
+
+```
+  繼續使用 UniBooks 前，請閱讀並同意以下條款      ← h1（key: continueAs → "繼續"）；下方一行 kicker 說明產品
+  ┌──────────────────────────────────────────────────────┐
+  │ ☐ 我已閱讀並同意 CycleUni         版本 2026-12-01      │
+  │    [服務條款] [隱私權聲明]                              │
+  ├──────────────────────────────────────────────────────┤
+  │ ☐ 我已閱讀並同意 UniBooks         版本 2026-12-01      │
+  │    [服務條款] [隱私權聲明]                              │
+  └──────────────────────────────────────────────────────┘
+  [        同意並繼續        ]
+```
+一份文件一列，列內：核取方塊整列可點（44px）、版本、兩個閱讀按鈕（開啟閱讀對話框：標題列＋iframe，手機近全螢幕，傳 `theme=light|dark`）。列表為一個 1px 邊線面板，列間 1px `--line`。
+
+### 5.6 帳號首頁（`/account`）
+
+桌面（≥ 880px）：
+
+```
+ 帳號                                                     
+ ┌──────────┐  ┌───────────────────────────────────────────────┐
+ │ 總覽      │  │ 設  設計 Tester                                  │
+ │ 個人資料   │  │    design.test@example.com  [未驗證]            │
+ │ 登入方式   │  │ ─────────────────────────────────────────────  │
+ │ Passkey   │  │ Email        design.test@example.com 未驗證      │
+ │ 登入裝置   │  │ 登入方式      密碼、Google                       │
+ │ 產品與條款 │  │ Passkey      1 把                              │
+ │ 刪除帳號   │  │ 使用中的產品   UniBooks                          │
+ └──────────┘  ├───────────────────────────────────────────────┤
+   (sticky)     │ 個人資料                                         │
+                │ 說明一行                                         │
+                │ 顯示名稱 [______]   語言 [______]                 │
+                │ 名 [____]  姓 [____]                  [ 儲存 ]    │
+                │ ─ 使用者名稱 ─ … ─ Email ─ …                      │
+                ├ 登入方式 … 列表（名稱／細節／[移除]）…              │
+                └ …                                              ┘
+```
+手機（< 880px）：頁內導覽變成橫向文字連結列（底線標示，不是膠囊）；區塊單欄；列的動作按鈕換行。每個區塊：h2（襯線）＋ 1px 面板（`--card`）內放列或表單；區塊之間以間距分隔，**不是等重的卡片堆疊**：「總覽」是標題區，「刪除帳號」是最底、紅邊的獨立區。
+
+回饋：頁面頂端貼頂訊息條（sticky），儲存成功／失敗皆在視野內。
+
+### 5.7 條款管理（`admin-terms`）
+
+每份文件一個面板：h2「UniBooks：2026-12-01」、一行統計、發布表單（版本、說明、按鈕）、版本歷史表（版本、時間、說明）。與一般頁同樣式。
+
+## 6. 元件清單
+
+| 元件 | 變體／狀態 | 規格（來源） |
+| --- | --- | --- |
+| 頁首 | 預設 | 56px、`--paper`、底線 `--line`；字標＋語言選單 |
+| 頁尾 | 預設 | 頂線、14px、連結 `--ink-soft`，hover `--accent`（UniBooks `.footer-links`） |
+| 語言選單 | 預設／聚焦 | 原生 `<select>`，40px（觸控 44px），1px `--line-strong`，6px |
+| 按鈕 | primary／secondary（ghost 邊線）／danger（邊線紅字）／sm；預設、hover、active、focus-visible、disabled（.5） | 40px／觸控 44px、14px／500、6px（UniBooks `UiButton`）；primary 底 `--accent`、字 `--on-accent`（About） |
+| 連結按鈕 | primary | 同按鈕，`<a>` |
+| 欄位 | 預設、聚焦、禁用；錯誤由訊息條承擔 | 標籤 14px／500 在上、輸入 40px（16px 字避免 iOS 放大）、1px `--line-strong`、6px、提示 12px muted |
+| 核取列 | 勾／未勾、聚焦 | 整列 ≥ 44px，方塊 20px，`accent-color: --accent` |
+| 訊息條 | info、ok、error、loading | 6px、左側 3px 色條、淡底（語意色三件組）；`role=alert`（表單）／`status`（結果）；loading 有轉圈（reduced-motion 時靜態） |
+| 面板 | 預設、danger | `--card`、1px `--line`、8px、無陰影；danger 邊線 `--danger` |
+| 設定列 | 預設 | 標籤／值／動作；列間 1px `--line` |
+| 標章 | 預設、ok | 2px 圓角方標（About `--radius-tag`），12px |
+| 頁內導覽 | 預設、當前 | 文字連結，當前項左側 2px `--accent` 線與 `aria-current` |
+| 對話框 | 重新驗證、閱讀 | `--card`、1px 線、12px（`--radius-dialog`）、backdrop 半透明墨色 |
+| 同意列 | 預設 | 見 §5.5 |
+| 略過連結 | 聚焦才顯示 | 指向 `#main` |
+
+## 7. Token 與來源
+
+全部寫在 `web/src/styles/styles.css` 的 `:root`，元件只讀 token。名稱沿用 UniBooks／About 的名稱。
+
+### 7.1 色彩
+
+| Token | 淺色 | 深色 | 來源 |
 | --- | --- | --- | --- |
-| 學生（最多數） | 在 UniBooks／UniCou 按「登入」被導來（或在產品內以 RPC 登入，不會看到這些頁） | 盡快登入、回到產品 | 表單短、主要按鈕唯一且醒目、第三方登入（Google／Apple／passkey／學校）好找；手機為主 |
-| 收到信的人 | 點信中的連結（確認 Email、重設密碼） | 完成一件事 | 單一目的的頁面：載入中 → 成功或失敗，並給下一步（去登入）；不能是空白卡片 |
-| 管理自己帳號的人 | 進 `/account` | 改名稱、密碼、passkey、看裝置、刪帳號 | 資訊分區清楚、儲存後看得到回饋、危險操作與一般操作分開 |
-| 同意條款的人 | 產品要求新版條款 | 讀條款、勾選、繼續 | 條款全文可在不離開的情況下讀；知道是在授權哪個產品的條款 |
-| 管理員（極少） | `/account/admin-terms` | 發布新版條款 | 清楚、不求花俏；有二次確認（已存在） |
+| `--paper` 頁面底 | `#F7F5F0` | `#181716` | About `custom.css`（`--paper`）；UniBooks `--paper-warm` |
+| `--card` 面板底 | `#FFFFFF` | `#262421` | About `--card`；UniBooks `--surface-card` |
+| `--raised` 對話框 | `#FFFFFF` | `#292723` | About `--raised`；UniBooks `--surface-raised` |
+| `--ink` | `#1F2933` | `#EDE8DE` | 三處相同 |
+| `--ink-soft` | `#4A555F` | `#C4BDB0` | 三處相同 |
+| `--muted` | `#647079`（對 paper 4.9:1） | `#9B9488` | 三處相同 |
+| `--line`（裝飾線） | `#D9D4CB` | `#3B382E` | 三處相同 |
+| `--line-strong`（互動邊界，≥ 3:1） | `#948A76` | `#787262` | UniBooks／UniCou 淺色；About 深色 |
+| `--accent` | `#264A7A` | `#8FB0E8` | About／UniCou（藍墨） |
+| `--accent-ink`（hover） | `#1B3659` | `#B5CBF0` | About |
+| `--accent-soft` | `#E6ECF4` | `#1D2735` | About |
+| `--on-accent` | `#FFFFFF` | `#181716` | About |
+| `--danger` / `--danger-soft` / `--on-danger-soft` | `#B3261E` / `#FBEAE8` / `#8C1C16` | `#E8776F` / `#2E1C1A` / `#F2A29C` | About／UniCou 語意三件組 |
+| `--success` / `-soft` / `on-` | `#2E7D57` / `#EBF5F0` / `#1F5C3F` | `#5FB08C` / `#1E2D26` / `#8FD0B2` | 同上 |
+| `--info-soft` / `--on-info-soft` | `#E8EEF6` / `#2F4A73` | `#1E2633` / `#B8CDEB` | 同上 |
 
-共同點：頁面短暫停留、常在手機上、可能焦慮（「信沒寄到」「被鎖定」）。所以**少字、不說教、錯誤告訴下一步**。
+深色模式：`prefers-color-scheme: dark` 覆寫同一組 token；`<meta name="color-scheme" content="light dark">`。不提供切換（非目標）。
 
-## 2. 品牌方向
+### 7.2 字型與字級
 
-CycleUni 是產品（UniBooks、UniCou）之上的**母帳號**。它不應有自己的強烈個性，而是：**中性、可信、輕、安靜**，並與產品看得出同一家人。
-
-- 沿用 UniBooks 的色彩語言：暖紙色底（`#F7F5F0`）、墨色文字（`#1F2933`）、森林綠強調色（`#1E5C46`）、暖灰邊線（`#D9D4CB`）。UniCou 的 App 與網站同屬這個家族。
-- 綠色只用在**主要動作與焦點**；其餘維持中性，不使用 UniBooks 的暖橘（`#C8763F`）當 UI 色，避免被誤認為某個產品。
-- 字型：系統字體堆疊（含 Noto Sans TC），不載入網路字型（CSP 的 `default-src 'self'` 與效能）。文字用字重與大小建立層級，不靠裝飾。
-- 標誌：頁首用一個小的循環符號（開口圓環，內嵌 SVG，無外部檔案）加「CycleUni」字樣。頁首是淺色的細條，不是整條綠色色塊，讓內容卡片成為焦點。
-- 氣質關鍵字：**平靜、清楚、有分寸**。陰影極輕，圓角中等（卡片 16px、控制項 10px），動畫只有 150ms 的狀態過渡。
-
-## 3. 設計 token
-
-全部是 `web/src/styles/styles.css` 開頭的 CSS custom properties；元件只讀 token，不寫死色碼。
-
-### 3.1 顏色（淺色）
-
-| Token | 值 | 用途 |
+| Token | 值 | 來源 |
 | --- | --- | --- |
-| `--ground` | `#F7F5F0` | 頁面底 |
-| `--surface` | `#FFFFFF` | 卡片、輸入框 |
-| `--surface-sunken` | `#F1EEE7` | 次要區塊、載入列底 |
-| `--ink` | `#1F2933` | 內文（對 `--ground` 約 13:1） |
-| `--ink-soft` | `#4A555F` | 次要文字、標籤（約 7:1） |
-| `--muted` | `#5E6A73` | 說明文字（對 `--surface` 約 5.6:1，AA） |
-| `--line` | `#D9D4CB` | 分隔線、卡片邊 |
-| `--line-strong` | `#8A8576` | 輸入框邊框（對 `--surface` ≥ 3:1，WCAG 1.4.11） |
-| `--accent` | `#1E5C46` | 主要按鈕底、連結（對白字約 7.9:1） |
-| `--accent-ink` | `#14402F` | 主要按鈕 hover、連結 hover |
-| `--accent-soft` | `#E7F0EA` | 次要按鈕底、成功訊息底 |
-| `--on-accent` | `#FFFFFF` | 主要按鈕文字 |
-| `--danger` | `#B3261E` | 錯誤文字、危險按鈕（對白約 6.5:1） |
-| `--danger-soft` | `#FBEAE8` | 錯誤訊息底 |
-| `--success` | `#256B4A` | 成功文字 |
-| `--focus` | `#1E5C46`（深色 `#7FC4A6`） | 焦點環 |
+| `--font` | `'Noto Sans TC', -apple-system, 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif` | UniBooks `body` |
+| `--font-heading` | `'Noto Serif TC', 'Songti TC', 'PMingLiU', Georgia, 'Times New Roman', serif` | About `--uc-font-heading`（標題襯線 700） |
+| `--text-xs/sm/base/md/lg/xl/2xl/3xl` | 12／13／14／16／18／20／24／32 px | UniBooks `styles.css` |
+| 內文 | `--text-base` 14px／1.6，tabular-nums | UniBooks |
+| 輸入框文字 | 16px（`--text-md`） | UniBooks input 在觸控裝置避免縮放 |
 
-### 3.2 顏色（深色）
+只使用本機已有字型（`Noto Sans TC` 若本機有就用，否則系統字型），不載入網路字型（CSP）；是否自行託管 Noto 見 Q4。
 
-`@media (prefers-color-scheme: dark)` 覆寫同一組 token（`<meta name="color-scheme" content="light dark">` 讓瀏覽器原生控制項一起變）。取自 UniBooks 的深色色盤：`--ground #181716`、`--surface #262421`、`--ink #EDE8DE`、`--ink-soft #C4BDB0`、`--muted #9B9488`、`--line #3B382E`、`--line-strong #706A5A`、`--accent #4B9C7B`、`--accent-ink #7FC4A6`、`--accent-soft #1E2B25`。
+### 7.3 間距、圓角、動態、焦點
 
-深色的陷阱（UniBooks 已踩過）：`--accent` 在深色變亮，**主要按鈕不能沿用「白字＋accent 底」**，白字對 `#4B9C7B` 不到 4.5:1。因此另設 `--btn-bg`、`--btn-ink`：淺色為 `#1E5C46`／白，深色為 `#4B9C7B`／`#0F1A15`（深字亮底，約 5.6:1）。危險色在深色提亮為 `#F2877F`，`--danger-soft` 為 `#3A1F1C`。
-
-### 3.3 字級
-
-基準 16px（輸入框 ≥ 16px，iOS Safari 不會自動放大）。
-
-| Token | 大小／行高 | 用途 |
+| Token | 值 | 來源 |
 | --- | --- | --- |
-| `--fs-title` | 24px／1.3，字重 700 | 頁面標題（h1） |
-| `--fs-section` | 18px／1.4，字重 650 | 區塊標題（h2） |
-| `--fs-group` | 14px／1.4，字重 650，字距 .02em | 區塊內小標（h3） |
-| `--fs-body` | 16px／1.6 | 內文、輸入、按鈕 |
-| `--fs-small` | 14px／1.5 | 標籤、說明、列的副行 |
+| `--space-1..8` | 4／8／12／16／24／32／48／64 | UniBooks |
+| `--radius-tag` / `-control` / `-card` / `-dialog` | 2／6／8／12 | About／UniCou `AppRadius` |
+| `--tap-min` | 44px | UniBooks |
+| `--motion-fast` / `--motion-base` | .15s／.2s | UniBooks、About |
+| 焦點環 | `:where(a,button,input,select,textarea,summary,[tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }` | UniBooks `styles.css` |
+| 陰影 | 無（`box-shadow: none`） | About／UniCou |
 
-不使用小於 14px 的文字。中文不加字距，不用斜體。
+### 7.4 版面常數
 
-### 3.4 間距、圓角、陰影、動態
-
-- 間距以 4px 為單位：`--s-1` 4、`--s-2` 8、`--s-3` 12、`--s-4` 16、`--s-5` 24、`--s-6` 32。
-- 圓角：`--r-card` 16px、`--r-ctl` 10px、`--r-pill` 999px。
-- 陰影：卡片 `0 1px 2px rgb(31 41 51 / .06)`；深色不用陰影，改以 `--surface` 比 `--ground` 亮來分層。
-- 動態：`--motion` 150ms，只用於 hover／focus／active 的顏色與邊框。`prefers-reduced-motion: reduce` 時所有 transition 與載入動畫關閉（載入列改為靜態點）。
-
-### 3.5 焦點環
-
-所有可聚焦元素 `:focus-visible`：`outline: 3px solid var(--focus); outline-offset: 2px`。輸入框聚焦時邊框同色並加 `box-shadow: 0 0 0 3px` 的柔光。**不移除 outline**。焦點環對相鄰底色 ≥ 3:1（WCAG 2.4.11/1.4.11）。
-
-### 3.6 觸控與尺寸
-
-`--tap: 44px`：按鈕、輸入框、下拉、核取方塊的可點區域、連結列的高度最小 44px（WCAG 2.5.8 的 24px 之上，採 UniBooks 與 iOS 的 44px）。
-
-## 4. 版面
-
-### 4.1 外框（`Layout.astro`）
-
-- 頁首：淺色細條，左側標誌＋字樣（連到 `/account`），底部 1px `--line`。高度 56px。
-- 內容：`<main>` 置中；窄頁最大寬 440px，帳號首頁最大寬 960px；左右留白 16px（≥ 600px 時 24px）。
-- 頁面上方留白：窄頁卡片距頁首 32px（手機 20px），避免貼頂也避免像漂在中間。
-- 「跳到主要內容」連結：鍵盤聚焦時才顯示，指向 `#main`。
-- 360px 寬度下不得出現水平捲軸；表單控制項 100% 寬。
-
-### 4.2 驗證卡片頁（登入、註冊、忘記／重設密碼、確認 Email）
-
-單一卡片，由上而下：標題 → （選用）一句說明 → 表單（標籤在輸入框上方，不用 placeholder 當標籤）→ 人機驗證 slot → **唯一的**滿版主要按鈕 → 訊息區 → 次要連結列。
-
-- 登入頁：表單之後以「或」分隔線，下接第三方登入群（Google 按鈕、Apple、passkey、學校），這些皆為滿版次要按鈕，高度一致 44px 以上；Google 官方按鈕由 GIS 渲染，容器置中、不縮放。
-- 連結列（忘記密碼／註冊／登入）位於按鈕**之後**、各自 44px 高的點擊區，以間距而非分隔符號隔開。
-- 註冊頁的密碼欄以說明文字（欄位標籤即「新密碼（至少 8 字元）」）告知規則，不等送出後才報錯。
-
-### 4.3 單一目的頁（確認／驗證 Email、重設完成）
-
-卡片載入時就顯示「處理中…」狀態列（避免空卡片），結果出來後改為成功（綠）或失敗（紅），下方保留「登入」連結，視覺上是主要按鈕。
-
-### 4.4 授權／同意頁（`/account/authorize`）
-
-- 預設只看到「處理中…」；大多數情況會直接跳回產品，不閃爍多餘內容。
-- 需要同意時：標題「繼續」，每份文件一個**條款列**：核取方塊＋「我已閱讀並同意 UniBooks」整列可點（44px），旁邊兩個文字型次要按鈕「服務條款」「隱私權聲明」（開啟閱讀對話框）。窄螢幕時按鈕換行到核取方塊下方。
-- 主要按鈕「同意並繼續」置底、滿版。
-- 閱讀對話框：手機近乎全螢幕（寬 100%、高 100dvh 減上下 16px），桌面最大 720px；標題列固定、關閉按鈕在右、Esc 可關；iframe 載入的 About 頁依色彩模式傳 `theme=light|dark`。
-
-### 4.5 帳號首頁（`/account`）
-
-桌面（≥ 880px）：左側 200px 的錨點導覽（個人資料、登入方式、Passkey、裝置、產品與條款、刪除帳號；sticky），右側卡片欄。手機：導覽變為橫向可捲動的膠囊列，貼在頁首下方。
-
-- 最上方「身分摘要」：圓形頭像（顯示名稱首字）、顯示名稱、Email 與「已驗證」標章。由 `home.ts` 載入後填入；載入前為骨架（靜態占位條，不跳版）。
-- 每個區塊一張卡片，卡片內以 h3 分組取代 `<hr>`（個人資料：基本資料／使用者名稱／Email）。
-- 列表（登入方式、passkey、裝置）使用統一的「列」：左側主文字＋副行（日期、Email），右側動作按鈕；窄螢幕時動作按鈕換到文字下方。
-- 空狀態：沒有 passkey、沒有產品時顯示一句說明（「尚未新增 passkey」），不顯示空白。
-- 危險區：「刪除帳號」放在最後，獨立卡片，紅色邊線，按鈕為危險樣式，說明文字寫清楚後果；二次確認沿用 `confirm()`。
-- 回饋：全頁的訊息區（`#msg`）改為**貼頂**（sticky），儲存後即使使用者捲在頁面下方也看得到，成功為綠、失敗為紅。
-- 重新驗證對話框：置中、單欄、標題＋密碼欄＋兩個按鈕（確認為主要）；開啟時焦點在密碼欄。
-
-### 4.6 條款管理（`/account/admin-terms`）
-
-沿用寬版卡片，每份文件一個小區塊：標題「UniBooks：版本」、統計列、發布表單（輸入框＋按鈕）、歷史清單（版本、時間、說明）。與一般卡片同樣式，不另做後台風格。
-
-## 5. 元件規格
-
-| 元件 | 規格 |
-| --- | --- |
-| `Card` | `--surface` 底、`--line` 1px 邊、16px 圓角、內距 24px（手機 20px）、h1 在內。 |
-| `Field` | 標籤 14px `--ink-soft`，輸入框高 ≥ 44px、邊框 `--line-strong`、圓角 10px；聚焦＝焦點環；`aria-invalid="true"` 時邊框為 `--danger`（目前由訊息區承擔錯誤說明，欄位級驗證不在範圍）。 |
-| `Msg` | 圓角 10px 的訊息條，左側 4px 色條（對色盲不只靠顏色，另有前綴符號 `!`／`✓`，用 CSS `::before`）；種類：info（中性）、ok（綠）、error（紅）、loading（中性＋轉圈，reduced-motion 時為靜態）。`role="alert"`（表單）或 `role="status"`（頁面結果）；空時 `display:none`。 |
-| `TurnstileSlot` | 空時不佔高度；有 widget 時置中、上下 12px。 |
-| `SocialButtons` | 一組垂直堆疊，間距 8px；次要按鈕樣式；學校連結與按鈕同高同寬。 |
-| 按鈕 | 主要：`--btn-bg` 底、`--btn-ink` 字；次要：`--accent-soft` 底、`--accent-ink` 字、1px 邊；危險：`--danger` 底、白字（深色用深字）。hover 變深一階；`:disabled` 透明度 .55 且 `cursor: not-allowed`；滿版按鈕用 `.full`。一個畫面只有一個主要按鈕。 |
-| 列 `.row` | 見 §4.5。 |
-| `dialog` | 圓角 16px，邊 `--line`，backdrop 半透明墨色；`::backdrop` 深色加深。 |
-
-## 6. 狀態
-
-| 狀態 | 作法 |
-| --- | --- |
-| 載入 | 頁面結果型頁面與授權頁的訊息區預設為 loading（「處理中…」＋轉圈）；帳號首頁的身分摘要與列表在資料到達前顯示骨架或空白但不跳版；送出表單時按鈕不另做 spinner（沿用行為），維持可用狀態以免卡住輔助科技。 |
-| 錯誤 | 紅色訊息條，文字＝原因＋下一步（見 §9）；`role="alert"`，由 script 寫入時螢幕閱讀器自動唸出。 |
-| 成功 | 綠色訊息條＋ `✓`；首頁為貼頂訊息；單一目的頁並給出下一步連結。 |
-| 空 | 列表無資料時一句說明（i18n），首頁的產品清單無資料顯示「尚未使用任何產品」。 |
-| 停用 | 按鈕 `disabled` 視覺降階，但文字對比不低於 3:1（停用元件依 WCAG 可豁免，仍維持可辨識）。 |
-
-## 7. 無障礙（WCAG 2.2 AA）
-
-- **對比**：內文 ≥ 4.5:1，大字與 UI 元件（輸入框邊、焦點環、按鈕邊）≥ 3:1；淺／深兩套皆驗算，token 表標註的數值為設計時計算值，實作後以瀏覽器實測複核。
-- **焦點**：可見、不被遮住（貼頂訊息區與頁首不蓋住聚焦元素：錨點與焦點用 `scroll-margin-top`／`scroll-padding-top` 讓出）；焦點順序＝DOM 順序＝視覺順序；對話框開啟時焦點進入、關閉時回到觸發者（`<dialog>` 原生行為）。
-- **標籤與名稱**：每個輸入有可見 `<label for>`；icon-only 控制項不存在；iframe 有 `title`；對話框有 `aria-labelledby`。
-- **訊息**：表單錯誤 `role="alert"`，結果 `role="status"`；訊息區在 DOM 中常駐（文字變動才被唸出）。
-- **鍵盤**：全流程可只用鍵盤；Enter 送出表單；Esc 關閉對話框；核取方塊整列可點。
-- **動態**：`prefers-reduced-motion` 關閉 transition 與旋轉。
-- **觸控目標**：≥ 44×44px，相鄰目標間距 ≥ 8px。
-- **縮放與回流**：200% 縮放、320px 寬不需雙向捲動；不鎖定 viewport 縮放。
-- **語言**：`<html lang>` 由 script 依語言切換（既有）；顯示名稱不設 `lang`。
-- **色彩不是唯一資訊**：錯誤／成功另有符號與文字。
+認證欄 400px（UniBooks `.auth-box`）；帳號首頁內容最大 960px（UniBooks `.container--narrow`），導覽欄 200px；斷點 600／880px。
 
 ## 8. 響應式
 
-- 斷點：`≥ 600px`（內距加大）、`≥ 880px`（首頁雙欄）。其餘一律單欄。
-- 360px：卡片內距 20px、主要內容寬 328px；列的動作按鈕換行；條款列的兩個按鈕換行；對話框近全螢幕。
-- 使用 `100dvh` 並提供 `100vh` 後備；`env(safe-area-inset-*)` 補齊瀏海機型的左右邊。
+- 360px 起單欄；欄位、按鈕滿版；Turnstile 置中；導覽為橫向連結列。
+- ≥ 600px：左右留白 24px；姓／名並排。
+- ≥ 880px：帳號首頁左導覽（sticky）＋右內容；頁尾單列。
+- 對話框手機近全螢幕（閱讀）；`100dvh` 並提供 `100vh` 後備；`env(safe-area-inset-*)`。
+- 360px 不得水平捲軸；200% 縮放仍可用。
 
-## 9. 文案與語氣
+## 9. 無障礙檢查表（WCAG 2.2 AA）
 
-規則（zh-TW 與 en 對應同一組 key，詞彙一致）：
+- [ ] 內文對比 ≥ 4.5:1，UI 元件與焦點環 ≥ 3:1（淺／深兩套都驗）。
+- [ ] 互動元件邊界用 `--line-strong`（≥ 3:1），裝飾線才用 `--line`。
+- [ ] 全部可聚焦元件有可見焦點；不被貼頂訊息或頁首遮住（`scroll-padding-top`）。
+- [ ] 每個輸入有可見 `<label for>`；`autocomplete` 正確；不以 placeholder 當標籤。
+- [ ] 訊息條常駐 DOM，錯誤 `role=alert`、結果 `role=status`；顏色之外另有符號。
+- [ ] 全流程可只用鍵盤；Enter 送出；Esc 關閉對話框；對話框有 `aria-labelledby`、焦點進出正確。
+- [ ] 觸控目標 ≥ 44×44（`--tap-min`），間距 ≥ 8px。
+- [ ] `prefers-reduced-motion`：關閉轉圈與 transition。
+- [ ] `<html lang>` 隨語言；`<title>` 隨語言。
+- [ ] 略過連結；地標：`header`、`nav`（有 `aria-label`）、`main`、`footer`。
+- [ ] 縮放 200% 與 320px 寬無雙向捲動。
 
-1. **短**：標題 2–6 字、按鈕 2–6 字、訊息一句。
-2. **動詞按鈕**：「儲存」「登入」「同意並繼續」，不用「確定」「OK」。
-3. **同詞同義**：「登入」不與「登錄」混用；「Passkey」保留英文；「Email」不寫「電子郵件」；「裝置」不寫「設備」；zh 一律用「你」，不用「您」。
-4. **錯誤＝發生什麼＋怎麼辦**，不責怪使用者、不洩漏帳號是否存在（沿用 `errInvalidCredentials`、`pending` 的措辭）。
-5. **不雙語並列**：首頁原本的「個人資料 · Profile」改由 `data-t` 依瀏覽器語言顯示單一語言（zh 為靜態預設文字）。
-6. 標點：中文用全形標點、句末句號；英文句首大寫、句末句號，按鈕不加句號。
-7. 後端回傳的錯誤碼一律由 `errXxx` key 轉成文字，頁面不顯示原始碼。
+## 10. 語言與文案
 
-新增字串（兩個 i18n 檔同步）：首頁各區標題與欄位標籤、空狀態、刪除帳號說明與確認文字、標章「已驗證」「未驗證」、「略過導覽」。
+### 10.1 語言
 
-## 10. 實作清單
+三種：`zh-TW`、`zh-HK`、`en`，完整字典（`web/src/i18n/*.ts`），三者 key 完全一致（測試把關），不允許缺 key 時退回他語。解析順序：`?lang=` → `localStorage.uc_lang` → `navigator.language`（zh-HK／zh-MO → zh-HK，其他 zh → zh-TW，其餘 en）。靜態 HTML 是 zh-TW 字典文字；`boot.js`（外部、阻塞）加 `html.js`，CSS 在語言套用前隱藏 `[data-t]`（3 秒保險後顯示），故無錯語言閃爍。頁首語言選單與帳號頁「語言」選項相同。
 
-1. `styles.css`：token、深色、元件樣式、響應式（單一樣式檔，建置後為 `/account/_astro/*.css`，符合 CSP）。
-2. `Layout.astro`：`color-scheme: light dark`、頁首標誌、skip link、`<main id="main">`。
-3. 元件：`Card`、`Field`、`Msg`（含 loading／sticky 變體）、`TurnstileSlot`、`SocialButtons`。
-4. `index.astro`：身分摘要、錨點導覽、區塊分組、i18n 化、空狀態、危險區。
-5. `authorize.astro`／`authorize.ts`：條款列版面、對話框、`theme` 依色彩模式。
-6. `dom.ts`：`show()` 的 `ok` 種類加上 `ok` class（其餘行為不變）；以 class 取代 `style.*`。
-7. 驗證：`npm run check`、瀏覽器 360px／桌面 × 淺／深、鍵盤流程。
+### 10.2 語氣規則
 
-## 11. 不變條件
+承襲產品：短、平實、不責怪、不洩漏帳號是否存在；按鈕用動詞（儲存、登入、同意並繼續）；「你」不用「您」；Email 不寫「電子郵件」（香港版用「電郵」）；Passkey 保留英文；同一概念同一詞（登入／裝置／帳號（HK 帳戶））；不雙語並列；不放行銷句；錯誤＝發生什麼＋怎麼辦；句末句號，按鈕不加。
 
-- 網址、元素 id（`#form`、`#email`、`#password`、`#msg`、`#ts`、`#google`、`#apple`、`#passkey`、`#schools`、`#reg`、`#docs`、`#consents`、`#agree`、`#reader*`、首頁所有 id）與 `data-t`／`data-tp` key 不改名。
-- CSP：不使用內嵌 script／style／style 屬性／事件屬性；不新增外部資源、字型或相依套件；SVG 為內嵌標記（不是 style 屬性）。`web/scripts/verify-dist.mjs` 持續通過。
-- i18n：`zh-TW.ts` 與 `en.ts` key 完全一致（`web/test/i18n.test.ts`）。
-- 行為：登入、授權、passkey、Turnstile、SSO 流程與 API 呼叫不變。
+### 10.3 各頁文案（zh-TW ／ zh-HK ／ en）
+
+| 位置 | zh-TW | zh-HK | en |
+| --- | --- | --- | --- |
+| 字標領域 | 帳號 | 帳戶 | Account |
+| 登入 h1／按鈕 | 登入 | 登入 | Sign in |
+| 登入 kicker | 登入以繼續使用 {product} | 登入以繼續使用 {product} | Sign in to continue to {product} |
+| 連結 | 忘記密碼／建立帳號 | 忘記密碼／建立帳戶 | Forgot password / Create account |
+| 註冊 h1 | 註冊 | 註冊 | Create account |
+| 忘記密碼 h1／按鈕 | 忘記密碼／送出 | 忘記密碼／提交 | Forgot password / Send |
+| 重設密碼 h1／按鈕 | 重設密碼／儲存 | 重設密碼／儲存 | Reset password / Save |
+| 確認 Email h1 | 確認 Email | 確認電郵 | Confirm email |
+| 處理中／完成 | 處理中…／完成。 | 處理中…／完成。 | Working…／Done. |
+| 授權 h1 | 繼續 | 繼續 | Continue |
+| 同意列 | 我已閱讀並同意 {name} ／ 版本 {version} | 同上 | I have read and agree to {name} / Version {version} |
+| 同意按鈕 | 同意並繼續 | 同意並繼續 | Agree and continue |
+| 帳號首頁 | 總覽、個人資料、登入方式、Passkey、登入裝置、使用的產品與條款、刪除帳號 | 帳戶…（同義） | Overview, Profile, Sign-in methods, Passkeys, Devices, Products and terms, Delete account |
+| 空狀態 | 尚未新增 passkey。／尚未使用任何產品。 | 同 | No passkeys yet. / You have not used any product yet. |
+| 刪除 | 會匿名處理你在各產品的資料，無法復原。 | 同 | This anonymises your data in every product and cannot be undone. |
+| 頁尾 | 服務條款、隱私權聲明 | 服務條款、私隱政策 | Terms of Service, Privacy Policy |
+
+完整字串以字典檔為準。
+
+## 11. 狀態
+
+| 狀態 | 作法 |
+| --- | --- |
+| 載入 | 結果型頁面與授權頁訊息條預設為 loading；帳號首頁總覽與列表資料到達前保留版位，不跳版 |
+| 錯誤 | 紅色訊息條（含 `!`），文字＝原因＋下一步；`role=alert` |
+| 成功 | 綠色訊息條（含 `✓`）；首頁貼頂；單一目的頁並附下一步連結 |
+| 空 | 一句說明（見 §10.3），不留空白 |
+| 停用 | opacity .5，`cursor: not-allowed` |
+| 離線／服務不可用 | 沿用 `errUnavailable`／`errInternal` 訊息條 |
+
+## 12. 實作對照
+
+1. `styles.css`：§7 的 token（Handout 色盤與深色）、無陰影的面板、設定列、同意列、頁首頁尾。
+2. `Layout.astro`：頁首（字標＋語言）、略過連結、`<main>`、頁尾（連結由 `shell.ts` 依 `/config` 填入）。
+3. 認證頁：移除卡片外框，表單直接在紙上；登入／註冊顯示產品 kicker。
+4. 帳號首頁：總覽區、頁內導覽、設定列、面板；訊息貼頂。
+5. 授權頁：同意列表（含版本）。
+6. i18n：新增字串三語同步；測試與 `verify-dist.mjs` 持續把關（無 CJK 硬編碼、無「A · B」雙語、key 一致）。
+
+不變：網址、元素 id、`data-t` key、API 呼叫、CSP（無內嵌 script／style／style 屬性）。
+
+## 13. 待決事項（請使用者決定，不自行發明）
+
+1. **CycleUni 標誌**：目前沒有任何標誌檔（UniBooks 有 `logo-mark.svg`／`wordmark.svg`，About 站只有文字）。頁首暫用文字字標。是否要設計一個？
+2. **客服／說明連結與信箱**：`api` 的 `MAIL_SUPPORT` 為空。頁尾是否放「說明」？連到哪裡？
+3. **強調色**：採 About／UniCou 的藍墨 `#264A7A`（與 CycleUni 自己的網站一致）；UniBooks 是綠 `#1E5C46`。母帳號是否要中性（墨色）而非藍？
+4. **字型**：目前只用本機字型（無網路字型）。是否要自行託管 Noto Sans／Serif TC（UniCou admin 已有 `NotoSansTC-*.otf`，單檔數 MB）？
+5. **授權頁產品識別**：是否要顯示產品圖示（UniBooks 有標誌，UniCou 有 `favicon.png`）？目前只用文字名稱。
+6. **zh-HK 條款頁**：About 站沒有 zh-HK 版本，閱讀視窗 zh-HK 讀者看到繁中（台灣）頁。是否要補？
+7. **主題切換**：目前只跟隨系統，是否要像 UniBooks 在頁尾提供手動切換？
