@@ -1,0 +1,3 @@
+[submodule "vendor/cycleuni-logo"]
+	path = vendor/cycleuni-logo
+	url = https://github.com/CycleUni/CycleUni-logo.git

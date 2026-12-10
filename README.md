@@ -54,3 +54,13 @@ npm run build      # 只建置
 後端與託管頁已可用（約 150 個測試）：密碼、Google、Apple 登入與換綁、註冊與 Email 確認、忘記密碼、授權碼流程、帳號狀態檢查、寄信（`account@cycleuni.com`，Mailjet）。細節與未做項目見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §13。
 
 部署前要設定的 secrets：`SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`；以及 `GOOGLE_CLIENT_IDS`、`APPLE_CLIENT_IDS`、`APPLE_SERVICES_ID`、`TURNSTILE_SITE_KEY`（vars）和 `clients` 表裡兩個產品的 `redirect_uris`、`google_audiences`、`apple_audiences`。
+
+## 品牌素材（子模組）
+
+CycleUni 的標誌放在獨立儲存庫 [CycleUni/CycleUni-logo](https://github.com/CycleUni/CycleUni-logo)，以 git 子模組掛在 `vendor/cycleuni-logo`。網站只用其中四個檔案（淺色與深色的字樣標誌、圖示），由 `scripts/sync-brand.mjs` 在 `npm run build`、`npm run check` 前複製到 `web/public/account/brand/cycleuni` 與 `admin/public/brand/cycleuni`；這些複製品不進版控，要改標誌請到標誌儲存庫改，再更新子模組指標。
+
+```bash
+git clone --recurse-submodules <此儲存庫>         # 新複製
+git submodule update --init vendor/cycleuni-logo   # 已複製但沒有子模組內容時（CI、部署工作也要）
+git -C vendor/cycleuni-logo pull origin main       # 取得標誌的新版本，之後 commit 子模組指標
+```
