@@ -22,6 +22,8 @@ export type Amr = 'pwd' | 'google' | 'apple' | 'sso' | 'passkey';
 export interface AuthContext {
   authTime: number;
   amr: Amr[];
+  /** The nonce given at /authorize, echoed by exchangeCode so the product can bind it to its own request. */
+  nonce?: string;
   schoolId?: string;
   schoolClaims?: { studentNo?: string; affiliation?: string };
 }
