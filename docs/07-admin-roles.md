@@ -13,34 +13,35 @@
 
 ## 2. 現況（遷移前）
 
-| 系統 | 現有模型 |
-| --- | --- |
-| UniBooks | `users.role ∈ {user, staff, admin}`；`admin` 看全部地區；`staff` 只看 `staff_managed_regions`（可為空＝什麼都看不到）；`/admin/managers/:id` 只有 admin 能改；學生證審核與學校驗證在 staff 範圍內 |
-| UniCou | `users.role='admin'`，`admin_scope ∈ {platform, school}`；`school` 管理員綁 `users.school_id`，只管該校的使用者與課程；平台管理員管全部、稽核、學校 |
-| UniAuth（之前） | 只有 `users.is_platform_admin`（SQL 授予）；所有 `/admin/*` 都只給它 |
+| 系統            | 現有模型                                                                                                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UniBooks        | `users.role ∈ {user, staff, admin}`；`admin` 看全部地區；`staff` 只看 `staff_managed_regions`（可為空＝什麼都看不到）；`/admin/managers/:id` 只有 admin 能改；學生證審核與學校驗證在 staff 範圍內 |
+| UniCou          | `users.role='admin'`，`admin_scope ∈ {platform, school}`；`school` 管理員綁 `users.school_id`，只管該校的使用者與課程；平台管理員管全部、稽核、學校                                               |
+| UniAuth（之前） | 只有 `users.is_platform_admin`（SQL 授予）；所有 `/admin/*` 都只給它                                                                                                                              |
 
 ## 3. 角色與權限
 
 **範圍（scope）**：`global`（全部）、`region`（地區碼，如 `TW`）、`school`（學校 id，如 `TW-NTU`）。每個角色只允許特定的範圍類型。
 
-| 角色 | 允許的範圍 | 權限 | 用途 |
-| --- | --- | --- | --- |
-| `platform_admin` | global | **所有 UniAuth 後台權限**（下表前 17 項），**不含**任何產品權限 | 平台維運。存成 `users.is_platform_admin`（見 §4）|
-| `student_id_reviewer` | global、region | `student_id.review` | 看學生證照片、核准、拒絕（**限範圍內的地區**）|
-| `verification_manager` | global、region | `school_verification.read`、`school_verification.revoke` | 客服查詢與撤銷學校驗證（限地區）|
-| `school_editor` | global | `schools.read`、`schools.write` | 維護學校主檔（**不含**校園 SSO 設定與密鑰）|
-| `terms_editor` | global | `terms.read`、`terms.publish` | 發布條款版本 |
-| `client_admin` | global | `clients.read`、`clients.write` | 產品登記（redirect URI、audiences…）|
-| `user_support` | global | `users.read`、`users.lock` | 查帳號、鎖定／解鎖 |
-| `auditor` | global | `audit.read`、`users.read`、`clients.read`、`terms.read`、`schools.read`、`settings.read`、`school_verification.read`、`staff.read` | 唯讀；**沒有**學生證照片、不能改任何東西 |
-| `unibooks_admin` | global | `unibooks.admin`、`unibooks.staff` | 對應 UniBooks `role='admin'`（產品自己執行）|
-| `unibooks_staff` | region | `unibooks.staff` | 對應 UniBooks `role='staff'`＋`staff_managed_regions` |
-| `unicou_admin` | global | `unicou.admin`、`unicou.school_admin` | 對應 UniCou `admin`＋`admin_scope='platform'` |
-| `unicou_school_admin` | school | `unicou.school_admin` | 對應 UniCou `admin`＋`admin_scope='school'`（`users.school_id`）|
+| 角色                   | 允許的範圍     | 權限                                                                                                                                | 用途                                                             |
+| ---------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `platform_admin`       | global         | **所有 UniAuth 後台權限**（下表前 17 項），**不含**任何產品權限                                                                     | 平台維運。存成 `users.is_platform_admin`（見 §4）                |
+| `student_id_reviewer`  | global、region | `student_id.review`                                                                                                                 | 看學生證照片、核准、拒絕（**限範圍內的地區**）                   |
+| `verification_manager` | global、region | `school_verification.read`、`school_verification.revoke`                                                                            | 客服查詢與撤銷學校驗證（限地區）                                 |
+| `school_editor`        | global         | `schools.read`、`schools.write`                                                                                                     | 維護學校主檔（**不含**校園 SSO 設定與密鑰）                      |
+| `terms_editor`         | global         | `terms.read`、`terms.publish`                                                                                                       | 發布條款版本                                                     |
+| `client_admin`         | global         | `clients.read`、`clients.write`                                                                                                     | 產品登記（redirect URI、audiences…）                             |
+| `user_support`         | global         | `users.read`、`users.lock`                                                                                                          | 查帳號、鎖定／解鎖                                               |
+| `auditor`              | global         | `audit.read`、`users.read`、`clients.read`、`terms.read`、`schools.read`、`settings.read`、`school_verification.read`、`staff.read` | 唯讀；**沒有**學生證照片、不能改任何東西                         |
+| `unibooks_admin`       | global         | `unibooks.admin`、`unibooks.staff`                                                                                                  | 對應 UniBooks `role='admin'`（產品自己執行）                     |
+| `unibooks_staff`       | region         | `unibooks.staff`                                                                                                                    | 對應 UniBooks `role='staff'`＋`staff_managed_regions`            |
+| `unicou_admin`         | global         | `unicou.admin`、`unicou.school_admin`                                                                                               | 對應 UniCou `admin`＋`admin_scope='platform'`                    |
+| `unicou_school_admin`  | school         | `unicou.school_admin`                                                                                                               | 對應 UniCou `admin`＋`admin_scope='school'`（`users.school_id`） |
 
 UniAuth 後台權限（`platform_admin` 全有）：`users.read`、`users.lock`、`clients.read`、`clients.write`、`terms.read`、`terms.publish`、`schools.read`、`schools.write`、`schools.sso`、`settings.read`、`settings.write`、`audit.read`、`student_id.review`、`school_verification.read`、`school_verification.revoke`、`staff.read`、`staff.manage`。只有 `platform_admin` 有 `schools.sso`（密鑰）、`settings.write`、`staff.manage`。
 
 規則：
+
 - **`platform_admin` 不會自動成為任何產品的管理員**（反之亦然）：要在產品當 admin，需要另外授予 `unibooks_admin`／`unicou_admin`。遷移也**不會**把產品管理員升成 `platform_admin`（§9）。
 - 一個人可以有多個授權；同一權限的範圍取**聯集**（`student_id_reviewer(TW)`＋`student_id_reviewer(HK)`＝TW、HK；任一個是 global＝全部）。
 - 角色目錄在程式裡（`api/src/services/staff.ts` 的 `ROLES`）；資料庫的 `role` 欄**沒有 CHECK**，新增角色不需要重建資料表（SQLite 不能改 CHECK）。目錄中不存在的角色（被移除）不授予任何權限。
@@ -67,24 +68,24 @@ CREATE TABLE staff_roles (
 
 `/admin/*` 的中介層順序：`requireStaff`（session → 以 D1 讀出這個人此刻的授權 → 至少要有一項 UniAuth 後台權限，否則 403 `common.errForbidden` → 正式環境 session 沒有 passkey 則 403 `auth.errSecondFactorRequired`）→ `adminLimit`（每人每分鐘 60 次）→ 路由自己的 `requirePermission(<權限>)`。**順序是故意的**：不是員工的帳號永遠只得到 `errForbidden`，不會知道「少一把 passkey」。每個 `/admin` 路由都必須掛 `requirePermission`——測試 `every admin route is guarded by a permission` 走訪 `adminRoutes.routes`，缺一個就失敗（預設拒絕）。
 
-| 路由 | 權限 | 範圍行為 |
-| --- | --- | --- |
-| `GET /admin/me` | 任一 UniAuth 後台權限 | 回自己的角色與有效權限 |
-| `GET /admin/staff/roles` | 任一員工 | 角色目錄（給「授予」表單）|
-| `GET /admin/staff?user=&role=` | `staff.read` | 列出授權（含平台管理員）|
-| `POST /admin/staff` | `staff.manage` | 授予 |
-| `DELETE /admin/staff/{id}` | `staff.manage` | 撤銷；id 可為 `platform_admin:<userId>` |
-| `GET /admin/users`、`/admin/users/{id}` | `users.read` | — |
-| `POST /admin/users/{id}/lock｜unlock` | `users.lock` | — |
-| `GET /admin/clients`、`PATCH /admin/clients/{id}` | `clients.read`／`clients.write` | — |
-| `GET /admin/audit` | `audit.read` | — |
-| `GET /admin/terms`、`POST /admin/terms/{document}` | `terms.read`／`terms.publish` | — |
-| `GET /admin/settings`、`PUT /admin/settings/{key}` | `settings.read`／`settings.write` | — |
-| `GET /admin/schools` | `schools.read` | — |
-| `POST /admin/schools/import` | `schools.write` | — |
-| `GET／PUT／DELETE /admin/schools/{id}/sso` | `schools.sso` | — |
-| `GET /admin/student-id-requests`、`/{id}`、`/{id}/image`、`POST …/approve｜reject` | `student_id.review` | **依地區**（下）|
-| `GET /admin/school-verifications`、`POST …/{id}/revoke` | `school_verification.read`／`.revoke` | **依地區**（下）|
+| 路由                                                                               | 權限                                  | 範圍行為                                |
+| ---------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------- |
+| `GET /admin/me`                                                                    | 任一 UniAuth 後台權限                 | 回自己的角色與有效權限                  |
+| `GET /admin/staff/roles`                                                           | 任一員工                              | 角色目錄（給「授予」表單）              |
+| `GET /admin/staff?user=&role=`                                                     | `staff.read`                          | 列出授權（含平台管理員）                |
+| `POST /admin/staff`                                                                | `staff.manage`                        | 授予                                    |
+| `DELETE /admin/staff/{id}`                                                         | `staff.manage`                        | 撤銷；id 可為 `platform_admin:<userId>` |
+| `GET /admin/users`、`/admin/users/{id}`                                            | `users.read`                          | —                                       |
+| `POST /admin/users/{id}/lock｜unlock`                                              | `users.lock`                          | —                                       |
+| `GET /admin/clients`、`PATCH /admin/clients/{id}`                                  | `clients.read`／`clients.write`       | —                                       |
+| `GET /admin/audit`                                                                 | `audit.read`                          | —                                       |
+| `GET /admin/terms`、`POST /admin/terms/{document}`                                 | `terms.read`／`terms.publish`         | —                                       |
+| `GET /admin/settings`、`PUT /admin/settings/{key}`                                 | `settings.read`／`settings.write`     | —                                       |
+| `GET /admin/schools`                                                               | `schools.read`                        | —                                       |
+| `POST /admin/schools/import`                                                       | `schools.write`                       | —                                       |
+| `GET／PUT／DELETE /admin/schools/{id}/sso`                                         | `schools.sso`                         | —                                       |
+| `GET /admin/student-id-requests`、`/{id}`、`/{id}/image`、`POST …/approve｜reject` | `student_id.review`                   | **依地區**（下）                        |
+| `GET /admin/school-verifications`、`POST …/{id}/revoke`                            | `school_verification.read`／`.revoke` | **依地區**（下）                        |
 
 ### 5.1 地區範圍的執行
 
@@ -105,6 +106,7 @@ CREATE TABLE staff_roles (
   "permissions": { "student_id.review": { "global": false, "regions": ["TW"], "schools": [] } }
 }
 ```
+
 沒有任何 UniAuth 後台權限（包含只有產品角色的人）→ 403 `common.errForbidden`；正式環境沒有 passkey → 403 `auth.errSecondFactorRequired`（後台應導向 passkey 登入）。
 
 ### 5.3 授予與撤銷
@@ -112,6 +114,7 @@ CREATE TABLE staff_roles (
 - `POST /admin/staff` `{userId, role, scopeType?, scopeValue?}` → **201** `{id}`。`scopeType` 省略＝該角色的第一個允許範圍。錯誤：`common.errValidation`（`fields.role`／`scopeType`／`scopeValue`：未知角色、範圍不被該角色允許、地區或學校不存在、global 不可帶值）、`common.errNotFound`（對象不存在、已鎖定或已刪除）、`common.errConflict`（已有同一授權）。地區碼不分大小寫。
 - `DELETE /admin/staff/{id}` → 204；不存在 404。**不能撤銷最後一位平台管理員**（409 `admin.errLastPlatformAdmin`）；其他撤銷包含自己的都可以。
 - 只有 `staff.manage`（＝`platform_admin`）能改。每次寫稽核；產品角色另發事件（§7）。
+- **鎖定員工要 `staff.manage`**：`user_support` 等 `users.lock` 的持有者只能鎖定／解鎖**沒有任何員工角色**的帳號（對平台管理員或任何持有授權的人回 403）。因為鎖定的帳號沒有任何權限，否則客服能繞過「不能撤銷最後一位平台管理員」把所有管理員停掉。
 
 ## 6. 產品怎麼問（RPC）
 
@@ -137,8 +140,13 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 ## 7. 事件 `staff.changed`
 
 ```ts
-{ type: 'staff.changed'; userId: string; product: 'unibooks' | 'unicou' }   // 帶 eventId、at，同其他事件
+{
+  type: "staff.changed";
+  userId: string;
+  product: "unibooks" | "unicou";
+} // 帶 eventId、at，同其他事件
 ```
+
 - 授予或撤銷**該產品的角色**、帳號刪除或合併而移除該產品的角色時發送；**只送給那個產品**（不看 `user_products`：被授權的人可能還沒用過該產品）。UniAuth 自己的後台角色（`student_id_reviewer` 等）不發事件（UniAuth 每次都讀 D1）。
 - 消費規則同其他事件：至少一次、無序、可重複；收到就丟掉該 `userId` 的快取，下次再呼叫 `getStaffScopes`。事件是快路徑，**真相永遠是 RPC**。
 
@@ -154,12 +162,12 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 
 工具：`api/src/migrate/staff-roles.ts`＋`api/scripts/migrate-staff-roles.mjs`（不寫任何資料庫；有衝突時結束碼 1）。步驟見 [03-unibooks-migration.md](03-unibooks-migration.md) 〈員工角色〉。
 
-| 來源 | 產生的授權 |
-| --- | --- |
-| UniBooks `role='admin'` | `unibooks_admin`(global)＋`student_id_reviewer`(global)（他們今天就能審核）|
+| 來源                                             | 產生的授權                                                                                                                   |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| UniBooks `role='admin'`                          | `unibooks_admin`(global)＋`student_id_reviewer`(global)（他們今天就能審核）                                                  |
 | UniBooks `role='staff'`＋`staff_managed_regions` | 每個地區：`unibooks_staff`(region)＋`student_id_reviewer`(region)；**沒有地區的 staff 不授予**（今天什麼都看不到），列入備註 |
-| UniCou `admin`＋`admin_scope='platform'` | `unicou_admin`(global) |
-| UniCou `admin`＋`admin_scope='school'` | `unicou_school_admin`(school=`users.school_id`)；沒有學校或學校不在 UniAuth → 衝突 |
+| UniCou `admin`＋`admin_scope='platform'`         | `unicou_admin`(global)                                                                                                       |
+| UniCou `admin`＋`admin_scope='school'`           | `unicou_school_admin`(school=`users.school_id`)；沒有學校或學校不在 UniAuth → 衝突                                           |
 
 - **不升級**：產品管理員**不會**變成 `platform_admin`；報告的 `platformAdminCandidates` 列出他們，由人決定（用 API 或 SQL 授予）。UniBooks admin 也**不會**自動得到 `verification_manager`、`terms_editor` 等：需要的話另行授予。
 - **對人**：先以 id **且** e-mail 都吻合的 UniAuth 帳號；id 不存在才用 e-mail 且必須唯一；id 存在但 e-mail 不同、e-mail 對到多個帳號、找不到 → **衝突**，不猜。UniBooks 的 id 在帳號遷移時保留（03），所以通常直接吻合；UniCou 的 id 不一定，會走 e-mail（備註裡會寫「matched … by e-mail」）。

@@ -297,6 +297,21 @@ describe('revocation and grants', () => {
     expect(roles.roles.map((r) => r.role)).toContain('auditor');
   });
 
+  it('support can lock ordinary accounts but never staff (that would end their powers around the last-admin guard)', async () => {
+    const sup = await staff('user_support');
+    const plain = await person('plainlock');
+    const reviewer = await staff('student_id_reviewer', 'region', 'TW');
+    expect((await call('POST', `/admin/users/${root.id}/lock`, { reason: 'x' }, sup.cookie)).status).toBe(403);
+    expect((await call('POST', `/admin/users/${reviewer.id}/lock`, { reason: 'x' }, sup.cookie)).status).toBe(403);
+    expect((await call('POST', `/admin/users/${reviewer.id}/unlock`, undefined, sup.cookie)).status).toBe(403);
+    expect((await call('GET', '/admin/terms', undefined, root.cookie)).status).toBe(200); // still an administrator
+    expect((await call('POST', `/admin/users/${plain.id}/lock`, { reason: 'abuse' }, sup.cookie)).status).toBe(204);
+    expect((await call('POST', `/admin/users/${plain.id}/unlock`, undefined, sup.cookie)).status).toBe(204);
+    // a platform administrator still can
+    expect((await call('POST', `/admin/users/${reviewer.id}/lock`, { reason: 'x' }, root.cookie)).status).toBe(204);
+    expect((await call('POST', `/admin/users/${reviewer.id}/unlock`, undefined, root.cookie)).status).toBe(204);
+  });
+
   it('an auditor reads but never changes, and cannot see photos', async () => {
     const aud = await staff('auditor');
     for (const p of [

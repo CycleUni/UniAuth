@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildSchoolImport, normalizeStudentNumber as migrateNormalize, type SchoolImportInput } from '../src/migrate/unibooks-school';
 import { normalizeStudentNumber } from '../src/services/school-verification';
-import { approveStudentIdRequest } from '../src/services/school-review';
+import { approveStudentIdRequest, schoolHousekeeping } from '../src/services/school-review';
 import { importSchools } from '../src/services/schools';
 import { books, seedUser } from './helpers';
 
@@ -158,6 +158,45 @@ describe('UniBooks school data import', () => {
           .first<{ school_prompted_at: number }>()
       )?.school_prompted_at,
     ).toBe(Date.parse(T1));
+  });
+
+  it('keeps a live student-ID verification and its approved request in step, so the first retention run clears neither', async () => {
+    await seedUser({ id: 'm-d', email: 'm-d@example.com' });
+    const input = base();
+    input.users.push({ id: 'm-d' });
+    input.regionVerifications.push({
+      id: 40,
+      user_id: 'm-d',
+      region_code: 'TW',
+      school_id: 11,
+      edu_email: null,
+      method: 'student_id',
+      student_number: '  d-7770 ',
+      is_manual_verification: 1,
+      verified_at: T0,
+      expires_at: '2099-01-01T00:00:00.000Z',
+      is_active: 1,
+    });
+    input.studentIdVerifications.push({
+      id: 'req-live-approved',
+      user_id: 'm-d',
+      region_code: 'TW',
+      school_id: 11,
+      student_number: 'D-7770',
+      status: 'approved',
+      reviewed_at: T0, // far more than 90 days ago
+      created_at: T0,
+    });
+    for (const s of buildSchoolImport(input).statements) await env.UNIAUTH_DB.prepare(s).run();
+    await schoolHousekeeping(env);
+    expect(await env.UNIAUTH_DB.prepare("SELECT student_number FROM student_id_requests WHERE id = 'req-live-approved'").first()).toEqual({
+      student_number: 'D-7770',
+    });
+    expect(await env.UNIAUTH_DB.prepare("SELECT student_number FROM school_verifications WHERE id = 'ub-rv-40'").first()).toEqual({
+      student_number: 'D-7770',
+    });
+    for (const t of ['school_verifications', 'student_id_requests', 'user_schools'])
+      await env.UNIAUTH_DB.prepare(`DELETE FROM ${t} WHERE user_id = 'm-d'`).run();
   });
 
   it('is idempotent: running the same SQL again changes nothing and fails nothing', async () => {

@@ -381,3 +381,13 @@ export async function productsWithRoles(env: Env, userId: string): Promise<Produ
     .all<{ role: string }>();
   return [...new Set(results.map((r) => touchesProduct(r.role)).filter((p): p is Product => p !== null))];
 }
+
+/** Whether the account holds any staff role at all (even if locked now): only a platform administrator may lock or unlock such accounts. */
+export async function holdsStaffRole(env: Env, userId: string): Promise<boolean> {
+  const row = await env.UNIAUTH_DB.prepare(
+    'SELECT (SELECT COUNT(*) FROM staff_roles WHERE user_id = ?1) + (SELECT COUNT(*) FROM users WHERE id = ?1 AND is_platform_admin = 1) AS n',
+  )
+    .bind(userId)
+    .first<{ n: number }>();
+  return (row?.n ?? 0) > 0;
+}

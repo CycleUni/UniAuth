@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
@@ -31,7 +31,7 @@ import {
   revokeSchoolVerification,
 } from '../services/school-review';
 import { deleteSso, getSso, putSso, ssoInput } from '../services/sso';
-import { adminMe, grantRole, listStaff, regionsOf, revokeGrant, roleCatalogue } from '../services/staff';
+import { adminMe, grantRole, holdsStaffRole, listStaff, regionsOf, revokeGrant, roleCatalogue } from '../services/staff';
 import { AppError } from '../lib/errors';
 
 const numberOrUndefined = (v: string | undefined): number | undefined => {
@@ -42,6 +42,13 @@ const numberOrUndefined = (v: string | undefined): number | undefined => {
 };
 const importBody = z.object({ action: z.enum(['preview', 'apply']), items: z.array(z.unknown()).min(1).max(500) });
 
+/** Locking ends a person's powers (no grants for a locked account), so a lower role must not be able to lock staff: that takes `staff.manage`. */
+async function onlyAdminsMayTouchStaff(c: Context<AppEnv>): Promise<void> {
+  if (!c.get('staff').perms.has('staff.manage') && (await holdsStaffRole(c.env, c.req.param('id') ?? ''))) {
+    throw new AppError('common.errForbidden');
+  }
+}
+
 export const adminRoutes = new Hono<AppEnv>()
   .use('/admin/*', requireStaff, adminLimit)
   // Who am I and what may I do: the admin app draws only what is allowed (the server checks every route again).
@@ -49,11 +56,13 @@ export const adminRoutes = new Hono<AppEnv>()
   .get('/admin/users', need('users.read'), async (c) => c.json({ users: await searchUsers(c.env, c.req.query('q') ?? '') }))
   .get('/admin/users/:id', need('users.read'), async (c) => c.json(await getUserDetail(c.env, c.req.param('id'))))
   .post('/admin/users/:id/lock', need('users.lock'), async (c) => {
+    await onlyAdminsMayTouchStaff(c);
     const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(200) }), await c.req.json());
     await lockUser(c.env, c.get('session').userId, c.req.param('id'), reason);
     return c.body(null, 204);
   })
   .post('/admin/users/:id/unlock', need('users.lock'), async (c) => {
+    await onlyAdminsMayTouchStaff(c);
     await unlockUser(c.env, c.get('session').userId, c.req.param('id'));
     return c.body(null, 204);
   })
