@@ -1,0 +1,144 @@
+# 部署與設定清單
+
+上線前逐項核對。每一項註明**設定在哪裡**、**填什麼**、**沒設會怎樣**。指令中的路徑以各專案根目錄為準。
+
+## 1. 順序
+
+1. 建立 Cloudflare 資源並部署 **UniAuth**（`uniauth` Worker）。
+2. 套用 UniAuth 的 D1 migration，填好 §3、§4、§5 的設定。
+3. 匯入 UniBooks 使用者（[03-unibooks-migration.md](03-unibooks-migration.md)）。
+4. 部署兩個產品（它們的 service binding 指向已存在的 `uniauth`），**此時 `AUTH_BACKEND` 仍是 `local`**。
+5. 在預備環境驗證後，把產品的 `AUTH_BACKEND` 改成 `uniauth`。
+
+`uniauth` Worker 必須比產品早部署：產品的 `wrangler.jsonc` 有指向它的 service binding，它不存在時產品部署會失敗。
+
+## 2. Cloudflare 資源
+
+首次部署時依名稱自動建立（`wrangler deploy`），需要 `cycleuni.com` 這個 zone 在同一個帳號。
+
+| 資源 | 名稱 | 用途 |
+| --- | --- | --- |
+| Worker | `uniauth` | 路由 `cycleuni.com/account/*`（只有 `/account/api/*` 先進 Worker，其餘為靜態頁） |
+| D1 | `uniauth` | `api/src/db/migrations` 全部套用：`wrangler d1 migrations apply uniauth --remote` |
+| KV | `UNIAUTH_KV` | 登入失敗計數、合併權杖、換綁權杖、信件頻率 |
+| Durable Object | `CodeStore` | 授權碼、WebAuthn 挑戰、SSO state（單次使用） |
+| Queue | `uniauth-mail` ＋ `uniauth-mail-dlq` | 寄信，失敗退避重試，最後進 DLQ |
+| Queue | `uniauth-events-unibooks`、`uniauth-events-unicou` | 事件給產品；**消費端在產品的 Worker**（各自的 `wrangler.jsonc` 已列為 consumer，並各有 DLQ） |
+| Cron | `17 3 * * *`、`*/10 * * * *` | 每日清理；每 10 分鐘重送被佇列拒收的事件 |
+
+## 3. UniAuth 的變數與密鑰
+
+`vars` 在 `api/wrangler.jsonc`，密鑰用 `wrangler secret put`。
+
+| 名稱 | 種類 | 填什麼 | 沒設會怎樣 |
+| --- | --- | --- | --- |
+| `ENVIRONMENT` | var | `production`；此值下管理 API 需要 passkey 登入 | 設成其他值會放寬管理員的 passkey 要求 |
+| `SITE_ORIGIN` | var | `https://cycleuni.com`；寫進信件連結、也是 CSRF 檢查的來源 | 信件連結錯誤、表單被拒（`errForbiddenOrigin`） |
+| `RP_ID` | var | `cycleuni.com`（passkey 綁定的網域，上線後不能改，改了舊 passkey 全部失效） | passkey 無法使用 |
+| `TURNSTILE_SITE_KEY` | var | Turnstile 的 site key（見 §5.3） | 目前是 `TODO_…`，託管頁會當作開發模式略過人機驗證 |
+| `TURNSTILE_SECRET` | secret | 對應的 secret | 所有需要人機驗證的請求失敗 |
+| `SECRET_KEY` | secret | 至少 32 字元的隨機字串；加密校園 SSO 的 client secret | SSO 設定無法儲存或讀取 |
+| `MAILJET_API_KEY`、`MAILJET_SECRET_KEY` | secret | Mailjet 金鑰 | 沒設時信件只印在日誌，**使用者收不到驗證信與重設信** |
+| `MAIL_FROM`、`MAIL_FROM_NAME` | var | `account@cycleuni.com`、`CycleUni`；`cycleuni.com` 要有 SPF／DKIM／DMARC 並在 Mailjet 驗證這個寄件者 | 信件被退回或進垃圾信 |
+| `GOOGLE_CLIENT_IDS` | var | 見 §4，以逗號分隔 | 託管頁沒有 Google 按鈕 |
+| `APPLE_SERVICES_ID`、`APPLE_CLIENT_IDS` | var | 見 §4 | 託管頁沒有 Apple 按鈕 |
+| `ABOUT_CYCLEUNI`、`ABOUT_UNIBOOKS`、`ABOUT_UNICOU` | var | 各 About 站網址（結尾有 `/`）；同意畫面在框架內讀取條款（`?embed`）；CSP 的 `frame-src` 要列出這三個網域（`web/_headers`） | 條款對話框空白 |
+| `MAILJET_SANDBOX` | var | 僅本機用 | — |
+
+## 4. Google 與 Apple 的 client ID
+
+**兩個地方各有一份清單，用途不同，兩邊都要設**：
+
+| 位置 | 誰用 | 怎麼設 |
+| --- | --- | --- |
+| 環境變數 `GOOGLE_CLIENT_IDS`（逗號分隔） | UniAuth **自己的託管頁**與 `/account/api` 的 HTTP 路由 | `wrangler.jsonc` 的 `vars` |
+| `clients.google_audiences`（JSON 陣列） | 產品經 **RPC** 呼叫 `signInWithIdToken` | `PATCH /account/api/admin/clients/unibooks`，body `{"googleAudiences":["<id>", …]}` |
+
+`google_audiences` 是 UniAuth 驗證 Google ID token 時的「允許名單」：token 裡的 `aud`（發給哪個 client ID）不在清單內就拒絕（`auth.errIdTokenInvalid`），清單是空的則回 `auth.errProviderNotConfigured`。目的是避免別人的網站或 App 拿到使用者的 Google token 後冒充登入。Apple 的 `apple_audiences` 同理（Web 用 Services ID，App 用 bundle ID）。
+
+**Google Cloud 主控台要申請的 client ID**
+
+| 用途 | 類型 | 放進 |
+| --- | --- | --- |
+| UniAuth 託管頁 | Web | `GOOGLE_CLIENT_IDS` |
+| UniBooks 網站 | Web（可沿用現有 `168919003162-…`） | `unibooks` 的 `googleAudiences` |
+| UniCou 網站 | Web | `unicou` 的 `googleAudiences` |
+| UniCou iOS、Android App | iOS、Android（需 bundle ID 與簽章指紋） | `unicou` 的 `googleAudiences` |
+
+- 一個產品的清單可以放多個 ID（上限 10 個）；不同產品也可以共用同一個 Web ID，不需要每個產品分開。
+- 每個 Web ID 要在「已授權的 JavaScript 來源」加上實際使用它的網域（`cycleuni.com`、`unibooks.app`、UniCou 網域，本機測試再加 `http://localhost:8787`）。
+- **同一個人會被認成同一個帳號，與用哪個 client ID 無關**：UniAuth 以 Google 的 `sub`（帳號識別碼，不隨 client ID 改變）為準，找不到才用已驗證的 Email 比對。
+- 同一個 Google Cloud 專案只有一個同意畫面（應用程式名稱與隱私權連結）。要讓各產品顯示不同名稱得各開專案；跨專案時 `sub` 是否一致我沒有驗證過，建議先確認再決定。
+- 同意畫面的隱私權聲明連結請指向 CycleUni 的 `https://cycleuni.com/about/privacy`（UniBooks、UniCou 各自的聲明另列）。
+
+## 5. 容易漏掉的設定
+
+### 5.1 產品登記（`clients` 表）
+
+用管理 API 為每個產品設定，欄位：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive`。
+
+- `redirectUris` 只給「授權碼流程」（`/account/authorize`）用，須與請求逐字相同；UniBooks 目前走 RPC 直接驗證，登入頁不跳轉，這欄不影響它。
+- 把 `isActive` 設為 `false` 會讓該產品的**所有 RPC 呼叫**立刻被拒（`common.errForbidden`）。
+
+### 5.2 第一位管理員
+
+管理 API 與 `/account/admin-terms` 只給 `is_platform_admin = 1` 的使用者，**且正式環境要用 passkey 登入**。沒有介面可以授予，用 SQL：
+
+```bash
+wrangler d1 execute uniauth --remote --command "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
+```
+
+先在 `/account` 註冊並新增一把 passkey，再執行上面的指令。
+
+### 5.3 Turnstile 必須共用同一組
+
+UniBooks 與 UniCou 在 `AUTH_BACKEND=uniauth` 時**不自己驗證** Turnstile，而是把網頁取得的 token 原樣交給 UniAuth，UniAuth 用**自己的** `TURNSTILE_SECRET` 驗證。token 是由某個 site key 簽發的，只有同一個 widget 的 secret 驗得過。
+
+所以只能擇一：
+
+- **共用一個 Turnstile widget**：在 Turnstile 後台為這個 widget 加入 `cycleuni.com`、`unibooks.app`、UniCou 網域，三邊的 site key 都用它，UniAuth 的 `TURNSTILE_SECRET` 設為它的 secret。（建議）
+- 或維持各自的 widget，但 UniAuth 只認得其中一個 secret，其他產品的 token 會被判失敗——目前程式不支援多個 secret。
+
+沒對上時的症狀：產品的登入、註冊、忘記密碼全部回 `auth.errTurnstileFailed`。
+
+### 5.4 條款版本
+
+首次部署時 `terms.cycleuni`、`terms.unibooks`、`terms.unicou` 都是 `2026-12-01`（migration 內的種子）。正式啟用條款時：
+
+1. 確認各 About 站已部署，網址與 §3 的 `ABOUT_*` 一致。
+2. 到 `/account/admin-terms` 為對應文件發布新版本；所有人下次登入都會被要求重新同意，產品會收到 `consent.changed`。
+
+### 5.5 產品端
+
+| 產品 | 設定 | 說明 |
+| --- | --- | --- |
+| UniBooks | `AUTH_BACKEND=uniauth`（`server/wrangler.jsonc` 的 vars） | 預設 `local`；切換前 UniBooks 照舊使用自己的登入 |
+| UniCou | 同上 | 同上 |
+| 兩者 | service binding：`AUTH`（UniBooks，entrypoint `UniBooksClient`）、`UNICOU_AUTH`（UniCou，entrypoint `UniCouClient`） | `entrypoint` 決定產品身分，不可互換 |
+| 兩者 | queue consumer：`uniauth-events-unibooks`／`uniauth-events-unicou` | 事件消費端；用 `eventId` 去重（KV 保存 2 天） |
+
+**切換後仍由產品自己處理**：passkey 登入、信箱變更、學校驗證、`/password/remove`。passkey 在 UniBooks 的 RP ID 是 `unibooks.app`，與 UniAuth 的 `cycleuni.com` 不同，所以不會搬進來（匯入工具會列出原本開啟 passkey 二次驗證的人，需通知他們重新新增）。
+
+## 6. 本機驗證 RPC
+
+兩個 Worker 一起跑，service binding 在本機會真的連起來：
+
+```bash
+cd UniAuth/api && cp .dev.vars.example .dev.vars
+cd ../../UniBooks/server
+../../UniAuth/api/node_modules/.bin/wrangler dev -c wrangler.jsonc -c ../../UniAuth/api/wrangler.jsonc \
+  --port 8787 --var AUTH_BACKEND:uniauth MAILJET_API_KEY: MAILJET_SECRET_KEY:
+```
+
+- 要用 UniAuth 那邊較新的 wrangler：UniBooks 自己安裝的版本太舊，會因 compatibility date 啟動失敗。
+- 兩個 Worker 共用 UniBooks 的 `.wrangler/state`；UniAuth 的資料庫要指定同一個目錄套 migration：`wrangler d1 migrations apply UNIAUTH_DB --local --persist-to <UniBooks/server/.wrangler/state>`，種子資料也一樣，否則會出現 `no such table: users`。
+- 把 `MAILJET_*` 清空，避免本機註冊時用 UniBooks `.dev.vars` 裡的真金鑰寄信；UniAuth 沒有金鑰時，信件內容會印在終端機。
+- 這種啟動方式不服務 UniAuth 的託管頁（`/account/...`），信裡的連結點不開；託管頁請單獨跑 UniAuth（`wrangler dev`）。
+- 無法在本機驗證的：Google 登入（需要真實 token，自動化測試用假憑證）。
+
+## 7. 上線後觀察
+
+- `audit_events` 的登入成功與失敗比例（`auth.login`、`auth.login_failed`）。
+- 三個 DLQ（`uniauth-mail-dlq`、`uniauth-events-*-dlq`）有沒有訊息。
+- `event_outbox` 有沒有累積（佇列長期拒收的徵兆）：`SELECT COUNT(*) FROM event_outbox`。
+- 稽核紀錄保留 365 天、信件編號 7 天、未確認且未登入的註冊 14 天，由每日 cron 清理（與隱私權聲明一致）。

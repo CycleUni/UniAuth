@@ -4,7 +4,7 @@ CycleUni 帳號：UniBooks 與 UniCou 共用的登入與身分平台。
 
 | 目錄 | 內容 |
 | --- | --- |
-| [`docs/`](docs) | 設計：[概念與決定](docs/00-concept.md)、[Schema](docs/01-schema.md)、[RPC 與 API](docs/02-rpc-api.md) |
+| [`docs/`](docs) | 設計：[概念與決定](docs/00-concept.md)、[Schema](docs/01-schema.md)、[RPC 與 API](docs/02-rpc-api.md)、[UniBooks 遷移](docs/03-unibooks-migration.md)、[部署設定清單](docs/04-deployment.md) |
 | [`api/`](api) | Cloudflare Worker（Hono）：HTTP API `cycleuni.com/account/api/*`，以及給產品綁定的 RPC entrypoint |
 | `web/` | 託管登入頁與帳號中心（Static Assets，`/account/*`）|
 
