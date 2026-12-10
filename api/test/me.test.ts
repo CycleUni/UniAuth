@@ -89,11 +89,13 @@ describe('account center', () => {
   });
 
   it('changes the password: current one required, other browsers signed out, this one kept, products told via token_version', async () => {
+    const mail = captureMail();
     const a = await account();
     const other = await login(a.email, PW);
     expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: 'nope-nope' }, a.cookie)).status).toBe(401);
     expect((await call('PUT', '/me/password', { password: 'brand-new-pass' }, a.cookie)).status).toBe(401);
     expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: PW }, a.cookie)).status).toBe(204);
+    expect(mail.at(-1)).toMatchObject({ type: 'security_notice', kind: 'passwordChanged', to: a.email });
     expect((await call('GET', '/me', undefined, a.cookie)).status).toBe(200);
     expect((await call('GET', '/me', undefined, other)).status).toBe(401);
     expect((await login(a.email, 'brand-new-pass')).length).toBeGreaterThan(0);
@@ -140,10 +142,14 @@ describe('account center', () => {
     expect((await call('POST', '/me/email', { email: taken.email }, a.cookie)).status).toBe(202);
     expect(mail.at(-1)).toMatchObject({ type: 'account_exists', to: taken.email });
     expect((await call('POST', '/me/email', { email: 'New.Address@Example.com' }, a.cookie)).status).toBe(202);
-    expect(mail.at(-1)).toMatchObject({ type: 'account_link', kind: 'emailChange', to: 'new.address@example.com' });
-    const params = linkParams(mail.at(-1));
+    const link = mail.filter((m) => m.type === 'account_link').at(-1);
+    expect(link).toMatchObject({ kind: 'emailChange', to: 'new.address@example.com' });
+    // The old mailbox hears of the request (with the new address masked), and again when it is done.
+    expect(mail.at(-1)).toMatchObject({ type: 'security_notice', kind: 'emailChangeRequested', to: a.email, detail: 'n***@example.com' });
+    const params = linkParams(link);
     expect(await (await call('GET', '/me', undefined, a.cookie)).json()).toMatchObject({ email: a.email });
     expect((await post('/auth/email/change', params)).status).toBe(204);
+    expect(mail.at(-1)).toMatchObject({ type: 'security_notice', kind: 'emailChanged', to: a.email });
     expect((await post('/auth/email/change', params)).status).toBe(400);
     expect((await login('new.address@example.com', PW)).length).toBeGreaterThan(0);
     expect((await post('/auth/login', { email: a.email, password: PW, turnstile: 'ok' })).status).toBe(401);
@@ -155,7 +161,9 @@ describe('account center', () => {
     const a = await account();
     await call('POST', '/me/email', { email: 'race@example.com' }, a.cookie);
     await seedUser({ email: 'race@example.com' });
-    expect(await (await post('/auth/email/change', linkParams(mail.at(-1)))).json()).toEqual({ error: { code: 'users.errEmailTaken' } });
+    expect(await (await post('/auth/email/change', linkParams(mail.filter((m) => m.type === 'account_link').at(-1)))).json()).toEqual({
+      error: { code: 'users.errEmailTaken' },
+    });
   });
 
   it('lists products and consents', async () => {

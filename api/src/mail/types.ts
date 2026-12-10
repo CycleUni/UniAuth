@@ -27,6 +27,16 @@ export type MailMessage =
       passkeyName: string;
     }
   | {
+      /** A change to the way in (new sign-in email asked for or made, password changed): the old mailbox hears of it. */
+      type: 'security_notice';
+      kind: 'emailChangeRequested' | 'emailChanged' | 'passwordChanged';
+      to: string;
+      name: string;
+      lang: MailLang;
+      /** The address involved (masked), for the two email changes. */
+      detail?: string;
+    }
+  | {
       /** Someone tried to register an address that already has an account: a notice instead of a "that address is taken" answer. */
       type: 'account_exists';
       to: string;

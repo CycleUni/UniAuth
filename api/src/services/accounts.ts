@@ -7,7 +7,7 @@ import { normalizeEmail } from '../lib/validate';
 import { pickMailLang } from '../mail/locales';
 import type { MailLang, MailMessage } from '../mail/types';
 import { audit } from './audit';
-import { ipLimit, keyLimit } from './limits';
+import { ipLimit, keyLimit, mailCap } from './limits';
 import { clearFailures } from './limits';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { createUser, findById, findLiveByEmail, invalidateAllSessions } from './users';
@@ -42,6 +42,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   }
   await ipLimit(env, input.ip);
   await keyLimit(env, `register:${email}`);
+  await mailCap(env, email);
 
   const lang: MailLang = pickMailLang(input.locale);
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
@@ -102,6 +103,7 @@ export async function requestPasswordReset(
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   await ipLimit(env, input.ip);
   await keyLimit(env, `forgot:${email}`);
+  await mailCap(env, email);
 
   const user = await findLiveByEmail(env, email);
   if (!user || user.is_active !== 1) return;

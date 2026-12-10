@@ -13,6 +13,19 @@ export async function keyLimit(env: Env, key: string): Promise<void> {
 }
 
 /**
+ * Mails to one address per hour (registration, "forgot password", exists notices): the per-minute limit alone still lets
+ * a stranger send a victim hundreds of mails a day. Counted for every address alike, so the answer reveals nothing.
+ * KV is not atomic; a few extra under a race are acceptable.
+ */
+export const MAILS_PER_HOUR = 6;
+export async function mailCap(env: Env, email: string): Promise<void> {
+  const key = `mailcap:${email}`;
+  const count = Number((await env.UNIAUTH_KV.get(key)) ?? '0');
+  if (count >= MAILS_PER_HOUR) throw new AppError('common.errThrottled');
+  await env.UNIAUTH_KV.put(key, String(count + 1), { expirationTtl: 3600 });
+}
+
+/**
  * Wrong-password lockout per address: FAIL_LIMIT failures within FAIL_WINDOW block password sign-in for the rest of the window.
  * Only requests that solved the Turnstile challenge reach it, so it cannot be driven by anonymous spam. KV is not atomic;
  * a few extra attempts under a race are acceptable.

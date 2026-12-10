@@ -93,3 +93,21 @@ describe('hardening from the review', () => {
     expect(await rows("SELECT message_id AS k FROM mail_sent WHERE message_id IN ('old-m','new-m')")).toEqual(['new-m']);
   });
 });
+
+describe('mail cap per address', () => {
+  beforeEach(stubTurnstile);
+  afterEach(() => vi.restoreAllMocks());
+
+  it('stops mailing one address after six an hour, whether or not it has an account', async () => {
+    const forgot = (email: string) =>
+      app.request(
+        `${API}/auth/password/forgot`,
+        { method: 'POST', body: JSON.stringify({ email, turnstile: 'ok' }), headers: { 'Content-Type': 'application/json' } },
+        env,
+      );
+    // The per-minute limit is 10, so six requests pass it; the seventh is stopped by the hourly cap.
+    for (let i = 0; i < 6; i++) expect((await forgot('capped@example.com')).status).toBe(202);
+    expect((await forgot('capped@example.com')).status).toBe(429);
+    expect((await forgot('other-capped@example.com')).status).toBe(202);
+  });
+});

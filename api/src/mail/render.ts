@@ -86,6 +86,16 @@ export function buildMail(msg: MailMessage, env: Pick<Env, 'SITE_ORIGIN'>): Rend
         { url: `${origin}/account/forgot-password` },
       ]);
     }
+    case 'security_notice': {
+      if (!msg.to) return null;
+      return render(origin, msg.to, msg.name, t(msg.lang, `notice.${msg.kind}.subject`), [
+        t(msg.lang, `notice.${msg.kind}.intro`),
+        ...(msg.detail ? [oneLine(msg.detail)] : []),
+        '',
+        t(msg.lang, 'notice.notYou'),
+        { url: `${origin}/account/forgot-password` },
+      ]);
+    }
     default:
       return null;
   }

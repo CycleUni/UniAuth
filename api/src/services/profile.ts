@@ -230,6 +230,7 @@ export async function setPassword(
     actorKind: 'user',
     action: user.password_hash ? 'account.password_changed' : 'account.password_set',
   });
+  if (user.password_hash) await notify(env, user, 'passwordChanged');
 }
 
 /**
@@ -254,6 +255,7 @@ export async function changePasswordForProduct(
     env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now(), user.id),
   ]);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_changed', detail: { via: 'product' } });
+  await notify(env, user, 'passwordChanged');
 }
 
 export async function removePassword(env: Env, session: AuthSession, currentPassword: string | undefined): Promise<void> {
@@ -298,6 +300,30 @@ export async function reauthenticate(
   await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET auth_time = ? WHERE sid_hash = ?').bind(now(), session.sidHash).run();
 }
 
+/** Tell the address the account had (the queue being down never fails the action). */
+async function notify(
+  env: Env,
+  user: UserRow,
+  kind: 'emailChangeRequested' | 'emailChanged' | 'passwordChanged',
+  detail?: string,
+): Promise<void> {
+  try {
+    await env.UNIAUTH_MAIL_QUEUE.send({
+      type: 'security_notice',
+      kind,
+      to: user.email,
+      name: user.display_name,
+      lang: pickMailLang(user.locale),
+      ...(detail ? { detail } : {}),
+    });
+  } catch (e) {
+    console.error('security notice not queued', e instanceof Error ? e.message : 'unknown');
+  }
+}
+
+/** a***@example.com: enough to recognise, not enough to hand someone else's address to whoever reads the mail. */
+const mask = (email: string): string => email.replace(/^(.).*(@.*)$/, '$1***$2');
+
 // ── e-mail change ──
 
 export async function requestEmailChange(env: Env, session: AuthSession, rawEmail: string): Promise<void> {
@@ -322,6 +348,7 @@ export async function requestEmailChange(env: Env, session: AuthSession, rawEmai
     lang,
     path: `/account/confirm-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
   });
+  await notify(env, user, 'emailChangeRequested', mask(email));
 }
 
 /** The link in the new mailbox. Opening it proves that mailbox, so the new address is confirmed straight away. */
@@ -341,6 +368,7 @@ export async function confirmEmailChange(env: Env, input: { id: string; token: s
   }
   await invalidateAllSessions(env, user.id); // the sign-in identifier changed: everyone signs in again
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.email_changed' });
+  await notify(env, user, 'emailChanged', mask(email)); // `user` still holds the old address
 }
 
 // ── devices, products, consents ──
