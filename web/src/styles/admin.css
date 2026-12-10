@@ -1,0 +1,158 @@
+/*
+ * Administration pages (terms versions, student-ID review, school verifications). Only .admin* rules and the few classes the
+ * admin scripts emit live here; everything else comes from tokens.css, base.css and components.css, so this file and the
+ * three pages move into the separate admin project together.
+ */
+.admin {
+  padding-top: var(--space-5);
+}
+.admin-nav {
+  display: flex;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
+}
+.admin-nav::-webkit-scrollbar {
+  display: none;
+}
+.admin-nav a {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+.admin-nav a:hover {
+  color: var(--ink);
+  border-bottom-color: var(--line-strong);
+}
+.admin-nav a[aria-current="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.admin > h1 {
+  margin-bottom: var(--space-5);
+}
+.admin > h1::after {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 3px;
+  margin-top: 10px;
+  background: var(--accent);
+}
+.admin .lead {
+  margin-bottom: var(--space-3);
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+/* Filters: one row on desktop, a two-column grid on a phone */
+.filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+  margin-bottom: var(--space-5);
+  padding: var(--space-4);
+  background: var(--paper-warm);
+}
+.filters .field:first-child,
+.filters > button {
+  grid-column: 1 / -1;
+}
+.filters label {
+  margin-bottom: var(--space-1);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+@media (min-width: 720px) {
+  .filters {
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  }
+  .filters .field:first-child,
+  .filters > button {
+    grid-column: auto;
+  }
+  .filters > button {
+    align-self: end;
+  }
+}
+
+.meta {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.more {
+  margin-top: var(--space-4);
+}
+
+/* Terms versions: one section per document */
+#list > section {
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+}
+#list > section h2 {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-lg);
+}
+#list > section > p {
+  margin-bottom: var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+ul.history {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) 0 0 var(--space-5);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.admin.compact #list {
+  max-width: 560px;
+}
+
+/* Review dialog */
+dialog .facts {
+  gap: 0;
+}
+dialog .facts > div {
+  display: grid;
+  gap: 0 var(--space-4);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+dialog .facts > div:first-child {
+  border-top: 0;
+}
+@media (min-width: 601px) {
+  dialog .facts > div {
+    grid-template-columns: 9rem 1fr;
+  }
+}
+dialog .facts dd {
+  margin: 0;
+  font-weight: 400;
+}
+.photo img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  margin-top: var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--paper-warm);
+  object-fit: contain;
+}

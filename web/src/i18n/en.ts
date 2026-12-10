@@ -66,6 +66,8 @@ export const en: Record<Key, string> = {
   reauthTitle: "Enter your password again to confirm it is you",
   checkEmail: "Check your email",
   brand: "CycleUni",
+  passwordSettings: "Password settings",
+  footerTagline: "One account for UniBooks and UniCou.",
   skipToContent: "Skip to main content",
   language: "Language",
   langZhTW: "繁體中文（台灣）",

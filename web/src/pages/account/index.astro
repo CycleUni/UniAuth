@@ -8,6 +8,33 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
 <Layout titleKey="accountTitle" wide>
+  <!-- The overview is the warm band above the page navigation and the sections. -->
+  <section class="overview" id="overview" aria-labelledby="who-name">
+    <div class="who">
+      <div class="avatar" id="avatar" aria-hidden="true"></div>
+      <h1 id="who-name"></h1>
+    </div>
+    <dl class="facts">
+      <div>
+        <dt data-t="email">{zh.email}</dt>
+        <dd><span id="email"></span> <span id="verified" class="badge"></span></dd>
+      </div>
+      <div>
+        <dt data-t="methods">{zh.methods}</dt>
+        <dd id="ov-methods"></dd>
+      </div>
+      <div>
+        <dt data-t="passkeys">{zh.passkeys}</dt>
+        <dd id="ov-passkeys"></dd>
+      </div>
+      <div>
+        <dt data-t="overviewProducts">{zh.overviewProducts}</dt>
+        <dd id="ov-products"></dd>
+      </div>
+    </dl>
+  </section>
+
+
   <div class="home">
     <nav class="side" data-tl="onThisPage" aria-label={zh.onThisPage}>
       <a href="#overview" data-t="overview">{zh.overview}</a>
@@ -22,33 +49,8 @@ import { zhTW as zh } from "../../i18n/zh-TW";
     <div class="sections">
       <Msg role="status" dock />
 
-      <section class="block overview" id="overview" aria-labelledby="who-name">
-        <div class="who">
-          <div class="avatar" id="avatar" aria-hidden="true"></div>
-          <h1 id="who-name"></h1>
-        </div>
-        <dl class="facts panel">
-          <div>
-            <dt data-t="email">{zh.email}</dt>
-            <dd><span id="email"></span> <span id="verified" class="badge"></span></dd>
-          </div>
-          <div>
-            <dt data-t="methods">{zh.methods}</dt>
-            <dd id="ov-methods"></dd>
-          </div>
-          <div>
-            <dt data-t="passkeys">{zh.passkeys}</dt>
-            <dd id="ov-passkeys"></dd>
-          </div>
-          <div>
-            <dt data-t="overviewProducts">{zh.overviewProducts}</dt>
-            <dd id="ov-products"></dd>
-          </div>
-        </dl>
-      </section>
-
       <section class="block" id="profile" aria-labelledby="profile-h">
-        <h2 id="profile-h" data-t="profile">{zh.profile}</h2>
+        <h2 id="profile-h" class="section-heading" data-t="profile">{zh.profile}</h2>
         <div class="panel">
         <form id="profile-form" class="stack">
           <h3 data-t="groupBasics">{zh.groupBasics}</h3>
@@ -82,12 +84,12 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       </section>
 
       <section class="block" id="methods" aria-labelledby="methods-h">
-        <h2 id="methods-h" data-t="methods">{zh.methods}</h2>
+        <h2 id="methods-h" class="section-heading" data-t="methods">{zh.methods}</h2>
         <div class="panel">
         <div id="method-list" class="list"></div>
         <div id="google-link" class="social"></div>
         <form id="password-form" class="stack group">
-          <h3 data-t="password">{zh.password}</h3>
+          <h3 data-t="passwordSettings">{zh.passwordSettings}</h3>
           <div id="current-wrap">
             <Field id="current" tkey="currentPassword" type="password" autocomplete="current-password" />
           </div>
@@ -99,7 +101,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       </section>
 
       <section class="block" id="passkeys" aria-labelledby="passkeys-h">
-        <h2 id="passkeys-h" data-t="passkeys">{zh.passkeys}</h2>
+        <h2 id="passkeys-h" class="section-heading" data-t="passkeys">{zh.passkeys}</h2>
         <div class="panel">
         <div id="passkey-list" class="list"></div>
         <label class="check"><input type="checkbox" id="required" /><span data-t="passkeyRequired">{zh.passkeyRequired}</span></label>
@@ -108,7 +110,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       </section>
 
       <section class="block" id="devices" aria-labelledby="devices-h">
-        <h2 id="devices-h" data-t="devices">{zh.devices}</h2>
+        <h2 id="devices-h" class="section-heading" data-t="devices">{zh.devices}</h2>
         <div class="panel">
         <div id="device-list" class="list"></div>
         <button class="secondary" id="logout-all" data-t="signOutAll">{zh.signOutAll}</button>
@@ -116,14 +118,14 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       </section>
 
       <section class="block" id="usage" aria-labelledby="usage-h">
-        <h2 id="usage-h" data-t="products">{zh.products}</h2>
+        <h2 id="usage-h" class="section-heading" data-t="products">{zh.products}</h2>
         <div class="panel">
-        <div id="product-list" class="muted"></div>
+        <div id="product-list" class="list"></div>
       </div>
       </section>
 
       <section class="block danger-zone" id="danger" aria-labelledby="danger-h">
-        <h2 id="danger-h" data-t="deleteAccount">{zh.deleteAccount}</h2>
+        <h2 id="danger-h" class="section-heading" data-t="deleteAccount">{zh.deleteAccount}</h2>
         <div class="panel">
         <p class="muted" data-t="deleteNote">{zh.deleteNote}</p>
         <button class="danger" id="delete" data-t="deleteMine">{zh.deleteMine}</button>

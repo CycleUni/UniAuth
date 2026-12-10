@@ -13,6 +13,6 @@ const items = [
 ] as const;
 ---
 
-<nav class="side" data-tl="adminNav" aria-label={zh.adminNav}>
+<nav class="admin-nav" data-tl="adminNav" aria-label={zh.adminNav}>
   {items.map((i) => <a href={i.href} data-t={i.key} aria-current={i.id === current ? "true" : undefined}>{zh[i.key]}</a>)}
 </nav>

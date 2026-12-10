@@ -4,6 +4,7 @@ import { ApiError, api, errorText } from "../lib/api";
 import { goto } from "../lib/session";
 import { createCredential, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
+import { productMark } from "../lib/products";
 
 const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
 
@@ -156,7 +157,15 @@ async function load(): Promise<void> {
   }
 
   const products = (await api<{ products: { name: string }[] }>("GET", "/me/products")).products;
-  $("#product-list").textContent = products.map((p) => p.name).join(", ") || t("productsEmpty");
+  const used = $("#product-list");
+  used.replaceChildren();
+  if (!products.length) used.append(emptyNote(t("productsEmpty")));
+  for (const p of products) {
+    const r = row(p.name, "");
+    const mark = productMark(p.name);
+    if (mark) r.firstElementChild?.prepend(mark);
+    used.append(r);
+  }
   $("#ov-products").textContent = products.map((p) => p.name).join(", ") || t("noneYet");
 }
 

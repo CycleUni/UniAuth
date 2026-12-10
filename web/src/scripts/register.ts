@@ -1,12 +1,13 @@
 import { t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
-import { productOfReturn } from "../lib/products";
+import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
 import { startTurnstile } from "../lib/turnstile";
 
 const msg = $("#msg");
 const ret = new URLSearchParams(location.search).get("return");
 if (ret) $<HTMLAnchorElement>("#login").href = `/account/login?return=${encodeURIComponent(ret)}`;
+applyProduct(ret ? clientOfReturn(ret) : undefined);
 const product = ret ? productOfReturn(ret) : undefined;
 if (product) {
   $("#context").textContent = t("signInToProduct", { product });

@@ -1,0 +1,453 @@
+/* Account pages: the sign-in family (login, register, forgot, reset, the one-step pages, authorize) and the account home. */
+
+/* ---------- Sign-in family: one task, one card (UniBooks .auth-box) ---------- */
+main.narrow {
+  position: relative;
+  isolation: isolate;
+  padding: var(--space-7) var(--space-4) 0;
+}
+/* A warm band behind the top of the page (UniBooks' home hero ground); the card straddles its lower edge */
+main.narrow::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 168px;
+  z-index: -1;
+  background: var(--paper-warm);
+  border-bottom: 1px solid var(--line);
+}
+.auth {
+  max-width: 416px;
+  margin-inline: auto;
+}
+.auth-card {
+  padding: var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card-lg);
+}
+.auth-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+.auth-head .product-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+}
+.auth-head h1 {
+  min-width: 0;
+}
+.kicker {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.auth-card .lead {
+  margin-bottom: var(--space-4);
+  color: var(--ink-soft);
+}
+.auth-card .msg {
+  font-size: var(--text-base);
+  padding: 10px var(--space-3);
+}
+.auth-card form + .msg,
+.auth-card .msg + .links {
+  margin-top: var(--space-4);
+}
+.auth-card form > button.full {
+  margin-top: var(--space-5);
+}
+.field + .field.after-link {
+  margin-top: var(--space-4);
+}
+
+/* Links under a form */
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-5);
+  margin-top: var(--space-2);
+}
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  font-size: var(--text-base);
+}
+.links a:last-child:not(:first-child) {
+  font-weight: 600;
+  text-decoration: none;
+}
+.links a:last-child:not(:first-child):hover {
+  text-decoration: underline;
+}
+.or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.social {
+  display: grid;
+  gap: var(--space-2);
+}
+.social:empty,
+#google:empty,
+#ts:empty {
+  display: none;
+}
+#google {
+  display: flex;
+  justify-content: center;
+}
+#ts {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-4);
+}
+@media (max-width: 600px) {
+  main.narrow {
+    padding-top: var(--space-5);
+  }
+  .auth-card {
+    padding: var(--space-5) var(--space-4);
+    box-shadow: var(--shadow-card);
+  }
+}
+
+/* ---------- Consent (authorize) ---------- */
+#docs {
+  padding: 0 var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.doc-row {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+.doc-row:first-child {
+  border-top: 0;
+}
+.doc-row .check {
+  min-height: 36px;
+  font-weight: 600;
+}
+.doc-version {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.doc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-left: 32px;
+  margin-top: var(--space-1);
+}
+dialog#reader {
+  max-width: 720px;
+  width: calc(100% - 24px);
+  height: min(86vh, 760px);
+  height: min(86dvh, 760px);
+  padding: 0;
+  overflow: hidden;
+}
+dialog#reader[open] {
+  display: flex;
+  flex-direction: column;
+}
+.reader-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+#reader-frame {
+  flex: 1;
+  border: 0;
+  width: 100%;
+  background: var(--surface-card);
+}
+
+/* ---------- Account home ---------- */
+/* The overview is the warm band at the top (UniBooks' hero): who you are, then four facts as a strip */
+main.wide {
+  padding-top: var(--space-5);
+}
+.overview {
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-card);
+  background: var(--paper-warm);
+  border: 1px solid var(--line);
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.who h1 {
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-3xl);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+.facts {
+  display: grid;
+  margin: 0;
+}
+.overview .facts {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  gap: var(--space-4) var(--space-5);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.facts dt {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.facts dd {
+  margin: 2px 0 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.overview .facts > div:first-child {
+  grid-column: 1 / -1;
+}
+@media (min-width: 720px) {
+  .overview .facts {
+    grid-template-columns: 1.6fr 1fr 1fr 1fr;
+  }
+  .overview .facts > div:first-child {
+    grid-column: auto;
+  }
+  .overview .facts > div + div {
+    padding-left: var(--space-5);
+    border-left: 1px solid var(--line);
+  }
+}
+@media (max-width: 600px) {
+  .overview {
+    padding: var(--space-4);
+  }
+  .who h1 {
+    font-size: var(--text-2xl);
+  }
+  .avatar {
+    width: 48px;
+    height: 48px;
+  }
+}
+/* While the profile loads the values are empty: a quiet bar stands in */
+#who-name:empty::before,
+.overview dd:empty::before {
+  content: "";
+  display: block;
+  width: 9rem;
+  height: 1.1em;
+  border-radius: 3px;
+  background: var(--line);
+  animation: pulse 1.5s ease-in-out infinite;
+}
+#who-name:empty::before {
+  width: 12rem;
+  height: 0.9em;
+}
+.overview dd:has(#email:empty)::before {
+  display: none;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.home {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}
+.side {
+  position: sticky;
+  top: 60px;
+  z-index: 50;
+  display: flex;
+  gap: var(--space-5);
+  margin-inline: calc(var(--space-4) * -1);
+  padding-inline: var(--space-4);
+  overflow-x: auto;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
+}
+.side::-webkit-scrollbar {
+  display: none;
+}
+.side a {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.side a:hover {
+  color: var(--ink);
+  border-bottom-color: var(--line-strong);
+}
+.side a[aria-current="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.sections {
+  min-width: 0;
+  max-width: 720px;
+}
+.block {
+  margin-bottom: var(--space-7);
+}
+.block[id] {
+  scroll-margin-top: 112px;
+}
+.block > h2 {
+  margin-bottom: var(--space-5);
+}
+.block > .panel > .list + .check,
+.block > .panel > .list + button {
+  margin-top: var(--space-4);
+}
+.group {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+}
+.stack > h3,
+.group > h3 {
+  margin-bottom: var(--space-3);
+}
+.panel > button,
+.panel > .check {
+  margin-top: var(--space-3);
+}
+.panel > .list > .row .empty,
+.panel > .list > .empty {
+  margin: 0;
+}
+#google-link {
+  margin-top: var(--space-4);
+}
+#google-link:empty {
+  margin: 0;
+}
+#product-list .row > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.danger-zone > h2::after {
+  background: var(--danger);
+}
+.danger-zone .panel {
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+}
+.danger-zone p {
+  margin-bottom: var(--space-4);
+}
+
+@media (min-width: 880px) {
+  main.wide {
+    padding-top: var(--space-6);
+  }
+  .home {
+    grid-template-columns: 176px minmax(0, 1fr);
+    gap: var(--space-7);
+    align-items: start;
+    margin-top: var(--space-6);
+  }
+  .home > .side {
+    top: 92px;
+    flex-direction: column;
+    gap: 0;
+    margin-inline: 0;
+    padding-inline: 0;
+    overflow: visible;
+    border-bottom: 0;
+    background: transparent;
+  }
+  .home > .side a {
+    min-height: 36px;
+    padding-left: var(--space-3);
+    border-bottom: 0;
+    border-left: 2px solid var(--line);
+    margin: 0;
+  }
+  .home > .side a:hover {
+    border-left-color: var(--line-strong);
+  }
+  .home > .side a[aria-current="true"] {
+    border-left-color: var(--accent);
+  }
+  .block[id] {
+    scroll-margin-top: 92px;
+  }
+}
+@media (max-width: 879px) {
+  .msg-dock {
+    top: 112px;
+  }
+}
+
+/* Sections settle in once, on load */
+@media (prefers-reduced-motion: no-preference) {
+  .overview,
+  .block {
+    animation: settle 0.32s ease-out backwards;
+  }
+  .block:nth-of-type(2) {
+    animation-delay: 0.04s;
+  }
+  .block:nth-of-type(3) {
+    animation-delay: 0.08s;
+  }
+}
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}

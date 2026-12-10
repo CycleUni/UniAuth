@@ -1,6 +1,6 @@
 ---
-// Shared shell of every hosted page: head (viewport, color scheme, early boot script, stylesheet), header with the brand and the
-// language switcher, <main>. The stylesheet and the page's script are bundled to external files (the CSP forbids inline script
+// Shared shell of every hosted page: head (viewport, color scheme, early boot script, stylesheet), header with the CycleUni
+// wordmark and the language switcher, <main>, and the footer with the terms and privacy links. The stylesheet and the page's script are bundled to external files (the CSP forbids inline script
 // and style). The static text is zh-TW (from the dictionary); the page script switches to the chosen language, and until then
 // the stylesheet hides translatable text so the wrong language never flashes.
 import "../styles/styles.css";
@@ -9,7 +9,7 @@ import { zhTW as zh, type Key } from "../i18n/zh-TW";
 interface Props {
   /** Dictionary key of the page title. */
   titleKey: Key;
-  /** Wide main column (the account home). */
+  /** Wide main column (the account home and the admin pages); otherwise a narrow page for one task. */
   wide?: boolean;
   noindex?: boolean;
 }
@@ -24,28 +24,38 @@ const { titleKey, wide = false, noindex = false } = Astro.props;
     <meta name="color-scheme" content="light dark" />
     {noindex && <meta name="robots" content="noindex" />}
     <title>{zh[titleKey]} | {zh.brand}</title>
+    <link rel="preload" href="/account/fonts/fraunces-600-subset.woff2" as="font" type="font/woff2" crossorigin />
     <script is:inline src="/account/boot.js"></script>
   </head>
   <body>
     <a class="skip" href="#main" data-t="skipToContent">{zh.skipToContent}</a>
     <header class="site">
-      <a class="brand" href="/account"><span class="wordmark">{zh.brand}</span><span class="scope" data-t="accountTitle">{zh.accountTitle}</span></a>
-      <div class="lang">
-        <label for="lang-switch" class="sr-only" data-t="language">{zh.language}</label>
-        <select id="lang-switch">
-          <option value="zh-TW" data-t="langZhTW">{zh.langZhTW}</option>
-          <option value="zh-HK" data-t="langZhHK">{zh.langZhHK}</option>
-          <option value="en" data-t="langEn">{zh.langEn}</option>
-        </select>
+      <div class="column">
+        <a class="brand" href="/account"><span class="wordmark">{zh.brand}</span><span class="scope" data-t="accountTitle">{zh.accountTitle}</span></a>
+        <div class="lang">
+          <label for="lang-switch" class="sr-only" data-t="language">{zh.language}</label>
+          <select id="lang-switch">
+            <option value="zh-TW" data-t="langZhTW">{zh.langZhTW}</option>
+            <option value="zh-HK" data-t="langZhHK">{zh.langZhHK}</option>
+            <option value="en" data-t="langEn">{zh.langEn}</option>
+          </select>
+        </div>
       </div>
     </header>
-    <main id="main" tabindex="-1" class={wide ? "wide" : undefined}>
+    <main id="main" tabindex="-1" class:list={wide ? ["wide", "column"] : ["narrow"]}>
       <slot />
     </main>
     <footer class="site">
-      <span class="wordmark">{zh.brand}</span>
-      <a id="foot-terms" href="/account" data-t="readTerms" target="_blank" rel="noopener noreferrer" hidden>{zh.readTerms}</a>
-      <a id="foot-privacy" href="/account" data-t="readPrivacy" target="_blank" rel="noopener noreferrer" hidden>{zh.readPrivacy}</a>
+      <div class="column">
+        <div class="foot-brand">
+          <span class="wordmark">{zh.brand}</span>
+          <span class="tagline" data-t="footerTagline">{zh.footerTagline}</span>
+        </div>
+        <div class="foot-links">
+          <a id="foot-terms" href="/account" data-t="readTerms" target="_blank" rel="noopener noreferrer" hidden>{zh.readTerms}</a>
+          <a id="foot-privacy" href="/account" data-t="readPrivacy" target="_blank" rel="noopener noreferrer" hidden>{zh.readPrivacy}</a>
+        </div>
+      </div>
     </footer>
     <slot name="after" />
     <script>

@@ -1,0 +1,152 @@
+/*
+ * CycleUni account pages: design tokens. Plan and sources: docs/05-web-design.md.
+ *
+ * These are UniBooks' tokens (client/src/styles.css), same names and values, so the account pages are the same family as
+ * the products: white page, warm paper bands, ink text, two line weights, deep green accent, 6px controls. Components read
+ * tokens only; the dark palette only swaps tokens. This file is shared by the admin pages and is meant to be lifted
+ * unchanged into the separate admin project.
+ *
+ * Differences from UniBooks, all deliberate:
+ *   - the product-specific tokens (flag, sponsor, star, special, info, brand-warm) are left out: nothing here uses them;
+ *   - html[data-product="unicou"] swaps the accent to UniCou's blue (UniCou app_colors.dart seed 0xFF264A7A) on the pages
+ *     that know which product the visitor is signing in to; every other page keeps the green.
+ */
+
+@font-face {
+  /* Subset of Fraunces 600 (SIL OFL 1.1, https://fonts.google.com/specimen/Fraunces), fetched from Google Fonts with
+     text=CycleUniBooksCou. Only the letters of the three brand names; used for wordmarks and nothing else. */
+  font-family: "Fraunces";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/account/fonts/fraunces-600-subset.woff2") format("woff2");
+  unicode-range: U+42-43, U+55, U+63, U+65, U+69, U+6b-6c, U+6e-6f, U+73, U+75, U+79;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Color: used books, kraft paper, library (UniBooks) */
+  --ink: #1f2933;
+  --ink-soft: #4a555f;
+  --muted: #647079;
+  --paper: #ffffff; /* the page */
+  --paper-warm: #f7f5f0; /* bands and quiet grounds */
+  --line: #d9d4cb; /* decorative rules only (1.48:1) */
+  --line-strong: #948a76; /* every edge of something interactive (3.4:1) */
+  --surface-card: #ffffff;
+  --surface-raised: #ffffff; /* dialogs, popovers */
+  --surface-raised-border: #d9d4cb;
+
+  --accent: #1e5c46;
+  --accent-ink: #14402f;
+  --accent-soft: #e7f0ea;
+  --on-accent: #ffffff;
+  --btn-primary-bg: var(--accent);
+  --btn-primary-ink: var(--paper);
+  --btn-primary-bg-hover: var(--accent-ink);
+
+  --danger: #b3261e;
+  --danger-light: #fbeae8;
+  --on-danger-light: #8c1c16; /* UniCou onDangerContainer */
+  --success: #2e7d57;
+  --success-light: #ebf5f0;
+  --on-success-light: #1f5c3f; /* UniCou onSuccessContainer */
+
+  --backdrop: rgb(31 41 51 / 0.5);
+
+  /* Elevation: UniBooks --shadow-card and --shadow-card-lg */
+  --shadow-card: 0 1px 3px rgb(31 41 51 / 0.1);
+  --shadow-card-lg: 0 2px 4px rgb(31 41 51 / 0.06), 0 12px 24px -8px rgb(31 41 51 / 0.18);
+
+  /* Type: UniBooks scale. Body uses the system CJK stack (UniBooks loads Noto Sans TC from Google on desktop; here it is not
+     self-hosted, see docs/05 section 14). Serif is for the one hero line of a page; wordmarks use Fraunces. */
+  --font: "Noto Sans TC", -apple-system, "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-serif: "Noto Serif TC", "Songti TC", "PMingLiU", Georgia, "Times New Roman", serif;
+  --font-wordmark: "Fraunces", "Noto Serif TC", "Songti TC", Georgia, serif;
+  --text-3xl: 32px;
+  --text-2xl: 24px;
+  --text-xl: 20px;
+  --text-lg: 18px;
+  --text-md: 16px;
+  --text-base: 14px;
+  --text-sm: 13px;
+  --text-xs: 12px;
+
+  /* Space: UniBooks 8px scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* Shape and motion: UniBooks */
+  --radius-xs: 2px; /* badges */
+  --radius-control: 6px; /* buttons, fields */
+  --radius-panel: 10px; /* panels, dialogs, the sign-in card */
+  --radius-card: 16px; /* the one big band at the top of a page */
+  --tap-min: 44px;
+  --motion-fast: 0.15s;
+  --motion-base: 0.2s;
+
+  --column: 1152px; /* UniBooks .container: 1120px column + 2 x 16px gutter */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #ede8de;
+    --ink-soft: #c4bdb0;
+    --muted: #9b9488;
+    --paper: #181716;
+    --paper-warm: #201f1b;
+    --line: #3b382e;
+    --line-strong: #787262; /* UniBooks uses #706a5a (2.9:1 on a card); this is 3.1:1 or more on every dark surface */
+    --surface-card: #262421;
+    --surface-raised: #292723;
+    --surface-raised-border: #4a4640;
+
+    --accent: #4b9c7b;
+    --accent-ink: #7fc4a6;
+    --accent-soft: #1e2b25;
+    --on-accent: #181716;
+    --btn-primary-bg: #2f7a5c;
+    --btn-primary-ink: #f2f7f4;
+    --btn-primary-bg-hover: #256349;
+
+    --danger: #e8776f;
+    --danger-light: #2e1c1a;
+    --on-danger-light: #f2a29c;
+    --success: #5fb08c;
+    --success-light: #1e2d26;
+    --on-success-light: #8fd0b2;
+
+    --backdrop: rgb(0 0 0 / 0.65);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 24px -12px rgb(0 0 0 / 0.6);
+    --shadow-card-lg: 0 2px 4px rgb(0 0 0 / 0.5), 0 16px 32px -10px rgb(0 0 0 / 0.7);
+  }
+}
+
+/* A sign-in for UniCou wears UniCou's blue (set by the page script from the return target / client_id). */
+html[data-product="unicou"] {
+  --accent: #264a7a;
+  --accent-ink: #1b3659;
+  --accent-soft: #e6ecf4;
+  --on-accent: #ffffff;
+  --btn-primary-bg: #264a7a;
+  --btn-primary-ink: #ffffff;
+  --btn-primary-bg-hover: #1b3659;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-product="unicou"] {
+    --accent: #8fb0e8;
+    --accent-ink: #b5cbf0;
+    --accent-soft: #1d2735;
+    --on-accent: #181716;
+    --btn-primary-bg: #36609a;
+    --btn-primary-ink: #f2f6fb;
+    --btn-primary-bg-hover: #2b4f82;
+  }
+}

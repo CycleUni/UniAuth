@@ -66,6 +66,8 @@ export const zhTW = {
   checkEmail: "請查看信箱",
   // Page titles and shared chrome
   brand: "CycleUni",
+  passwordSettings: "密碼設定",
+  footerTagline: "同一個帳號，登入 UniBooks 與 UniCou。",
   skipToContent: "跳到主要內容",
   language: "語言",
   langZhTW: "繁體中文（台灣）",

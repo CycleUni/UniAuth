@@ -1,6 +1,7 @@
 ---
-// The content block of an authentication page: an optional kicker above the title (the product being signed in to), the title
-// (from the dictionary, translated by the page script) and the content. No box: the form sits on the page.
+// The block of a one-task page: a card with the title (from the dictionary, translated by the page script), an optional kicker
+// under it (which product the visitor is signing in to), the product's mark when the page script knows the product
+// (applyProduct in lib/products.ts shows #product-mark), and the content.
 import { zhTW as zh, type Key } from "../i18n/zh-TW";
 interface Props {
   tkey: Key;
@@ -10,7 +11,14 @@ const { tkey, titleId } = Astro.props;
 ---
 
 <div class="auth">
-  <slot name="kicker" />
-  <h1 id={titleId} data-t={tkey}>{zh[tkey]}</h1>
-  <slot />
+  <div class="auth-card">
+    <header class="auth-head">
+      <span class="product-mark hidden" id="product-mark" aria-hidden="true"></span>
+      <div>
+        <h1 id={titleId} data-t={tkey}>{zh[tkey]}</h1>
+        <slot name="kicker" />
+      </div>
+    </header>
+    <slot />
+  </div>
 </div>

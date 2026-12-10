@@ -1,0 +1,522 @@
+/* Components shared by every hosted page: header, footer, controls, messages, badges, lists, dialogs. Tokens only. */
+
+/* ---------- Header and footer (UniBooks layout.component) ---------- */
+header.site {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+header.site .column,
+footer.site .column {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+header.site .column {
+  justify-content: space-between;
+  min-height: 60px;
+}
+a.brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  color: var(--ink);
+  text-decoration: none;
+}
+a.brand:hover {
+  color: var(--ink);
+}
+.wordmark {
+  font-family: var(--font-wordmark);
+  font-weight: 600;
+  font-size: var(--text-xl);
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+.scope {
+  margin-left: var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--line-strong);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+
+/* The language switcher is a quiet text control with a dashed underline, like UniBooks' school selector */
+.lang select {
+  width: auto;
+  min-height: 36px;
+  padding: var(--space-1) 22px var(--space-1) 0;
+  border: 0;
+  border-bottom: 1px dashed var(--line-strong);
+  border-radius: 0;
+  background-color: transparent;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 9px) 55%,
+    calc(100% - 4px) 55%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.lang select:hover {
+  color: var(--ink);
+  border-bottom-style: solid;
+}
+@media (pointer: coarse) {
+  .lang select {
+    min-height: var(--tap-min);
+    font-size: var(--text-md);
+  }
+}
+
+footer.site {
+  margin-top: var(--space-8);
+  padding-block: var(--space-5);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+footer.site .column {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+footer.site .foot-brand {
+  display: flex;
+  flex: 1 1 18rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+footer.site .wordmark {
+  font-size: var(--text-lg);
+}
+footer.site .tagline {
+  color: var(--muted);
+}
+footer.site .foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+}
+footer.site a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+footer.site a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  footer.site a {
+    min-height: var(--tap-min);
+  }
+}
+
+/* ---------- Fields (UniBooks UiInput) ---------- */
+.stack > * + * {
+  margin-top: var(--space-4);
+}
+label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input:not([type]),
+select,
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background-color: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  transition: border-color var(--motion-fast);
+}
+textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+select {
+  padding-right: 32px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-soft) 50%), linear-gradient(135deg, var(--ink-soft) 50%, transparent 50%);
+  background-position:
+    calc(100% - 17px) 52%,
+    calc(100% - 12px) 52%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  appearance: none;
+  -webkit-appearance: none;
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--ink-soft);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--accent);
+}
+@media (pointer: coarse) {
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input:not([type]),
+  select,
+  textarea {
+    min-height: var(--tap-min);
+    font-size: var(--text-md); /* 16px: iOS does not zoom into the field */
+  }
+}
+.two {
+  display: grid;
+  gap: var(--space-4);
+}
+@media (min-width: 601px) {
+  .two {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--tap-min);
+  margin: 0;
+  font-weight: 400;
+  cursor: pointer;
+}
+.check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* ---------- Buttons (UniBooks UiButton: 40px, 44px on touch, 14px / 500, 6px) ---------- */
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-base),
+    border-color var(--motion-base),
+    color var(--motion-base),
+    transform var(--motion-fast);
+}
+@media (pointer: coarse) {
+  button,
+  .button {
+    min-height: var(--tap-min);
+  }
+}
+button:hover,
+.button:hover {
+  background: var(--btn-primary-bg-hover);
+  color: var(--btn-primary-ink);
+}
+button.secondary,
+.button.secondary {
+  background: var(--paper-warm);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+button.secondary:hover,
+.button.secondary:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+button.danger {
+  background: transparent;
+  border-color: var(--danger);
+  color: var(--danger);
+}
+button.danger:hover {
+  background: var(--danger-light);
+  color: var(--danger);
+}
+button.small {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+@media (pointer: coarse) {
+  button.small {
+    min-height: 36px;
+  }
+}
+button.full,
+.button.full {
+  display: flex;
+  width: 100%;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button:not(:disabled):active {
+  transform: scale(0.97);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ---------- Messages (UniBooks inline-msg: a tinted ground; the mark means the tint is never the only signal) ---------- */
+.msg {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--paper-warm);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  animation: msg-in var(--motion-base) ease-out;
+}
+.msg::before {
+  flex: none;
+  width: 1.2em;
+  text-align: center;
+  font-weight: 700;
+}
+.msg:empty {
+  display: none;
+}
+.msg.error {
+  background: var(--danger-light);
+  color: var(--on-danger-light);
+}
+.msg.error::before {
+  content: "!";
+}
+.msg.ok {
+  background: var(--success-light);
+  color: var(--on-success-light);
+}
+.msg.ok::before {
+  content: "\2713";
+}
+.msg.loading::before {
+  content: "";
+  width: 0.95em;
+  height: 0.95em;
+  margin-top: 0.25em;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+.msg-dock {
+  position: sticky;
+  top: 72px;
+  z-index: 5;
+}
+.msg-dock .msg {
+  margin: 0 0 var(--space-4);
+  box-shadow: var(--shadow-card);
+}
+
+/* ---------- Badges (UniBooks ui-badge: 2px corners, a hairline) ---------- */
+.badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.badge:empty {
+  display: none;
+}
+.badge.ok {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.badge.bad {
+  border-color: var(--danger);
+  background: var(--danger-light);
+  color: var(--on-danger-light);
+}
+
+/* ---------- Panels, rows, empty states ---------- */
+.panel {
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+}
+@media (max-width: 600px) {
+  .panel {
+    padding: var(--space-4);
+  }
+}
+.list:empty {
+  display: none;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+.row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.row:last-child {
+  padding-bottom: 0;
+}
+.row > div:first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.row small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.row .actions {
+  align-items: center;
+}
+
+/* Nothing here yet: UniBooks' dashed box, on the ruled cloth of its unjacketed-book placeholder */
+.empty {
+  padding: var(--space-5) var(--space-4);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-control);
+  background-color: var(--paper-warm);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 7px, color-mix(in srgb, var(--line-strong) 16%, transparent) 7px 8px);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+/* A product's mark, from the product's own brand files (public/account/brand). Set data-product on the element. */
+.product-mark {
+  flex: none;
+  display: inline-block;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: center / contain no-repeat;
+}
+.product-mark[data-product="unibooks"] {
+  background-image: url("/account/brand/unibooks.svg");
+}
+.product-mark[data-product="unicou"] {
+  background-image: url("/account/brand/unicou.svg");
+}
+@media (prefers-color-scheme: dark) {
+  .product-mark[data-product="unibooks"] {
+    background-image: url("/account/brand/unibooks-dark.svg");
+  }
+  .product-mark[data-product="unicou"] {
+    background-image: url("/account/brand/unicou-dark.svg");
+  }
+}
+
+/* ---------- Dialogs ---------- */
+dialog {
+  width: calc(100% - 32px);
+  max-width: 420px;
+  padding: var(--space-5);
+  border: 1px solid var(--surface-raised-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  color: var(--ink);
+  box-shadow: var(--shadow-card-lg);
+}
+dialog[open] {
+  animation: dialog-in var(--motion-base) ease-out;
+}
+dialog::backdrop {
+  background: var(--backdrop);
+}
+dialog h2 {
+  font-size: var(--text-lg);
+}
+dialog.wide {
+  max-width: 640px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active {
+    transform: none;
+  }
+  .msg.loading::before {
+    animation: none;
+    border-top-color: var(--line-strong);
+    border-style: dotted;
+  }
+}
+
+/* Two buttons at the end of a form sit side by side */
+.stack > button + button {
+  margin-left: var(--space-2);
+}

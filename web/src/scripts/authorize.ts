@@ -3,7 +3,7 @@ import { t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
 import { ApiError, api, config, errorText } from "../lib/api";
 import { goto } from "../lib/session";
-import { PRODUCT_NAMES } from "../lib/products";
+import { PRODUCT_NAMES, applyProduct } from "../lib/products";
 
 const msg = $("#msg");
 const q = new URLSearchParams(location.search);
@@ -17,6 +17,7 @@ const body = {
   ...(q.get("prompt") === "login" ? { prompt: "login" } : {}),
   ...(q.get("max_age") ? { max_age: Number(q.get("max_age")) } : {}),
 };
+applyProduct(body.client_id);
 const here = () => `/account/login?return=${encodeURIComponent(location.pathname + location.search)}`;
 
 // The documents are published on each product's About site (VitePress; Chinese at the root, English under en/). They are

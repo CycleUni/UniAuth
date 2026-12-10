@@ -1,5 +1,5 @@
 import { ssoError, t } from "../i18n/runtime";
-import { productOfReturn } from "../lib/products";
+import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
 import { $, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { finishSignIn, goto, returnTarget, type SignInResult } from "../lib/session";
@@ -10,6 +10,7 @@ import { startTurnstile } from "../lib/turnstile";
 const msg = $("#msg");
 const qs = new URLSearchParams(location.search);
 const ret = encodeURIComponent(returnTarget());
+applyProduct(clientOfReturn(returnTarget()));
 const product = productOfReturn(returnTarget());
 if (product) {
   $("#context").textContent = t("signInToProduct", { product });
