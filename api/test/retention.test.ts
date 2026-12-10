@@ -12,7 +12,9 @@ let n = 0;
 beforeAll(async () => {
   await importSchools(env, [{ name: 'Retention U', email_domain: 'rt-u.edu.tw', region: 'TW', code: 'RTU', city: 'TPE' }], true);
 });
-beforeEach(() => stubTurnstile());
+beforeEach(() => {
+  stubTurnstile();
+});
 afterEach(() => vi.restoreAllMocks());
 
 interface V {
