@@ -18,7 +18,7 @@
 
 | 資源 | 名稱 | 用途 |
 | --- | --- | --- |
-| Worker | `uniauth` | 路由 `cycleuni.com/account/*`（只有 `/account/api/*` 先進 Worker，其餘為靜態頁） |
+| Worker | `uniauth` | 路由 `cycleuni.com/account/*`（只有 `/account/api/*` 先進 Worker，其餘為靜態頁）與 `cycleuni.com/.well-known/webauthn`（passkey 的 related origins 清單，Worker 動態產生；同樣列在 `run_worker_first`，不會被靜態資源蓋掉）。`cycleuni.com` 的其他網站不能自己提供這個路徑 |
 | D1 | `uniauth` | `api/src/db/migrations` 全部套用：`wrangler d1 migrations apply uniauth --remote` |
 | KV | `UNIAUTH_KV` | 登入失敗計數、合併權杖、換綁權杖、信件頻率 |
 | Durable Object | `CodeStore` | 授權碼、WebAuthn 挑戰、SSO state（單次使用） |
@@ -78,6 +78,8 @@
 用管理 API 為每個產品設定，欄位：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive`。
 
 - `redirectUris` 只給「授權碼流程」（`/account/authorize`）用，須與請求逐字相同；UniBooks 目前走 RPC 直接驗證，登入頁不跳轉，這欄不影響它。
+- `allowedOrigins` 要列出產品**頁面的瀏覽器來源**（含 `https://`、不含路徑與結尾斜線），例如 `PATCH /account/api/admin/clients/unibooks` body `{"allowedOrigins":["https://unibooks.app"]}`。它同時決定兩件事：產品 RPC 的 passkey 方法接受哪些 `origin`，以及 `https://cycleuni.com/.well-known/webauthn` 公布哪些來源（只收啟用中產品的 https 來源，最多 5 個不同網域，CDN 快取最長 5 分鐘）。部署後用 `curl https://cycleuni.com/.well-known/webauthn` 確認。
+- Passkey 跨來源（Related Origin Requests）的瀏覽器支援：Chrome／Edge 128+、Safari 18+；Firefox 不支援；1Password 等密碼管理器可能不支援 related origins。產品必須用 `PublicKeyCredential.getClientCapabilities()` 檢查 `relatedOrigins`，不支援時隱藏 passkey 或導向 `/account` 託管頁，並保留密碼／Google／Apple 的路徑（見 `02-rpc-api.md` §3.5）。
 - 把 `isActive` 設為 `false` 會讓該產品的**所有 RPC 呼叫**立刻被拒（`common.errForbidden`）。
 
 ### 5.2 第一位管理員

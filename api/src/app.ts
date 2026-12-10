@@ -1,4 +1,7 @@
-/** Hono app. Everything lives under /account/api; the rest of /account/* is static pages (added with web/). */
+/**
+ * Hono app. Everything lives under /account/api; the rest of /account/* is static pages (added with web/). The one path
+ * outside /account is /.well-known/webauthn (related origins for passkeys).
+ */
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import type { AppEnv } from './env';
@@ -10,6 +13,7 @@ import { meRoutes } from './routes/me';
 import { ssoRoutes } from './routes/sso';
 import { authorizeRoutes } from './routes/authorize';
 import { configRoutes } from './routes/config';
+import { relatedOrigins } from './services/wellknown';
 
 export const API_PREFIX = '/account/api';
 
@@ -27,8 +31,12 @@ export const app = new Hono<AppEnv>()
   .use('*', secureHeaders())
   .use('*', async (c, next) => {
     await next();
-    c.header('Cache-Control', 'no-store');
+    if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
   })
+  // Not under /account: browsers fetch this from the RP ID's origin (docs/02-rpc-api.md §3.5). Public, no cookies, cached briefly.
+  .get('/.well-known/webauthn', async (c) =>
+    c.json({ origins: await relatedOrigins(c.env) }, 200, { 'Cache-Control': 'public, max-age=300' }),
+  )
   .route(API_PREFIX, api);
 
 app.onError(errorHandler);

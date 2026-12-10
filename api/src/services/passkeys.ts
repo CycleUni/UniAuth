@@ -77,7 +77,35 @@ async function takeChallenge<T extends Challenge['type']>(env: Env, id: string, 
   return c as Extract<Challenge, { type: T }>;
 }
 
-const rp = (env: Env) => ({ rpID: env.RP_ID, expectedOrigin: env.SITE_ORIGIN, rpName: 'CycleUni' });
+const rp = (env: Env) => ({ rpID: env.RP_ID, rpName: 'CycleUni' });
+
+/**
+ * Related Origin Requests: the RP ID stays cycleuni.com, but a product's page (e.g. https://unibooks.app) may run the
+ * ceremony when cycleuni.com/.well-known/webauthn lists its origin. The HTTP routes only ever see SITE_ORIGIN; the RPC
+ * calls also accept the calling client's own `allowed_origins`. The product passes the browser origin it saw, and it must
+ * match one of those exactly (the library then checks clientDataJSON against that single origin).
+ */
+export async function allowedOrigins(env: Env, clientId?: string): Promise<string[]> {
+  if (!clientId) return [env.SITE_ORIGIN];
+  const row = await env.UNIAUTH_DB.prepare('SELECT allowed_origins FROM clients WHERE id = ? AND is_active = 1')
+    .bind(clientId)
+    .first<{ allowed_origins: string }>();
+  if (!row) throw new AppError('common.errForbidden');
+  return [env.SITE_ORIGIN, ...(JSON.parse(row.allowed_origins) as string[])];
+}
+
+/** `origin` unset means SITE_ORIGIN (the HTTP routes). Anything outside the allowed set is refused. */
+async function resolveOrigin(env: Env, clientId: string | undefined, origin: string | undefined): Promise<string> {
+  const target = origin ?? env.SITE_ORIGIN;
+  if (!(await allowedOrigins(env, clientId)).includes(target)) throw new AppError('common.errForbiddenOrigin');
+  return target;
+}
+
+/** Who is asking: the product binding (RPC) and the browser origin it reports. HTTP callers pass nothing. */
+export interface Caller {
+  clientId?: string | undefined;
+  origin?: string | undefined;
+}
 
 interface PasskeyRow {
   id: string;
@@ -115,7 +143,13 @@ export async function listPasskeys(env: Env, userId: string) {
 
 export async function registrationOptions(env: Env, session: AuthSession) {
   requireRecent(session);
-  const user = await requireLiveUser(env, session.userId);
+  return registrationOptionsFor(env, session.userId, {});
+}
+
+/** The shared part; the HTTP wrapper checked the session's recency, a product checks its own. */
+export async function registrationOptionsFor(env: Env, userId: string, caller: Caller) {
+  await resolveOrigin(env, caller.clientId, caller.origin);
+  const user = await requireLiveUser(env, userId);
   const own = (await env.UNIAUTH_DB.prepare(`SELECT ${PK} FROM passkeys WHERE user_id = ?`).bind(user.id).all<PasskeyRow>()).results;
   if (own.length >= MAX_PASSKEYS) throw new AppError('auth.errPasskeyLimit');
   const { rpID, rpName } = rp(env);
@@ -137,10 +171,20 @@ export async function verifyRegistration(
   input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined },
 ) {
   requireRecent(session);
-  const user = await requireLiveUser(env, session.userId);
+  return verifyRegistrationFor(env, session.userId, input, {});
+}
+
+export async function verifyRegistrationFor(
+  env: Env,
+  userId: string,
+  input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined },
+  caller: Caller,
+) {
+  const expectedOrigin = await resolveOrigin(env, caller.clientId, caller.origin);
+  const user = await requireLiveUser(env, userId);
   const c = await takeChallenge(env, input.challengeId, 'reg');
   if (c.userId !== user.id) throw new AppError('auth.errPasskeyChallenge');
-  const { rpID, expectedOrigin } = rp(env);
+  const { rpID } = rp(env);
   let info;
   try {
     const v = await webauthn.verifyRegistrationResponse({
@@ -195,7 +239,21 @@ export async function verifyRegistration(
 
 export async function deletePasskey(env: Env, session: AuthSession, id: string): Promise<void> {
   requireRecent(session);
-  const user = await requireLiveUser(env, session.userId);
+  await deletePasskeyFor(env, session.userId, id);
+}
+
+export async function renamePasskey(env: Env, userId: string, id: string, rawName: string): Promise<{ id: string; name: string }> {
+  const user = await requireLiveUser(env, userId);
+  const name = rawName.trim().slice(0, 60);
+  if (!name) throw new AppError('common.errValidation', { name: 'required' });
+  const res = await env.UNIAUTH_DB.prepare('UPDATE passkeys SET name = ? WHERE id = ? AND user_id = ?').bind(name, id, user.id).run();
+  if (res.meta.changes === 0) throw new AppError('common.errNotFound');
+  await audit(env, { actorId: user.id, actorKind: 'user', action: 'passkey.renamed' });
+  return { id, name };
+}
+
+export async function deletePasskeyFor(env: Env, userId: string, id: string): Promise<void> {
+  const user = await requireLiveUser(env, userId);
   const mine = await env.UNIAUTH_DB.prepare('SELECT id FROM passkeys WHERE id = ? AND user_id = ?').bind(id, user.id).first();
   if (!mine) throw new AppError('common.errNotFound');
   const [others, ids] = await Promise.all([
@@ -225,7 +283,8 @@ export async function setPasskeyRequired(env: Env, session: AuthSession, on: boo
 
 // ── sign-in ──
 
-export async function loginOptions(env: Env) {
+export async function loginOptions(env: Env, caller: Caller = {}) {
+  await resolveOrigin(env, caller.clientId, caller.origin);
   const options = await generateAuthenticationOptions({ rpID: env.RP_ID, userVerification: 'required', allowCredentials: [] });
   return { challengeId: await putChallenge(env, { type: 'auth', challenge: options.challenge }), options };
 }
@@ -234,6 +293,7 @@ async function checkAssertion(
   env: Env,
   response: AuthenticationResponseJSON,
   expectedChallenge: string,
+  expectedOrigin: string,
   userId?: string,
 ): Promise<{ user: UserRow }> {
   const row = await env.UNIAUTH_DB.prepare(`SELECT ${PK} FROM passkeys WHERE id = ?`).bind(response.id).first<PasskeyRow>();
@@ -245,7 +305,7 @@ async function checkAssertion(
     const v = await webauthn.verifyAuthenticationResponse({
       response,
       expectedChallenge,
-      expectedOrigin: env.SITE_ORIGIN,
+      expectedOrigin,
       expectedRPID: env.RP_ID,
       credential: {
         id: row.id,
@@ -268,9 +328,14 @@ async function checkAssertion(
 }
 
 /** A passkey on its own signs in (it is already two factors: possession and the user verification). */
-export async function loginWithPasskey(env: Env, input: { challengeId: string; response: AuthenticationResponseJSON }): Promise<UserRow> {
+export async function loginWithPasskey(
+  env: Env,
+  input: { challengeId: string; response: AuthenticationResponseJSON },
+  caller: Caller = {},
+): Promise<UserRow> {
+  const expectedOrigin = await resolveOrigin(env, caller.clientId, caller.origin); // before the challenge is spent
   const c = await takeChallenge(env, input.challengeId, 'auth');
-  return (await checkAssertion(env, input.response, c.challenge)).user;
+  return (await checkAssertion(env, input.response, c.challenge, expectedOrigin)).user;
 }
 
 /** After a first factor for an account with `passkey_required`: the options limited to the account's own passkeys. */
@@ -290,6 +355,6 @@ export async function completeSecondFactor(
   input: { challengeId: string; response: AuthenticationResponseJSON },
 ): Promise<{ user: UserRow; first: Amr }> {
   const c = await takeChallenge(env, input.challengeId, 'mfa'); // one try per challenge: a wrong answer means signing in again
-  const { user } = await checkAssertion(env, input.response, c.challenge, c.userId);
+  const { user } = await checkAssertion(env, input.response, c.challenge, env.SITE_ORIGIN, c.userId);
   return { user, first: c.first };
 }

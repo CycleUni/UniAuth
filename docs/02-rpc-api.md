@@ -133,7 +133,35 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `createInvite({email, displayName?})` → `{userId, created, activated}` | UniCou 名冊／TA 邀請：建立或延長待啟用帳號（14 天）。地址已有正式帳號時不動它（`created=false, activated=true`），只記下產品使用關係。邀請者不是參數，產品身分取自 binding |
 | `ackMerge({requestId, ok, reason?})` → `{status}` | 產品回報已搬完 `account.merged` 事件對應的資料（`ok=true`）或做不到（`ok=false`，附原因）。冪等；只有請求中列出的產品可回報，否則 `common.errNotFound`（§5）|
 
-**使用者資料的寫入不開 RPC**：改個人資料、使用者名稱、Email、密碼（除產品內的 `changePassword`）、連結／解除登入方式、passkey、合併、刪除帳號，一律在 `/account` 帳號中心（UniAuth 網域）進行，產品只放連結。這樣 RP ID、cookie 範圍與 CSP 都集中在一處。
+### 3.5 Passkey（Related Origin Requests）
+
+Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unibooks.app`）要用同一把 passkey，靠 WebAuthn 的 Related Origin Requests：瀏覽器在 `https://cycleuni.com/.well-known/webauthn` 看到該來源被列入，就允許在那個來源上以 `cycleuni.com` 為 RP ID 完成儀式。儀式本身由產品頁面的瀏覽器執行（`navigator.credentials.get／create`），產品後端只轉送下列 RPC。
+
+**來源規則**：每個方法都帶瀏覽器看到的 `origin`（`location.origin`）。UniAuth 只接受 `SITE_ORIGIN` 與**呼叫者這個產品自己的 `clients.allowed_origins`** 的逐字相等比對；不符回 403 `common.errForbiddenOrigin`（在消耗 challenge 之前檢查），通過後只把這一個來源交給 WebAuthn 函式庫驗 `clientDataJSON.origin`。HTTP 路由（`/account/api/*`）仍然只接受 `SITE_ORIGIN`。產品停用（`isActive=false`）時所有方法回 `common.errForbidden`。
+
+| 方法 | 用途 |
+| --- | --- |
+| `passkeyLoginOptions({origin?, clientIp?})` → `{challengeId, options}` | 登入用的 `PublicKeyCredentialRequestOptions`（`rpId=cycleuni.com`、`userVerification=required`、不帶 `allowCredentials`＝可探索憑證）。challenge 存 Durable Object，2 分鐘、單次。`origin` 省略視為 `SITE_ORIGIN`。`clientIp` 套登入類 IP 限流 |
+| `signInWithPasskey({challengeId, response, origin, clientIp?, turnstileToken?})` → `Result<ExchangeResult>` | `response` 是瀏覽器的 `AuthenticationResponseJSON`。成功回與 `signInWithPassword` 相同的 `ExchangeResult`（`ctx.amr=['passkey']`、`isNewToProduct`、`consentsRequired`）。passkey 本身已含兩個因素，所以 `passkey_required` 的帳號也能直接登入。失敗：`auth.errPasskeyChallenge`（過期／已用）、`auth.errPasskeyFailed`、`auth.errAccountDisabled`。`turnstileToken` 接受但不要求（與 HTTP 路由相同，passkey 無法被猜測） |
+| `listPasskeys({userId})` → `{passkeys:[{id, name, deviceType, backedUp, createdAt, lastUsedAt}]}` | 該使用者的 passkey |
+| `passkeyRegistrationOptions({userId, origin})` → `{challengeId, options}` | 註冊用選項（`residentKey=required`、`userVerification=required`、排除已註冊的）。最多 10 把：`auth.errPasskeyLimit` |
+| `verifyPasskeyRegistration({userId, challengeId, response, origin, name?})` → `{id, name}` | `response` 是 `RegistrationResponseJSON`；challenge 必須是同一個 `userId` 領的（否則 `auth.errPasskeyChallenge`）。成功寫 `passkey.added` 稽核並寄「新增 passkey」通知信給使用者 |
+| `renamePasskey({userId, id, name})` → `{id, name}` | 名稱 1～60 字（去頭尾空白）；不是這位使用者的 passkey 回 404 |
+| `deletePasskey({userId, id})` → `{status:'deleted'}` | 與 HTTP 相同：刪除後若沒有任何登入方式（其他 passkey、Google／Apple 綁定、密碼）回 409 `auth.errLastSignInMethod`；刪掉最後一把 passkey 會自動關閉 `passkey_required` |
+
+管理類方法（`list／registration／verify／rename／delete`）與 `changePassword` 一樣：**產品要先確認自己的 session 是近期登入**，UniAuth 不再檢查（HTTP 版用 `RECENT_WINDOW`）。管理類方法以 `passkey:<userId>` 限流（每分鐘 10 次）。
+
+**`GET https://cycleuni.com/.well-known/webauthn`**（Worker 直接回應，不在 `/account` 底下；`wrangler.jsonc` 有獨立路由，並列入 `assets.run_worker_first`）：
+
+```json
+{ "origins": ["https://unibooks.app", "https://unicou.tw"] }
+```
+
+內容動態取自所有**啟用中**產品的 `allowed_origins` 聯集：只收 https、去重、排除 `SITE_ORIGIN`、必須是純來源（無路徑／查詢）。規格限制最多 5 個不同的可註冊網域標籤（`unibooks.app` 的標籤是 `unibooks`），超過的來源會略過並在日誌留下警告。`Cache-Control: public, max-age=300`，不設 cookie。登記或修改來源：`PATCH /admin/clients/{id}`（`allowedOrigins`），最長 5 分鐘生效（瀏覽器另有自己的快取）。
+
+**產品端必須**：先以 `PublicKeyCredential.getClientCapabilities()` 檢查 `relatedOrigins` 是否為 true，不支援（Firefox、舊版 Chrome／Safari、部分密碼管理器）就隱藏 passkey 按鈕，退回密碼／Google／Apple，或導向 `/account` 託管頁（那裡的來源就是 `cycleuni.com`，不需要 related origins）。
+
+**使用者資料的寫入不開 RPC**：改個人資料、使用者名稱、Email、密碼（除產品內的 `changePassword`）、連結／解除登入方式、passkey（除 §3.5 的管理方法）、合併、刪除帳號，一律在 `/account` 帳號中心（UniAuth 網域）進行，產品只放連結。這樣 RP ID、cookie 範圍與 CSP 都集中在一處。
 
 > **規劃中（尚未實作）**：`updateProfile`、`setUsername`、`acceptConsent`（單數；現為 `acceptConsents`）、`getRequiredConsents`（現為 `getTerms`）、`deleteAccount`（RPC 版；刪除目前只有 HTTP `DELETE /me`）。
 
@@ -368,7 +396,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 ## 13. 實作狀態
 
-已實作（`api/`，約 150 個測試）：
+已實作（`api/`，約 170 個測試）：
 
 | 項目 | RPC | HTTP |
 | --- | --- | --- |
@@ -391,7 +419,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 | 帳號中心：資料與使用者名稱、重新驗證 `POST /me/reauth`（10 分鐘內算「最近登入」）、連結／解除 Google／Apple、設定／修改／移除密碼（其他瀏覽器登出，本機保留）、改 Email（確認連結寄到新信箱，完成後全部重新登入）、登入裝置、使用過的產品、條款同意、`logout-all`、刪除帳號（軟刪除並發 `account.deleted`）| — | `/me*`、`/auth/email/change`、`/auth/logout-all` |
 
-| Passkey（RP ID cycleuni.com，`@simplewebauthn/server`）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| — | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
+| Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
 
 | 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校、學號、身分別經 session → code → `ctx.schoolId／schoolClaims`；要 passkey 的帳號導回登入頁）| — | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時；提交為單一 D1 batch，原子；passkey 保護的帳號不可被併入 `errPasskeyNeeded`）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |

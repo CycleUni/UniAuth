@@ -1,5 +1,5 @@
 // UniAuth Worker. Design: ../docs (00-concept, 01-schema, 02-rpc-api).
-// One Worker: HTTP API at cycleuni.com/account/api/*, hosted pages at cycleuni.com/account/* (Static Assets, added with
+// One Worker: HTTP API at cycleuni.com/account/api/*, /.well-known/webauthn (related origins), hosted pages at cycleuni.com/account/* (Static Assets, added with
 // the web/ project), and RPC entrypoints (UniBooksClient, UniCouClient) that the products bind to.
 // Naming: bindings UNIAUTH_*, resources uniauth-* (Analytics Engine uniauth_*). Resources are created by name on first deploy.
 {
@@ -10,14 +10,18 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   // Route (not a Custom Domain): cycleuni.com has other content, /account/* is only ours. Needs the zone in this account.
-  "routes": [{ "pattern": "cycleuni.com/account/*", "zone_name": "cycleuni.com" }],
+  // The second route is the WebAuthn related-origins document (passkeys of cycleuni.com used from the products' own origins).
+  "routes": [
+    { "pattern": "cycleuni.com/account/*", "zone_name": "cycleuni.com" },
+    { "pattern": "cycleuni.com/.well-known/webauthn", "zone_name": "cycleuni.com" },
+  ],
   "dev": { "port": 8787, "host": "localhost:8787" },
-  // Hosted pages: ../web/account/*.html etc. served as /account/<name>; only the API and SSO paths reach the Worker first.
+  // Hosted pages: ../web/account/*.html etc. served as /account/<name>; only the API and the well-known document reach the Worker code first.
   "assets": {
     "directory": "../web",
     "html_handling": "drop-trailing-slash",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/account/api/*"],
+    "run_worker_first": ["/account/api/*", "/.well-known/webauthn"],
   },
   "vars": {
     "ENVIRONMENT": "production",

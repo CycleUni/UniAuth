@@ -13,7 +13,21 @@ import { now } from '../lib/time';
 import { chunk, normalizeEmail, parse } from '../lib/validate';
 import { exchangeCode, type ExchangeResult } from '../services/authorize';
 import { acceptConsent, currentVersion, DOCUMENTS, missingConsents, type ConsentDocument } from '../services/consents';
-import { passwordSignIn } from '../services/signin';
+import { passwordSignIn, recordSignIn } from '../services/signin';
+import {
+  asAuthentication,
+  asRegistration,
+  authenticationResponse,
+  deletePasskeyFor,
+  listPasskeys,
+  loginOptions,
+  loginWithPasskey,
+  registrationOptionsFor,
+  registrationResponse,
+  renamePasskey,
+  verifyRegistrationFor,
+} from '../services/passkeys';
+import { ipLimit, keyLimit } from '../services/limits';
 import { ackMerge } from '../services/merge';
 import { createInvite } from '../services/invites';
 import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
@@ -64,6 +78,27 @@ const changePasswordInput = z.object({
   currentPassword: z.string().min(1).max(128),
   newPassword: passwordSchema,
 });
+const originField = z.string().min(1).max(256);
+const passkeyOptionsInput = z.object({ origin: originField.optional(), clientIp: z.string().max(64).optional() });
+const passkeySignInInput = z.object({
+  challengeId: z.string().min(1).max(128),
+  response: authenticationResponse,
+  origin: originField,
+  clientIp: z.string().max(64).optional(),
+  turnstileToken: z.string().max(2048).optional(), // accepted, not required: a passkey is not guessable, like the HTTP route
+});
+const userIdField = z.string().min(1).max(64);
+const passkeyIdField = z.string().min(1).max(1024);
+const passkeyRegOptionsInput = z.object({ userId: userIdField, origin: originField });
+const passkeyRegVerifyInput = z.object({
+  userId: userIdField,
+  challengeId: z.string().min(1).max(128),
+  response: registrationResponse,
+  origin: originField,
+  name: z.string().max(60).optional(),
+});
+const passkeyRenameInput = z.object({ userId: userIdField, id: passkeyIdField, name: z.string().min(1).max(60) });
+const passkeyDeleteInput = z.object({ userId: userIdField, id: passkeyIdField });
 const exchangeInput = z.object({ code: z.string().min(1).max(256), codeVerifier: z.string(), redirectUri: z.url() });
 const idInput = z.object({ userId: z.string().min(1).max(64) });
 const profilesInput = z.object({ userIds: z.array(z.string().min(1).max(64)).max(200) });
@@ -102,6 +137,77 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       const i = parse(passwordInput, input);
       const row = await passwordSignIn(this.env, { ...i, ip: i.clientIp, clientId: this.clientId, email: normalizeEmail(i.email) });
       return this.productResult(row, 'pwd');
+    });
+  }
+
+  /**
+   * Passkeys (RP ID cycleuni.com). The product's page runs the WebAuthn ceremony at its own origin, which works when that
+   * origin is in this client's `allowed_origins` (published at /.well-known/webauthn); `origin` is the browser origin the
+   * product saw and must match one of them exactly or SITE_ORIGIN. Discoverable credentials, user verification required.
+   */
+  passkeyLoginOptions(input: unknown): Promise<Result<{ challengeId: string; options: unknown }>> {
+    return this.run(async () => {
+      const i = parse(passkeyOptionsInput, input ?? {});
+      await ipLimit(this.env, i.clientIp);
+      return loginOptions(this.env, { clientId: this.clientId, origin: i.origin });
+    });
+  }
+
+  /** A passkey alone signs in (possession plus user verification), also for accounts that require one as the second step. */
+  signInWithPasskey(input: unknown): Promise<Result<ExchangeResult>> {
+    return this.run(async () => {
+      const i = parse(passkeySignInInput, input);
+      await ipLimit(this.env, i.clientIp);
+      const user = await loginWithPasskey(
+        this.env,
+        { challengeId: i.challengeId, response: asAuthentication(i.response) },
+        { clientId: this.clientId, origin: i.origin },
+      );
+      await recordSignIn(this.env, user, ['passkey'], { ip: i.clientIp });
+      return this.productResult(user, 'passkey');
+    });
+  }
+
+  /** Management for a signed-in person; like changePassword, the product checked its own session is recent. */
+  listPasskeys(input: unknown) {
+    return this.run(async () => ({ passkeys: await listPasskeys(this.env, parse(idInput, input).userId) }));
+  }
+
+  passkeyRegistrationOptions(input: unknown) {
+    return this.run(async () => {
+      const i = parse(passkeyRegOptionsInput, input);
+      await keyLimit(this.env, `passkey:${i.userId}`);
+      return registrationOptionsFor(this.env, i.userId, { clientId: this.clientId, origin: i.origin });
+    });
+  }
+
+  verifyPasskeyRegistration(input: unknown) {
+    return this.run(async () => {
+      const i = parse(passkeyRegVerifyInput, input);
+      await keyLimit(this.env, `passkey:${i.userId}`);
+      return verifyRegistrationFor(
+        this.env,
+        i.userId,
+        { challengeId: i.challengeId, response: asRegistration(i.response), name: i.name },
+        { clientId: this.clientId, origin: i.origin },
+      );
+    });
+  }
+
+  renamePasskey(input: unknown) {
+    return this.run(async () => {
+      const i = parse(passkeyRenameInput, input);
+      await keyLimit(this.env, `passkey:${i.userId}`);
+      return renamePasskey(this.env, i.userId, i.id, i.name);
+    });
+  }
+
+  deletePasskey(input: unknown): Promise<Result<{ status: 'deleted' }>> {
+    return this.run(async () => {
+      const i = parse(passkeyDeleteInput, input);
+      await keyLimit(this.env, `passkey:${i.userId}`);
+      await deletePasskeyFor(this.env, i.userId, i.id);
+      return { status: 'deleted' as const };
     });
   }
 
