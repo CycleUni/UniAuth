@@ -2,7 +2,8 @@
  * MAIL_QUEUE payloads (design after UniBooks queues/email.ts). Rendered by the consumer in the recipient's language; every
  * interpolated value is HTML-escaped; links are built against the site origin. Sent from account@cycleuni.com.
  */
-export type AccountLinkKind = 'verifyEmail' | 'passwordReset' | 'emailChange';
+export type AccountLinkKind = 'verifyEmail' | 'passwordReset' | 'emailChange' | 'schoolEmail';
+export type SchoolNoticeKind = 'studentIdApproved' | 'studentIdRejected' | 'verificationRevoked' | 'verificationExpiring';
 
 /** The languages the products and the account pages speak; also the values users.locale may hold. */
 export const MAIL_LANGS = ['en', 'zh-TW', 'zh-HK'] as const;
@@ -44,4 +45,18 @@ export type MailMessage =
       to: string;
       name: string;
       lang: MailLang;
+    }
+  | {
+      /** The outcome of something the person did with their school (student-ID decision, revoked or expiring verification). */
+      type: 'school_notice';
+      kind: SchoolNoticeKind;
+      to: string;
+      name: string;
+      lang: MailLang;
+      /** Display name of the school in the recipient's language. */
+      schoolName: string;
+      /** Why (rejection or revocation reason), when there is one. */
+      reason?: string;
+      /** When the verification lapses (epoch ms), for `verificationExpiring`. */
+      expiresAt?: number;
     };

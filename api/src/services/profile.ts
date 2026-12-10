@@ -14,6 +14,7 @@ import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, recordFailure } from './limits';
 import type { AuthSession } from './sessions';
+import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from './school-review';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { findById, findLiveByEmail, invalidateAllSessions, requireLiveUser, toAuthUser, type UserRow } from './users';
 
@@ -440,15 +441,19 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
   const user = await requireLiveUser(env, session.userId);
   const at = now();
   const id = user.id;
+  const photoKeys = await studentIdKeysOf(env, id);
   await env.UNIAUTH_DB.batch([
+    // School data goes with the account: the campus address and the student number are released (docs/06-school-verification.md §5).
+    ...schoolPurgeStatements(env, id),
     env.UNIAUTH_DB.prepare(
-      "UPDATE users SET email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Deleted user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, token_version = token_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?",
+      "UPDATE users SET school_prompted_at = NULL, email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Deleted user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, token_version = token_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?",
     ).bind(`deleted-${id}@deleted.invalid`, at, at, id),
     env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, id),
   ]);
+  await deleteStudentIdObjects(env, id, photoKeys);
   await audit(env, { actorId: id, actorKind: 'user', action: 'account.deleted' });
   await publishEvent(env, { type: 'account.deleted', userId: id });
 }

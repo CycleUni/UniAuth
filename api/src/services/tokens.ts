@@ -7,13 +7,14 @@ import { HOUR, now } from '../lib/time';
  * Single-use links mailed to users (design after UniBooks oneTimeTokens): only the SHA-256 of a token is stored, and
  * `consume` is one conditional UPDATE, so of two concurrent uses of the same link exactly one succeeds.
  */
-export type TokenPurpose = 'verify_email' | 'reset_password' | 'email_change' | 'activate_invite';
+export type TokenPurpose = 'verify_email' | 'reset_password' | 'email_change' | 'activate_invite' | 'school_email';
 
 export const TTL: Record<TokenPurpose, number> = {
   verify_email: 24 * HOUR,
   reset_password: HOUR,
   email_change: HOUR,
   activate_invite: 14 * 24 * HOUR,
+  school_email: 24 * HOUR,
 };
 
 export async function issueToken(

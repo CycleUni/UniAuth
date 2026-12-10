@@ -45,6 +45,8 @@
   },
   "d1_databases": [{ "binding": "UNIAUTH_DB", "database_name": "uniauth", "migrations_dir": "src/db/migrations" }],
   "kv_namespaces": [{ "binding": "UNIAUTH_KV" }],
+  // Student-ID photos (docs/06-school-verification.md §5): private, no public domain, read only through the admin image endpoint.
+  "r2_buckets": [{ "binding": "UNIAUTH_STUDENT_IDS", "bucket_name": "uniauth-student-ids" }],
   "durable_objects": { "bindings": [{ "name": "UNIAUTH_CODE_STORE", "class_name": "CodeStore" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CodeStore"] }],
   "queues": {
@@ -71,5 +73,5 @@
   ],
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "triggers": { "crons": ["17 3 * * *", "*/10 * * * *"] }, // daily: housekeeping; every 10 minutes: events the queues refused
-  // Added later: r2 (uniauth-assets), analytics_engine_datasets (uniauth_activity).
+  // Added later: r2 (uniauth-assets, public avatars), analytics_engine_datasets (uniauth_activity).
 }

@@ -47,3 +47,13 @@ export async function recordFailure(env: Env, email: string): Promise<void> {
 export async function clearFailures(env: Env, email: string): Promise<void> {
   await env.UNIAUTH_KV.delete(failKey(email));
 }
+
+/**
+ * A KV counter per key and window (hourly mail caps, daily submission caps). Same trade-off as `mailCap`: KV is not atomic,
+ * so a few extra under a race are acceptable.
+ */
+export async function windowCap(env: Env, key: string, max: number, ttlSeconds: number): Promise<void> {
+  const count = Number((await env.UNIAUTH_KV.get(key)) ?? '0');
+  if (count >= max) throw new AppError('common.errThrottled');
+  await env.UNIAUTH_KV.put(key, String(count + 1), { expirationTtl: ttlSeconds });
+}

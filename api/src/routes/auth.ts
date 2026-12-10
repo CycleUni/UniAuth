@@ -22,6 +22,7 @@ import { passwordSignIn, recordSignIn } from '../services/signin';
 import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/users';
 import type { Amr } from '../rpc/types';
 import { ipLimit } from '../services/limits';
+import { confirmSchoolEmail } from '../services/school-verification';
 
 const loginBody = z.object({
   email: z.string().min(3).max(254),
@@ -147,6 +148,11 @@ export const authRoutes = new Hono<AppEnv>()
   .post('/auth/email/verify', async (c) => {
     await verifyEmail(c.env, parse(verifyBody, await c.req.json()));
     return c.body(null, 204);
+  })
+  // The page behind the mailed school-email link calls this (POST, never GET: a mail scanner opening the link must not spend it).
+  .post('/school/email/confirm', async (c) => {
+    await ipLimit(c.env, ipOf(c));
+    return c.json(await confirmSchoolEmail(c.env, parse(verifyBody, await c.req.json())));
   })
   .post('/auth/password/forgot', async (c) => {
     const body = parse(forgotBody, await c.req.json());

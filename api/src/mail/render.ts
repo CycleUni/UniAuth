@@ -147,6 +147,19 @@ export function buildMail(msg: MailMessage, env: MailEnv): RenderedMail | null {
         t(lang, `${msg.kind}.ignore`),
       ]);
     }
+    case 'school_notice': {
+      if (!msg.to) return null;
+      const school = oneLine(msg.schoolName);
+      const date = msg.expiresAt === undefined ? '' : new Date(msg.expiresAt).toISOString().slice(0, 10);
+      const fill = (key: string) => t(lang, key).replace('{school}', school).replace('{date}', date);
+      const reason = oneLine(msg.reason);
+      return frame(fill(`schoolNotice.${msg.kind}.subject`), `schoolNotice.${msg.kind}.preheader`, [
+        fill(`schoolNotice.${msg.kind}.intro`),
+        ...(reason ? [t(lang, 'schoolNotice.reason').replace('{reason}', reason)] : []),
+        '',
+        fill(`schoolNotice.${msg.kind}.next`),
+      ]);
+    }
     case 'account_exists': {
       if (!msg.to) return null;
       return frame(t(lang, 'accountExists.subject'), 'accountExists.preheader', [

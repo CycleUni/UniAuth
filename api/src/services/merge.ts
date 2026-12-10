@@ -13,6 +13,8 @@ import { audit } from './audit';
 import { publishEvent } from './events';
 import { requireRecent } from './profile';
 import type { AuthSession } from './sessions';
+import { republishSchoolState } from './school-verification';
+import { deleteRequestImage } from './school-verification';
 import { requireLiveUser } from './users';
 
 const TOKEN_TTL = 10 * MINUTE;
@@ -129,7 +131,46 @@ async function commit(env: Env, requestId: string): Promise<void> {
   if (!r || r.status !== 'pending') return;
   const { from_user_id: from, to_user_id: to } = r;
   const at = now();
+  // Cancelled requests lose their photo; the keys are read first, the objects deleted after the batch (R2 is not in the transaction).
+  const doomed = await env.UNIAUTH_DB.prepare(
+    `SELECT id, image_key FROM student_id_requests WHERE user_id = ?1 AND status = 'pending'
+       AND region_code IN (SELECT region_code FROM student_id_requests WHERE user_id = ?2 AND status = 'pending')`,
+  )
+    .bind(from, to)
+    .all<{ id: string; image_key: string | null }>();
+  const hadSchoolData = await env.UNIAUTH_DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM user_schools WHERE user_id = ?1) + (SELECT COUNT(*) FROM school_verifications WHERE user_id = ?1)
+       + (SELECT COUNT(*) FROM student_id_requests WHERE user_id = ?1) AS n`,
+  )
+    .bind(from)
+    .first<{ n: number }>();
   await env.UNIAUTH_DB.batch([
+    // School data (docs/06-school-verification.md §9; order after UniBooks' merge): declared schools, then verifications (a live row beats
+    // a dead one, otherwise the surviving account's wins), then student-ID requests (a second pending one in a region is cancelled).
+    env.UNIAUTH_DB.prepare(
+      'DELETE FROM user_schools WHERE user_id = ?1 AND region_code IN (SELECT region_code FROM user_schools WHERE user_id = ?2)',
+    ).bind(from, to),
+    env.UNIAUTH_DB.prepare('UPDATE user_schools SET user_id = ?2 WHERE user_id = ?1').bind(from, to),
+    env.UNIAUTH_DB.prepare(
+      `DELETE FROM school_verifications WHERE user_id = ?2 AND NOT (is_active = 1 AND (expires_at IS NULL OR expires_at > ?3))
+         AND region_code IN (SELECT region_code FROM school_verifications WHERE user_id = ?1 AND is_active = 1 AND (expires_at IS NULL OR expires_at > ?3))`,
+    ).bind(from, to, at),
+    env.UNIAUTH_DB.prepare(
+      'DELETE FROM school_verifications WHERE user_id = ?1 AND region_code IN (SELECT region_code FROM school_verifications WHERE user_id = ?2)',
+    ).bind(from, to),
+    env.UNIAUTH_DB.prepare('UPDATE school_verifications SET user_id = ?2 WHERE user_id = ?1').bind(from, to),
+    env.UNIAUTH_DB.prepare(
+      `UPDATE student_id_requests SET status = 'cancelled', image_key = NULL, updated_at = ?3
+       WHERE user_id = ?1 AND status = 'pending'
+         AND region_code IN (SELECT region_code FROM student_id_requests WHERE user_id = ?2 AND status = 'pending')`,
+    ).bind(from, to, at),
+    env.UNIAUTH_DB.prepare('UPDATE student_id_requests SET user_id = ?2 WHERE user_id = ?1').bind(from, to),
+    env.UNIAUTH_DB.prepare('UPDATE student_id_requests SET reviewed_by = ?2 WHERE reviewed_by = ?1').bind(from, to),
+    env.UNIAUTH_DB.prepare(
+      `UPDATE users SET school_prompted_at = CASE WHEN school_prompted_at IS NULL THEN (SELECT school_prompted_at FROM users WHERE id = ?1)
+         WHEN (SELECT school_prompted_at FROM users WHERE id = ?1) IS NULL THEN school_prompted_at
+         ELSE MIN(school_prompted_at, (SELECT school_prompted_at FROM users WHERE id = ?1)) END WHERE id = ?2`,
+    ).bind(from, to),
     // One identity per provider per account: the surviving account keeps its own, takes the ones it lacks.
     env.UNIAUTH_DB.prepare(
       'UPDATE user_identities SET user_id = ? WHERE user_id = ? AND provider NOT IN (SELECT provider FROM user_identities WHERE user_id = ?)',
@@ -155,4 +196,7 @@ async function commit(env: Env, requestId: string): Promise<void> {
     ),
   ]);
   await audit(env, { actorId: to, actorKind: 'user', action: 'account.merge', detail: { from, requestId } });
+  for (const d of doomed.results) await deleteRequestImage(env, d.id, d.image_key);
+  // The products acked before this moved: tell them what the surviving account's school state is now.
+  if ((hadSchoolData?.n ?? 0) > 0) await republishSchoolState(env, to);
 }

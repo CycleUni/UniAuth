@@ -33,6 +33,8 @@ export interface Env {
 
   UNIAUTH_DB: D1Database;
   UNIAUTH_KV: KVNamespace;
+  /** Private bucket for student-ID photos (never public; docs/06-school-verification.md §5). */
+  UNIAUTH_STUDENT_IDS: R2Bucket;
   UNIAUTH_CODE_STORE: DurableObjectNamespace<CodeStore>;
   UNIAUTH_MAIL_QUEUE: Queue<MailMessage>;
   UNIAUTH_EVENTS_UNIBOOKS: Queue<AuthEventMessage>;

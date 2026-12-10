@@ -33,6 +33,8 @@ export interface Verified {
   emailVerified: boolean;
   name: string | null;
   picture: string | null;
+  /** Google's hosted-domain claim (a Workspace account); null for a personal account. */
+  hostedDomain: string | null;
 }
 
 const REBIND_TTL = 10 * MINUTE;
@@ -57,6 +59,7 @@ export async function verifyCredential(
     emailVerified: email !== null && flag(claims.email_verified),
     name: typeof claims.name === 'string' ? claims.name : null,
     picture: typeof claims.picture === 'string' && claims.picture.startsWith('https://') ? claims.picture : null,
+    hostedDomain: typeof claims.hd === 'string' && claims.hd ? claims.hd.toLowerCase() : null,
   };
 }
 

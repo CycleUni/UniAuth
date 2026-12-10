@@ -8,11 +8,33 @@ import type { Env } from '../env';
 import { uuidv7 } from '../lib/ids';
 import { DAY, now } from '../lib/time';
 
+export type SchoolMethod = 'email' | 'google' | 'staff' | 'student_id';
+
 export type AuthEvent =
   | { type: 'account.deleted'; userId: string }
   | { type: 'account.merged'; requestId: string; fromUserId: string; toUserId: string }
   | { type: 'account.locked'; userId: string }
   | { type: 'school.changed'; version: number }
+  // Per-user school state (docs/06-school-verification.md §8). Signals only: the consumer re-reads `getSchoolStatus`.
+  | {
+      type: 'school.verified';
+      userId: string;
+      regionCode: string;
+      schoolId: string;
+      method: SchoolMethod;
+      verifiedAt: number;
+      expiresAt: number | null;
+    }
+  | { type: 'school.verification_revoked'; userId: string; regionCode: string; schoolId: string; reason: 'unbound' | 'admin' }
+  | { type: 'school.declared'; userId: string; regionCode: string; schoolId: string | null }
+  | {
+      type: 'school.student_id_decided';
+      userId: string;
+      regionCode: string;
+      requestId: string;
+      status: 'approved' | 'rejected';
+      rejectReason?: string;
+    }
   | { type: 'consent.changed'; document: string; version: string };
 
 export type AuthEventMessage = AuthEvent & { eventId: string; at: number };

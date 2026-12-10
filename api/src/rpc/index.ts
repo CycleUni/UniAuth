@@ -30,6 +30,17 @@ import {
 import { ipLimit, keyLimit } from '../services/limits';
 import { ackMerge } from '../services/merge';
 import { createInvite } from '../services/invites';
+import {
+  cancelStudentIdVerification,
+  confirmSchoolEmail,
+  declareSchool,
+  getSchoolStatus,
+  getSchoolStatuses,
+  startSchoolEmailVerification,
+  submitStudentIdVerification,
+  unbindSchoolVerification,
+  verifySchoolEmailWithGoogle,
+} from '../services/school-verification';
 import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
 import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
@@ -118,6 +129,38 @@ const schoolIdInput = z.object({ id: z.string().min(3).max(40) });
 const emailInput = z.object({ email: z.string().min(3).max(254) });
 const regionInput = z.object({ regionCode: z.string().min(2).max(8) });
 const usernameInput = z.object({ username: z.string().min(1).max(40) });
+
+const schoolStatusInput = z.object({ userId: z.string().min(1).max(64), regionCode: regionInput.shape.regionCode.optional() });
+const schoolStatusesInput = z.object({
+  userIds: z.array(z.string().min(1).max(64)).max(200),
+  regionCode: regionInput.shape.regionCode.optional(),
+});
+const declareSchoolInput = z.object({
+  userId: z.string().min(1).max(64),
+  regionCode: regionInput.shape.regionCode,
+  schoolId: schoolIdInput.shape.id.nullable().optional(),
+  skip: z.boolean().optional(),
+});
+const startSchoolEmailInput = z.object({
+  userId: z.string().min(1).max(64),
+  eduEmail: z.email().max(254).optional(),
+  regionCode: regionInput.shape.regionCode.optional(),
+  locale: z.string().max(16).optional(),
+});
+const confirmSchoolEmailInput = z.object({ id: z.string().min(1).max(64), token: z.string().min(1).max(256) });
+const schoolGoogleInput = z.object({
+  userId: z.string().min(1).max(64),
+  credential: z.string().min(1).max(8192),
+  nonce: z.string().max(256).optional(),
+});
+const schoolRegionInput = z.object({ userId: z.string().min(1).max(64), regionCode: regionInput.shape.regionCode });
+const studentIdInput = z.object({
+  userId: z.string().min(1).max(64),
+  schoolId: schoolIdInput.shape.id,
+  studentNumber: z.string().max(40),
+  contentType: z.string().max(64),
+  image: z.union([z.instanceof(Uint8Array), z.instanceof(ArrayBuffer)]),
+});
 
 export interface PublicProfile {
   displayName: string;
@@ -210,6 +253,80 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       await keyLimit(this.env, `passkey:${i.userId}`);
       await deletePasskeyFor(this.env, i.userId, i.id);
       return { status: 'deleted' as const };
+    });
+  }
+
+  // ── school verification (docs/06-school-verification.md): the product vouches for `userId`, like changePassword ──
+
+  /** One person's whole school state, for their own screen: declared schools, verifications (with address and number), latest student-ID requests. */
+  getSchoolStatus(input: unknown) {
+    return this.run(async () => {
+      const i = parse(schoolStatusInput, input);
+      return getSchoolStatus(this.env, i.userId, i.regionCode);
+    });
+  }
+
+  /** Other people's badges in bulk: live verifications and declared schools only; no addresses, no student numbers. */
+  getSchoolStatuses(input: unknown) {
+    return this.run(async () => {
+      const i = parse(schoolStatusesInput, input);
+      return getSchoolStatuses(this.env, i.userIds, i.regionCode);
+    });
+  }
+
+  /** Declare (or clear with `schoolId: null`) the school in a region; `skip: true` only records that the person was asked. */
+  declareSchool(input: unknown) {
+    return this.run(async () => {
+      const i = parse(declareSchoolInput, input);
+      if (i.skip !== true && i.schoolId === undefined) throw new AppError('common.errValidation', { schoolId: 'required' });
+      return declareSchool(this.env, this.clientId, {
+        userId: i.userId,
+        regionCode: i.regionCode,
+        schoolId: i.schoolId ?? null,
+        skip: i.skip,
+      });
+    });
+  }
+
+  /** Mail a link to a campus address, verify at once when it is the account's own confirmed address, or (no `eduEmail`, with `regionCode`) renew the bound one. */
+  startSchoolEmailVerification(input: unknown) {
+    return this.run(async () => startSchoolEmailVerification(this.env, this.clientId, parse(startSchoolEmailInput, input)));
+  }
+
+  /** The person followed the mailed link (products that host their own page; the hosted page uses HTTP). */
+  confirmSchoolEmail(input: unknown) {
+    return this.run(async () => confirmSchoolEmail(this.env, parse(confirmSchoolEmailInput, input)));
+  }
+
+  /** A campus Google account proves the address (verified against this product's `google_audiences`). */
+  verifySchoolEmailWithGoogle(input: unknown) {
+    return this.run(async () => {
+      const i = parse(schoolGoogleInput, input);
+      return verifySchoolEmailWithGoogle(this.env, this.clientId, {
+        userId: i.userId,
+        credential: i.credential,
+        nonce: i.nonce,
+        audiences: (await this.audiences()).google,
+      });
+    });
+  }
+
+  unbindSchoolVerification(input: unknown): Promise<Result<{ status: 'unbound' }>> {
+    return this.run(async () => {
+      await unbindSchoolVerification(this.env, this.clientId, parse(schoolRegionInput, input));
+      return { status: 'unbound' as const };
+    });
+  }
+
+  /** Upload and file a student-ID request in one call (the product checks its own policy first). Image bytes never come back through RPC. */
+  submitStudentIdVerification(input: unknown) {
+    return this.run(async () => submitStudentIdVerification(this.env, this.clientId, parse(studentIdInput, input)));
+  }
+
+  cancelStudentIdVerification(input: unknown): Promise<Result<{ status: 'cancelled' }>> {
+    return this.run(async () => {
+      await cancelStudentIdVerification(this.env, this.clientId, parse(schoolRegionInput, input));
+      return { status: 'cancelled' as const };
     });
   }
 
