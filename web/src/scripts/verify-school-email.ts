@@ -1,5 +1,6 @@
-import { fmtTime, onLangChange, t } from "../i18n/runtime";
+import { fmtTime, lang, onLangChange, t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
+import { schoolName, type SchoolNames } from "../lib/school-view";
 import { ApiError, api, errorText } from "../lib/api";
 
 interface Confirmed {
@@ -7,6 +8,8 @@ interface Confirmed {
   regionCode: string;
   schoolId: string;
   expiresAt: number | null;
+  /** The school's public names (api: toPublicSchool); null when the school is gone. */
+  school: SchoolNames | null;
 }
 
 const msg = $("#msg");
@@ -16,7 +19,7 @@ let failure: unknown;
 
 function render(): void {
   if (result) {
-    const vars = { school: result.schoolId, region: result.regionCode, expires: fmtTime(result.expiresAt) };
+    const vars = { school: schoolName(result.school ?? undefined, lang, result.schoolId), region: result.regionCode, expires: fmtTime(result.expiresAt) };
     const key = result.status === "already" ? "schoolEmailAlready" : result.expiresAt ? "schoolEmailVerifiedUntil" : "schoolEmailVerified";
     show(msg, t(key, vars), "ok");
     back.hidden = false;

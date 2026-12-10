@@ -42,6 +42,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <a href="#methods" data-t="methods">{zh.methods}</a>
       <a href="#passkeys" data-t="passkeys">{zh.passkeys}</a>
       <a href="#devices" data-t="devices">{zh.devices}</a>
+      <a href="#school" data-t="schoolSection">{zh.schoolSection}</a>
       <a href="#usage" data-t="products">{zh.products}</a>
       <a href="#danger" data-t="deleteAccount">{zh.deleteAccount}</a>
     </nav>
@@ -115,6 +116,15 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         <div id="device-list" class="list"></div>
         <button class="secondary" id="logout-all" data-t="signOutAll">{zh.signOutAll}</button>
       </div>
+      </section>
+
+      <section class="block" id="school" aria-labelledby="school-h">
+        <h2 id="school-h" class="section-heading" data-t="schoolSection">{zh.schoolSection}</h2>
+        <div class="panel">
+          <p class="muted" data-t="schoolIntro">{zh.schoolIntro}</p>
+          <div id="school-list" class="schools"></div>
+          <p class="note" data-t="schoolManage">{zh.schoolManage}</p>
+        </div>
       </section>
 
       <section class="block" id="usage" aria-labelledby="usage-h">

@@ -206,6 +206,22 @@ export const zhTW = {
   revokedDone: "已撤銷。",
   goAccount: "前往帳號",
   view: "查看",
+  schoolSection: "學校",
+  schoolIntro: "你在各地區宣告的學校與驗證狀態。宣告與驗證要在使用的產品裡進行，這裡只讀取。",
+  schoolEmpty: "還沒有宣告或驗證學校。到 UniBooks 或 UniCou 設定學校後，會顯示在這裡。",
+  schoolUnknown: "未知的學校",
+  schoolDeclared: "宣告的學校",
+  schoolVerification: "學校驗證",
+  schoolNotVerified: "尚未驗證",
+  schoolVerifiedVia: "{method}，驗證於 {time}",
+  schoolExpiresAt: "有效至 {time}",
+  schoolNoExpiry: "長期有效",
+  schoolCampusEmail: "校園信箱 {email}",
+  schoolIdRequest: "學生證申請",
+  schoolIdRequestAt: "{status}，送出於 {time}",
+  schoolIdRejected: "原因：{reason}",
+  schoolManage: "要宣告或驗證學校，請在 UniBooks 或 UniCou 的學校設定中進行。",
+  schoolLoadFailed: "學校資料暫時無法載入。",
 } as const;
 
 export type Key = keyof typeof zhTW;

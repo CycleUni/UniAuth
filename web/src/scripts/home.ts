@@ -5,6 +5,7 @@ import { goto } from "../lib/session";
 import { createCredential, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
 import { productMark } from "../lib/products";
+import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
 
 const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
 
@@ -20,6 +21,17 @@ interface Me {
   hasPassword: boolean;
   identities: { provider: string; schoolId?: string; email?: string | null }[];
 }
+
+// Shape: api/src/services/school-verification.ts (getSchoolView).
+type RequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+interface SchoolView {
+  declared: { regionCode: string; schoolId: string }[];
+  verifications: { regionCode: string; schoolId: string; method: "email" | "google" | "staff" | "student_id"; eduEmail: string | null; verifiedAt: number; expiresAt: number | null; active: boolean; live: boolean }[];
+  studentIdRequests: { regionCode: string; schoolId: string; status: RequestStatus; rejectReason: string; createdAt: number }[];
+  schools: Record<string, SchoolNames>;
+}
+const METHOD_KEY = { email: "methodEmail", google: "methodGoogle", staff: "methodStaff", student_id: "methodStudentId" } as const;
+const REQUEST_KEY = { pending: "statusPending", approved: "statusApproved", rejected: "statusRejected", cancelled: "statusCancelled" } as const;
 
 const msg = $("#msg");
 let me: Me;
@@ -82,6 +94,62 @@ await load();
     show(msg, errorText(e), "error");
   }
 };
+
+function line(label: string, ...parts: (string | Node)[]): HTMLElement {
+  const d = document.createElement("div");
+  d.className = "school-line";
+  const k = document.createElement("span");
+  k.className = "k";
+  k.textContent = label;
+  const v = document.createElement("span");
+  v.append(...parts);
+  d.append(k, v);
+  return d;
+}
+function stateBadge(text: string, kind?: "ok" | "bad"): HTMLElement {
+  const b = document.createElement("span");
+  b.className = kind ? `badge ${kind}` : "badge";
+  b.textContent = text;
+  return b;
+}
+
+/** Read-only school section: per region the declared school, the verification (method, dates, state) and the newest student-ID request. */
+function renderSchools(view: SchoolView | undefined): void {
+  const list = $("#school-list");
+  list.replaceChildren();
+  if (!view) return void list.append(emptyNote(t("schoolLoadFailed")));
+  const regions = [...new Set([...view.declared, ...view.verifications, ...view.studentIdRequests].map((x) => x.regionCode))].sort();
+  if (!regions.length) return void list.append(emptyNote(t("schoolEmpty")));
+  const nameOf = (id: string) => schoolName(view.schools[id], lang, t("schoolUnknown"));
+  for (const region of regions) {
+    const declared = view.declared.find((d) => d.regionCode === region);
+    const ver = view.verifications.find((v) => v.regionCode === region);
+    const req = view.studentIdRequests.find((r) => r.regionCode === region);
+    const card = document.createElement("div");
+    card.className = "school-card";
+    const head = document.createElement("div");
+    head.className = "school-head";
+    const title = document.createElement("strong");
+    title.textContent = nameOf((declared ?? ver ?? req!).schoolId);
+    head.append(title, stateBadge(region));
+    card.append(head);
+    if (declared) card.append(line(t("schoolDeclared"), nameOf(declared.schoolId)));
+    if (ver) {
+      const expired = ver.active && !ver.live;
+      const state = !ver.active ? t("stateRevoked") : expired ? t("stateExpired") : t("stateActive");
+      const detail = [t("schoolVerifiedVia", { method: t(METHOD_KEY[ver.method]), time: fmtTime(ver.verifiedAt) }), ver.expiresAt ? t("schoolExpiresAt", { time: fmtTime(ver.expiresAt) }) : t("schoolNoExpiry")];
+      const campus = maskEmail(ver.eduEmail);
+      if (campus) detail.push(t("schoolCampusEmail", { email: campus }));
+      card.append(line(t("schoolVerification"), stateBadge(state, ver.live ? "ok" : "bad"), " ", detail.join(". ")));
+    } else card.append(line(t("schoolVerification"), t("schoolNotVerified")));
+    if (req) {
+      const text = [t("schoolIdRequestAt", { status: t(REQUEST_KEY[req.status]), time: fmtTime(req.createdAt) })];
+      if (req.status === "rejected" && req.rejectReason) text.push(t("schoolIdRejected", { reason: req.rejectReason }));
+      card.append(line(t("schoolIdRequest"), stateBadge(t(REQUEST_KEY[req.status]), req.status === "approved" ? "ok" : req.status === "rejected" ? "bad" : undefined), " ", text.join(". ")));
+    }
+    list.append(card);
+  }
+}
 
 async function load(): Promise<void> {
   try {
@@ -155,6 +223,8 @@ async function load(): Promise<void> {
       ),
     );
   }
+
+  renderSchools(await api<SchoolView>("GET", "/me/school").catch(() => undefined));
 
   const products = (await api<{ products: { name: string }[] }>("GET", "/me/products")).products;
   const used = $("#product-list");
