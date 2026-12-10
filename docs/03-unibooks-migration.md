@@ -18,6 +18,7 @@ UniBooks 的帳號搬到 UniAuth，**保留使用者 id**（各表外鍵不動�
 | 條款同意 | 不搬；下次登入時依分層條款重新同意 |
 | `avatar_url` | 只收 https，原網址 |
 | 產品標記 | 每位使用者一筆 `user_products(unibooks)` |
+| 學校驗證三組資料 | 見本文最後一節「學校驗證資料」|
 
 username 不回填（UniBooks 沒有）。
 
@@ -45,3 +46,63 @@ wrangler d1 execute UNIAUTH_DB --remote --file import.sql
 4. 在 UniAuth 為 UniBooks 登記 `redirect_uris`、`google_audiences`（`PATCH /admin/clients/unibooks`）。
 
 回復：匯入是單純 `INSERT`，需要重來時刪除 `user_products`、`user_identities`、`users` 內這批 id 的列再重跑；切換前 UniBooks 仍用自己的登入，不受影響。
+
+## 學校驗證資料（信箱驗證、學生證驗證、宣告的學校）
+
+這三組資料已決定搬進 UniAuth（設計見 [06-school-verification.md](06-school-verification.md)）。**在上面的使用者匯入完成之後**才套用（資料列外鍵指向 `users`、`regions`、`schools`）；UniAuth 的學校主檔須已用 `POST /admin/schools/import` 匯入。
+
+### 規則（`api/src/migrate/unibooks-school.ts`）
+
+| UniBooks | UniAuth | 備註 |
+| --- | --- | --- |
+| `schools.id`（整數）| `schools.id`（`TW-NTU`）| 以 `region_code`＋`code` 對應；UniAuth 主檔沒有該校 → 衝突，不匯入 |
+| `region_verifications` | `school_verifications`，id＝`ub-rv-<原 id>` | `edu_email` 轉小寫；`method` 空值時依有無信箱／學號推導並寫入報告的 `notes`；`is_active=0` 照搬，並標 `revoked_reason='migrated: …'`；`expires_at` 空值維持空（永不過期，沿用 UniBooks 語意）|
+| `student_id_verifications` | `student_id_requests`，id 沿用原 UUID | 學號正規化；`pending` 的 `image_key` 改成 `student-ids/<user>/<id>.<ext>` 並列入照片清單；已決定者 UniBooks 已刪圖，`image_key` 為 NULL |
+| `user_schools` | `user_schools` | |
+| `users.school_prompted_at` | `users.school_prompted_at` | 只在 UniAuth 該欄為空時寫入 |
+| 已刪除使用者的列、不在 `users` 匯出內的列 | 不匯入 | 列入 `skipped`，不算衝突 |
+
+**衝突一律列入報告、略過該列、不猜**（結束碼 1，修好來源或決定後重跑）：學校對不上或不在 UniAuth 主檔、列的地區與學校地區不符、同使用者同地區多筆驗證、`edu_email` 重複（轉小寫後）、同使用者同地區多筆 `pending`、同校同學號多筆 `approved`、學號或狀態或日期格式不合法。
+
+所有寫入都是 `INSERT OR IGNORE`（決定性 id），可以重跑；`school_prompted_at` 的 UPDATE 也冪等。
+
+### 步驟
+
+```bash
+# 1. 從 UniBooks 匯出（遠端 D1），再從 UniAuth 匯出學校 id
+for t in schools users region_verifications student_id_verifications user_schools; do
+  wrangler d1 execute <unibooks-db> --remote --json --command "SELECT * FROM $t" > exports/$t.json
+done
+wrangler d1 execute uniauth --remote --json --command "SELECT id FROM schools" > exports/uniauth-schools.json
+
+# 2. 產生 SQL、報告與照片清單（不寫任何資料庫與 bucket）
+node api/scripts/migrate-unibooks-school.mjs exports out
+#   out/school-import.sql  out/school-report.json（counts、conflicts、skippedRows、notes）  out/school-photos.json
+
+# 3. 先套到本機或預備環境驗證，再正式套用
+wrangler d1 execute UNIAUTH_DB --local --file out/school-import.sql
+wrangler d1 execute uniauth --remote --file out/school-import.sql
+```
+
+`users.json` 要包含 `id`、`deleted_at`、`school_prompted_at`（`SELECT *` 即可）。
+
+### 照片搬運（只有 `pending` 申請有照片）
+
+工具不碰 R2。`out/school-photos.json` 是 `[{requestId, userId, from, to}]`：`from` 是 UniBooks 私有 bucket 的 key，`to` 是 UniAuth `uniauth-student-ids` 的 key（資料列的 `image_key` 已經寫成它）。
+
+```bash
+# 逐筆：取下 → 放進 UniAuth bucket → 刪本機暫存（照片屬個資，不要留在本機）
+jq -c '.[]' out/school-photos.json | while read -r row; do
+  from=$(jq -r .from <<<"$row"); to=$(jq -r .to <<<"$row"); tmp=$(mktemp)
+  wrangler r2 object get "<unibooks-private-bucket>/$from" --remote --file "$tmp" &&
+  wrangler r2 object put "uniauth-student-ids/$to" --remote --file "$tmp" --content-type "$(file -b --mime-type "$tmp")"
+  rm -f "$tmp"
+done
+```
+
+- 清單為空就不用搬。數量很大時改用 R2 的 S3 相容 API 批次複製。
+- 搬完以 `SELECT id FROM student_id_requests WHERE status='pending' AND image_key IS NOT NULL` 對照 bucket 內物件；缺的照片，審核者看不到圖（後台 `hasImage:true` 但讀取 404），請該使用者取消後重傳。
+- 切換流程建議：UniBooks 進維護模式 → 重新匯出（第 1 步）→ 套用 SQL → 搬照片 → UniBooks 切到呼叫 UniAuth 的學校 RPC。切換後 UniBooks 的三張舊表不再寫入，保留一個版本期間作為回復依據後再刪。
+- 已搬走的資料**不會**寄任何通知信；到期提醒由 UniAuth 每日 cron 依 `expires_at` 重新計算（`expiry_reminded_for` 照搬，所以已提醒過的這一輪不會重寄）。
+
+回復：刪除 `school_verifications`（`id LIKE 'ub-rv-%'`）與清單內的 `student_id_requests`、`user_schools` 對應列，並刪除 bucket 內搬入的物件後重跑；UniBooks 在切換前仍使用自己的舊表，不受影響。
