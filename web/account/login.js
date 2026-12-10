@@ -6,6 +6,7 @@ import {
   getAssertion,
   goto,
   googleButton,
+  appleButton,
   passkeysSupported,
   returnTarget,
   show,
@@ -44,6 +45,19 @@ $("#form").addEventListener("submit", (ev) => {
     ),
   );
 });
+
+await appleButton($("#apple"), (credential, nonce, name) =>
+  run(async () =>
+    finishSignIn(
+      await api("POST", "/auth/apple", {
+        credential,
+        nonce,
+        ...(name ? { name } : {}),
+      }),
+      done,
+    ),
+  ),
+);
 
 await googleButton($("#google"), (credential, nonce) =>
   run(async () =>

@@ -279,3 +279,42 @@ export async function finishSignIn(result, onDone) {
   }
   onDone();
 }
+
+/** Render a "Sign in with Apple" button (Apple JS, popup). `onCredential(identityToken, rawNonce, name)`. Returns false when off. */
+export async function appleButton(button, onCredential) {
+  const { apple_services_id: servicesId } = await config();
+  if (!servicesId) return false;
+  await new Promise((resolve, reject) => {
+    if (window.AppleID) return resolve();
+    const s = document.createElement("script");
+    s.src =
+      "https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js";
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.append(s);
+  });
+  button.classList.remove("hidden");
+  button.addEventListener("click", async () => {
+    const n = await nonceHash();
+    window.AppleID.auth.init({
+      clientId: servicesId,
+      scope: "name email",
+      redirectURI: location.origin + "/account/login",
+      usePopup: true,
+      nonce: n.hashed,
+    });
+    try {
+      const r = await window.AppleID.auth.signIn();
+      const name = r.user?.name
+        ? [r.user.name.firstName, r.user.name.lastName]
+            .filter(Boolean)
+            .join(" ")
+        : undefined;
+      await onCredential(r.authorization.id_token, n.raw, name);
+    } catch (e) {
+      // Closing the popup is not an error worth showing.
+      if (e?.error !== "popup_closed_by_user") throw e;
+    }
+  });
+  return true;
+}
