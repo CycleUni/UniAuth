@@ -1,0 +1,4 @@
+# The three administration pages moved into the admin app (admin/, served under /account/admin).
+/account/admin-terms /account/admin/terms 301
+/account/admin-school-ids /account/admin/student-ids 301
+/account/admin-school-verifications /account/admin/verifications 301

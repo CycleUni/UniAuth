@@ -1,10 +1,10 @@
 /*
  * CycleUni account pages. Plan, sources and decisions: docs/05-web-design.md.
- * Order matters: tokens, then base, then the components, then the pages. tokens, base, components and admin travel together
- * to the separate admin project; account is specific to these pages.
+ * Order matters: tokens, then base, then the components, then the pages. tokens, base and components are also imported by the separate admin project (admin/); product.css and account.css are
+ * specific to these pages.
  */
 @import "./tokens.css";
 @import "./base.css";
 @import "./components.css";
+@import "./product.css";
 @import "./account.css";
-@import "./admin.css";

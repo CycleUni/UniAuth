@@ -10,3 +10,5 @@ web/dist
 web/.astro
 web/public/account/brand/cycleuni
 admin/public/brand/cycleuni
+admin/dist
+admin/.astro

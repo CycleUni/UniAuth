@@ -33,11 +33,6 @@ main.narrow::before {
   gap: var(--space-3);
   margin-bottom: var(--space-5);
 }
-.auth-head .product-mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 11px;
-}
 .auth-head h1 {
   min-width: 0;
 }
@@ -373,11 +368,6 @@ main.wide {
 }
 #google-link:empty {
   margin: 0;
-}
-#product-list .row > div:first-child {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
 }
 /* School section: one block per region (name, state badge, then labelled lines), ruled like the rows above it */
 .schools:empty {

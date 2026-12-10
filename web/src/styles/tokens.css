@@ -1,5 +1,7 @@
 /*
- * CycleUni account pages: design tokens. Plan and sources: docs/05-web-design.md.
+ * THE visual tokens of the hosted pages and the admin app (colors, type, space, shape, elevation, motion). Components and pages
+ * read these only; a re-skin starts and ends here. Product-specific styling lives only in product.css.
+ * Brand kit (CycleUni-logo): ink #1C2140, paper #F5F1E8, signal #E5533C. Plan and sources: docs/05-web-design.md.
  *
  * These are UniBooks' tokens (client/src/styles.css), same names and values, so the account pages are the same family as
  * the products: white page, warm paper bands, ink text, two line weights, deep green accent, 6px controls. Components read
@@ -12,32 +14,22 @@
  *     that know which product the visitor is signing in to; every other page keeps the green.
  */
 
-@font-face {
-  /* Subset of Fraunces 600 (SIL OFL 1.1, https://fonts.google.com/specimen/Fraunces), fetched from Google Fonts with
-     text=CycleUniBooksCou. Only the letters of the three brand names; used for wordmarks and nothing else. */
-  font-family: "Fraunces";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("/account/fonts/fraunces-600-subset.woff2") format("woff2");
-  unicode-range: U+42-43, U+55, U+63, U+65, U+69, U+6b-6c, U+6e-6f, U+73, U+75, U+79;
-}
-
 :root {
   color-scheme: light dark;
 
   /* Color: used books, kraft paper, library (UniBooks) */
-  --ink: #1f2933;
+  --ink: #1c2140; /* CycleUni brand navy */
   --ink-soft: #4a555f;
   --muted: #647079;
   --paper: #ffffff; /* the page */
-  --paper-warm: #f7f5f0; /* bands and quiet grounds */
+  --paper-warm: #f5f1e8; /* CycleUni brand off-white */ /* bands and quiet grounds */
   --line: #d9d4cb; /* decorative rules only (1.48:1) */
   --line-strong: #948a76; /* every edge of something interactive (3.4:1) */
   --surface-card: #ffffff;
   --surface-raised: #ffffff; /* dialogs, popovers */
   --surface-raised-border: #d9d4cb;
 
+  --signal: #e5533c; /* CycleUni brand tomato red: the dot of the mark; use sparingly */
   --accent: #1e5c46;
   --accent-ink: #14402f;
   --accent-soft: #e7f0ea;
@@ -63,7 +55,6 @@
      self-hosted, see docs/05 section 14). Serif is for the one hero line of a page; wordmarks use Fraunces. */
   --font: "Noto Sans TC", -apple-system, "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
   --font-serif: "Noto Serif TC", "Songti TC", "PMingLiU", Georgia, "Times New Roman", serif;
-  --font-wordmark: "Fraunces", "Noto Serif TC", "Songti TC", Georgia, serif;
   --text-3xl: 32px;
   --text-2xl: 24px;
   --text-xl: 20px;
@@ -98,6 +89,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --ink: #ede8de;
+    --signal: #ef7a66;
     --ink-soft: #c4bdb0;
     --muted: #9b9488;
     --paper: #181716;
@@ -126,27 +118,5 @@
     --backdrop: rgb(0 0 0 / 0.65);
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 24px -12px rgb(0 0 0 / 0.6);
     --shadow-card-lg: 0 2px 4px rgb(0 0 0 / 0.5), 0 16px 32px -10px rgb(0 0 0 / 0.7);
-  }
-}
-
-/* A sign-in for UniCou wears UniCou's blue (set by the page script from the return target / client_id). */
-html[data-product="unicou"] {
-  --accent: #264a7a;
-  --accent-ink: #1b3659;
-  --accent-soft: #e6ecf4;
-  --on-accent: #ffffff;
-  --btn-primary-bg: #264a7a;
-  --btn-primary-ink: #ffffff;
-  --btn-primary-bg-hover: #1b3659;
-}
-@media (prefers-color-scheme: dark) {
-  html[data-product="unicou"] {
-    --accent: #8fb0e8;
-    --accent-ink: #b5cbf0;
-    --accent-soft: #1d2735;
-    --on-accent: #181716;
-    --btn-primary-bg: #36609a;
-    --btn-primary-ink: #f2f6fb;
-    --btn-primary-bg-hover: #2b4f82;
   }
 }

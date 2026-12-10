@@ -1,0 +1,63 @@
+/*
+ * Product context, in one place so it can be restyled or removed as a unit: the product mark (UniBooks, UniCou) in the sign-in
+ * card head and in the product list, and the accent switch of a sign-in that is for UniCou (html[data-product]).
+ * Set by lib/products.ts. Nothing else in the styles knows about products.
+ */
+/* A sign-in for UniCou wears UniCou's blue (set by the page script from the return target / client_id). */
+html[data-product="unicou"] {
+  --accent: #264a7a;
+  --accent-ink: #1b3659;
+  --accent-soft: #e6ecf4;
+  --on-accent: #ffffff;
+  --btn-primary-bg: #264a7a;
+  --btn-primary-ink: #ffffff;
+  --btn-primary-bg-hover: #1b3659;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-product="unicou"] {
+    --accent: #8fb0e8;
+    --accent-ink: #b5cbf0;
+    --accent-soft: #1d2735;
+    --on-accent: #181716;
+    --btn-primary-bg: #36609a;
+    --btn-primary-ink: #f2f6fb;
+    --btn-primary-bg-hover: #2b4f82;
+  }
+}
+
+/* A product's mark, from the product's own brand files (public/account/brand). Set data-product on the element. */
+.product-mark {
+  flex: none;
+  display: inline-block;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: center / contain no-repeat;
+}
+.product-mark[data-product="unibooks"] {
+  background-image: url("/account/brand/unibooks.svg");
+}
+.product-mark[data-product="unicou"] {
+  background-image: url("/account/brand/unicou.svg");
+}
+@media (prefers-color-scheme: dark) {
+  .product-mark[data-product="unibooks"] {
+    background-image: url("/account/brand/unibooks-dark.svg");
+  }
+  .product-mark[data-product="unicou"] {
+    background-image: url("/account/brand/unicou-dark.svg");
+  }
+}
+
+
+.auth-head .product-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+}
+
+#product-list .row > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}

@@ -7,6 +7,17 @@ export type Lang = "zh-TW" | "zh-HK" | "en";
 export type { Key };
 
 export const DICTS: Record<Lang, Record<Key, string>> = { "zh-TW": zhTW, "zh-HK": zhHK, en };
+/**
+ * The separate admin project adds its own texts to these dictionaries (admin/src/i18n); a key that already exists here is a
+ * mistake (two texts for one key), so it throws instead of overriding.
+ */
+export function extendDictionaries(extra: Record<Lang, Record<string, string>>): void {
+  for (const lang of Object.keys(extra) as Lang[])
+    for (const [key, text] of Object.entries(extra[lang])) {
+      if (key in DICTS[lang]) throw new Error(`i18n key ${key} exists in both the web and the admin dictionaries`);
+      (DICTS[lang] as Record<string, string>)[key] = text;
+    }
+}
 export const LANGS = Object.keys(DICTS) as Lang[];
 /** localStorage key of the language the person chose. */
 export const LANG_STORAGE_KEY = "uc_lang";

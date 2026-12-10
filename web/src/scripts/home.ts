@@ -1,6 +1,6 @@
 import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
-import { ApiError, api, errorText } from "../lib/api";
+import { ApiError, api, config, errorText } from "../lib/api";
 import { goto } from "../lib/session";
 import { createCredential, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
@@ -88,8 +88,7 @@ const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"
     show(msg, "");
     await withReauth(fn);
     show(msg, ok(), "ok");
-    onLangChange(() => load());
-await load();
+    await load();
   } catch (e) {
     show(msg, errorText(e), "error");
   }
@@ -314,3 +313,18 @@ const spy = new IntersectionObserver(
   { rootMargin: "-10% 0px -70% 0px" },
 );
 for (const s of sections) spy.observe(s);
+
+// The School note links to the products' own sites (from the server's configuration, never written into the page).
+config()
+  .then((c) => {
+    for (const [id, name] of [["unibooks", "UniBooks"], ["unicou", "UniCou"]] as const) {
+      const a = document.querySelector<HTMLAnchorElement>(`#school-link-${id}`);
+      const href = c.about[id];
+      if (a && href) {
+        a.href = href;
+        a.textContent = name;
+        a.hidden = false;
+      }
+    }
+  })
+  .catch(() => undefined);

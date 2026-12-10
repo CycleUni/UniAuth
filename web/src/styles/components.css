@@ -28,12 +28,13 @@ a.brand {
 a.brand:hover {
   color: var(--ink);
 }
-.wordmark {
-  font-family: var(--font-wordmark);
-  font-weight: 600;
-  font-size: var(--text-xl);
-  letter-spacing: -0.01em;
-  line-height: 1;
+.logo {
+  display: block;
+}
+.logo img {
+  display: block;
+  height: 30px;
+  width: auto;
 }
 .scope {
   margin-left: var(--space-3);
@@ -96,8 +97,8 @@ footer.site .foot-brand {
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
 }
-footer.site .wordmark {
-  font-size: var(--text-lg);
+footer.site .logo img {
+  height: 24px;
 }
 footer.site .tagline {
   color: var(--muted);
@@ -448,30 +449,6 @@ button:not(:disabled):active {
   color: var(--muted);
   font-size: var(--text-sm);
   text-align: center;
-}
-
-/* A product's mark, from the product's own brand files (public/account/brand). Set data-product on the element. */
-.product-mark {
-  flex: none;
-  display: inline-block;
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
-  background: center / contain no-repeat;
-}
-.product-mark[data-product="unibooks"] {
-  background-image: url("/account/brand/unibooks.svg");
-}
-.product-mark[data-product="unicou"] {
-  background-image: url("/account/brand/unicou.svg");
-}
-@media (prefers-color-scheme: dark) {
-  .product-mark[data-product="unibooks"] {
-    background-image: url("/account/brand/unibooks-dark.svg");
-  }
-  .product-mark[data-product="unicou"] {
-    background-image: url("/account/brand/unicou-dark.svg");
-  }
 }
 
 /* ---------- Dialogs ---------- */
