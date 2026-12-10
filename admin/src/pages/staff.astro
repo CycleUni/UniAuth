@@ -1,0 +1,58 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { zh } from "../i18n";
+---
+
+<Layout titleKey="navStaff" current="staff">
+  <div class="page-head">
+    <h1 data-t="navStaff">{zh.navStaff}</h1>
+    <div class="actions"><button id="grant-open" type="button" data-t="staffGrant" hidden>{zh.staffGrant}</button></div>
+  </div>
+  <form id="filters" class="filters">
+    <div class="field">
+      <label for="f-role" data-t="staffRole">{zh.staffRole}</label>
+      <select id="f-role"></select>
+    </div>
+    <div class="field">
+      <label for="f-user" data-t="filterUser">{zh.filterUser}</label>
+      <input id="f-user" type="text" maxlength="64" autocomplete="off" />
+    </div>
+    <button type="submit" class="secondary" data-t="filterApply">{zh.filterApply}</button>
+  </form>
+  <p id="msg" class="msg" role="status"></p>
+  <div id="items"></div>
+  <dialog id="grant" slot="after" class="narrow" aria-labelledby="grant-title">
+    <form id="grant-form" class="stack">
+      <h2 id="grant-title" data-t="staffGrant">{zh.staffGrant}</h2>
+      <p id="grant-msg" class="msg" role="alert"></p>
+      <div class="field">
+        <label for="g-find" data-t="staffFindUser">{zh.staffFindUser}</label>
+        <div class="actions">
+          <input id="g-find" type="search" maxlength="100" autocomplete="off" />
+          <button id="g-search" type="button" class="secondary" data-t="search">{zh.search}</button>
+        </div>
+        <select id="g-user" size="4" aria-label="" data-tl="staffFindUser"></select>
+      </div>
+      <div class="field">
+        <label for="g-role" data-t="staffRole">{zh.staffRole}</label>
+        <select id="g-role"></select>
+        <p id="g-perms" class="hint"></p>
+      </div>
+      <div class="field" id="g-scope-type-wrap">
+        <label for="g-scope-type" data-t="staffScopeType">{zh.staffScopeType}</label>
+        <select id="g-scope-type"></select>
+      </div>
+      <div class="field" id="g-scope-value-wrap">
+        <label for="g-scope-value" data-t="staffScopeValue">{zh.staffScopeValue}</label>
+        <select id="g-scope-value"></select>
+      </div>
+      <div class="actions">
+        <button id="g-ok" type="submit" data-t="staffGrant">{zh.staffGrant}</button>
+        <button id="g-cancel" type="button" class="secondary" data-t="cancel">{zh.cancel}</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    import "../scripts/staff";
+  </script>
+</Layout>

@@ -1,0 +1,137 @@
+// DOM helpers: web's `$` and `show` plus the small element builders the admin lists use.
+import { t } from "../i18n/runtime";
+import { $, show } from "@web/lib/dom";
+export { $, show } from "@web/lib/dom";
+
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+export function button(label: string, onClick: () => unknown, cls = "secondary small"): HTMLButtonElement {
+  const b = el("button", label, cls);
+  b.type = "button";
+  b.addEventListener("click", (ev) => {
+    ev.stopPropagation(); // a button inside a clickable table row must not also open the row
+    void onClick();
+  });
+  return b;
+}
+
+export type Tone = "ok" | "bad" | "warn";
+/** A status pill (the table's state column). */
+export function badge(text: string, tone?: Tone): HTMLSpanElement {
+  return el("span", text, tone ? `badge ${tone}` : "badge");
+}
+
+/** The person as the list shows them: name and email, whichever exist. */
+export const who = (u: { displayName?: string | null; email?: string | null }): string => [u.displayName, u.email].filter(Boolean).join(", ");
+
+/** A "label | value" row of a definition list. */
+export function fact(dl: HTMLElement, label: string, ...values: (string | Node)[]): void {
+  const dd = el("dd");
+  dd.append(...values);
+  const row = el("div");
+  row.append(el("dt", label), dd);
+  dl.append(row);
+}
+
+export function code(text: string): HTMLElement {
+  return el("code", text);
+}
+
+export interface Column<T> {
+  /** Dictionary key of the header. */
+  key: string;
+  cell: (row: T) => string | Node;
+  nowrap?: boolean;
+}
+
+/** A dense table; a row with `onOpen` is clickable and keyboard-operable (Enter on the focused row). */
+export function table<T>(cols: Column<T>[], rows: T[], onOpen?: (row: T) => unknown): HTMLElement {
+  const wrap = el("div", undefined, "table-container");
+  const tbl = el("table", undefined, onOpen ? "admin-table clickable" : "admin-table");
+  const head = el("tr");
+  for (const c of cols) {
+    const th = el("th", t(c.key), c.nowrap ? "nowrap" : undefined);
+    th.scope = "col";
+    head.append(th);
+  }
+  const thead = el("thead");
+  thead.append(head);
+  const body = el("tbody");
+  for (const r of rows) {
+    const tr = el("tr");
+    for (const c of cols) {
+      const td = el("td", undefined, c.nowrap ? "nowrap" : undefined);
+      td.append(c.cell(r));
+      tr.append(td);
+    }
+    if (onOpen) {
+      tr.tabIndex = 0;
+      tr.addEventListener("click", () => void onOpen(r));
+      tr.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && ev.target === tr) void onOpen(r);
+      });
+    }
+    body.append(tr);
+  }
+  tbl.append(thead, body);
+  wrap.append(tbl);
+  return wrap;
+}
+
+/** Text that says the list is empty. */
+export const emptyNote = (key = "listEmpty"): HTMLElement => el("p", t(key), "empty");
+
+/** Value of a form control by id. */
+export const val = (id: string): string => (document.getElementById(id) as HTMLInputElement).value.trim();
+/** Lines of a textarea, trimmed, blanks dropped. */
+export const lines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+/** A docked drawer (components/Drawer.astro): returns its body and open/close. */
+export function drawer(id = "drawer") {
+  const dlg = $<HTMLDialogElement>(`#${id}`);
+  $(`#${id}-close`).addEventListener("click", () => dlg.close());
+  return { dlg, body: $(`#${id}-body`), title: $(`#${id}-title`), open: () => dlg.showModal(), close: () => dlg.close() };
+}
+
+/**
+ * A reason dialog (components/ReasonDialog.astro). `submit` gets the written reason; an empty one is refused here, a failure
+ * stays in the dialog. Returns `open(text)`, `text` being the sentence that says what is about to happen.
+ */
+export function reasonDialog(id: string, submit: (reason: string) => Promise<void>, fail: (e: unknown) => string, requiredText: () => string) {
+  const dlg = $<HTMLDialogElement>(`#${id}`);
+  const msg = $(`#${id}-msg`);
+  const reason = $<HTMLTextAreaElement>(`#${id}-reason`);
+  const ok = $<HTMLButtonElement>(`#${id}-ok`);
+  $(`#${id}-form`).addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const why = reason.value.trim();
+    if (!why) return show(msg, requiredText(), "error");
+    ok.disabled = true;
+    try {
+      await submit(why);
+      dlg.close();
+    } catch (e) {
+      show(msg, fail(e), "error");
+    } finally {
+      ok.disabled = false;
+    }
+  });
+  $(`#${id}-cancel`).addEventListener("click", () => dlg.close());
+  return {
+    open(text: string) {
+      reason.value = "";
+      show(msg, "");
+      $(`#${id}-text`).textContent = text;
+      dlg.showModal();
+    },
+    setText(text: string) {
+      $(`#${id}-text`).textContent = text;
+    },
+    dlg,
+  };
+}

@@ -1,0 +1,55 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Drawer from "../components/Drawer.astro";
+import { zh } from "../i18n";
+---
+
+<Layout titleKey="navSchools" current="schools">
+  <div class="page-head">
+    <h1 data-t="navSchools">{zh.navSchools}</h1>
+    <div class="actions">
+      <button id="add" type="button" data-t="schoolAdd" hidden>{zh.schoolAdd}</button>
+      <button id="import" type="button" class="secondary" data-t="schoolImport" hidden>{zh.schoolImport}</button>
+    </div>
+  </div>
+  <form id="filters" class="filters">
+    <div class="field grow">
+      <label for="f-text" data-t="schoolSearch">{zh.schoolSearch}</label>
+      <input id="f-text" type="search" maxlength="60" autocomplete="off" />
+    </div>
+    <div class="field">
+      <label for="f-region" data-t="filterRegion">{zh.filterRegion}</label>
+      <select id="f-region"></select>
+    </div>
+    <div class="field">
+      <label for="f-state" data-t="schoolState">{zh.schoolState}</label>
+      <select id="f-state">
+        <option value="" data-t="filterAll">{zh.filterAll}</option>
+        <option value="1" data-t="schoolOpen">{zh.schoolOpen}</option>
+        <option value="0" data-t="schoolClosed">{zh.schoolClosed}</option>
+      </select>
+    </div>
+  </form>
+  <p id="msg" class="msg" role="status"></p>
+  <p id="count" class="muted"></p>
+  <div id="items"></div>
+  <Drawer titleKey="schoolDetail" slot="after" />
+  <Drawer id="bulk" titleKey="schoolImport" slot="after">
+    <form id="bulk-form" class="stack">
+      <p class="muted" data-t="schoolImportHelp">{zh.schoolImportHelp}</p>
+      <div class="field">
+        <label for="bulk-json" data-t="schoolImportJson">{zh.schoolImportJson}</label>
+        <textarea id="bulk-json" class="mono" rows="10" spellcheck="false"></textarea>
+      </div>
+      <p id="bulk-msg" class="msg" role="alert"></p>
+      <div id="bulk-report"></div>
+      <div class="actions">
+        <button id="bulk-preview" type="submit" class="secondary" data-t="schoolPreview">{zh.schoolPreview}</button>
+        <button id="bulk-apply" type="button" data-t="schoolApply" hidden>{zh.schoolApply}</button>
+      </div>
+    </form>
+  </Drawer>
+  <script>
+    import "../scripts/schools";
+  </script>
+</Layout>

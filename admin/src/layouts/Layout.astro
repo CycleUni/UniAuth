@@ -1,0 +1,84 @@
+---
+// The one shell of every admin page: header (CycleUni wordmark, who is signed in, language), the navigation (drawn hidden; lib/shell.ts
+// reveals only what GET /admin/me permits), and the page content. Static text is zh-TW from the dictionary; the page script
+// switches to the chosen language and, until then, the stylesheet hides translatable text (no flash of the wrong language).
+import "../styles/admin.css";
+import { zh } from "../i18n";
+import { GROUPS, NAV, hrefOf } from "../nav";
+
+interface Props {
+  /** Dictionary key of the page title. */
+  titleKey: string;
+  /** Which NAV item is the current page. */
+  current: string;
+}
+const { titleKey, current } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
+---
+
+<!doctype html>
+<html lang="zh-TW" data-title={titleKey}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <title>{zh[titleKey]} | {zh.adminTitle}</title>
+    <link rel="icon" href={`${base}/brand/cycleuni/cycleuni-icon-transparent-light.svg`} type="image/svg+xml" />
+    <script is:inline src="/account/boot.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main" data-t="skipToContent">{zh.skipToContent}</a>
+    <header class="site">
+      <div class="column">
+        <a class="brand" href={base}>
+          <picture class="logo"><source media="(prefers-color-scheme: dark)" srcset={`${logo}-dark.svg`} /><img src={`${logo}-light.svg`} alt={zh.brand} /></picture>
+          <span class="scope" data-t="adminTitle">{zh.adminTitle}</span>
+        </a>
+        <div class="who">
+          <span class="name" id="who-name"></span>
+          <a href="/account" data-t="navAccount">{zh.navAccount}</a>
+          <div class="lang">
+            <label for="lang-switch" class="sr-only" data-t="language">{zh.language}</label>
+            <select id="lang-switch">
+              <option value="zh-TW" data-t="langZhTW">{zh.langZhTW}</option>
+              <option value="zh-HK" data-t="langZhHK">{zh.langZhHK}</option>
+              <option value="en" data-t="langEn">{zh.langEn}</option>
+            </select>
+          </div>
+          <button id="menu" type="button" class="secondary small" aria-controls="sidebar" aria-expanded="false" data-t="menu">{zh.menu}</button>
+        </div>
+      </div>
+    </header>
+    <div class="shell">
+      <nav id="sidebar" class="sidebar" data-tl="adminNav" aria-label={zh.adminNav} hidden>
+        {
+          GROUPS.map((g) => (
+            <div class="nav-group" data-group={g} hidden>
+              <h2 data-t={g}>{zh[g]}</h2>
+              <ul>
+                {NAV.filter((i) => i.group === g).map((i) => (
+                  <li data-perm={i.perm ?? "*"}>
+                    <a href={hrefOf(i)} aria-current={i.id === current ? "page" : undefined}>
+                      <span data-t={i.key}>{zh[i.key]}</span>
+                      {i.id === "student-ids" && <span id="nav-pending" class="count" hidden />}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        }
+      </nav>
+      <main id="main" class="content" tabindex="-1">
+        <p id="boot-msg" class="msg loading" role="status" data-t="working">{zh.working}</p>
+        <div id="state" class="state" hidden></div>
+        <div id="page" hidden>
+          <slot />
+        </div>
+      </main>
+    </div>
+    <slot name="after" />
+  </body>
+</html>

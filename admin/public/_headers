@@ -1,0 +1,9 @@
+# Merged by the root `npm run merge:admin` into web/dist/_headers (absolute paths on purpose). /account/* (web's rule) also
+# matches these pages and its headers are added too; browsers enforce every Content-Security-Policy they receive, so this
+# stricter one wins and the single-value headers (nosniff, referrer, cache) are left to web's rule so they are not duplicated.
+# No third-party script, style, frame or connection: the admin app only talks to its own origin.
+/account/admin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
+
+/account/admin/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'

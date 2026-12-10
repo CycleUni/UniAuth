@@ -1,0 +1,29 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { zh } from "../i18n";
+---
+
+<Layout titleKey="navAudit" current="audit">
+  <div class="page-head"><h1 data-t="navAudit">{zh.navAudit}</h1></div>
+  <form id="filters" class="filters">
+    <div class="field">
+      <label for="f-action" data-t="auditAction">{zh.auditAction}</label>
+      <input id="f-action" type="text" maxlength="60" autocomplete="off" placeholder="admin." />
+    </div>
+    <div class="field">
+      <label for="f-actor" data-t="auditActor">{zh.auditActor}</label>
+      <input id="f-actor" type="text" maxlength="64" autocomplete="off" />
+    </div>
+    <div class="field">
+      <label for="f-target" data-t="auditTarget">{zh.auditTarget}</label>
+      <input id="f-target" type="text" maxlength="64" autocomplete="off" />
+    </div>
+    <button type="submit" class="secondary" data-t="filterApply">{zh.filterApply}</button>
+  </form>
+  <p id="msg" class="msg" role="status"></p>
+  <div id="items"></div>
+  <p class="more"><button id="more" type="button" class="secondary" data-t="loadMore" hidden>{zh.loadMore}</button></p>
+  <script>
+    import "../scripts/audit";
+  </script>
+</Layout>

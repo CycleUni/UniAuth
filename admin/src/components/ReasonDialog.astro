@@ -1,0 +1,28 @@
+---
+// A small confirmation dialog that needs a written reason (lock an account, reject a request, revoke a verification).
+import { zh } from "../i18n";
+interface Props {
+  id: string;
+  titleKey: string;
+  labelKey: string;
+  okKey: string;
+  max?: number;
+}
+const { id, titleKey, labelKey, okKey, max = 200 } = Astro.props;
+---
+
+<dialog id={id} class="narrow" aria-labelledby={`${id}-title`}>
+  <form id={`${id}-form`} class="stack">
+    <h2 id={`${id}-title`} data-t={titleKey}>{zh[titleKey]}</h2>
+    <p id={`${id}-text`}></p>
+    <p id={`${id}-msg`} class="msg" role="alert"></p>
+    <div class="field">
+      <label for={`${id}-reason`} data-t={labelKey}>{zh[labelKey]}</label>
+      <textarea id={`${id}-reason`} rows="3" maxlength={max}></textarea>
+    </div>
+    <div class="actions">
+      <button id={`${id}-ok`} type="submit" class="danger" data-t={okKey}>{zh[okKey]}</button>
+      <button id={`${id}-cancel`} type="button" class="secondary" data-t="cancel">{zh.cancel}</button>
+    </div>
+  </form>
+</dialog>

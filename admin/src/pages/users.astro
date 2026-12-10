@@ -1,0 +1,24 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Drawer from "../components/Drawer.astro";
+import ReasonDialog from "../components/ReasonDialog.astro";
+import { zh } from "../i18n";
+---
+
+<Layout titleKey="navUsers" current="users">
+  <div class="page-head"><h1 data-t="navUsers">{zh.navUsers}</h1></div>
+  <form id="filters" class="filters">
+    <div class="field grow">
+      <label for="q" data-t="usersSearch">{zh.usersSearch}</label>
+      <input id="q" type="search" minlength="2" maxlength="100" autocomplete="off" required />
+    </div>
+    <button type="submit" data-t="search">{zh.search}</button>
+  </form>
+  <p id="msg" class="msg" role="status"></p>
+  <div id="items"></div>
+  <Drawer titleKey="userDetail" slot="after" />
+  <ReasonDialog slot="after" id="lock" titleKey="lockTitle" labelKey="lockReason" okKey="lock" />
+  <script>
+    import "../scripts/users";
+  </script>
+</Layout>

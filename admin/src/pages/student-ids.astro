@@ -1,0 +1,57 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Drawer from "../components/Drawer.astro";
+import { zh } from "../i18n";
+---
+
+<Layout titleKey="navStudentIds" current="student-ids">
+  <div class="page-head"><h1 data-t="navStudentIds">{zh.navStudentIds}</h1></div>
+  <p id="scope-notice" class="notice" hidden></p>
+  <form id="filters" class="filters">
+    <div class="field">
+      <label for="f-status" data-t="filterStatus">{zh.filterStatus}</label>
+      <select id="f-status">
+        <option value="" data-t="filterAll">{zh.filterAll}</option>
+        <option value="pending" data-t="statusPending" selected>{zh.statusPending}</option>
+        <option value="approved" data-t="statusApproved">{zh.statusApproved}</option>
+        <option value="rejected" data-t="statusRejected">{zh.statusRejected}</option>
+        <option value="cancelled" data-t="statusCancelled">{zh.statusCancelled}</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-region" data-t="filterRegion">{zh.filterRegion}</label>
+      <select id="f-region"></select>
+    </div>
+    <div class="field">
+      <label for="f-school" data-t="filterSchool">{zh.filterSchool}</label>
+      <input id="f-school" type="text" maxlength="40" autocomplete="off" />
+    </div>
+    <button type="submit" class="secondary" data-t="filterApply">{zh.filterApply}</button>
+  </form>
+  <p id="msg" class="msg" role="status"></p>
+  <p id="pending-count" class="muted"></p>
+  <div id="items"></div>
+  <p class="more"><button id="more" type="button" class="secondary" data-t="loadMore" hidden>{zh.loadMore}</button></p>
+  <Drawer titleKey="reqDetailTitle" slot="after">
+    <dl id="d-facts" class="facts"></dl>
+    <div id="d-photo" class="photo">
+      <h3 data-t="detailImage">{zh.detailImage}</h3>
+      <p id="d-photo-msg" class="muted"></p>
+      <img id="d-img" alt="" hidden />
+    </div>
+    <p id="d-msg" class="msg" role="alert"></p>
+    <form id="d-form" class="stack" hidden>
+      <div class="field">
+        <label for="d-reason" data-t="rejectReason">{zh.rejectReason}</label>
+        <textarea id="d-reason" rows="3" maxlength="500"></textarea>
+      </div>
+      <div class="actions">
+        <button id="d-approve" type="button" data-t="approve">{zh.approve}</button>
+        <button id="d-reject" type="submit" class="danger" data-t="reject">{zh.reject}</button>
+      </div>
+    </form>
+  </Drawer>
+  <script>
+    import "../scripts/student-ids";
+  </script>
+</Layout>

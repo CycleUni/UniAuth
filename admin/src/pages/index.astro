@@ -1,0 +1,29 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { zh } from "../i18n";
+---
+
+<Layout titleKey="navDashboard" current="dashboard">
+  <div class="page-head"><h1 data-t="navDashboard">{zh.navDashboard}</h1></div>
+  <div class="cards">
+    <section class="card" id="card-pending" hidden>
+      <h2 data-t="dashPending">{zh.dashPending}</h2>
+      <p class="big" id="pending-number">0</p>
+      <p class="muted" id="pending-scope"></p>
+      <p><a id="pending-link" href="/account/admin/student-ids" data-t="dashReview">{zh.dashReview}</a></p>
+    </section>
+    <section class="card" id="card-roles">
+      <h2 data-t="dashRoles">{zh.dashRoles}</h2>
+      <ul id="roles"></ul>
+    </section>
+  </div>
+  <section id="audit-section" hidden>
+    <h2 class="section-title" data-t="dashRecent">{zh.dashRecent}</h2>
+    <div id="recent"></div>
+    <p class="more"><a href="/account/admin/audit" data-t="navAudit">{zh.navAudit}</a></p>
+  </section>
+  <p id="msg" class="msg" role="status"></p>
+  <script>
+    import "../scripts/dashboard";
+  </script>
+</Layout>

@@ -1,0 +1,410 @@
+/*
+ * The admin app's stylesheet. Tokens, reset and shared components are web's, imported (not copied) so there is one place to
+ * restyle them: web/src/styles/{tokens,base,components}.css. Everything below reads tokens only; the look is a quiet, dense
+ * utility look (sidebar, tables, filters, pills, drawers). Layout-light: a re-skin is CSS.
+ */
+@import "../../../web/src/styles/tokens.css";
+@import "../../../web/src/styles/base.css";
+@import "../../../web/src/styles/components.css";
+
+/* ---------- Shell ---------- */
+.shell {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-5);
+  max-width: 1280px;
+  margin-inline: auto;
+  padding: var(--space-5) var(--space-4);
+}
+.sidebar {
+  flex: none;
+  width: 220px;
+  position: sticky;
+  top: 76px;
+  max-height: calc(100dvh - 92px);
+  overflow-y: auto;
+}
+.nav-group + .nav-group {
+  margin-top: var(--space-4);
+}
+.nav-group h2 {
+  margin: 0 0 var(--space-1) var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.nav-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nav-group a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-size: var(--text-base);
+  text-decoration: none;
+}
+.nav-group a:hover {
+  background: var(--paper-warm);
+}
+.nav-group a[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--signal);
+  color: var(--paper);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+.content {
+  flex: 1;
+  min-width: 0;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.who .name {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+#menu {
+  display: none;
+}
+@media (max-width: 800px) {
+  .shell {
+    display: block;
+    padding-top: var(--space-4);
+  }
+  #menu {
+    display: inline-flex;
+  }
+  .sidebar {
+    display: none;
+    position: static;
+    max-height: none;
+    margin-bottom: var(--space-4);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    width: auto;
+  }
+  .sidebar.open {
+    display: block;
+  }
+  .who .name {
+    display: none;
+  }
+}
+
+/* ---------- Page ---------- */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.page-head h1 {
+  font-size: var(--text-xl);
+}
+.page-head .actions {
+  margin: 0;
+}
+.state {
+  max-width: 520px;
+  margin: var(--space-7) auto;
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+}
+.state h2 {
+  margin-bottom: var(--space-2);
+}
+.state p + p,
+.state p + .actions {
+  margin-top: var(--space-3);
+}
+.notice {
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-left-width: 4px;
+  border-radius: var(--radius-control);
+  background: var(--paper-warm);
+  font-size: var(--text-sm);
+}
+.notice.warn {
+  border-color: var(--danger);
+}
+
+/* ---------- Filters ---------- */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+  margin-bottom: var(--space-4);
+}
+.filters .field {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+.filters .field.grow {
+  flex: 2 1 14rem;
+}
+.filters label {
+  margin-bottom: var(--space-1);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+.filters button {
+  flex: none;
+}
+
+/* ---------- Tables ---------- */
+.table-container {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+}
+.admin-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  font-size: var(--text-base);
+  text-align: left;
+}
+.admin-table th,
+.admin-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.admin-table th {
+  background: var(--paper-warm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.admin-table th.nowrap,
+.admin-table td.nowrap {
+  white-space: nowrap;
+}
+.admin-table tr:last-child td {
+  border-bottom: 0;
+}
+.admin-table.clickable tbody tr {
+  cursor: pointer;
+}
+.admin-table.clickable tbody tr:hover {
+  background: var(--paper-warm);
+}
+.admin-table code,
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-sm);
+}
+.sub {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.more {
+  margin-top: var(--space-4);
+}
+
+/* ---------- Status pills ---------- */
+.badge.warn {
+  border-color: var(--line-strong);
+  background: var(--paper-warm);
+  color: var(--ink);
+}
+.badge + .badge {
+  margin-left: var(--space-1);
+}
+
+/* ---------- Drawer (a dialog docked to the right; full screen on a phone) ---------- */
+dialog.drawer {
+  width: min(560px, 100%);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+  overflow-y: auto;
+}
+dialog.drawer > .drawer-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+dialog.drawer > .drawer-body {
+  padding: var(--space-5);
+}
+dialog.drawer .stack > * + *,
+.drawer-body > * + * {
+  margin-top: var(--space-4);
+}
+dialog.drawer h3 {
+  margin: var(--space-5) 0 var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+dialog.narrow {
+  max-width: 440px;
+}
+.facts {
+  margin: 0;
+}
+.facts > div {
+  display: grid;
+  gap: 0 var(--space-4);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+.facts > div:first-child {
+  border-top: 0;
+}
+@media (min-width: 601px) {
+  .facts > div {
+    grid-template-columns: 9rem 1fr;
+  }
+}
+.facts dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.facts dd > div + div {
+  margin-top: var(--space-1);
+}
+.photo img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  margin-top: var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  object-fit: contain;
+}
+textarea.mono,
+input.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-sm);
+}
+.field .hint {
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+fieldset {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+fieldset legend {
+  padding: 0 var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* ---------- Dashboard ---------- */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.card {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+}
+.card h2 {
+  margin-bottom: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.card .big {
+  font-size: var(--text-3xl);
+  font-weight: 700;
+  line-height: 1.1;
+}
+.card ul {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+.section-title {
+  margin: var(--space-5) 0 var(--space-3);
+  font-size: var(--text-md);
+}
+
+/* ---------- Phone ---------- */
+header.site .scope {
+  white-space: nowrap;
+}
+.who a {
+  white-space: nowrap;
+}
+@media (max-width: 800px) {
+  header.site .scope {
+    display: none;
+  }
+  .who {
+    gap: var(--space-3);
+  }
+  .who .lang select {
+    max-width: 8.5rem;
+  }
+  header.site .column {
+    gap: var(--space-2);
+  }
+  .filters .field {
+    flex: 1 1 100%;
+  }
+  .page-head .actions {
+    width: 100%;
+  }
+}
+@media (max-width: 420px) {
+  .who > a[href="/account"] {
+    display: none;
+  }
+}

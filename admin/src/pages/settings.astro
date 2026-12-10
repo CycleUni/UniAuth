@@ -1,0 +1,13 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { zh } from "../i18n";
+---
+
+<Layout titleKey="navSettings" current="settings">
+  <div class="page-head"><h1 data-t="navSettings">{zh.navSettings}</h1></div>
+  <p id="msg" class="msg" role="status"></p>
+  <div id="items"></div>
+  <script>
+    import "../scripts/settings";
+  </script>
+</Layout>

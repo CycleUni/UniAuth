@@ -1,0 +1,40 @@
+---
+import Layout from "../layouts/Layout.astro";
+import ReasonDialog from "../components/ReasonDialog.astro";
+import { zh } from "../i18n";
+---
+
+<Layout titleKey="navVerifications" current="verifications">
+  <div class="page-head"><h1 data-t="navVerifications">{zh.navVerifications}</h1></div>
+  <p id="scope-notice" class="notice" hidden></p>
+  <form id="filters" class="filters">
+    <div class="field">
+      <label for="f-active" data-t="filterActive">{zh.filterActive}</label>
+      <select id="f-active">
+        <option value="" data-t="filterAll">{zh.filterAll}</option>
+        <option value="1" data-t="stateActive" selected>{zh.stateActive}</option>
+        <option value="0" data-t="stateRevoked">{zh.stateRevoked}</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-user" data-t="filterUser">{zh.filterUser}</label>
+      <input id="f-user" type="text" maxlength="64" autocomplete="off" />
+    </div>
+    <div class="field">
+      <label for="f-region" data-t="filterRegion">{zh.filterRegion}</label>
+      <select id="f-region"></select>
+    </div>
+    <div class="field">
+      <label for="f-school" data-t="filterSchool">{zh.filterSchool}</label>
+      <input id="f-school" type="text" maxlength="40" autocomplete="off" />
+    </div>
+    <button type="submit" class="secondary" data-t="filterApply">{zh.filterApply}</button>
+  </form>
+  <p id="msg" class="msg" role="status"></p>
+  <div id="items"></div>
+  <p class="more"><button id="more" type="button" class="secondary" data-t="loadMore" hidden>{zh.loadMore}</button></p>
+  <ReasonDialog slot="after" id="revoke" titleKey="revokeTitle" labelKey="revokeReason" okKey="revoke" />
+  <script>
+    import "../scripts/verifications";
+  </script>
+</Layout>

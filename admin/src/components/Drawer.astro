@@ -1,0 +1,17 @@
+---
+// A panel docked to the right (a modal <dialog>) for the detail of a row: title, close button, a body the page script fills.
+import { zh } from "../i18n";
+interface Props {
+  id?: string;
+  titleKey: string;
+}
+const { id = "drawer", titleKey } = Astro.props;
+---
+
+<dialog id={id} class="drawer" aria-labelledby={`${id}-title`}>
+  <div class="drawer-head">
+    <h2 id={`${id}-title`} data-t={titleKey}>{zh[titleKey]}</h2>
+    <button id={`${id}-close`} type="button" class="secondary small" data-t="close">{zh.close}</button>
+  </div>
+  <div id={`${id}-body`} class="drawer-body"><slot /></div>
+</dialog>
