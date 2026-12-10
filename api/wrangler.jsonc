@@ -47,7 +47,10 @@
       { "binding": "UNIAUTH_EVENTS_UNIBOOKS", "queue": "uniauth-events-unibooks" },
       { "binding": "UNIAUTH_EVENTS_UNICOU", "queue": "uniauth-events-unicou" },
     ],
-    "consumers": [{ "queue": "uniauth-mail", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 5 }],
+    "consumers": [
+      // Mail that fails every retry (backed off up to an hour apart) lands in the DLQ instead of vanishing.
+      { "queue": "uniauth-mail", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 5, "dead_letter_queue": "uniauth-mail-dlq" },
+    ],
   },
   // Secrets (wrangler secret put): SECRET_KEY, TURNSTILE_SECRET, MAILJET_API_KEY, MAILJET_SECRET_KEY.
   "ratelimits": [

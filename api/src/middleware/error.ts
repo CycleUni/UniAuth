@@ -11,6 +11,8 @@ export const errorHandler: ErrorHandler<AppEnv> = (e, c) => {
   if (e instanceof AppError) {
     return c.json({ error: { code: e.code, ...(e.fields ? { fields: e.fields } : {}), ...e.extra } }, e.status);
   }
+  if (e instanceof HTTPException)
+    return c.json({ error: { code: e.status === 404 ? 'common.errNotFound' : 'common.errValidation' } }, e.status);
   console.error('unhandled', e);
   return c.json({ error: { code: 'common.errInternal' } }, 500);
 };

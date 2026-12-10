@@ -72,9 +72,12 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
       affiliation: string | null;
     }>();
   if (!row || at - row.last_seen_at > SESSION_IDLE) return null;
-  await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET last_seen_at = ? WHERE sid_hash = ?')
-    .bind(at, await sha256Hex(sid))
-    .run();
+  // The idle window is days: touching the row at most every 5 minutes keeps a read from costing a write.
+  if (at - row.last_seen_at > 5 * 60_000) {
+    await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET last_seen_at = ? WHERE sid_hash = ?')
+      .bind(at, await sha256Hex(sid))
+      .run();
+  }
   return {
     userId: row.user_id,
     sidHash: await sha256Hex(sid),

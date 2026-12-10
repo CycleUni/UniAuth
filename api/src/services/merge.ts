@@ -47,11 +47,13 @@ export async function requestMerge(
   if (grant.toUserId !== session.userId) throw new AppError('auth.errTokenInvalid');
   await env.UNIAUTH_KV.delete(await key(mergeToken));
   const to = await requireLiveUser(env, grant.toUserId);
-  const from = await env.UNIAUTH_DB.prepare('SELECT id, is_active, deleted_at FROM users WHERE id = ?')
+  const from = await env.UNIAUTH_DB.prepare('SELECT id, is_active, deleted_at, passkey_required FROM users WHERE id = ?')
     .bind(grant.fromUserId)
-    .first<{ id: string; is_active: number; deleted_at: number | null }>();
+    .first<{ id: string; is_active: number; deleted_at: number | null; passkey_required: number }>();
   if (!from || from.deleted_at !== null || from.id === to.id) throw new AppError('auth.errTokenInvalid');
   if (from.is_active !== 1) throw new AppError('auth.errAccountDisabled');
+  // A passkey-protected account is not absorbed on the strength of a Google or Apple token alone.
+  if (from.passkey_required === 1) throw new AppError('auth.errPasskeyNeeded');
   const open = await env.UNIAUTH_DB.prepare(
     "SELECT 1 AS x FROM merge_requests WHERE status = 'pending' AND (from_user_id IN (?, ?) OR to_user_id IN (?, ?)) AND created_at > ?",
   )
@@ -121,16 +123,12 @@ export async function ackMerge(
   return { status: 'done' };
 }
 
-/** Fold `from` into `to`. Conditional on the request still being pending, so it happens once. */
+/** Fold `from` into `to`, once: the request is marked done in the same transaction as the moves. */
 async function commit(env: Env, requestId: string): Promise<void> {
   const r = await env.UNIAUTH_DB.prepare('SELECT * FROM merge_requests WHERE id = ?').bind(requestId).first<RequestRow>();
   if (!r || r.status !== 'pending') return;
   const { from_user_id: from, to_user_id: to } = r;
   const at = now();
-  const flip = await env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'done', updated_at = ? WHERE id = ? AND status = 'pending'")
-    .bind(at, requestId)
-    .run();
-  if (flip.meta.changes !== 1) return;
   await env.UNIAUTH_DB.batch([
     // One identity per provider per account: the surviving account keeps its own, takes the ones it lacks.
     env.UNIAUTH_DB.prepare(
@@ -150,6 +148,11 @@ async function commit(env: Env, requestId: string): Promise<void> {
     env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, from),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(from),
     env.UNIAUTH_DB.prepare('UPDATE users SET updated_at = ? WHERE id = ?').bind(at, to),
+    // Last, in the same transaction: if any move fails the request stays pending and can be retried.
+    env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'done', updated_at = ? WHERE id = ? AND status = 'pending'").bind(
+      at,
+      requestId,
+    ),
   ]);
   await audit(env, { actorId: to, actorKind: 'user', action: 'account.merge', detail: { from, requestId } });
 }

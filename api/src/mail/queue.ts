@@ -92,7 +92,7 @@ export async function handleMailQueue(batch: MessageBatch<MailMessage>, env: Env
         error instanceof MailjetRejected ? error.message : 'transient error',
       );
       if (error instanceof MailjetRejected) message.ack();
-      else message.retry();
+      else message.retry({ delaySeconds: Math.min(30 * 2 ** (message.attempts - 1), 3600) });
     }
   }
 }

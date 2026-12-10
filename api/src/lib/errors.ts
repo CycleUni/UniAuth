@@ -90,6 +90,8 @@ export async function toResult<T>(fn: () => Promise<T>): Promise<Result<T>> {
     return ok(await fn());
   } catch (e) {
     if (e instanceof AppError) return err(e.code, e.fields, e.extra);
-    throw e;
+    // Not the caller's mistake: keep the details (SQL, stack) in our logs, give the product a plain answer.
+    console.error('rpc failed', e);
+    return err('common.errInternal');
   }
 }

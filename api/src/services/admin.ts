@@ -228,7 +228,7 @@ export async function queryAudit(
   const { results } = await env.UNIAUTH_DB.prepare(
     `SELECT id, at, actor_id, actor_kind, client_id, action, target_id, detail_json FROM audit_events ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY at DESC, id DESC LIMIT ?`,
   )
-    .bind(...binds, Math.min(q.limit ?? 50, 200))
+    .bind(...binds, Math.max(1, Math.min(q.limit ?? 50, 200)))
     .all<{
       id: string;
       at: number;

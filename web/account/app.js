@@ -39,6 +39,10 @@ const T = {
     errValidation: "輸入的內容不正確。",
     errInvalidRedirect: "這個登入要求無效。",
     errUnavailable: "服務暫時無法使用。",
+    errForbidden: "你沒有權限執行這個操作。",
+    errNotFound: "找不到這個項目。",
+    errInvalidCode: "授權碼無效或已過期。",
+    errPasswordNotSet: "這個帳號尚未設定密碼。",
     errIdentityTaken: "這個登入方式已屬於另一個帳號。",
     errLastSignInMethod: "不能移除最後一種登入方式。",
     errUsernameTaken: "這個使用者名稱已被使用。",
@@ -102,6 +106,10 @@ const T = {
     errValidation: "Some of the input is not valid.",
     errInvalidRedirect: "This sign-in request is not valid.",
     errUnavailable: "The service is temporarily unavailable.",
+    errForbidden: "You are not allowed to do that.",
+    errNotFound: "Not found.",
+    errInvalidCode: "The authorization code is invalid or expired.",
+    errPasswordNotSet: "This account has no password yet.",
     errIdentityTaken: "That sign-in method belongs to another account.",
     errLastSignInMethod: "You cannot remove your last sign-in method.",
     errUsernameTaken: "That username is taken.",
@@ -166,8 +174,13 @@ export async function api(method, path, body) {
   return data;
 }
 
-export const errorText = (e) =>
-  e instanceof ApiError ? t(e.code.split(".")[1]) : t("errInternal");
+// A code the page has no text for (or a key that is not an error code) shows the generic message, never the raw key.
+export const errorText = (e) => {
+  const key = e instanceof ApiError ? e.code.split(".")[1] : "";
+  return /^err/.test(key) && (T[lang][key] ?? T.en[key])
+    ? t(key)
+    : t("errInternal");
+};
 export function show(el, text, kind = "info") {
   el.textContent = text;
   el.className = kind === "error" ? "msg error" : "msg";

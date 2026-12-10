@@ -18,10 +18,21 @@ const msg = $("#msg");
 const qs = new URLSearchParams(location.search);
 const ret = encodeURIComponent(returnTarget());
 $("#reg").href = `/account/register?return=${ret}`;
+const ssoError = (qs.get("sso_error") ?? "").split(".")[1] ?? "";
 if (qs.get("sso_error"))
-  show(msg, t(qs.get("sso_error").split(".")[1] ?? "errInternal"), "error");
+  show(
+    msg,
+    t(/^err[A-Za-z]{1,40}$/.test(ssoError) ? ssoError : "errInternal"),
+    "error",
+  );
 
-const token = await turnstile($("#ts"));
+// A failed third-party script (blocked, offline) must not stop the form, which is wired first below.
+const soft = (fn) => fn().catch(() => undefined);
+let token = () => "";
+turnstile($("#ts")).then(
+  (get) => (token = get),
+  () => undefined,
+);
 const done = () => goto(returnTarget());
 const run = async (fn) => {
   try {
@@ -46,24 +57,28 @@ $("#form").addEventListener("submit", (ev) => {
   );
 });
 
-await appleButton($("#apple"), (credential, nonce, name) =>
-  run(async () =>
-    finishSignIn(
-      await api("POST", "/auth/apple", {
-        credential,
-        nonce,
-        ...(name ? { name } : {}),
-      }),
-      done,
+await soft(() =>
+  appleButton($("#apple"), (credential, nonce, name) =>
+    run(async () =>
+      finishSignIn(
+        await api("POST", "/auth/apple", {
+          credential,
+          nonce,
+          ...(name ? { name } : {}),
+        }),
+        done,
+      ),
     ),
   ),
 );
 
-await googleButton($("#google"), (credential, nonce) =>
-  run(async () =>
-    finishSignIn(
-      await api("POST", "/auth/google", { credential, nonce }),
-      done,
+await soft(() =>
+  googleButton($("#google"), (credential, nonce) =>
+    run(async () =>
+      finishSignIn(
+        await api("POST", "/auth/google", { credential, nonce }),
+        done,
+      ),
     ),
   ),
 );

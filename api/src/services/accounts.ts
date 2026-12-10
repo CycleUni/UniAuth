@@ -51,8 +51,16 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     await send(env, { type: 'account_exists', to: email, name: existing.display_name, lang });
     return;
   }
-  const user =
-    existing ?? (await createUser(env, { email, displayName: input.displayName, passwordHash, emailVerified: false, locale: lang }));
+  let user = existing;
+  if (!user) {
+    try {
+      user = await createUser(env, { email, displayName: input.displayName, passwordHash, emailVerified: false, locale: lang });
+    } catch (e) {
+      // Two submits at once: the other one created the row; carry on with it (the answer is the same either way).
+      user = await findLiveByEmail(env, email);
+      if (!user) throw e;
+    }
+  }
   // The password chosen by whoever holds the mailbox wins: it travels in the link and is applied when the link is followed,
   // so a stranger who registered the address first (and could already sign in) loses their password and sessions.
   await voidTokens(env, 'verify_email', user.id);

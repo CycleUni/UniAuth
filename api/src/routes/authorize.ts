@@ -14,7 +14,7 @@ const authorizeBody = z.object({
   code_challenge_method: z.literal('S256'),
   nonce: z.string().max(256).optional(),
   prompt: z.literal('login').optional(),
-  max_age: z.number().int().min(0).max(86_400).optional(),
+  max_age: z.number().int().min(30).max(86_400).optional(),
 });
 const consentBody = z.object({ document: z.enum(DOCUMENTS), version: z.string().min(1).max(32) });
 

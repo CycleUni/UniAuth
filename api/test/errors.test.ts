@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppError, toResult } from '../src/lib/errors';
 import { chunk } from '../src/lib/validate';
 
@@ -14,8 +14,14 @@ describe('toResult', () => {
     });
   });
 
-  it('lets a real bug propagate', async () => {
-    await expect(toResult(() => Promise.reject(new TypeError('bug')))).rejects.toThrow('bug');
+  it('answers a real bug with errInternal and no details (they go to the log)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await toResult(() => Promise.reject(new TypeError('SQLITE secret detail')))).toEqual({
+      ok: false,
+      code: 'common.errInternal',
+      status: 500,
+    });
+    vi.restoreAllMocks();
   });
 });
 

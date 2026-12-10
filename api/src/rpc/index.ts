@@ -98,10 +98,21 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Native apps: the product backend forwards the user's e-mail and password. Turnstile and rate limits are enforced here. */
   signInWithPassword(input: unknown): Promise<Result<ExchangeResult>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const i = parse(passwordInput, input);
       const row = await passwordSignIn(this.env, { ...i, ip: i.clientIp, clientId: this.clientId, email: normalizeEmail(i.email) });
       return this.productResult(row, 'pwd');
+    });
+  }
+
+  /** Every call runs for an active product only (a deactivated client is refused at once), and turns AppError into a Result. */
+  private run<T>(fn: () => Promise<T>): Promise<Result<T>> {
+    return toResult(async () => {
+      const row = await this.env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM clients WHERE id = ? AND is_active = 1')
+        .bind(this.clientId)
+        .first();
+      if (!row) throw new AppError('common.errForbidden');
+      return fn();
     });
   }
 
@@ -128,7 +139,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * this product's own audiences. A 409 mismatch carries `extra.rebindToken` for `rebind`.
    */
   signInWithIdToken(input: unknown): Promise<Result<ExchangeResult>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const i = parse(idTokenInput, input);
       const audiences = (await this.audiences())[i.provider];
       const { user } = await idTokenSignIn(this.env, {
@@ -146,7 +157,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Move a Google/Apple binding after a mismatch, proven with one of the account's existing sign-in methods. */
   rebind(input: unknown): Promise<Result<ExchangeResult>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const i = parse(rebindInput, input);
       const user = await rebind(this.env, {
         rebindToken: i.rebindToken,
@@ -161,7 +172,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Native sign-up. Always the same answer, whether or not the address already has an account (a mail is sent either way). */
   register(input: unknown): Promise<Result<{ status: 'pending' }>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const i = parse(registerInput, input);
       await register(this.env, { ...i, ip: i.clientIp });
       return { status: 'pending' as const };
@@ -169,7 +180,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   }
 
   requestPasswordReset(input: unknown): Promise<Result<{ status: 'pending' }>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const i = parse(forgotInput, input);
       await requestPasswordReset(this.env, { ...i, ip: i.clientIp });
       return { status: 'pending' as const };
@@ -178,7 +189,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** A signed-in person changes their password inside a product (the product checked its own session is recent). */
   changePassword(input: unknown): Promise<Result<{ status: 'changed' }>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const i = parse(changePasswordInput, input);
       await changePasswordForProduct(this.env, i.userId, { currentPassword: i.currentPassword, newPassword: i.newPassword });
       return { status: 'changed' as const };
@@ -187,17 +198,17 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Web and native SSO: redeem the one-time code the browser brought back from /account/authorize. */
   exchangeCode(input: unknown): Promise<Result<ExchangeResult>> {
-    return toResult(() => exchangeCode(this.env, this.clientId, parse(exchangeInput, input)));
+    return this.run(() => exchangeCode(this.env, this.clientId, parse(exchangeInput, input)));
   }
 
   /** Call at refresh-token rotation: ban/locked/deleted status, token version, outdated terms, fresh profile mirror. */
   checkSession(input: unknown): Promise<Result<SessionCheck>> {
-    return toResult(async () => checkSession(this.env, parse(idInput, input).userId, this.clientId));
+    return this.run(async () => checkSession(this.env, parse(idInput, input).userId, this.clientId));
   }
 
   /** Public display data of other people (no e-mail). Unknown, deleted and locked accounts are simply absent. */
   getProfiles(input: unknown): Promise<Result<Record<string, PublicProfile>>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const { userIds } = parse(profilesInput, input);
       const out: Record<string, PublicProfile> = {};
       if (userIds.length === 0) return out;
@@ -219,7 +230,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** The documents this product needs accepted, with their current versions (what to show before calling acceptConsents). */
   getTerms(): Promise<Result<{ documents: { document: ConsentDocument; version: string }[] }>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const documents = await this.requiredDocuments();
       return {
         documents: await Promise.all(documents.map(async (document) => ({ document, version: await currentVersion(this.env, document) }))),
@@ -233,7 +244,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * Answers what is still missing.
    */
   acceptConsents(input: unknown): Promise<Result<{ missing: ConsentDocument[] }>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const i = parse(consentsInput, input);
       const allowed = await this.requiredDocuments();
       if (i.documents.some((d) => !allowed.includes(d.document))) throw new AppError('common.errForbidden');
@@ -255,21 +266,21 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** The shared school registry. With `since` (a version from an earlier answer) only what changed, inactive schools included. */
   listSchools(input: unknown) {
-    return toResult(() => listSchools(this.env, parse(schoolsInput, input ?? {})));
+    return this.run(() => listSchools(this.env, parse(schoolsInput, input ?? {})));
   }
 
   getSchool(input: unknown) {
-    return toResult(async () => (await getSchool(this.env, parse(schoolIdInput, input).id)) ?? null);
+    return this.run(async () => (await getSchool(this.env, parse(schoolIdInput, input).id)) ?? null);
   }
 
   /** The school an address belongs to by its mailbox domain (parent domains count), or null. */
   matchSchoolByEmail(input: unknown) {
-    return toResult(async () => matchSchoolByEmail(this.env, parse(emailInput, input).email));
+    return this.run(async () => matchSchoolByEmail(this.env, parse(emailInput, input).email));
   }
 
   /** A roster invite: creates (or extends) a pending account for the address, claimed when its owner proves the mailbox. */
   createInvite(input: unknown) {
-    return toResult(async () => {
+    return this.run(async () => {
       const i = parse(inviteInput, input);
       return createInvite(this.env, { email: i.email, displayName: i.displayName, clientId: this.clientId });
     });
@@ -277,19 +288,19 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** A product reports that it moved its data for an `account.merged` event (or could not). Idempotent. */
   ackMerge(input: unknown) {
-    return toResult(async () => ackMerge(this.env, this.clientId, parse(ackInput, input)));
+    return this.run(async () => ackMerge(this.env, this.clientId, parse(ackInput, input)));
   }
 
   listRegions() {
-    return toResult(() => listRegions(this.env));
+    return this.run(() => listRegions(this.env));
   }
 
   listCities(input: unknown) {
-    return toResult(() => listCities(this.env, parse(regionInput, input).regionCode));
+    return this.run(() => listCities(this.env, parse(regionInput, input).regionCode));
   }
 
   resolveUsername(input: unknown): Promise<Result<{ userId: string } | null>> {
-    return toResult(async () => {
+    return this.run(async () => {
       const { username } = parse(usernameInput, input);
       const row = await this.env.UNIAUTH_DB.prepare('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL AND is_active = 1')
         .bind(username.trim().replace(/^@/, '').toLowerCase())

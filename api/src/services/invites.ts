@@ -38,26 +38,35 @@ export async function createInvite(
   return { userId: id, created: true, activated: false };
 }
 
-/** Housekeeping (daily cron): unclaimed invites past their date, spent or expired tokens and sessions. */
+/** Audit rows are kept this long (the privacy text says so); mail ids only need to cover the queue's retries. */
+export const AUDIT_RETENTION = 365 * DAY;
+
+/**
+ * Housekeeping (daily cron), all set-based:
+ * - unclaimed invites past their date, and self-registrations never confirmed (no sign-in, no product, no provider, 14 days);
+ * - spent or expired tokens and sessions;
+ * - audit rows past their retention, old mail ids, finished merge requests.
+ */
 export async function cleanup(env: Env): Promise<{ invites: number }> {
   const at = now();
-  const ids = (
-    await env.UNIAUTH_DB.prepare(
-      'SELECT id FROM users WHERE activated_at IS NULL AND invite_expires_at IS NOT NULL AND invite_expires_at < ?',
-    )
-      .bind(at)
-      .all<{ id: string }>()
-  ).results.map((r) => r.id);
-  for (const id of ids) {
-    await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare('DELETE FROM user_products WHERE user_id = ?').bind(id),
-      env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(id),
-      env.UNIAUTH_DB.prepare('DELETE FROM users WHERE id = ? AND activated_at IS NULL').bind(id),
-    ]);
-  }
-  await env.UNIAUTH_DB.batch([
+  const stale =
+    '(activated_at IS NULL AND invite_expires_at IS NOT NULL AND invite_expires_at < ?1) OR ' +
+    '(activated_at IS NULL AND invite_expires_at IS NULL AND email_verified_at IS NULL AND last_login_at IS NULL AND created_at < ?2 ' +
+    'AND id NOT IN (SELECT user_id FROM user_identities) AND id NOT IN (SELECT user_id FROM passkeys))';
+  const ids = `SELECT id FROM users WHERE ${stale}`;
+  const mine = (sql: string) => env.UNIAUTH_DB.prepare(sql).bind(at, at - INVITE_TTL);
+  const [, , , , , users] = await env.UNIAUTH_DB.batch([
+    mine(`DELETE FROM user_products WHERE user_id IN (${ids})`),
+    mine(`DELETE FROM one_time_tokens WHERE user_id IN (${ids})`),
+    mine(`DELETE FROM auth_sessions WHERE user_id IN (${ids})`),
+    mine(`DELETE FROM user_consents WHERE user_id IN (${ids})`),
+    mine(`DELETE FROM merge_requests WHERE from_user_id IN (${ids}) OR to_user_id IN (${ids})`),
+    mine(`DELETE FROM users WHERE ${stale}`),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE expires_at < ?').bind(at - DAY),
     env.UNIAUTH_DB.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').bind(at - DAY),
+    env.UNIAUTH_DB.prepare('DELETE FROM audit_events WHERE at < ?').bind(at - AUDIT_RETENTION),
+    env.UNIAUTH_DB.prepare('DELETE FROM mail_sent WHERE sent_at < ?').bind(at - 7 * DAY),
+    env.UNIAUTH_DB.prepare("DELETE FROM merge_requests WHERE status != 'pending' AND updated_at < ?").bind(at - 30 * DAY),
   ]);
-  return { invites: ids.length };
+  return { invites: users?.meta.changes ?? 0 };
 }

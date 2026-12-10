@@ -165,6 +165,10 @@ export async function linkProvider(
     .bind(provider, v.sub)
     .first<{ user_id: string }>();
   if (owner && owner.user_id !== user.id) {
+    const other = await env.UNIAUTH_DB.prepare('SELECT passkey_required FROM users WHERE id = ?')
+      .bind(owner.user_id)
+      .first<{ passkey_required: number }>();
+    if (other?.passkey_required === 1) throw new AppError('auth.errPasskeyNeeded');
     // The credential just proved the other account too: offer to fold it into this one (POST /me/merge).
     throw new AppError('auth.errIdentityTaken', undefined, { mergeToken: await issueMergeToken(env, user.id, owner.user_id) });
   }
@@ -241,7 +245,8 @@ export async function changePasswordForProduct(
   if (!user.password_hash) throw new AppError('auth.errPasswordNotSet');
   await verifyOwnPassword(env, user, input.currentPassword);
   await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').bind(
+    // token_version: the products refuse every refresh token issued before the change.
+    env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?').bind(
       await hashPassword(input.newPassword),
       now(),
       user.id,
