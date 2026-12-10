@@ -35,7 +35,7 @@ npm run build      # 只建置
 - `src/pages/account/*.astro`：每個頁面一個檔案，對應網址 `/account`、`/account/login` 等（`build.format: 'file'`，不帶 `.html`）。
 - `src/layouts`、`src/components`：共用版面（品牌列、`lang`、`color-scheme`）與小元件（欄位、訊息區、Turnstile、社群登入按鈕）。
 - `src/scripts/*.ts`：各頁的邏輯；`src/lib/*.ts`：API client、Turnstile、Google／Apple、passkey、登入後導向。皆打包成 `/account/_astro/*.js` 外部檔，**不能內嵌**（CSP 沒有 `'unsafe-inline'`）。
-- `src/i18n`：`zh-TW.ts`、`en.ts` 字典與錯誤碼對照；`test/i18n.test.ts` 在兩種語言的 key 不一致時失敗。
+- `src/i18n`：`zh-TW.ts`、`zh-HK.ts`、`en.ts` 字典與錯誤碼對照；`test/i18n.test.ts` 在三種語言的 key 不一致時失敗。
 - `public/_headers`：CSP 等標頭，建置時複製到 `dist/`。
 
 ## 產品如何綁定
