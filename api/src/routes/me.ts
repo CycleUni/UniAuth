@@ -3,6 +3,7 @@ import { deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
+import { userLimit } from '../middleware/limit';
 import { requireSession } from '../middleware/session';
 import { getMergeRequest, requestMerge } from '../services/merge';
 import { passwordSchema } from '../services/accounts';
@@ -54,8 +55,8 @@ const reauthBody = z.discriminatedUnion('type', [
 ]);
 
 export const meRoutes = new Hono<AppEnv>()
-  .use('/me', requireSession)
-  .use('/me/*', requireSession)
+  .use('/me', requireSession, userLimit)
+  .use('/me/*', requireSession, userLimit)
   .get('/me', async (c) => c.json(await getMe(c.env, c.get('session').userId)))
   .patch('/me', async (c) => c.json({ user: await updateProfile(c.env, c.get('session').userId, parse(profilePatch, await c.req.json())) }))
   .put('/me/username', async (c) => {

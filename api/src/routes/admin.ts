@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
 import { requireAdmin } from '../middleware/admin';
+import { adminLimit } from '../middleware/limit';
 import { audit } from '../services/audit';
 import {
   clientPatch,
@@ -23,7 +24,7 @@ import { AppError } from '../lib/errors';
 const importBody = z.object({ action: z.enum(['preview', 'apply']), items: z.array(z.unknown()).min(1).max(500) });
 
 export const adminRoutes = new Hono<AppEnv>()
-  .use('/admin/*', requireAdmin)
+  .use('/admin/*', requireAdmin, adminLimit)
   .get('/admin/users', async (c) => c.json({ users: await searchUsers(c.env, c.req.query('q') ?? '') }))
   .get('/admin/users/:id', async (c) => c.json(await getUserDetail(c.env, c.req.param('id'))))
   .post('/admin/users/:id/lock', async (c) => {
