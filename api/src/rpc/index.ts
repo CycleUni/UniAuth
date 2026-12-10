@@ -77,6 +77,7 @@ const changePasswordInput = z.object({
   userId: z.string().min(1).max(64),
   currentPassword: z.string().min(1).max(128),
   newPassword: passwordSchema,
+  locale: z.string().max(16).optional(),
 });
 const originField = z.string().min(1).max(256);
 const passkeyOptionsInput = z.object({ origin: originField.optional(), clientIp: z.string().max(64).optional() });
@@ -96,6 +97,7 @@ const passkeyRegVerifyInput = z.object({
   response: registrationResponse,
   origin: originField,
   name: z.string().max(60).optional(),
+  locale: z.string().max(16).optional(),
 });
 const passkeyRenameInput = z.object({ userId: userIdField, id: passkeyIdField, name: z.string().min(1).max(60) });
 const passkeyDeleteInput = z.object({ userId: userIdField, id: passkeyIdField });
@@ -188,7 +190,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       return verifyRegistrationFor(
         this.env,
         i.userId,
-        { challengeId: i.challengeId, response: asRegistration(i.response), name: i.name },
+        { challengeId: i.challengeId, response: asRegistration(i.response), name: i.name, locale: i.locale },
         { clientId: this.clientId, origin: i.origin },
       );
     });
@@ -297,7 +299,11 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   changePassword(input: unknown): Promise<Result<{ status: 'changed' }>> {
     return this.run(async () => {
       const i = parse(changePasswordInput, input);
-      await changePasswordForProduct(this.env, i.userId, { currentPassword: i.currentPassword, newPassword: i.newPassword });
+      await changePasswordForProduct(this.env, i.userId, {
+        currentPassword: i.currentPassword,
+        newPassword: i.newPassword,
+        locale: i.locale,
+      });
       return { status: 'changed' as const };
     });
   }

@@ -80,7 +80,12 @@ export const meRoutes = new Hono<AppEnv>()
   )
   .put('/me/password', async (c) => {
     const body = parse(z.object({ password: passwordSchema, current_password: z.string().max(256).optional() }), await c.req.json());
-    await setPassword(c.env, c.get('session'), { password: body.password, currentPassword: body.current_password });
+    await setPassword(
+      c.env,
+      c.get('session'),
+      { password: body.password, currentPassword: body.current_password },
+      { acceptLanguage: c.req.header('Accept-Language') },
+    );
     return c.body(null, 204);
   })
   .delete('/me/password', async (c) => {
@@ -89,7 +94,11 @@ export const meRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .post('/me/email', async (c) => {
-    await requestEmailChange(c.env, c.get('session'), parse(z.object({ email: z.string().min(3).max(254) }), await c.req.json()).email);
+    const body = parse(z.object({ email: z.string().min(3).max(254), locale: z.string().max(16).optional() }), await c.req.json());
+    await requestEmailChange(c.env, c.get('session'), body.email, {
+      locale: body.locale,
+      acceptLanguage: c.req.header('Accept-Language'),
+    });
     return c.json({ status: 'pending' }, 202);
   })
   .get('/me/passkeys', async (c) => c.json({ passkeys: await listPasskeys(c.env, c.get('session').userId) }))
@@ -108,6 +117,7 @@ export const meRoutes = new Hono<AppEnv>()
         challengeId: body.challenge_id,
         response: asRegistration(body.response),
         name: body.name,
+        acceptLanguage: c.req.header('Accept-Language'),
       }),
       201,
     );

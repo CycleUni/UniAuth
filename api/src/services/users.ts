@@ -1,6 +1,7 @@
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
+import type { MailLang } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
 
 export interface UserRow {
@@ -13,7 +14,7 @@ export interface UserRow {
   given_name: string | null;
   family_name: string | null;
   avatar_url: string | null;
-  locale: 'zh-TW' | 'en';
+  locale: MailLang;
   is_active: number;
   passkey_required: number;
   token_version: number;
@@ -74,7 +75,7 @@ export async function createUser(
     displayName: string;
     passwordHash?: string | null;
     emailVerified: boolean;
-    locale: 'zh-TW' | 'en';
+    locale: MailLang;
     avatarUrl?: string | null;
   },
 ): Promise<UserRow> {

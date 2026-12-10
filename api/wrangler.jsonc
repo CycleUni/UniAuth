@@ -40,6 +40,8 @@
     // Every account mail goes out from this address (Mailjet; SPF/DKIM/DMARC for cycleuni.com must cover it).
     "MAIL_FROM": "account@cycleuni.com",
     "MAIL_FROM_NAME": "CycleUni",
+    // Shown as "Questions? <address>" in the mail footer when set; leave empty until a real support mailbox exists.
+    "MAIL_SUPPORT": "",
   },
   "d1_databases": [{ "binding": "UNIAUTH_DB", "database_name": "uniauth", "migrations_dir": "src/db/migrations" }],
   "kv_namespaces": [{ "binding": "UNIAUTH_KV" }],

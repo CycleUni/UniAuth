@@ -5,7 +5,8 @@ import { hashPassword, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { DAY, MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
-import { pickMailLang } from '../mail/locales';
+import { resolveMailLang, type LangHint } from '../mail/locales';
+import { MAIL_LANGS } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
 import { audit } from './audit';
 import { publishEvent } from './events';
@@ -46,7 +47,7 @@ export const profilePatch = z
     displayName: z.string().trim().min(1).max(50),
     givenName: z.string().trim().max(50).nullable(),
     familyName: z.string().trim().max(50).nullable(),
-    locale: z.enum(['zh-TW', 'en']),
+    locale: z.enum(MAIL_LANGS),
     avatarUrl: z
       .url()
       .max(500)
@@ -215,6 +216,7 @@ export async function setPassword(
   env: Env,
   session: AuthSession,
   input: { password: string; currentPassword?: string | undefined },
+  hint?: LangHint,
 ): Promise<void> {
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
@@ -230,7 +232,7 @@ export async function setPassword(
     actorKind: 'user',
     action: user.password_hash ? 'account.password_changed' : 'account.password_set',
   });
-  if (user.password_hash) await notify(env, user, 'passwordChanged');
+  if (user.password_hash) await notify(env, user, 'passwordChanged', undefined, hint);
 }
 
 /**
@@ -240,7 +242,7 @@ export async function setPassword(
 export async function changePasswordForProduct(
   env: Env,
   userId: string,
-  input: { currentPassword: string; newPassword: string },
+  input: { currentPassword: string; newPassword: string; locale?: string | undefined },
 ): Promise<void> {
   const user = await requireLiveUser(env, userId);
   if (!user.password_hash) throw new AppError('auth.errPasswordNotSet');
@@ -255,7 +257,7 @@ export async function changePasswordForProduct(
     env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now(), user.id),
   ]);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_changed', detail: { via: 'product' } });
-  await notify(env, user, 'passwordChanged');
+  await notify(env, user, 'passwordChanged', undefined, { locale: input.locale });
 }
 
 export async function removePassword(env: Env, session: AuthSession, currentPassword: string | undefined): Promise<void> {
@@ -306,6 +308,7 @@ async function notify(
   user: UserRow,
   kind: 'emailChangeRequested' | 'emailChanged' | 'passwordChanged',
   detail?: string,
+  hint?: LangHint,
 ): Promise<void> {
   try {
     await env.UNIAUTH_MAIL_QUEUE.send({
@@ -313,7 +316,7 @@ async function notify(
       kind,
       to: user.email,
       name: user.display_name,
-      lang: pickMailLang(user.locale),
+      lang: resolveMailLang(hint, user.locale),
       ...(detail ? { detail } : {}),
     });
   } catch (e) {
@@ -326,13 +329,13 @@ const mask = (email: string): string => email.replace(/^(.).*(@.*)$/, '$1***$2')
 
 // ── e-mail change ──
 
-export async function requestEmailChange(env: Env, session: AuthSession, rawEmail: string): Promise<void> {
+export async function requestEmailChange(env: Env, session: AuthSession, rawEmail: string, hint?: LangHint): Promise<void> {
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
   await keyLimit(env, `emailchange:${user.id}`);
   const email = normalizeEmail(rawEmail);
   if (email === user.email) throw new AppError('common.errValidation', { email: 'same' });
-  const lang = pickMailLang(user.locale);
+  const lang = resolveMailLang(hint, user.locale);
   if (await findLiveByEmail(env, email)) {
     // Not an error on the page (it would reveal who has an account); the address's owner is told instead.
     await env.UNIAUTH_MAIL_QUEUE.send({ type: 'account_exists', to: email, name: '', lang });
@@ -348,11 +351,11 @@ export async function requestEmailChange(env: Env, session: AuthSession, rawEmai
     lang,
     path: `/account/confirm-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
   });
-  await notify(env, user, 'emailChangeRequested', mask(email));
+  await notify(env, user, 'emailChangeRequested', mask(email), hint);
 }
 
 /** The link in the new mailbox. Opening it proves that mailbox, so the new address is confirmed straight away. */
-export async function confirmEmailChange(env: Env, input: { id: string; token: string }): Promise<void> {
+export async function confirmEmailChange(env: Env, input: { id: string; token: string }, hint?: LangHint): Promise<void> {
   const spent = await consumeToken(env, 'email_change', input.id, input.token);
   const email = spent?.payload.email;
   if (!spent || !email) throw new AppError('auth.errTokenInvalid');
@@ -368,7 +371,7 @@ export async function confirmEmailChange(env: Env, input: { id: string; token: s
   }
   await invalidateAllSessions(env, user.id); // the sign-in identifier changed: everyone signs in again
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.email_changed' });
-  await notify(env, user, 'emailChanged', mask(email)); // `user` still holds the old address
+  await notify(env, user, 'emailChanged', mask(email), hint); // `user` still holds the old address
 }
 
 // ── devices, products, consents ──

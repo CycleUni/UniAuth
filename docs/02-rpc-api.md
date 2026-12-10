@@ -68,7 +68,7 @@ type Result<T> = Ok<T> | Err;
 interface AuthUser {                       // 產品本地快取（鏡像）的來源
   id: string; email: string; emailVerified: boolean;
   username: string | null; displayName: string; givenName: string|null; familyName: string|null;
-  avatarUrl: string | null; locale: 'zh-TW'|'en';
+  avatarUrl: string | null; locale: 'zh-TW'|'zh-HK'|'en';
   tokenVersion: number; profileVersion: number;   // profileVersion = users.updated_at，供產品判斷鏡像是否過期
   hasPassword: boolean; passkeyRequired: boolean;
 }
@@ -96,7 +96,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `rebind({rebindToken, proof, clientIp?})` → `Result<ExchangeResult>` | 換綁 Google／Apple；`proof` 為 `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`（帳號現有登入方式的證明）。沒有 `platform` 欄位 |
 | `register({email, password, displayName, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 原生 App 註冊（**統一開放**）。寄驗證信由 UniAuth 負責；無論地址是否已有帳號都回同樣結果 |
 | `requestPasswordReset({email, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 忘記密碼；一律同樣結果（防列舉） |
-| `changePassword({userId, currentPassword, newPassword})` → `{status:'changed'}` | 產品內改密碼（產品已確認自己的 session 是近期登入，UniAuth 不再檢查）：驗證目前密碼（沒有密碼回 `auth.errPasswordNotSet`）、設新密碼、`token_version +1`、撤銷該使用者所有 UniAuth session |
+| `changePassword({userId, currentPassword, newPassword, locale?})` → `{status:'changed'}` | 產品內改密碼（產品已確認自己的 session 是近期登入，UniAuth 不再檢查）：驗證目前密碼（沒有密碼回 `auth.errPasswordNotSet`）、設新密碼、`token_version +1`、撤銷該使用者所有 UniAuth session |
 
 `exchangeCode`、`signInWith*`、`rebind` 成功時都會 upsert `user_products`，並回 `isNewToProduct` 與 `consentsRequired`（缺哪份條款）。
 
@@ -145,7 +145,7 @@ Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unib
 | `signInWithPasskey({challengeId, response, origin, clientIp?, turnstileToken?})` → `Result<ExchangeResult>` | `response` 是瀏覽器的 `AuthenticationResponseJSON`。成功回與 `signInWithPassword` 相同的 `ExchangeResult`（`ctx.amr=['passkey']`、`isNewToProduct`、`consentsRequired`）。passkey 本身已含兩個因素，所以 `passkey_required` 的帳號也能直接登入。失敗：`auth.errPasskeyChallenge`（過期／已用）、`auth.errPasskeyFailed`、`auth.errAccountDisabled`。`turnstileToken` 接受但不要求（與 HTTP 路由相同，passkey 無法被猜測） |
 | `listPasskeys({userId})` → `{passkeys:[{id, name, deviceType, backedUp, createdAt, lastUsedAt}]}` | 該使用者的 passkey |
 | `passkeyRegistrationOptions({userId, origin})` → `{challengeId, options}` | 註冊用選項（`residentKey=required`、`userVerification=required`、排除已註冊的）。最多 10 把：`auth.errPasskeyLimit` |
-| `verifyPasskeyRegistration({userId, challengeId, response, origin, name?})` → `{id, name}` | `response` 是 `RegistrationResponseJSON`；challenge 必須是同一個 `userId` 領的（否則 `auth.errPasskeyChallenge`）。成功寫 `passkey.added` 稽核並寄「新增 passkey」通知信給使用者 |
+| `verifyPasskeyRegistration({userId, challengeId, response, origin, name?, locale?})` → `{id, name}` | `response` 是 `RegistrationResponseJSON`；challenge 必須是同一個 `userId` 領的（否則 `auth.errPasskeyChallenge`）。成功寫 `passkey.added` 稽核並寄「新增 passkey」通知信給使用者 |
 | `renamePasskey({userId, id, name})` → `{id, name}` | 名稱 1～60 字（去頭尾空白）；不是這位使用者的 passkey 回 404 |
 | `deletePasskey({userId, id})` → `{status:'deleted'}` | 與 HTTP 相同：刪除後若沒有任何登入方式（其他 passkey、Google／Apple 綁定、密碼）回 409 `auth.errLastSignInMethod`；刪掉最後一把 passkey 會自動關閉 `passkey_required` |
 
@@ -387,12 +387,23 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 設計沿用 UniBooks 的 `queues/email.ts`，差別只在品牌與寄件者。
 
 - **寄件者**：所有帳號相關信件一律由 **`account@cycleuni.com`**（顯示名稱 `CycleUni`）寄出，設定在 `wrangler.jsonc` 的 `MAIL_FROM`／`MAIL_FROM_NAME`。`cycleuni.com` 需設定 SPF、DKIM、DMARC 涵蓋 Mailjet。這個地址收到的回信由誰處理、是否另設 Reply-To，尚未決定。
-- **流程**：服務層把 `MailMessage` 放進 Queue `uniauth-mail`；consumer 依收件者語言（`zh-TW`／`en`）渲染純文字加 HTML（每個插入值都跳脫、標頭欄位去換行），經 Mailjet v3.1 送出。連結一律是 `SITE_ORIGIN` 加 `/account/...` 的站內路徑，不接受 `//` 或完整網址。
+- **語言**：信件有 `en`、`zh-TW`、`zh-HK`（使用者的 `locale` 也只能是這三個值）。選用順序：**① 請求裡明確帶的 `locale`**（產品每次請求可傳自己當下的介面語言；`string`，最長 16 字）→ **② 該帳號已存的 `locale`** → **③（僅 HTTP 路由）`Accept-Language` 標頭** → **④ `en`**。沒有帳號可查的情況（新註冊）跳過②，且新帳號的 `locale` 就存成選出的語言。`locale` 值以 `pickMailLang` 解讀：`zh-HK`／`zh-MO`／`zh-Hant-HK`（不分大小寫，`_` 亦可）→ `zh-HK`；其他 `zh*` → `zh-TW`；其餘（含空字串、無法辨識）→ `en`；只看第一個語言標籤。接受選用 `locale` 的入口：RPC `register`、`requestPasswordReset`、`changePassword`（改密碼通知信）、`verifyPasskeyRegistration`（新增 passkey 通知信）；HTTP `POST /auth/register`、`/auth/password/forgot`、`/me/email` 的 JSON 內文 `locale`（其餘 HTTP 寄信路徑只用②③④）。
+- **流程**：服務層把 `MailMessage` 放進 Queue `uniauth-mail`；consumer 依收件者語言（`zh-TW`／`zh-HK`／`en`）渲染純文字加 HTML（每個插入值都跳脫、標頭欄位去換行），經 Mailjet v3.1 送出。連結一律是 `SITE_ORIGIN` 加 `/account/...` 的站內路徑，不接受 `//` 或完整網址。
 - **可靠性**：Queue 至少一次投遞，以 `mail_sent` 去重（紀錄保留 7 天）；Mailjet 永久拒絕（4xx，除 401／403／408／429）直接 ack；暫時失敗重試（最多 5 次，間隔最長約 1 小時）；全部重試仍失敗的信進 **Dead Letter Queue `uniauth-mail-dlq`**，不會憑空消失。日誌不記信件內容、收件地址。
 - **本機**：沒有 Mailjet 金鑰時，`wrangler dev` 把信件（含連結）印在主控台；正式環境只警告。
 - **信件種類**：連結類（`verifyEmail` 24 小時、`passwordReset` 1 小時、`emailChange` 1 小時，端點 `POST /me/email`＋`POST /auth/email/change` 已完成）、`account_exists`（註冊或改 Email 時地址已有帳號的通知），以及通知類（`emailChangeRequested`、`emailChanged`、`passwordChanged`、新增 passkey 通知）。
 - **註冊與確認**：確認連結帶著註冊時選的密碼雜湊，點擊時才套用；同一地址只有最新一封連結有效。因此先用別人的地址註冊（並能登入）的人，會在真正的信箱主人確認時失去密碼與 session。
 - **防列舉**：註冊與忘記密碼對任何地址都回 202 `{status:'pending'}`；已確認的地址收到 `account_exists` 通知，未確認的重寄確認信（不改密碼），不存在的地址不寄信。
+
+### 信件的版型
+
+三種版型，全部是 tables-only、無圖片、最寬 560px、強制淺色（`color-scheme: light only`，每個儲存格都明確指定底色與字色），HTML 的 `<html lang>` 與 `<title>`（主旨）依信件語言，另有隱藏的 preheader（收件匣預覽文字）。純文字版只有文字與連結，不含標記。
+
+1. **連結信**（`verifyEmail`、`passwordReset`、`emailChange`）：說明一句 → 主要按鈕（實心 `#1E5C46`、白色粗體字、圓角 8px、高度至少 44px，table 儲存格內的 `<a>` 填滿，Outlook／Gmail／Apple Mail 都可用）→ 小字「按鈕無法使用時請複製此連結」加完整網址 → 「不是你就忽略」。
+2. **帳戶已存在**（`account_exists`）：說明 → 實心「登入」按鈕 → 「忘記密碼」說明與空心「重設密碼」按鈕（各自帶完整網址）→ 忽略說明。
+3. **通知信**（`security_notice` 三種與 `passkey_added`）：發生了什麼（附遮罩後的地址或 passkey 名稱）→「不是你本人」說明 → 空心「重設密碼」按鈕，次要樣式，避免與主要動作混淆。
+
+三種版型共用同一個頁尾：這是 CycleUni 帳戶系統自動發出的通知、寄給哪個地址（跳脫）、請勿回覆；服務條款與私隱聲明連結（`ABOUT_CYCLEUNI` + `terms`／`privacy`，英文在 `en/` 之下，非 https 就不顯示）；環境變數 `MAIL_SUPPORT` 有設才顯示「有查詢？」與地址（不預設任何地址）；最後是網站網域。文案全在 `api/src/mail/locales.ts`，三個語言的鍵與佔位符必須完全相同（`api/test/mail-lang.test.ts` 檢查）。本機預覽：`node scripts/preview-mails.mjs <輸出資料夾>` 會把每種信、每個語言輸出成 `.html`／`.txt`。
 
 ## 13. 實作狀態
 

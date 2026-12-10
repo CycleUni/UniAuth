@@ -4,7 +4,9 @@
  */
 export type AccountLinkKind = 'verifyEmail' | 'passwordReset' | 'emailChange';
 
-export type MailLang = 'zh-TW' | 'en';
+/** The languages the products and the account pages speak; also the values users.locale may hold. */
+export const MAIL_LANGS = ['en', 'zh-TW', 'zh-HK'] as const;
+export type MailLang = (typeof MAIL_LANGS)[number];
 
 export type MailMessage =
   | {

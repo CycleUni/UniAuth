@@ -33,8 +33,13 @@ const registerBody = z.object({
   password: passwordSchema,
   display_name: z.string().trim().min(1).max(50),
   turnstile: z.string().max(2048).optional(),
+  locale: z.string().max(16).optional(),
 });
-const forgotBody = z.object({ email: z.string().min(3).max(254), turnstile: z.string().max(2048).optional() });
+const forgotBody = z.object({
+  email: z.string().min(3).max(254),
+  turnstile: z.string().max(2048).optional(),
+  locale: z.string().max(16).optional(),
+});
 const resetBody = z.object({ id: z.string().min(1).max(64), token: z.string().min(1).max(256), password: passwordSchema });
 const verifyBody = z.object({ id: z.string().min(1).max(64), token: z.string().min(1).max(256) });
 const credentialBody = z.object({
@@ -134,7 +139,8 @@ export const authRoutes = new Hono<AppEnv>()
       displayName: body.display_name,
       turnstileToken: body.turnstile,
       ip: ipOf(c),
-      locale: c.req.header('Accept-Language'),
+      locale: body.locale,
+      acceptLanguage: c.req.header('Accept-Language'),
     });
     return c.json({ status: 'pending' }, 202);
   })
@@ -148,7 +154,8 @@ export const authRoutes = new Hono<AppEnv>()
       email: body.email,
       turnstileToken: body.turnstile,
       ip: ipOf(c),
-      locale: c.req.header('Accept-Language'),
+      locale: body.locale,
+      acceptLanguage: c.req.header('Accept-Language'),
     });
     return c.json({ status: 'pending' }, 202);
   })
@@ -178,7 +185,7 @@ export const authRoutes = new Hono<AppEnv>()
     return startSession(c, user, first, ['passkey']);
   })
   .post('/auth/email/change', async (c) => {
-    await confirmEmailChange(c.env, parse(verifyBody, await c.req.json()));
+    await confirmEmailChange(c.env, parse(verifyBody, await c.req.json()), { acceptLanguage: c.req.header('Accept-Language') });
     return c.body(null, 204);
   })
   .post('/auth/logout-all', requireSession, async (c) => {

@@ -20,6 +20,8 @@ export interface Env {
   /** Sender of every account mail (docs: account@cycleuni.com) and its display name. */
   MAIL_FROM: string;
   MAIL_FROM_NAME: string;
+  /** Support address shown in the mail footer; empty = none shown (never invented). */
+  MAIL_SUPPORT?: string;
   /** '1' = Mailjet validates but delivers nothing. */
   MAILJET_SANDBOX?: string;
 

@@ -4,6 +4,7 @@ import { AppError } from '../lib/errors';
 import { APPLE, GOOGLE, flag, nonceBound, verifyIdToken } from '../lib/oidc';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
+import type { MailLang } from '../mail/types';
 import { audit } from './audit';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { completeSignIn } from './signin';
@@ -21,7 +22,7 @@ export interface IdSignInInput {
   audiences: readonly string[];
   ip?: string | undefined;
   clientId?: string | undefined;
-  locale?: 'zh-TW' | 'en';
+  locale?: MailLang;
   /** Hosted page only: leave a `passkey_required` account for the second step instead of refusing it. */
   deferSecondFactor?: boolean | undefined;
 }

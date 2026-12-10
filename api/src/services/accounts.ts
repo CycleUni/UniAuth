@@ -4,7 +4,7 @@ import { hashPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { verifyTurnstile } from '../lib/turnstile';
 import { normalizeEmail } from '../lib/validate';
-import { pickMailLang } from '../mail/locales';
+import { resolveMailLang } from '../mail/locales';
 import type { MailLang, MailMessage } from '../mail/types';
 import { audit } from './audit';
 import { ipLimit, keyLimit, mailCap } from './limits';
@@ -23,7 +23,10 @@ export interface RegisterInput {
   displayName: string;
   turnstileToken?: string | undefined;
   ip?: string | undefined;
+  /** Explicit language the product asks for; wins over the stored one. */
   locale?: string | undefined;
+  /** Raw Accept-Language (HTTP routes): the last fallback. */
+  acceptLanguage?: string | undefined;
 }
 
 /**
@@ -44,10 +47,12 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   await keyLimit(env, `register:${email}`);
   await mailCap(env, email);
 
-  const lang: MailLang = pickMailLang(input.locale);
+  const hint = { locale: input.locale, acceptLanguage: input.acceptLanguage };
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
   const existing = await findLiveByEmail(env, email);
 
+  // A new account stores the language the request asked for; an existing one keeps its own unless the request names one.
+  const lang: MailLang = resolveMailLang(hint, existing?.locale);
   if (existing?.email_verified_at) {
     await send(env, { type: 'account_exists', to: email, name: existing.display_name, lang });
     return;
@@ -97,7 +102,13 @@ export async function verifyEmail(env: Env, input: { id: string; token: string }
 /** Always completes silently, so the response cannot be used to find out which addresses have accounts. */
 export async function requestPasswordReset(
   env: Env,
-  input: { email: string; turnstileToken?: string | undefined; ip?: string | undefined; locale?: string | undefined },
+  input: {
+    email: string;
+    turnstileToken?: string | undefined;
+    ip?: string | undefined;
+    locale?: string | undefined;
+    acceptLanguage?: string | undefined;
+  },
 ): Promise<void> {
   const email = normalizeEmail(input.email);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
@@ -113,7 +124,7 @@ export async function requestPasswordReset(
     kind: 'passwordReset',
     to: email,
     name: user.display_name,
-    lang: pickMailLang(input.locale ?? user.locale),
+    lang: resolveMailLang(input, user.locale),
     path: `/account/reset-password?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
   });
 }

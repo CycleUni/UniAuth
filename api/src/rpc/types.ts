@@ -8,7 +8,7 @@ export interface AuthUser {
   givenName: string | null;
   familyName: string | null;
   avatarUrl: string | null;
-  locale: 'zh-TW' | 'en';
+  locale: 'zh-TW' | 'zh-HK' | 'en';
   /** Bumped by password change / sign out everywhere; a product that sees a new value revokes its session family. */
   tokenVersion: number;
   /** users.updated_at: lets a product tell whether its mirror is stale. */

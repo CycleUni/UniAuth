@@ -27,6 +27,25 @@ export const CATALOGS: Record<MailLang, Record<string, string>> = {
     'accountExists.signIn': 'If it was you, sign in here:',
     'accountExists.reset': 'Forgot your password? You can reset it here:',
     'accountExists.ignore': 'If it was not you, you can ignore this email.',
+    'verifyEmail.button': 'Confirm email',
+    'passwordReset.button': 'Reset password',
+    'emailChange.button': 'Confirm new email',
+    'accountExists.signInButton': 'Sign in',
+    'accountExists.resetButton': 'Reset password',
+    'notice.resetButton': 'Reset password',
+    'verifyEmail.preheader': 'Confirm your email address to finish creating your account.',
+    'passwordReset.preheader': 'Choose a new password for your CycleUni account.',
+    'emailChange.preheader': 'Confirm this address as your new CycleUni sign-in email.',
+    'passkeyAdded.preheader': 'A new passkey was added to your CycleUni account.',
+    'notice.emailChangeRequested.preheader': 'Someone asked to change the sign-in email of your account.',
+    'notice.emailChanged.preheader': 'The sign-in email of your account was changed.',
+    'notice.passwordChanged.preheader': 'The password of your account was changed.',
+    'accountExists.preheader': 'This email address already has a CycleUni account.',
+    'mail.fallback': 'If the button does not work, copy this link into your browser:',
+    'mail.footer.auto': 'This is an automatic account and security message from CycleUni, sent to {email}. Please do not reply to it.',
+    'mail.footer.terms': 'Terms of Service',
+    'mail.footer.privacy': 'Privacy Notice',
+    'mail.footer.support': 'Questions? {address}',
   },
   'zh-TW': {
     'verifyEmail.subject': 'CycleUni：請驗證你的 Email',
@@ -53,14 +72,103 @@ export const CATALOGS: Record<MailLang, Record<string, string>> = {
     'accountExists.signIn': '如果是你，請從這裡登入：',
     'accountExists.reset': '忘記密碼？可以從這裡重設：',
     'accountExists.ignore': '如果不是你，請忽略這封信。',
+    'verifyEmail.button': '驗證 Email',
+    'passwordReset.button': '重設密碼',
+    'emailChange.button': '確認新 Email',
+    'accountExists.signInButton': '登入',
+    'accountExists.resetButton': '重設密碼',
+    'notice.resetButton': '重設密碼',
+    'verifyEmail.preheader': '驗證你的 Email，完成建立帳號。',
+    'passwordReset.preheader': '為你的 CycleUni 帳號設定新密碼。',
+    'emailChange.preheader': '確認這個地址作為你新的 CycleUni 登入 Email。',
+    'passkeyAdded.preheader': '你的 CycleUni 帳號新增了一把 passkey。',
+    'notice.emailChangeRequested.preheader': '有人要求更改你帳號的登入 Email。',
+    'notice.emailChanged.preheader': '你帳號的登入 Email 已變更。',
+    'notice.passwordChanged.preheader': '你帳號的密碼已變更。',
+    'accountExists.preheader': '這個 Email 已經有 CycleUni 帳號。',
+    'mail.fallback': '如果按鈕無法使用，請複製以下連結到瀏覽器：',
+    'mail.footer.auto': '這是 CycleUni 帳號系統自動寄出的帳號與安全通知，寄給 {email}，請勿直接回覆。',
+    'mail.footer.terms': '服務條款',
+    'mail.footer.privacy': '隱私權政策',
+    'mail.footer.support': '有問題？{address}',
+  },
+  'zh-HK': {
+    'verifyEmail.subject': 'CycleUni：請驗證你的電郵地址',
+    'verifyEmail.intro': '多謝你建立 CycleUni 帳戶！請按以下連結驗證這個電郵地址（24 小時內有效）：',
+    'verifyEmail.ignore': '如果你沒有註冊，請忽略這封電郵，不會有任何事情發生。',
+    'passwordReset.subject': 'CycleUni：重設密碼',
+    'passwordReset.intro': '請按以下連結設定新密碼（1 小時內有效）：',
+    'passwordReset.ignore': '如果你沒有提出這個要求，請忽略這封電郵，你的密碼不會改變。',
+    'passkeyAdded.subject': 'CycleUni：你的帳戶新增了一個 passkey',
+    'passkeyAdded.intro': '以下 passkey 現在可以用來登入你的 CycleUni 帳戶：',
+    'passkeyAdded.notYou': '如果並非你本人操作，請立即重設密碼，並到帳戶設定移除這個 passkey：',
+    'emailChange.subject': 'CycleUni：確認新的登入電郵地址',
+    'emailChange.intro': '請按以下連結，把 CycleUni 的登入電郵地址更改為這個地址（1 小時內有效）：',
+    'emailChange.ignore': '如果你沒有提出這個要求，請忽略這封電郵，你的帳戶不會有任何變動。',
+    'notice.emailChangeRequested.subject': 'CycleUni：有人要求更改登入電郵地址',
+    'notice.emailChangeRequested.intro': '有人登入了你的 CycleUni 帳戶，並要求把登入電郵地址更改為：',
+    'notice.emailChanged.subject': 'CycleUni：你的登入電郵地址已更改',
+    'notice.emailChanged.intro': '你的 CycleUni 帳戶登入電郵地址已更改為：',
+    'notice.passwordChanged.subject': 'CycleUni：你的密碼已更改',
+    'notice.passwordChanged.intro': '你的 CycleUni 帳戶密碼剛剛被更改。',
+    'notice.notYou': '如果並非你本人操作，請立即重設密碼：',
+    'accountExists.subject': 'CycleUni：你已經有帳戶了',
+    'accountExists.intro': '有人用這個電郵地址嘗試建立 CycleUni 帳戶，但這個地址已經有帳戶。',
+    'accountExists.signIn': '如果是你，請從這裏登入：',
+    'accountExists.reset': '忘記密碼？可以從這裏重設：',
+    'accountExists.ignore': '如果不是你，請忽略這封電郵。',
+    'verifyEmail.button': '驗證電郵',
+    'passwordReset.button': '重設密碼',
+    'emailChange.button': '確認新電郵地址',
+    'accountExists.signInButton': '登入',
+    'accountExists.resetButton': '重設密碼',
+    'notice.resetButton': '重設密碼',
+    'verifyEmail.preheader': '驗證你的電郵地址，完成建立帳戶。',
+    'passwordReset.preheader': '為你的 CycleUni 帳戶設定新密碼。',
+    'emailChange.preheader': '確認這個地址作為你新的 CycleUni 登入電郵地址。',
+    'passkeyAdded.preheader': '你的 CycleUni 帳戶新增了一個 passkey。',
+    'notice.emailChangeRequested.preheader': '有人要求更改你帳戶的登入電郵地址。',
+    'notice.emailChanged.preheader': '你帳戶的登入電郵地址已更改。',
+    'notice.passwordChanged.preheader': '你帳戶的密碼已更改。',
+    'accountExists.preheader': '這個電郵地址已經有 CycleUni 帳戶。',
+    'mail.fallback': '如果按鈕無法使用，請複製以下連結到瀏覽器：',
+    'mail.footer.auto': '這是 CycleUni 帳戶系統自動發出的帳戶及安全通知，發送至 {email}，請勿直接回覆。',
+    'mail.footer.terms': '服務條款',
+    'mail.footer.privacy': '私隱聲明',
+    'mail.footer.support': '有查詢？{address}',
   },
 };
 
+/** No fallback to another language: a missing key shows as the key (the catalogs test keeps the key sets identical). */
 export function t(lang: MailLang, key: string): string {
-  return CATALOGS[lang][key] ?? CATALOGS.en[key] ?? key;
+  return CATALOGS[lang][key] ?? key;
 }
 
-/** Accept-Language / locale tag → a mail language: any zh → zh-TW, everything else English. */
+/**
+ * Locale / Accept-Language tag → a mail language. Only the first tag of a list is read. zh with a HK or MO region (zh-HK, zh-MO,
+ * zh-Hant-HK, any case, '_' or '-') → zh-HK; any other zh → zh-TW; everything else (and null, '', junk) → en.
+ */
 export function pickMailLang(raw: string | null | undefined): MailLang {
-  return (raw ?? '').trim().toLowerCase().startsWith('zh') ? 'zh-TW' : 'en';
+  const first = (raw ?? '').split(',')[0]?.split(';')[0] ?? '';
+  const parts = first.trim().toLowerCase().replace(/_/g, '-').split('-');
+  if (parts[0] !== 'zh') return 'en';
+  return parts.slice(1).some((p) => p === 'hk' || p === 'mo') ? 'zh-HK' : 'zh-TW';
+}
+
+/** Where a mail's language can come from, strongest first: what the product asked for, what the person chose, the browser. */
+export interface LangHint {
+  /** A per-request language the product passes (RPC / HTTP `locale`). */
+  locale?: string | null | undefined;
+  /** The raw Accept-Language header, HTTP routes only. */
+  acceptLanguage?: string | null | undefined;
+}
+
+const given = (v: string | null | undefined): v is string => typeof v === 'string' && v.trim() !== '';
+
+/** explicit `locale` → the account's stored locale → Accept-Language → en. */
+export function resolveMailLang(hint: LangHint | undefined, stored?: string | null): MailLang {
+  if (given(hint?.locale)) return pickMailLang(hint.locale);
+  if (given(stored)) return pickMailLang(stored);
+  if (given(hint?.acceptLanguage)) return pickMailLang(hint.acceptLanguage);
+  return 'en';
 }

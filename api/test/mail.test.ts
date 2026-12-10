@@ -12,33 +12,110 @@ const link: MailMessage = {
   lang: 'en',
   path: '/account/verify-email?id=1&token=abc',
 };
+const site = { ...env, SITE_ORIGIN: 'https://cycleuni.com', ABOUT_CYCLEUNI: 'https://cycleuni.com/about/' };
 const live = { ...env, MAILJET_API_KEY: 'key', MAILJET_SECRET_KEY: 'secret' };
 
 describe('mail rendering', () => {
   it('builds the link against the site origin, in the recipient language', () => {
-    const en = buildMail(link, env);
+    const en = buildMail(link, site);
     expect(en?.subject).toBe('CycleUni — confirm your email address');
     expect(en?.text).toContain('https://cycleuni.com/account/verify-email?id=1&token=abc');
-    const zh = buildMail({ ...link, lang: 'zh-TW' }, env);
+    const zh = buildMail({ ...link, lang: 'zh-TW' }, site);
     expect(zh?.subject).toBe('CycleUni：請驗證你的 Email');
   });
 
   it('escapes every interpolated value in the HTML part and strips line breaks from header fields', () => {
-    const m = buildMail({ ...link, name: 'Ann\r\nBcc: x@evil.test', path: '/account/x?a=1&b="><script>' }, env);
+    const m = buildMail({ ...link, name: 'Ann\r\nBcc: x@evil.test', path: '/account/x?a=1&b="><script>' }, site);
     expect(m?.name).toBe('Ann Bcc: x@evil.test');
     expect(m?.html).not.toContain('<script>');
     expect(m?.html).toContain('&amp;b=&quot;&gt;&lt;script&gt;');
   });
 
   it('refuses a link path that could leave the site', () => {
-    expect(buildMail({ ...link, path: '//evil.test/x' }, env)).toBeNull();
-    expect(buildMail({ ...link, path: 'https://evil.test/x' }, env)).toBeNull();
+    expect(buildMail({ ...link, path: '//evil.test/x' }, site)).toBeNull();
+    expect(buildMail({ ...link, path: 'https://evil.test/x' }, site)).toBeNull();
   });
 
   it('renders the "you already have an account" notice with sign-in and reset links', () => {
-    const m = buildMail({ type: 'account_exists', to: 'a@example.com', name: '', lang: 'en' }, env);
+    const m = buildMail({ type: 'account_exists', to: 'a@example.com', name: '', lang: 'en' }, site);
     expect(m?.text).toContain('https://cycleuni.com/account/login');
     expect(m?.text).toContain('https://cycleuni.com/account/forgot-password');
+  });
+});
+
+describe('mail layout', () => {
+  const html = (m: MailMessage, over: Partial<typeof env> = {}) => buildMail(m, { ...site, ...over })?.html ?? '';
+
+  it('renders the three languages, with html lang and a localised subject, preheader and button', () => {
+    const hk = buildMail({ ...link, lang: 'zh-HK' }, site);
+    expect(hk?.subject).toBe('CycleUni：請驗證你的電郵地址');
+    expect(hk?.html).toContain('<html lang="zh-HK"');
+    expect(hk?.html).toContain('<title>CycleUni：請驗證你的電郵地址</title>');
+    expect(hk?.html).toContain('驗證電郵</a>');
+    expect(hk?.html).toContain('驗證你的電郵地址，完成建立帳戶。');
+    expect(buildMail({ ...link, lang: 'zh-TW' }, site)?.html).toContain('<html lang="zh-TW"');
+    expect(html(link)).toContain('<html lang="en"');
+  });
+
+  it('puts the main action in a bulletproof button, repeats the full URL, and keeps the text part link-based', () => {
+    const url = 'https://cycleuni.com/account/verify-email?id=1&token=abc';
+    const m = buildMail(link, site);
+    expect(m?.html).toContain('bgcolor="#1E5C46"');
+    expect(m?.html).toContain(`<a href="${url.replace('&', '&amp;')}" style="display:inline-block;padding:12px 24px`);
+    expect(m?.html).toContain('If the button does not work, copy this link');
+    expect(m?.html).toContain(`>${url.replace('&', '&amp;')}</a></p>`);
+    expect(m?.text).toBe(
+      [
+        'Thanks for creating a CycleUni account! Follow the link below to confirm this email address (valid for 24 hours):',
+        '',
+        url,
+        '',
+        'If you did not sign up, ignore this email — nothing will happen.',
+      ].join('\n'),
+    );
+    expect(m?.text).not.toContain('<');
+  });
+
+  it('gives security notices an outline reset button and account_exists a primary sign-in button', () => {
+    const notice = html({ type: 'security_notice', kind: 'passwordChanged', to: 'a@example.com', name: '', lang: 'en' });
+    expect(notice).toContain('border:2px solid #1E5C46');
+    expect(notice).toContain('Reset password</a>');
+    const exists = html({ type: 'account_exists', to: 'a@example.com', name: '', lang: 'zh-HK' });
+    expect(exists).toContain('登入</a>');
+    expect(exists).toContain('https://cycleuni.com/account/login');
+  });
+
+  it('has a footer with the recipient, terms and privacy links per language, and no support line unless configured', () => {
+    const en = html(link);
+    expect(en).toContain('sent to <strong');
+    expect(en).toContain('a@example.com</strong>');
+    expect(en).toContain('href="https://cycleuni.com/about/en/terms"');
+    expect(en).toContain('href="https://cycleuni.com/about/en/privacy"');
+    expect(en).not.toContain('Questions?');
+    const hk = html({ ...link, lang: 'zh-HK' });
+    expect(hk).toContain('href="https://cycleuni.com/about/terms"');
+    expect(hk).toContain('私隱聲明</a>');
+    expect(html(link, { MAIL_SUPPORT: 'help@cycleuni.com' })).toContain('Questions? <a href="mailto:help@cycleuni.com"');
+    expect(html(link, { ABOUT_CYCLEUNI: 'http://insecure.test/about/' })).not.toContain('insecure.test');
+  });
+
+  it('escapes the recipient address, the passkey name and the support text in the HTML', () => {
+    const m = buildMail(
+      { type: 'passkey_added', to: '"><img src=x>@example.com', name: '', lang: 'en', passkeyName: '<b>key</b>' },
+      { ...site, MAIL_SUPPORT: '<i>us</i>' },
+    );
+    expect(m?.html).not.toContain('<img');
+    expect(m?.html).not.toContain('<b>key');
+    expect(m?.html).not.toContain('<i>us');
+    expect(m?.html).toContain('&lt;b&gt;key&lt;/b&gt;');
+  });
+
+  it('has a hidden preheader and colours on every cell', () => {
+    const m = html(link);
+    expect(m).toContain('display:none');
+    expect(m).toContain('Confirm your email address to finish creating your account.');
+    expect(m).toContain('light only');
+    expect(m.match(/<td /g)?.length).toBe(m.match(/<td [^>]*bgcolor=/g)?.length);
   });
 });
 

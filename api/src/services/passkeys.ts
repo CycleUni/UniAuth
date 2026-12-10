@@ -16,7 +16,7 @@ import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { MINUTE, now } from '../lib/time';
-import { pickMailLang } from '../mail/locales';
+import { resolveMailLang, type LangHint } from '../mail/locales';
 import type { Amr } from '../rpc/types';
 import { audit } from './audit';
 import { requireRecent } from './profile';
@@ -168,7 +168,7 @@ export async function registrationOptionsFor(env: Env, userId: string, caller: C
 export async function verifyRegistration(
   env: Env,
   session: AuthSession,
-  input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined },
+  input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined } & LangHint,
 ) {
   requireRecent(session);
   return verifyRegistrationFor(env, session.userId, input, {});
@@ -177,7 +177,7 @@ export async function verifyRegistration(
 export async function verifyRegistrationFor(
   env: Env,
   userId: string,
-  input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined },
+  input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined } & LangHint,
   caller: Caller,
 ) {
   const expectedOrigin = await resolveOrigin(env, caller.clientId, caller.origin);
@@ -228,7 +228,7 @@ export async function verifyRegistrationFor(
       type: 'passkey_added',
       to: user.email,
       name: user.display_name,
-      lang: pickMailLang(user.locale),
+      lang: resolveMailLang(input, user.locale),
       passkeyName: name,
     });
   } catch (e) {

@@ -41,9 +41,10 @@
 | `SECRET_KEY` | secret | 至少 32 字元的隨機字串；加密校園 SSO 的 client secret | SSO 設定無法儲存或讀取 |
 | `MAILJET_API_KEY`、`MAILJET_SECRET_KEY` | secret | Mailjet 金鑰 | 沒設時信件只印在日誌，**使用者收不到驗證信與重設信** |
 | `MAIL_FROM`、`MAIL_FROM_NAME` | var | `account@cycleuni.com`、`CycleUni`；`cycleuni.com` 要有 SPF／DKIM／DMARC 並在 Mailjet 驗證這個寄件者 | 信件被退回或進垃圾信 |
+| `MAIL_SUPPORT` | var | 信件頁尾「有查詢？」顯示的支援信箱；預設空字串＝不顯示（不會自己編一個地址）。有真的客服信箱再填 | 無（頁尾少一行） |
 | `GOOGLE_CLIENT_IDS` | var | 見 §4，以逗號分隔 | 託管頁沒有 Google 按鈕 |
 | `APPLE_SERVICES_ID`、`APPLE_CLIENT_IDS` | var | 見 §4 | 託管頁沒有 Apple 按鈕 |
-| `ABOUT_CYCLEUNI`、`ABOUT_UNIBOOKS`、`ABOUT_UNICOU` | var | 各 About 站網址（結尾有 `/`）；同意畫面在框架內讀取條款（`?embed`）；CSP 的 `frame-src` 要列出這三個網域（`web/public/_headers`） | 條款對話框空白 |
+| `ABOUT_CYCLEUNI`、`ABOUT_UNIBOOKS`、`ABOUT_UNICOU` | var | 各 About 站網址（結尾有 `/`；`ABOUT_CYCLEUNI` 也用在信件頁尾的條款連結，必須是 https）；同意畫面在框架內讀取條款（`?embed`）；CSP 的 `frame-src` 要列出這三個網域（`web/public/_headers`） | 條款對話框空白 |
 | `MAILJET_SANDBOX` | var | 僅本機用 | — |
 
 ## 4. Google 與 Apple 的 client ID
