@@ -72,6 +72,7 @@ interface AuthContext {                     // 本次登入的證據
 | `exchangeCode({code, codeVerifier, redirectUri})` → `Result<{user, ctx, isNewToProduct, consentsRequired}>` | 網頁與原生 App 的 SSO 主路徑（§4.1）。code 單次、60 秒、綁 `client_id` 與 PKCE。成功時 upsert `user_products` |
 | `signInWithIdToken({provider:'google'\|'apple', credential, nonce, platform:'web'\|'ios'\|'android', name?})` | 原生 App：產品後端轉送 ID token。依 `clients.google_audiences／apple_audiences` 驗 `aud`；規則同 UniCou §22.15（已綁→登入；未綁→以已驗證 Email 對應並連結；否則建立）。可能回 `auth.errGoogleAccountMismatch` 並附 `rebindToken` |
 | `signInWithPassword({email, password, turnstileToken, clientIp})` | 原生 App 的密碼登入（網頁走託管頁）。Turnstile 與限流在 UniAuth 內做；錯誤一律 `auth.errInvalidCredentials`（防列舉）|
+| `changePassword({userId, currentPassword, newPassword})` | 產品內改密碼（產品已確認自己的 session 是近期登入）：驗證目前密碼、設新密碼、結束 UniAuth 的所有 session |
 | `register({email, password, displayName, turnstileToken, clientIp})` | 原生 App 註冊（**統一開放**：任何產品入口都可註冊 CycleUni 帳號，不分產品）。寄驗證信由 UniAuth 負責 |
 | `rebind({rebindToken, proof, platform})` | 換綁 Google／Apple；`proof` 為帳號現有登入方式的證明（舊 Google／Apple 憑證或密碼）|
 | `startSso({schoolId, redirectUri, state, codeChallenge})` → `{url}` | 原生或網頁需要程式化起手校園 SSO 時使用；一般情況直接導向 `/account/authorize` 即可 |

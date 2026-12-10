@@ -22,6 +22,7 @@ import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
 import type { UserRow } from '../services/users';
 import type { Amr } from './types';
 import { checkSession } from '../services/sessions';
+import { changePasswordForProduct } from '../services/profile';
 import { toAuthUser, touchProduct } from '../services/users';
 import type { AuthUser, ClientId, SessionCheck } from './types';
 
@@ -57,6 +58,11 @@ const forgotInput = z.object({
   turnstileToken: z.string().max(2048).optional(),
   clientIp: z.string().max(64).optional(),
   locale: z.string().max(16).optional(),
+});
+const changePasswordInput = z.object({
+  userId: z.string().min(1).max(64),
+  currentPassword: z.string().min(1).max(128),
+  newPassword: passwordSchema,
 });
 const exchangeInput = z.object({ code: z.string().min(1).max(256), codeVerifier: z.string(), redirectUri: z.url() });
 const idInput = z.object({ userId: z.string().min(1).max(64) });
@@ -167,6 +173,15 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       const i = parse(forgotInput, input);
       await requestPasswordReset(this.env, { ...i, ip: i.clientIp });
       return { status: 'pending' as const };
+    });
+  }
+
+  /** A signed-in person changes their password inside a product (the product checked its own session is recent). */
+  changePassword(input: unknown): Promise<Result<{ status: 'changed' }>> {
+    return toResult(async () => {
+      const i = parse(changePasswordInput, input);
+      await changePasswordForProduct(this.env, i.userId, { currentPassword: i.currentPassword, newPassword: i.newPassword });
+      return { status: 'changed' as const };
     });
   }
 

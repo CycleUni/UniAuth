@@ -228,6 +228,29 @@ export async function setPassword(
   });
 }
 
+/**
+ * Password change for a product that has already checked its own session is recent (the person is in front of it).
+ * The current password is still required; every UniAuth session of the person ends.
+ */
+export async function changePasswordForProduct(
+  env: Env,
+  userId: string,
+  input: { currentPassword: string; newPassword: string },
+): Promise<void> {
+  const user = await requireLiveUser(env, userId);
+  if (!user.password_hash) throw new AppError('auth.errPasswordNotSet');
+  await verifyOwnPassword(env, user, input.currentPassword);
+  await env.UNIAUTH_DB.batch([
+    env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').bind(
+      await hashPassword(input.newPassword),
+      now(),
+      user.id,
+    ),
+    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now(), user.id),
+  ]);
+  await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_changed', detail: { via: 'product' } });
+}
+
 export async function removePassword(env: Env, session: AuthSession, currentPassword: string | undefined): Promise<void> {
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
