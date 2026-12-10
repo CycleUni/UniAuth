@@ -98,15 +98,41 @@ describe('administration', () => {
     await env.UNIAUTH_DB.prepare("UPDATE clients SET redirect_uris = '[]', google_audiences = '[]' WHERE id = 'unibooks'").run();
   });
 
-  it('changes settings from a whitelist; a new terms version is announced to the products', async () => {
-    expect((await call('PUT', '/admin/settings/terms.unibooks', { value: '2027-01-01' }, cookie)).status).toBe(204);
-    expect(events).toMatchObject([{ type: 'consent.changed', document: 'unibooks', version: '2027-01-01' }, { type: 'consent.changed' }]);
-    expect((await call('PUT', '/admin/settings/terms.unibooks', { value: '2026-12-01' }, cookie)).status).toBe(204);
+  it('changes settings from a whitelist (terms versions have their own endpoint)', async () => {
     expect((await call('PUT', '/admin/settings/username.cooldown_days', { value: 'abc' }, cookie)).status).toBe(400);
     expect((await call('PUT', '/admin/settings/signup.paused', { value: '2' }, cookie)).status).toBe(400);
     expect((await call('PUT', '/admin/settings/secret.thing', { value: '1' }, cookie)).status).toBe(404);
+    expect((await call('PUT', '/admin/settings/terms.unibooks', { value: '2027-01-01' }, cookie)).status).toBe(404);
     const listed = await (await call('GET', '/admin/settings', undefined, cookie)).json<{ settings: { key: string; value: string }[] }>();
     expect(listed.settings.find((x) => x.key === 'signup.paused')?.value).toBe('0');
+  });
+
+  it('publishes a terms version: history is kept, the products are told, people must accept again, repeats are refused', async () => {
+    const before = await (
+      await call('GET', '/admin/terms', undefined, cookie)
+    ).json<{ terms: { document: string; current: string; history: unknown[] }[] }>();
+    const ub = before.terms.find((t) => t.document === 'unibooks');
+    expect(ub?.history.length).toBeGreaterThan(0);
+
+    expect((await call('POST', '/admin/terms/unibooks', { version: '2027-01-01', note: 'new refund rules' }, cookie)).status).toBe(204);
+    expect(events).toMatchObject([{ type: 'consent.changed', document: 'unibooks', version: '2027-01-01' }, { type: 'consent.changed' }]);
+    expect((await call('POST', '/admin/terms/unibooks', { version: '2027-01-01' }, cookie)).status).toBe(409);
+    expect((await call('POST', '/admin/terms/unibooks', { version: 'bad version!' }, cookie)).status).toBe(400);
+    expect((await call('POST', '/admin/terms/other', { version: 'x1' }, cookie)).status).toBe(404);
+
+    const after = await (
+      await call('GET', '/admin/terms', undefined, cookie)
+    ).json<{
+      terms: { document: string; current: string; accepted: number; history: { version: string; note: string | null }[] }[];
+    }>();
+    const now = after.terms.find((t) => t.document === 'unibooks');
+    expect(now?.current).toBe('2027-01-01');
+    expect(now?.accepted).toBe(0);
+    expect(now?.history[0]).toMatchObject({ version: '2027-01-01', note: 'new refund rules' });
+    expect(
+      await env.UNIAUTH_DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'admin.terms_published'").first<{ n: number }>(),
+    ).toMatchObject({ n: 1 });
+    await env.UNIAUTH_DB.prepare("UPDATE platform_settings SET value = '2026-12-01' WHERE key = 'terms.unibooks'").run();
   });
 
   it('queries the audit log by action prefix and pages backwards', async () => {

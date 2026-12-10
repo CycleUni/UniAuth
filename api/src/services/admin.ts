@@ -5,6 +5,7 @@ import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
+import { currentVersion, DOCUMENTS } from './consents';
 import { publishEvent } from './events';
 import { findById } from './users';
 
@@ -251,9 +252,6 @@ export async function queryAudit(
 }
 
 const SETTINGS: Record<string, z.ZodType<string>> = {
-  'terms.cycleuni': z.string().min(1).max(32),
-  'terms.unibooks': z.string().min(1).max(32),
-  'terms.unicou': z.string().min(1).max(32),
   'username.cooldown_days': z.string().regex(/^\d{1,3}$/),
   'signup.paused': z.enum(['0', '1']),
 };
@@ -281,5 +279,65 @@ export async function putSetting(env: Env, adminId: string, key: string, value: 
     .bind(key, value, now(), adminId)
     .run();
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.setting_changed', detail: { key, value } });
-  if (key.startsWith('terms.')) await publishEvent(env, { type: 'consent.changed', document: key.slice(6), version: value });
+}
+
+export const termsInput = z.object({
+  version: z
+    .string()
+    .trim()
+    .regex(/^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$/),
+  note: z.string().trim().max(500).optional(),
+});
+
+/** Per document: the current version, how many active people accepted it, and every version ever published. */
+export async function listTerms(env: Env) {
+  const active = await env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM users WHERE is_active = 1 AND deleted_at IS NULL').first<{
+    n: number;
+  }>();
+  const out = [];
+  for (const document of DOCUMENTS) {
+    const current = await currentVersion(env, document);
+    const accepted = await env.UNIAUTH_DB.prepare(
+      'SELECT COUNT(*) AS n FROM user_consents c JOIN users u ON u.id = c.user_id WHERE c.document = ? AND c.version = ? AND u.is_active = 1 AND u.deleted_at IS NULL',
+    )
+      .bind(document, current)
+      .first<{ n: number }>();
+    const { results } = await env.UNIAUTH_DB.prepare(
+      'SELECT version, note, published_by, published_at FROM terms_versions WHERE document = ? ORDER BY published_at DESC, rowid DESC',
+    )
+      .bind(document)
+      .all<{ version: string; note: string | null; published_by: string | null; published_at: number }>();
+    out.push({
+      document,
+      current,
+      accepted: accepted?.n ?? 0,
+      activeUsers: active?.n ?? 0,
+      history: results.map((r) => ({ version: r.version, note: r.note, publishedBy: r.published_by, publishedAt: r.published_at })),
+    });
+  }
+  return out;
+}
+
+/** Publishing makes the version current: everyone is asked again at their next sign-in, and the products are told. */
+export async function publishTerms(env: Env, adminId: string, document: string, input: z.infer<typeof termsInput>): Promise<void> {
+  if (!(DOCUMENTS as readonly string[]).includes(document)) throw new AppError('common.errNotFound');
+  const exists = await env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM terms_versions WHERE document = ? AND version = ?')
+    .bind(document, input.version)
+    .first();
+  if (exists) throw new AppError('common.errConflict', { version: 'exists' });
+  const at = now();
+  await env.UNIAUTH_DB.batch([
+    env.UNIAUTH_DB.prepare('INSERT INTO terms_versions (document, version, note, published_by, published_at) VALUES (?, ?, ?, ?, ?)').bind(
+      document,
+      input.version,
+      input.note ?? null,
+      adminId,
+      at,
+    ),
+    env.UNIAUTH_DB.prepare(
+      'INSERT INTO platform_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by',
+    ).bind(`terms.${document}`, input.version, at, adminId),
+  ]);
+  await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.terms_published', detail: { document, version: input.version } });
+  await publishEvent(env, { type: 'consent.changed', document, version: input.version });
 }

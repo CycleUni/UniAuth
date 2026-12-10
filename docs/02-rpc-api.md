@@ -234,7 +234,9 @@ type AuthEvent =
 | `GET／PUT／DELETE /admin/schools/{id}/sso`、`POST …/sso/test` | 校園 OIDC 設定；`client_secret` 只寫不讀 |
 | `GET／POST／PATCH /admin/clients` | 產品、redirect URI、allowed aud |
 | `GET /admin/audit` | 稽核查詢（actor／action／時間）|
-| `GET／PUT /admin/settings` | 條款版本、冷卻天數等 |
+| `GET／PUT /admin/settings` | 冷卻天數、暫停註冊等（白名單） |
+| `GET /admin/terms` | 每份文件的目前版本、已同意人數、歷史版本 |
+| `POST /admin/terms/:document` | 發布新版本 `{version, note?}`：版本已存在回 409；發 `consent.changed`，所有人下次登入重新同意 |
 
 ### 6.5 刪除帳號的跨產品阻擋
 
@@ -324,7 +326,7 @@ type AuthEvent =
 | 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校、學號、身分別經 session → code → `ctx.schoolId／schoolClaims`；要 passkey 的帳號導回登入頁）| — | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
-| 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences）、稽核查詢、設定白名單（條款版本改動會發 `consent.changed`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*` |
+| 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*` |
 
 | UniBooks 遷移工具（`api/src/migrate/unibooks.ts`＋`scripts/migrate-unibooks.mjs`，手冊見 [03-unibooks-migration.md](03-unibooks-migration.md)）| — | — |
 

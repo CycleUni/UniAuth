@@ -10,6 +10,9 @@ import {
   getUserDetail,
   listClients,
   listSettings,
+  listTerms,
+  publishTerms,
+  termsInput,
   lockUser,
   patchClient,
   putSetting,
@@ -53,6 +56,11 @@ export const adminRoutes = new Hono<AppEnv>()
         limit: q.limit ? Number(q.limit) || undefined : undefined,
       }),
     });
+  })
+  .get('/admin/terms', async (c) => c.json({ terms: await listTerms(c.env) }))
+  .post('/admin/terms/:document', async (c) => {
+    await publishTerms(c.env, c.get('session').userId, c.req.param('document'), parse(termsInput, await c.req.json()));
+    return c.body(null, 204);
   })
   .get('/admin/settings', async (c) => c.json({ settings: await listSettings(c.env) }))
   .put('/admin/settings/:key', async (c) => {
