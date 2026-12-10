@@ -10,6 +10,7 @@ import { audit } from './audit';
 import { publishEvent } from './events';
 import { getSchool } from './schools';
 import { deleteRequestImage, schoolDisplayName, verificationExpiry, type RequestRow } from './school-verification';
+import { regionAllowed } from './staff';
 import { findById } from './users';
 
 const isUnique = (e: unknown) => e instanceof Error && /UNIQUE constraint failed/i.test(e.message);
@@ -21,6 +22,24 @@ export const REMINDER_LEAD = 30 * DAY;
 export const MAX_REMINDERS_PER_RUN = 50;
 const ORPHAN_MIN_AGE = DAY;
 const ORPHAN_PAGE = 200;
+
+/**
+ * Region scope of the staff member (docs/07-admin-roles.md): null = every region, otherwise only these. A region the person asked
+ * for outside the scope is refused (403); a single object outside it does not exist for them (404, no hint that it is there).
+ */
+export type Regions = string[] | null;
+const inList = (col: string, regions: string[]) => ({ sql: `${col} IN (${regions.map(() => '?').join(',')})`, binds: regions });
+function scopeFilter(regions: Regions, col: string, asked: string | undefined, where: string[], binds: (string | number)[]): void {
+  if (asked && !regionAllowed(regions, asked.toUpperCase())) throw new AppError('admin.errRegionForbidden');
+  if (regions !== null) {
+    const f = inList(col, regions);
+    where.push(f.sql);
+    binds.push(...f.binds);
+  }
+}
+const requireInScope = (regions: Regions, regionCode: string): void => {
+  if (!regionAllowed(regions, regionCode)) throw new AppError('common.errNotFound');
+};
 
 // ── review queue ──
 
@@ -34,7 +53,7 @@ export interface ListRequestsInput {
 
 const STATUSES = ['pending', 'approved', 'rejected', 'cancelled'];
 
-export async function listStudentIdRequests(env: Env, input: ListRequestsInput) {
+export async function listStudentIdRequests(env: Env, input: ListRequestsInput, regions: Regions) {
   const where: string[] = [];
   const binds: (string | number)[] = [];
   if (input.status !== undefined) {
@@ -46,6 +65,7 @@ export async function listStudentIdRequests(env: Env, input: ListRequestsInput) 
     where.push('r.region_code = ?');
     binds.push(input.region.toUpperCase());
   }
+  scopeFilter(regions, 'r.region_code', input.region, where, binds);
   if (input.school) {
     where.push('r.school_id = ?');
     binds.push(input.school);
@@ -77,9 +97,10 @@ export async function listStudentIdRequests(env: Env, input: ListRequestsInput) 
       email: string;
       display_name: string;
     }>();
-  const pending = await env.UNIAUTH_DB.prepare("SELECT COUNT(*) AS n FROM student_id_requests WHERE status = 'pending'").first<{
-    n: number;
-  }>();
+  const pf = regions === null ? { sql: '1', binds: [] as string[] } : inList('region_code', regions);
+  const pending = await env.UNIAUTH_DB.prepare(`SELECT COUNT(*) AS n FROM student_id_requests WHERE status = 'pending' AND ${pf.sql}`)
+    .bind(...pf.binds)
+    .first<{ n: number }>();
   return {
     pendingCount: pending?.n ?? 0,
     requests: results.map((r) => ({
@@ -99,23 +120,26 @@ export async function listStudentIdRequests(env: Env, input: ListRequestsInput) 
   };
 }
 
-async function loadRequest(env: Env, id: string): Promise<RequestRow> {
+async function loadRequest(env: Env, id: string, regions: Regions): Promise<RequestRow> {
   const row = await env.UNIAUTH_DB.prepare('SELECT * FROM student_id_requests WHERE id = ?').bind(id).first<RequestRow>();
   if (!row) throw new AppError('common.errNotFound');
+  requireInScope(regions, row.region_code);
   return row;
 }
 
-export async function getStudentIdRequest(env: Env, id: string) {
-  const r = await loadRequest(env, id);
+export async function getStudentIdRequest(env: Env, id: string, regions: Regions) {
+  const r = await loadRequest(env, id, regions);
   const [user, declared, previous, others, school] = await Promise.all([
     findById(env, r.user_id),
     env.UNIAUTH_DB.prepare('SELECT school_id FROM user_schools WHERE user_id = ? AND region_code = ?')
       .bind(r.user_id, r.region_code)
       .first<{ school_id: string }>(),
+    // Only the reviewer's own regions: the same person's requests elsewhere are not theirs to see.
     env.UNIAUTH_DB.prepare(
-      'SELECT id, status, student_number, reject_reason, school_id, created_at, reviewed_at FROM student_id_requests WHERE user_id = ? AND id != ? ORDER BY created_at DESC',
+      `SELECT id, status, student_number, reject_reason, school_id, created_at, reviewed_at FROM student_id_requests
+       WHERE user_id = ? AND id != ? ${regions === null ? '' : `AND ${inList('region_code', regions).sql}`} ORDER BY created_at DESC`,
     )
-      .bind(r.user_id, r.id)
+      .bind(r.user_id, r.id, ...(regions ?? []))
       .all(),
     // Other accounts that filed the same number at the same school (re-use of one card).
     env.UNIAUTH_DB.prepare(
@@ -152,8 +176,9 @@ export async function getStudentIdRequest(env: Env, id: string) {
 }
 
 /** The photo for the review page. Every read is audited. Null body = no photo (decided, or gone). */
-export async function readStudentIdImage(env: Env, adminId: string, id: string): Promise<R2ObjectBody> {
-  const r = await loadRequest(env, id);
+export async function readStudentIdImage(env: Env, adminId: string, id: string, regions: Regions): Promise<R2ObjectBody> {
+  // The scope check comes before the photo is read and before the audit row says it was viewed.
+  const r = await loadRequest(env, id, regions);
   if (!r.image_key) throw new AppError('common.errNotFound');
   const obj = await env.UNIAUTH_STUDENT_IDS.get(r.image_key);
   if (!obj) throw new AppError('common.errNotFound');
@@ -199,8 +224,8 @@ async function sendSchoolNotice(
  * (UniBooks did these separately). The partial unique index on (school, number) rejects a number approved for someone else in the
  * same instant and rolls the whole batch back.
  */
-export async function approveStudentIdRequest(env: Env, adminId: string, id: string): Promise<void> {
-  const r = await loadRequest(env, id);
+export async function approveStudentIdRequest(env: Env, adminId: string, id: string, regions: Regions): Promise<void> {
+  const r = await loadRequest(env, id, regions);
   if (r.status !== 'pending') throw new AppError('school.errAlreadyDecided');
   const other = await env.UNIAUTH_DB.prepare(
     "SELECT 1 AS x FROM student_id_requests WHERE school_id = ? AND student_number = ? AND status = 'approved' AND user_id != ?",
@@ -270,8 +295,8 @@ export async function approveStudentIdRequest(env: Env, adminId: string, id: str
   await sendSchoolNotice(env, r.user_id, r.school_id, 'studentIdApproved', { expiresAt: verificationExpiry(at) });
 }
 
-export async function rejectStudentIdRequest(env: Env, adminId: string, id: string, reason: string): Promise<void> {
-  const r = await loadRequest(env, id);
+export async function rejectStudentIdRequest(env: Env, adminId: string, id: string, reason: string, regions: Regions): Promise<void> {
+  const r = await loadRequest(env, id, regions);
   if (r.status !== 'pending') throw new AppError('school.errAlreadyDecided');
   const at = now();
   const res = await env.UNIAUTH_DB.prepare(
@@ -311,6 +336,7 @@ export async function listSchoolVerifications(
     before?: number | undefined;
     limit?: number | undefined;
   },
+  regions: Regions,
 ) {
   const where: string[] = [];
   const binds: (string | number)[] = [];
@@ -322,6 +348,7 @@ export async function listSchoolVerifications(
     where.push('v.region_code = ?');
     binds.push(input.region.toUpperCase());
   }
+  scopeFilter(regions, 'v.region_code', input.region, where, binds);
   if (input.school) {
     where.push('v.school_id = ?');
     binds.push(input.school);
@@ -359,7 +386,13 @@ export async function listSchoolVerifications(
   };
 }
 
-export async function revokeSchoolVerification(env: Env, adminId: string, id: string, reason: string): Promise<void> {
+export async function revokeSchoolVerification(env: Env, adminId: string, id: string, reason: string, regions: Regions): Promise<void> {
+  if (regions !== null) {
+    const own = await env.UNIAUTH_DB.prepare('SELECT region_code FROM school_verifications WHERE id = ?')
+      .bind(id)
+      .first<{ region_code: string }>();
+    if (own) requireInScope(regions, own.region_code);
+  }
   const at = now();
   const row = await env.UNIAUTH_DB.prepare(
     `UPDATE school_verifications SET is_active = 0, revoked_at = ?, revoked_by = ?, revoked_reason = ?, updated_at = ?

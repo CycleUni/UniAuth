@@ -15,6 +15,7 @@ import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, recordFailure } from './limits';
 import type { AuthSession } from './sessions';
 import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from './school-review';
+import { productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { findById, findLiveByEmail, invalidateAllSessions, requireLiveUser, toAuthUser, type UserRow } from './users';
 
@@ -442,7 +443,10 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
   const at = now();
   const id = user.id;
   const photoKeys = await studentIdKeysOf(env, id);
+  const staffProducts = await productsWithRoles(env, id);
   await env.UNIAUTH_DB.batch([
+    // Staff roles never outlive the account (docs/07-admin-roles.md).
+    ...staffPurgeStatements(env, id),
     // School data goes with the account: the campus address and the student number are released (docs/06-school-verification.md §5).
     ...schoolPurgeStatements(env, id),
     env.UNIAUTH_DB.prepare(
@@ -456,4 +460,5 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
   await deleteStudentIdObjects(env, id, photoKeys);
   await audit(env, { actorId: id, actorKind: 'user', action: 'account.deleted' });
   await publishEvent(env, { type: 'account.deleted', userId: id });
+  for (const product of staffProducts) await publishEvent(env, { type: 'staff.changed', userId: id, product });
 }

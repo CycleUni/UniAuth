@@ -35,6 +35,8 @@ export type AuthEvent =
       status: 'approved' | 'rejected';
       rejectReason?: string;
     }
+  // A person's staff roles for one product changed (granted, revoked, account gone): drop any cached scopes and ask `getStaffScopes` again.
+  | { type: 'staff.changed'; userId: string; product: 'unibooks' | 'unicou' }
   | { type: 'consent.changed'; document: string; version: string };
 
 export type AuthEventMessage = AuthEvent & { eventId: string; at: number };
@@ -43,6 +45,8 @@ const QUEUES = { unibooks: 'UNIAUTH_EVENTS_UNIBOOKS', unicou: 'UNIAUTH_EVENTS_UN
 
 /** Products that know the user (account events), or every product (platform events). */
 async function recipients(env: Env, event: AuthEvent): Promise<(keyof typeof QUEUES)[]> {
+  // Roles belong to one product: only that product hears about them (and it need not have seen the person yet).
+  if (event.type === 'staff.changed') return [event.product];
   const userIds = 'userId' in event ? [event.userId] : 'fromUserId' in event ? [event.fromUserId, event.toUserId] : [];
   if (userIds.length === 0) return Object.keys(QUEUES) as (keyof typeof QUEUES)[];
   const marks = userIds.map(() => '?').join(',');

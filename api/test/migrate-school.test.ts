@@ -172,7 +172,7 @@ describe('UniBooks school data import', () => {
     await env.UNIAUTH_DB.prepare("DELETE FROM student_id_requests WHERE id = 'req-pending'").run();
     for (const s of buildSchoolImport(base()).statements) await env.UNIAUTH_DB.prepare(s).run();
     await env.UNIAUTH_STUDENT_IDS.put('student-ids/m-c/req-pending.jpg', PNG);
-    await approveStudentIdRequest(env, 'admin-x', 'req-pending');
+    await approveStudentIdRequest(env, 'admin-x', 'req-pending', null);
     expect(await env.UNIAUTH_STUDENT_IDS.get('student-ids/m-c/req-pending.jpg')).toBeNull();
     expect(await books().getSchoolStatus({ userId: 'm-c' })).toMatchObject({
       ok: true,

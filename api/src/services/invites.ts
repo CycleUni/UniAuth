@@ -55,7 +55,8 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
     'AND id NOT IN (SELECT user_id FROM user_identities) AND id NOT IN (SELECT user_id FROM passkeys))';
   const ids = `SELECT id FROM users WHERE ${stale}`;
   const mine = (sql: string) => env.UNIAUTH_DB.prepare(sql).bind(at, at - INVITE_TTL);
-  const [, , , , , , , , users] = await env.UNIAUTH_DB.batch([
+  const [, , , , , , , , , users] = await env.UNIAUTH_DB.batch([
+    mine(`DELETE FROM staff_roles WHERE user_id IN (${ids})`),
     mine(`DELETE FROM user_schools WHERE user_id IN (${ids})`),
     mine(`DELETE FROM school_verifications WHERE user_id IN (${ids})`),
     mine(`DELETE FROM student_id_requests WHERE user_id IN (${ids})`),

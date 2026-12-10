@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
-import { requireAdmin } from '../middleware/admin';
+import { anyStaff, requirePermission as need, requireStaff } from '../middleware/admin';
 import { adminLimit } from '../middleware/limit';
 import { audit } from '../services/audit';
 import {
@@ -31,6 +31,7 @@ import {
   revokeSchoolVerification,
 } from '../services/school-review';
 import { deleteSso, getSso, putSso, ssoInput } from '../services/sso';
+import { adminMe, grantRole, listStaff, regionsOf, revokeGrant, roleCatalogue } from '../services/staff';
 import { AppError } from '../lib/errors';
 
 const numberOrUndefined = (v: string | undefined): number | undefined => {
@@ -42,23 +43,25 @@ const numberOrUndefined = (v: string | undefined): number | undefined => {
 const importBody = z.object({ action: z.enum(['preview', 'apply']), items: z.array(z.unknown()).min(1).max(500) });
 
 export const adminRoutes = new Hono<AppEnv>()
-  .use('/admin/*', requireAdmin, adminLimit)
-  .get('/admin/users', async (c) => c.json({ users: await searchUsers(c.env, c.req.query('q') ?? '') }))
-  .get('/admin/users/:id', async (c) => c.json(await getUserDetail(c.env, c.req.param('id'))))
-  .post('/admin/users/:id/lock', async (c) => {
+  .use('/admin/*', requireStaff, adminLimit)
+  // Who am I and what may I do: the admin app draws only what is allowed (the server checks every route again).
+  .get('/admin/me', anyStaff, async (c) => c.json(await adminMe(c.env, c.get('session').userId)))
+  .get('/admin/users', need('users.read'), async (c) => c.json({ users: await searchUsers(c.env, c.req.query('q') ?? '') }))
+  .get('/admin/users/:id', need('users.read'), async (c) => c.json(await getUserDetail(c.env, c.req.param('id'))))
+  .post('/admin/users/:id/lock', need('users.lock'), async (c) => {
     const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(200) }), await c.req.json());
     await lockUser(c.env, c.get('session').userId, c.req.param('id'), reason);
     return c.body(null, 204);
   })
-  .post('/admin/users/:id/unlock', async (c) => {
+  .post('/admin/users/:id/unlock', need('users.lock'), async (c) => {
     await unlockUser(c.env, c.get('session').userId, c.req.param('id'));
     return c.body(null, 204);
   })
-  .get('/admin/clients', async (c) => c.json({ clients: await listClients(c.env) }))
-  .patch('/admin/clients/:id', async (c) =>
+  .get('/admin/clients', need('clients.read'), async (c) => c.json({ clients: await listClients(c.env) }))
+  .patch('/admin/clients/:id', need('clients.write'), async (c) =>
     c.json({ client: await patchClient(c.env, c.get('session').userId, c.req.param('id'), parse(clientPatch, await c.req.json())) }),
   )
-  .get('/admin/audit', async (c) => {
+  .get('/admin/audit', need('audit.read'), async (c) => {
     const q = c.req.query();
     const before = q.before === undefined ? undefined : Number(q.before);
     if (before !== undefined && !Number.isFinite(before)) throw new AppError('common.errValidation', { before: 'invalid' });
@@ -72,46 +75,54 @@ export const adminRoutes = new Hono<AppEnv>()
       }),
     });
   })
-  .get('/admin/terms', async (c) => c.json({ terms: await listTerms(c.env) }))
-  .post('/admin/terms/:document', async (c) => {
+  .get('/admin/terms', need('terms.read'), async (c) => c.json({ terms: await listTerms(c.env) }))
+  .post('/admin/terms/:document', need('terms.publish'), async (c) => {
     await publishTerms(c.env, c.get('session').userId, c.req.param('document'), parse(termsInput, await c.req.json()));
     return c.body(null, 204);
   })
-  .get('/admin/settings', async (c) => c.json({ settings: await listSettings(c.env) }))
-  .put('/admin/settings/:key', async (c) => {
+  .get('/admin/settings', need('settings.read'), async (c) => c.json({ settings: await listSettings(c.env) }))
+  .put('/admin/settings/:key', need('settings.write'), async (c) => {
     const { value } = parse(z.object({ value: z.string().max(64) }), await c.req.json());
     await putSetting(c.env, c.get('session').userId, c.req.param('key'), value);
     return c.body(null, 204);
   })
-  .get('/admin/schools', async (c) => c.json(await listSchools(c.env, { regionCode: c.req.query('region'), since: 0 })))
-  .get('/admin/schools/:id/sso', async (c) => {
+  .get('/admin/schools', need('schools.read'), async (c) =>
+    c.json(await listSchools(c.env, { regionCode: c.req.query('region'), since: 0 })),
+  )
+  .get('/admin/schools/:id/sso', need('schools.sso'), async (c) => {
     const config = await getSso(c.env, c.req.param('id'));
     if (!config) throw new AppError('common.errNotFound');
     return c.json({ sso: config });
   })
-  .put('/admin/schools/:id/sso', async (c) =>
+  .put('/admin/schools/:id/sso', need('schools.sso'), async (c) =>
     c.json({ sso: await putSso(c.env, c.req.param('id'), parse(ssoInput, await c.req.json()), c.get('session').userId) }),
   )
-  .delete('/admin/schools/:id/sso', async (c) => {
+  .delete('/admin/schools/:id/sso', need('schools.sso'), async (c) => {
     await deleteSso(c.env, c.req.param('id'), c.get('session').userId);
     return c.body(null, 204);
   })
   // ── student-ID review and school verifications (docs/06-school-verification.md §7) ──
-  .get('/admin/student-id-requests', async (c) => {
+  .get('/admin/student-id-requests', need('student_id.review'), async (c) => {
     const q = c.req.query();
     return c.json(
-      await listStudentIdRequests(c.env, {
-        status: q.status,
-        region: q.region,
-        school: q.school,
-        before: numberOrUndefined(q.before),
-        limit: numberOrUndefined(q.limit),
-      }),
+      await listStudentIdRequests(
+        c.env,
+        {
+          status: q.status,
+          region: q.region,
+          school: q.school,
+          before: numberOrUndefined(q.before),
+          limit: numberOrUndefined(q.limit),
+        },
+        regionsOf(c.get('scope')),
+      ),
     );
   })
-  .get('/admin/student-id-requests/:id', async (c) => c.json(await getStudentIdRequest(c.env, c.req.param('id'))))
-  .get('/admin/student-id-requests/:id/image', async (c) => {
-    const obj = await readStudentIdImage(c.env, c.get('session').userId, c.req.param('id'));
+  .get('/admin/student-id-requests/:id', need('student_id.review'), async (c) =>
+    c.json(await getStudentIdRequest(c.env, c.req.param('id'), regionsOf(c.get('scope')))),
+  )
+  .get('/admin/student-id-requests/:id/image', need('student_id.review'), async (c) => {
+    const obj = await readStudentIdImage(c.env, c.get('session').userId, c.req.param('id'), regionsOf(c.get('scope')));
     // A private photo: never cached, never sniffed, never allowed to run anything even if the bytes were not an image.
     return new Response(obj.body, {
       headers: {
@@ -122,35 +133,60 @@ export const adminRoutes = new Hono<AppEnv>()
       },
     });
   })
-  .post('/admin/student-id-requests/:id/approve', async (c) => {
-    await approveStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'));
+  .post('/admin/student-id-requests/:id/approve', need('student_id.review'), async (c) => {
+    await approveStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'), regionsOf(c.get('scope')));
     return c.body(null, 204);
   })
-  .post('/admin/student-id-requests/:id/reject', async (c) => {
+  .post('/admin/student-id-requests/:id/reject', need('student_id.review'), async (c) => {
     const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(500) }), await c.req.json());
-    await rejectStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'), reason);
+    await rejectStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'), reason, regionsOf(c.get('scope')));
     return c.body(null, 204);
   })
-  .get('/admin/school-verifications', async (c) => {
+  .get('/admin/school-verifications', need('school_verification.read'), async (c) => {
     const q = c.req.query();
     return c.json(
-      await listSchoolVerifications(c.env, {
-        user: q.user,
-        region: q.region,
-        school: q.school,
-        active: q.active,
-        before: numberOrUndefined(q.before),
-        limit: numberOrUndefined(q.limit),
-      }),
+      await listSchoolVerifications(
+        c.env,
+        {
+          user: q.user,
+          region: q.region,
+          school: q.school,
+          active: q.active,
+          before: numberOrUndefined(q.before),
+          limit: numberOrUndefined(q.limit),
+        },
+        regionsOf(c.get('scope')),
+      ),
     );
   })
-  .post('/admin/school-verifications/:id/revoke', async (c) => {
+  .post('/admin/school-verifications/:id/revoke', need('school_verification.revoke'), async (c) => {
     const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(200) }), await c.req.json());
-    await revokeSchoolVerification(c.env, c.get('session').userId, c.req.param('id'), reason);
+    await revokeSchoolVerification(c.env, c.get('session').userId, c.req.param('id'), reason, regionsOf(c.get('scope')));
+    return c.body(null, 204);
+  })
+  // ── staff roles (docs/07-admin-roles.md): platform administrators only ──
+  .get('/admin/staff/roles', anyStaff, (c) => c.json({ roles: roleCatalogue() }))
+  .get('/admin/staff', need('staff.read'), async (c) =>
+    c.json({ staff: await listStaff(c.env, { user: c.req.query('user'), role: c.req.query('role') }) }),
+  )
+  .post('/admin/staff', need('staff.manage'), async (c) => {
+    const body = parse(
+      z.object({
+        userId: z.string().min(1).max(64),
+        role: z.string().min(1).max(40),
+        scopeType: z.enum(['global', 'region', 'school']).optional(),
+        scopeValue: z.string().max(40).optional(),
+      }),
+      await c.req.json(),
+    );
+    return c.json(await grantRole(c.env, c.get('session').userId, body), 201);
+  })
+  .delete('/admin/staff/:id', need('staff.manage'), async (c) => {
+    await revokeGrant(c.env, c.get('session').userId, decodeURIComponent(c.req.param('id')));
     return c.body(null, 204);
   })
   // Same shape as the old SchoolList bulk import; `preview` plans without writing, `apply` writes only when nothing in the batch is invalid.
-  .post('/admin/schools/import', async (c) => {
+  .post('/admin/schools/import', need('schools.write'), async (c) => {
     const body = parse(importBody, await c.req.json());
     const report = await importSchools(c.env, body.items, body.action === 'apply');
     if (report.applied) {

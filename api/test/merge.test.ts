@@ -95,6 +95,25 @@ describe('merging accounts', () => {
     expect((await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie)).status).toBe(400); // single use
   });
 
+  it('never hands the merged-away account’s staff roles to the surviving one', async () => {
+    const p = await pair();
+    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(p.gone).run();
+    await env.UNIAUTH_DB.prepare(
+      "INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, created_at) VALUES ('mr-1', ?, 'unibooks_admin', 'global', '', 1), ('mr-2', ?, 'terms_editor', 'global', '', 1)",
+    )
+      .bind(p.gone, p.keep)
+      .run();
+    expect((await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie)).status).toBe(200);
+    const rows = await env.UNIAUTH_DB.prepare('SELECT user_id, role FROM staff_roles WHERE id IN (?, ?) ORDER BY id')
+      .bind('mr-1', 'mr-2')
+      .all();
+    expect(rows.results).toEqual([{ user_id: p.keep, role: 'terms_editor' }]); // the survivor keeps its own, gains nothing
+    const gone = await env.UNIAUTH_DB.prepare('SELECT is_platform_admin FROM users WHERE id = ?')
+      .bind(p.gone)
+      .first<{ is_platform_admin: number }>();
+    expect(gone?.is_platform_admin).toBe(0);
+  });
+
   it('waits for the product to move its data, then folds; a refusal changes nothing', async () => {
     const ok = await pair({ fromProduct: 'unibooks' });
     const res = await call('POST', '/me/merge', { merge_token: ok.mergeToken }, ok.keepCookie);

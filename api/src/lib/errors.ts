@@ -62,6 +62,10 @@ export const ERROR_CODES = {
   'school.errAlreadyDecided': 409,
   'school.errStudentNumberTaken': 409,
 
+  // Staff roles (docs/07-admin-roles.md)
+  'admin.errRegionForbidden': 403,
+  'admin.errLastPlatformAdmin': 409,
+
   'users.errUsernameTaken': 409,
   'users.errUsernameReserved': 409,
   'users.errUsernameCooldown': 429,

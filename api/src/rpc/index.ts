@@ -41,6 +41,7 @@ import {
   unbindSchoolVerification,
   verifySchoolEmailWithGoogle,
 } from '../services/school-verification';
+import { checkProductStaff, productStaff } from '../services/staff';
 import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
 import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
@@ -129,6 +130,12 @@ const schoolIdInput = z.object({ id: z.string().min(3).max(40) });
 const emailInput = z.object({ email: z.string().min(3).max(254) });
 const regionInput = z.object({ regionCode: z.string().min(2).max(8) });
 const usernameInput = z.object({ username: z.string().min(1).max(40) });
+const checkStaffInput = z.object({
+  userId: z.string().min(1).max(64),
+  permission: z.string().min(3).max(40),
+  regionCode: z.string().min(2).max(8).optional(),
+  schoolId: z.string().min(3).max(40).optional(),
+});
 
 const schoolStatusInput = z.object({ userId: z.string().min(1).max(64), regionCode: regionInput.shape.regionCode.optional() });
 const schoolStatusesInput = z.object({
@@ -328,6 +335,18 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       await cancelStudentIdVerification(this.env, this.clientId, parse(schoolRegionInput, input));
       return { status: 'cancelled' as const };
     });
+  }
+
+  // ── staff roles (docs/07-admin-roles.md): this product's own roles only; the product keeps enforcing them in its own admin ──
+
+  /** Every role and permission scope of `userId` for THIS product (never another product's), read live. Cache per `staff.changed` / a short TTL. */
+  getStaffScopes(input: unknown) {
+    return this.run(async () => productStaff(this.env, this.clientId, parse(idInput, input).userId));
+  }
+
+  /** `permission` must be one of this product's (`unibooks.admin`, `unibooks.staff`, ...). With `regionCode` / `schoolId`: allowed there? */
+  checkStaff(input: unknown) {
+    return this.run(async () => checkProductStaff(this.env, this.clientId, parse(checkStaffInput, input)));
   }
 
   /** Every call runs for an active product only (a deactivated client is refused at once), and turns AppError into a Result. */

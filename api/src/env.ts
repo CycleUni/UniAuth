@@ -2,6 +2,7 @@ import type { CodeStore } from './durable-objects/CodeStore';
 import type { MailMessage } from './mail/types';
 import type { AuthEventMessage } from './services/events';
 import type { AuthSession } from './services/sessions';
+import type { Grant, Permission, Scope } from './services/staff';
 
 /** Worker environment. Binding names: UNIAUTH_* (see wrangler.jsonc). */
 export interface Env {
@@ -49,7 +50,7 @@ export interface Env {
 
 export interface AppEnv {
   Bindings: Env;
-  Variables: { session: AuthSession };
+  Variables: { session: AuthSession; staff: { grants: Grant[]; perms: Map<Permission, Scope> }; scope: Scope };
 }
 
 // Make `env` from 'cloudflare:workers' (used by tests and any module-level access) carry the same bindings.

@@ -1,17 +1,45 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../env';
 import { AppError } from '../lib/errors';
+import { isAdminPermission, loadGrants, scopesOf, type Permission } from '../services/staff';
 import { requireSession } from './session';
 
-/** Platform administrators only (is_platform_admin). In production the session must also carry a passkey. */
-export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+/**
+ * Every /admin/* request: a session, then the person's grants read from D1 NOW (no cache: a revoked role stops working at once),
+ * at least one UniAuth admin permission, and in production a passkey in the session for ALL staff, not only platform admins.
+ * Not being staff is answered before the passkey question so an ordinary account learns nothing.
+ */
+export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
   await requireSession(c, async () => {
-    const row = await c.env.UNIAUTH_DB.prepare('SELECT is_platform_admin FROM users WHERE id = ?')
-      .bind(c.get('session').userId)
-      .first<{ is_platform_admin: number }>();
-    if (row?.is_platform_admin !== 1) throw new AppError('common.errForbidden');
-    // Administrators sign in with a passkey in production (a stolen password or Google session is not enough).
+    const grants = await loadGrants(c.env, c.get('session').userId);
+    const perms = scopesOf(grants);
+    if (![...perms.keys()].some(isAdminPermission)) throw new AppError('common.errForbidden');
     if (c.env.ENVIRONMENT === 'production' && !c.get('session').amr.includes('passkey')) throw new AppError('auth.errSecondFactorRequired');
+    c.set('staff', { grants, perms });
     await next();
   });
 };
+
+/** Marks a handler as a permission check so a test can prove that every admin route has one. */
+export const PERMISSION_TAG = Symbol('uniauth.permission');
+
+/**
+ * Per route, after requireStaff: the person must hold `permission`; `c.get('scope')` is where it applies (global, or these regions).
+ * Routes that return or change region-owned data use the scope; see routes/admin.ts.
+ */
+export const requirePermission = (permission: Permission): MiddlewareHandler<AppEnv> => {
+  const handler: MiddlewareHandler<AppEnv> = async (c, next) => {
+    const scope = c.get('staff').perms.get(permission);
+    if (!scope) throw new AppError('common.errForbidden');
+    c.set('scope', scope);
+    await next();
+  };
+  return Object.assign(handler, { [PERMISSION_TAG]: permission });
+};
+
+/** Any signed-in staff member (the admin app asks "who am I and what may I do"). */
+export const anyStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
+  c.set('scope', { global: false, regions: [], schools: [] });
+  await next();
+};
+Object.assign(anyStaff, { [PERMISSION_TAG]: '*any staff*' });

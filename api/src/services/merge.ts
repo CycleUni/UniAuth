@@ -15,6 +15,7 @@ import { requireRecent } from './profile';
 import type { AuthSession } from './sessions';
 import { republishSchoolState } from './school-verification';
 import { deleteRequestImage } from './school-verification';
+import { productsWithRoles, staffPurgeStatements } from './staff';
 import { requireLiveUser } from './users';
 
 const TOKEN_TTL = 10 * MINUTE;
@@ -144,7 +145,10 @@ async function commit(env: Env, requestId: string): Promise<void> {
   )
     .bind(from)
     .first<{ n: number }>();
+  const staffProducts = await productsWithRoles(env, from);
   await env.UNIAUTH_DB.batch([
+    // Staff roles are never moved to the surviving account: a merge must not hand privileges over (docs/07-admin-roles.md §8).
+    ...staffPurgeStatements(env, from),
     // School data (docs/06-school-verification.md §9; order after UniBooks' merge): declared schools, then verifications (a live row beats
     // a dead one, otherwise the surviving account's wins), then student-ID requests (a second pending one in a region is cancelled).
     env.UNIAUTH_DB.prepare(
@@ -197,6 +201,7 @@ async function commit(env: Env, requestId: string): Promise<void> {
   ]);
   await audit(env, { actorId: to, actorKind: 'user', action: 'account.merge', detail: { from, requestId } });
   for (const d of doomed.results) await deleteRequestImage(env, d.id, d.image_key);
+  for (const product of staffProducts) await publishEvent(env, { type: 'staff.changed', userId: from, product });
   // The products acked before this moved: tell them what the surviving account's school state is now.
   if ((hadSchoolData?.n ?? 0) > 0) await republishSchoolState(env, to);
 }
