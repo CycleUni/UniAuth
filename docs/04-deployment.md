@@ -4,11 +4,12 @@
 
 ## 1. 順序
 
-1. 建立 Cloudflare 資源並部署 **UniAuth**（`uniauth` Worker）。
-2. 套用 UniAuth 的 D1 migration，填好 §3、§4、§5 的設定。
-3. 匯入 UniBooks 使用者（[03-unibooks-migration.md](03-unibooks-migration.md)）。
-4. 部署兩個產品（它們的 service binding 指向已存在的 `uniauth`），**此時 `AUTH_BACKEND` 仍是 `local`**。
-5. 在預備環境驗證後，把產品的 `AUTH_BACKEND` 改成 `uniauth`。
+1. 建置託管頁：`cd web && npm ci && npm run build`（產生 `web/dist`，Worker 的 Static Assets 從這裡提供 `/account/*`；沒建置就部署會缺頁面或失敗）。
+2. 建立 Cloudflare 資源並部署 **UniAuth**（`uniauth` Worker）。
+3. 套用 UniAuth 的 D1 migration，填好 §3、§4、§5 的設定。
+4. 匯入 UniBooks 使用者（[03-unibooks-migration.md](03-unibooks-migration.md)）。
+5. 部署兩個產品（它們的 service binding 指向已存在的 `uniauth`），**此時 `AUTH_BACKEND` 仍是 `local`**。
+6. 在預備環境驗證後，把產品的 `AUTH_BACKEND` 改成 `uniauth`。
 
 `uniauth` Worker 必須比產品早部署：產品的 `wrangler.jsonc` 有指向它的 service binding，它不存在時產品部署會失敗。
 
@@ -42,7 +43,7 @@
 | `MAIL_FROM`、`MAIL_FROM_NAME` | var | `account@cycleuni.com`、`CycleUni`；`cycleuni.com` 要有 SPF／DKIM／DMARC 並在 Mailjet 驗證這個寄件者 | 信件被退回或進垃圾信 |
 | `GOOGLE_CLIENT_IDS` | var | 見 §4，以逗號分隔 | 託管頁沒有 Google 按鈕 |
 | `APPLE_SERVICES_ID`、`APPLE_CLIENT_IDS` | var | 見 §4 | 託管頁沒有 Apple 按鈕 |
-| `ABOUT_CYCLEUNI`、`ABOUT_UNIBOOKS`、`ABOUT_UNICOU` | var | 各 About 站網址（結尾有 `/`）；同意畫面在框架內讀取條款（`?embed`）；CSP 的 `frame-src` 要列出這三個網域（`web/_headers`） | 條款對話框空白 |
+| `ABOUT_CYCLEUNI`、`ABOUT_UNIBOOKS`、`ABOUT_UNICOU` | var | 各 About 站網址（結尾有 `/`）；同意畫面在框架內讀取條款（`?embed`）；CSP 的 `frame-src` 要列出這三個網域（`web/public/_headers`） | 條款對話框空白 |
 | `MAILJET_SANDBOX` | var | 僅本機用 | — |
 
 ## 4. Google 與 Apple 的 client ID

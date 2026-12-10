@@ -1,0 +1,14 @@
+---
+// The white card of the narrow pages: a title (translated by the page script through `tkey`) and the content.
+interface Props {
+  title: string;
+  tkey?: string;
+  titleId?: string;
+}
+const { title, tkey, titleId } = Astro.props;
+---
+
+<div class="card">
+  <h1 id={titleId} data-t={tkey}>{title}</h1>
+  <slot />
+</div>

@@ -1,0 +1,25 @@
+{
+  "name": "uniauth-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "typecheck": "astro check",
+    "test": "vitest run",
+    "verify": "node scripts/verify-dist.mjs",
+    "check": "npm run typecheck && npm test && npm run build && npm run verify"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "dependencies": {
+    "astro": "^7.4.14"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

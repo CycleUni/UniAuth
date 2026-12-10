@@ -1,0 +1,25 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import Card from "../../components/Card.astro";
+import Msg from "../../components/Msg.astro";
+import { zhTW as zh } from "../../i18n/zh-TW";
+---
+
+<Layout title="授權 · CycleUni">
+  <Card title={zh.continueAs} tkey="continueAs" titleId="title">
+    <div id="consents" class="stack hidden">
+      <div id="docs"></div>
+      <button class="full" id="agree" data-t="allow">{zh.allow}</button>
+    </div>
+    <Msg role="status" />
+  </Card>
+  <dialog id="reader" slot="after">
+    <header class="reader-head">
+      <strong id="reader-title"></strong><button type="button" class="secondary" id="reader-close" data-t="cancel">關閉</button>
+    </header>
+    <iframe id="reader-frame" title="terms" referrerpolicy="no-referrer"></iframe>
+  </dialog>
+  <script>
+    import "../../scripts/authorize";
+  </script>
+</Layout>

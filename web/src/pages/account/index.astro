@@ -1,0 +1,104 @@
+---
+// The account home: profile, sign-in methods, passkeys, devices, products, delete. Bilingual labels are static text
+// (not translated by the script); home.ts fills in the values.
+import Layout from "../../layouts/Layout.astro";
+import Msg from "../../components/Msg.astro";
+---
+
+<Layout title="CycleUni 帳號" wide>
+  <Msg role="status" />
+
+  <section class="card" id="profile">
+    <h2>個人資料 · Profile</h2>
+    <form id="profile-form" class="stack">
+      <div>
+        <label for="display">顯示名稱 · Display name</label><input id="display" type="text" maxlength="50" required />
+      </div>
+      <div>
+        <label for="given">名 · Given name</label><input id="given" type="text" maxlength="50" />
+      </div>
+      <div>
+        <label for="family">姓 · Family name</label><input id="family" type="text" maxlength="50" />
+      </div>
+      <div>
+        <label for="locale">語言 · Language</label><select id="locale">
+          <option value="zh-TW">繁體中文</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <button>儲存 · Save</button>
+    </form>
+    <hr />
+    <form id="username-form" class="stack">
+      <div>
+        <label for="username">使用者名稱 · Username</label><input id="username" type="text" maxlength="20" autocomplete="off" />
+      </div>
+      <button class="secondary">儲存使用者名稱 · Save username</button>
+    </form>
+    <hr />
+    <p class="muted">Email: <strong id="email"></strong> <span id="verified"></span></p>
+    <form id="email-form" class="stack">
+      <div>
+        <label for="new-email">新的 Email · New email</label><input id="new-email" type="email" autocomplete="off" />
+      </div>
+      <button class="secondary">寄出確認信 · Send confirmation</button>
+    </form>
+  </section>
+
+  <section class="card" id="methods">
+    <h2>登入方式 · Sign-in methods</h2>
+    <div id="method-list"></div>
+    <div id="google-link" class="stack"></div>
+    <hr />
+    <form id="password-form" class="stack">
+      <div id="current-wrap">
+        <label for="current">目前密碼 · Current password</label><input id="current" type="password" autocomplete="current-password" />
+      </div>
+      <div>
+        <label for="newpw">新密碼 · New password</label><input id="newpw" type="password" minlength="8" autocomplete="new-password" />
+      </div>
+      <button>設定密碼 · Set password</button>
+      <button type="button" class="secondary" id="drop-password">移除密碼 · Remove password</button>
+    </form>
+  </section>
+
+  <section class="card" id="passkeys">
+    <h2>Passkey</h2>
+    <div id="passkey-list"></div>
+    <button id="add-passkey">新增 passkey · Add a passkey</button>
+    <label class="stack"
+      ><span><input type="checkbox" id="required" /> 登入時一律要求 passkey · Always ask for a passkey when signing in</span></label
+    >
+  </section>
+
+  <section class="card" id="devices">
+    <h2>登入裝置 · Devices</h2>
+    <div id="device-list"></div>
+    <button class="secondary" id="logout-all">登出所有裝置 · Sign out everywhere</button>
+  </section>
+
+  <section class="card" id="usage">
+    <h2>使用的產品與條款 · Products and terms</h2>
+    <div id="product-list" class="muted"></div>
+  </section>
+
+  <section class="card">
+    <h2>刪除帳號 · Delete account</h2>
+    <p class="muted">會匿名化你在各產品的資料。This anonymises your data in every product.</p>
+    <button class="danger" id="delete">刪除帳號 · Delete my account</button>
+  </section>
+
+  <dialog id="reauth" slot="after">
+    <form method="dialog" class="stack" id="reauth-form">
+      <h2 id="reauth-title"></h2>
+      <input id="reauth-password" type="password" autocomplete="current-password" />
+      <div>
+        <button id="reauth-ok" value="ok"></button>
+        <button class="secondary" value="cancel" id="reauth-cancel"></button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    import "../../scripts/home";
+  </script>
+</Layout>

@@ -16,9 +16,10 @@
     { "pattern": "cycleuni.com/.well-known/webauthn", "zone_name": "cycleuni.com" },
   ],
   "dev": { "port": 8787, "host": "localhost:8787" },
-  // Hosted pages: ../web/account/*.html etc. served as /account/<name>; only the API and the well-known document reach the Worker code first.
+  // Hosted pages: the Astro build of ../web (run `npm run build` there first), dist/account/<name>.html served as /account/<name>,
+  // bundles under /account/_astro/*; only the API and the well-known document reach the Worker code first.
   "assets": {
-    "directory": "../web",
+    "directory": "../web/dist",
     "html_handling": "drop-trailing-slash",
     "not_found_handling": "404-page",
     "run_worker_first": ["/account/api/*", "/.well-known/webauthn"],

@@ -1,0 +1,10 @@
+---
+// Message area the page scripts fill (`show`). "alert" for forms, "status" for pages that report a result by themselves.
+interface Props {
+  role?: "alert" | "status";
+  id?: string;
+}
+const { role = "alert", id = "msg" } = Astro.props;
+---
+
+<p {id} class="msg" {role}></p>

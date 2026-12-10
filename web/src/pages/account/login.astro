@@ -1,0 +1,29 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import Card from "../../components/Card.astro";
+import Field from "../../components/Field.astro";
+import Msg from "../../components/Msg.astro";
+import TurnstileSlot from "../../components/TurnstileSlot.astro";
+import SocialButtons from "../../components/SocialButtons.astro";
+import { zhTW as zh } from "../../i18n/zh-TW";
+---
+
+<Layout title="登入 · CycleUni">
+  <Card title={zh.signIn} tkey="signIn">
+    <form id="form" class="stack" method="post" novalidate>
+      <Field id="email" label={zh.email} tkey="email" type="email" autocomplete="username webauthn" required />
+      <Field id="password" label={zh.password} tkey="password" type="password" autocomplete="current-password" required />
+      <TurnstileSlot />
+      <button class="full" id="submit" data-t="signIn">{zh.signIn}</button>
+    </form>
+    <Msg />
+    <div class="links">
+      <a href="/account/forgot-password" data-t="forgot">{zh.forgot}</a><a id="reg" href="/account/register" data-t="register">{zh.register}</a>
+    </div>
+    <hr />
+    <SocialButtons />
+  </Card>
+  <script>
+    import "../../scripts/login";
+  </script>
+</Layout>

@@ -1,0 +1,32 @@
+---
+// Shared shell of every hosted page: head (lang, viewport, color-scheme, stylesheet), brand header, <main>.
+// The stylesheet and the page's script are bundled to external files (the CSP forbids inline script and style).
+// `lang` is the language of the static text; the page script switches it to the browser's language.
+import "../styles/styles.css";
+
+interface Props {
+  title: string;
+  /** Wide main column (the account home). */
+  wide?: boolean;
+  noindex?: boolean;
+}
+const { title, wide = false, noindex = false } = Astro.props;
+---
+
+<!doctype html>
+<html lang="zh-TW">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    {noindex && <meta name="robots" content="noindex" />}
+    <title>{title}</title>
+  </head>
+  <body>
+    <header class="brand"><a href="/account">CycleUni</a></header>
+    <main class={wide ? "wide" : undefined}>
+      <slot />
+    </main>
+    <slot name="after" />
+  </body>
+</html>

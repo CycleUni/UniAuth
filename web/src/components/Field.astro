@@ -1,0 +1,18 @@
+---
+// Label + input pair. `tkey` is the i18n key the page script uses for the label; `label` is the static (zh-TW) text.
+interface Props {
+  id: string;
+  label: string;
+  tkey: string;
+  type?: "text" | "email" | "password";
+  autocomplete?: string;
+  required?: boolean;
+  minlength?: number;
+  maxlength?: number;
+}
+const { id, label, tkey, type = "text", autocomplete, required = false, minlength, maxlength } = Astro.props;
+---
+
+<div>
+  <label for={id} data-t={tkey}>{label}</label><input {id} {type} {autocomplete} {required} {minlength} {maxlength} />
+</div>

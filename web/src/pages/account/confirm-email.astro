@@ -1,0 +1,18 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import Card from "../../components/Card.astro";
+import Msg from "../../components/Msg.astro";
+import { zhTW as zh } from "../../i18n/zh-TW";
+---
+
+<Layout title="確認新 Email · CycleUni">
+  <Card title="確認新 Email" tkey="checkEmail">
+    <Msg role="status" />
+    <div class="links">
+      <a href="/account/login" data-t="signIn">{zh.signIn}</a>
+    </div>
+  </Card>
+  <script>
+    import "../../scripts/confirm-email";
+  </script>
+</Layout>

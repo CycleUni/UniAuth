@@ -1,0 +1,9 @@
+{
+  "name": "uniauth",
+  "private": true,
+  "description": "Convenience scripts over web/ and api/; each has its own package.json and lockfile.",
+  "scripts": {
+    "build": "npm --prefix web run build",
+    "check": "npm --prefix web run check && npm --prefix api run check"
+  }
+}

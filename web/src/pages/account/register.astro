@@ -1,0 +1,28 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import Card from "../../components/Card.astro";
+import Field from "../../components/Field.astro";
+import Msg from "../../components/Msg.astro";
+import TurnstileSlot from "../../components/TurnstileSlot.astro";
+import { zhTW as zh } from "../../i18n/zh-TW";
+---
+
+<Layout title="註冊 · CycleUni">
+  <Card title={zh.register} tkey="register">
+    <form id="form" class="stack" method="post" novalidate>
+      <Field id="name" label={zh.displayName} tkey="displayName" autocomplete="name" maxlength={50} required />
+      <Field id="email" label={zh.email} tkey="email" type="email" autocomplete="email" required />
+      <!-- Static text is the short label; the script shows the longer "new password" text. -->
+      <Field id="password" label="密碼" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
+      <TurnstileSlot />
+      <button class="full" data-t="register">{zh.register}</button>
+    </form>
+    <Msg />
+    <div class="links">
+      <a id="login" href="/account/login" data-t="signIn">{zh.signIn}</a>
+    </div>
+  </Card>
+  <script>
+    import "../../scripts/register";
+  </script>
+</Layout>
