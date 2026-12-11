@@ -2,10 +2,38 @@ import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { MINUTE } from '../lib/time';
 
+/**
+ * The key an address is limited under. IPv4: the address. IPv6: its /64, because one subscriber is handed a whole /64 (or
+ * more) and could otherwise rotate through 2^64 addresses; an IPv4-mapped address (::ffff:a.b.c.d) counts as that IPv4 address.
+ * Anything that does not parse is used as it is.
+ */
+export function ipKey(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  let a = ip.split('%')[0]?.toLowerCase() ?? ip;
+  let v4: number[] | null = null;
+  if (a.includes('.')) {
+    // An embedded IPv4 address in the last 32 bits becomes two groups.
+    const colon = a.lastIndexOf(':');
+    v4 = a.slice(colon + 1).split('.').map(Number);
+    if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return ip;
+    a = `${a.slice(0, colon + 1)}${((v4[0] ?? 0) * 256 + (v4[1] ?? 0)).toString(16)}:${((v4[2] ?? 0) * 256 + (v4[3] ?? 0)).toString(16)}`;
+  }
+  const halves = a.split('::');
+  if (halves.length > 2) return ip;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves[1] ? halves[1].split(':') : [];
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  const groups = [...head, ...Array<string>(Math.max(fill, 0)).fill('0'), ...tail];
+  if (groups.length !== 8 || (halves.length === 2 && fill < 1) || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return ip;
+  const num = groups.map((g) => parseInt(g, 16));
+  if (v4 && num.slice(0, 5).every((n) => n === 0) && num[5] === 0xffff) return v4.join('.');
+  return `${num.slice(0, 4).map((n) => n.toString(16)).join(':')}::/64`;
+}
+
 /** Per client address, for the whole sign-in family (login, ID token, register, forgot): sized for a campus NAT. */
 export async function ipLimit(env: Env, ip: string | undefined): Promise<void> {
   if (!ip) return;
-  if (!(await env.UNIAUTH_LOGIN_IP_LIMIT.limit({ key: ip })).success) throw new AppError('common.errThrottled');
+  if (!(await env.UNIAUTH_LOGIN_IP_LIMIT.limit({ key: ipKey(ip) })).success) throw new AppError('common.errThrottled');
 }
 
 export async function keyLimit(env: Env, key: string): Promise<void> {

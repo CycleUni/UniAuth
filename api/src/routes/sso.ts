@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { AppError } from '../lib/errors';
 import { parse } from '../lib/validate';
+import { ipApiLimit } from '../middleware/limit';
 import { ipLimit } from '../services/limits';
 import { COOKIE_NAME, SESSION_TTL, createSession } from '../services/sessions';
 import { finishSchoolSignIn, listSsoSchools, startSchoolSignIn } from '../services/sso';
@@ -26,7 +27,7 @@ const callbackQuery = z.object({
 const toLogin = (error: string) => `/account/login?sso_error=${encodeURIComponent(error)}`;
 
 export const ssoRoutes = new Hono<AppEnv>()
-  .get('/sso/schools', async (c) => {
+  .get('/sso/schools', ipApiLimit, async (c) => {
     c.header('Cache-Control', 'public, max-age=60');
     return c.json({ schools: await listSsoSchools(c.env) });
   })

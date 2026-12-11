@@ -6,6 +6,7 @@ import type { AppEnv } from '../env';
 import { pickMailLang } from '../mail/locales';
 import { parse } from '../lib/validate';
 import { passwordSchema, register, requestPasswordReset, resetPassword, verifyEmail } from '../services/accounts';
+import { ipApiLimit } from '../middleware/limit';
 import { requireSession } from '../middleware/session';
 import { confirmEmailChange } from '../services/profile';
 import {
@@ -159,7 +160,7 @@ export const authRoutes = new Hono<AppEnv>()
     });
     return c.json({ status: 'pending' }, 202);
   })
-  .post('/auth/email/verify', async (c) => {
+  .post('/auth/email/verify', ipApiLimit, async (c) => {
     await verifyEmail(c.env, parse(verifyBody, await c.req.json()));
     return c.body(null, 204);
   })
@@ -182,7 +183,7 @@ export const authRoutes = new Hono<AppEnv>()
     });
     return c.json({ status: 'pending' }, 202);
   })
-  .post('/auth/password/reset', async (c) => {
+  .post('/auth/password/reset', ipApiLimit, async (c) => {
     await resetPassword(c.env, parse(resetBody, await c.req.json()));
     return c.body(null, 204);
   })
@@ -209,7 +210,7 @@ export const authRoutes = new Hono<AppEnv>()
     await recordSignIn(c.env, user, [first, 'passkey'], { ip: ipOf(c), pending });
     return startSession(c, user, first, ['passkey'], pending);
   })
-  .post('/auth/email/change', async (c) => {
+  .post('/auth/email/change', ipApiLimit, async (c) => {
     await confirmEmailChange(c.env, parse(verifyBody, await c.req.json()), { acceptLanguage: c.req.header('Accept-Language') });
     return c.body(null, 204);
   })

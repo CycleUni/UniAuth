@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
+import { userLimit } from '../middleware/limit';
 import { requireSession } from '../middleware/session';
 import { authorize } from '../services/authorize';
 import { DOCUMENTS, acceptConsent } from '../services/consents';
@@ -20,8 +21,8 @@ const authorizeBody = z.object({
 const consentBody = z.object({ document: z.enum(DOCUMENTS), version: z.string().min(1).max(32) });
 
 export const authorizeRoutes = new Hono<AppEnv>()
-  .use('/authorize', requireSession)
-  .use('/consents', requireSession)
+  .use('/authorize', requireSession, userLimit)
+  .use('/consents', requireSession, userLimit)
   .post('/authorize', async (c) => {
     const b = parse(authorizeBody, await c.req.json());
     return c.json(

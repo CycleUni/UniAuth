@@ -427,7 +427,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 | 範圍 | 規則 | 備註 |
 | --- | --- | --- |
-| 登入類：RPC `signInWithPassword`／`signInWithIdToken`／`rebind`／`register`／`requestPasswordReset`，HTTP `/auth/login｜google｜apple｜rebind｜register｜password/forgot`、`/auth/passkey/*`、`/auth/second-factor/verify`、`/sso/start｜callback` | per IP **6000/min**（校園 NAT，承襲 UniCou `LOGIN_IP_LIMIT`）| RPC 的 IP 由產品以 `clientIp` 傳入（信任 binding 的呼叫者）；沒傳就不限 |
+| 登入類：RPC `signInWithPassword`／`signInWithIdToken`／`rebind`／`register`／`requestPasswordReset`，HTTP `/auth/login｜google｜apple｜rebind｜register｜password/forgot`、`/auth/passkey/*`、`/auth/second-factor/verify`、`/sso/start｜callback` | per IP **6000/min**（校園 NAT，承襲 UniCou `LOGIN_IP_LIMIT`）；IPv6 以 **/64** 為單位計（`ipKey`，IPv4-mapped 位址視為其 IPv4）| RPC 的 IP 由產品以 `clientIp` 傳入（信任 binding 的呼叫者）；沒傳就不限 |
 | 密碼登入、註冊、忘記密碼 | per email **10/min**（各自獨立計數）| 另需 Turnstile（缺 token 即失敗）|
 | 密碼登入失敗 | **5 次／15 分鐘**鎖該 email 的密碼登入（KV 計數，競爭時可能多幾次）| 只有通過 Turnstile 的請求才會計入 |
 | 換綁（`rebind`）、申請改 Email（`POST /me/email`）| per user／帳號 **10/min** | |
@@ -435,8 +435,9 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | `/admin/*` | per user **60/min**（讀寫合計）| |
 | 學校驗證：`startSchoolEmailVerification` | 每使用者 10/分鐘；每校園地址 6/小時（`mailCap`）；每使用者 6/小時（KV）| 見 06 §11 |
 | 學校驗證：`submitStudentIdVerification` | 每使用者 24 小時 5 次（KV）| |
-| RPC 讀取（`getProfiles`、`listSchools` 等）| **沒有限流** | 原設計的「per binding 600/min」未實作；`wrangler.jsonc` 另有 `UNIAUTH_API_READ_LIMIT`／`UNIAUTH_API_WRITE_LIMIT` 兩個 binding，但程式碼沒有使用 |
-| `/config`、`/sso/schools`、`POST /authorize`、`/consents` | 無 | `/authorize` 需有效 session |
+| RPC 讀取（`getProfiles`、`listSchools` 等）| **沒有限流** | 原設計的「per binding 600/min」未實作 |
+| 免 session 的 HTTP：`GET /config`、`/schools`、`/sso/schools`（讀）；`POST /auth/email/verify`、`/auth/password/reset`、`/auth/email/change`（寫）| per IP（/64）：讀 **1500/min**（`UNIAUTH_API_READ_LIMIT`）、寫 **300/min**（`UNIAUTH_API_WRITE_LIMIT`）| 中介層 `ipApiLimit`；沒有 `CF-Connecting-IP`（本機）就不限；平台計數器不花 D1／KV／DO |
+| `POST /authorize`、`POST /consents` | per user **30/min**（與 `/me/*` 寫入同一計數）| `userLimit`，在 session 檢查之後 |
 
 郵件重送與一次性連結：確認連結帶著註冊時選的密碼雜湊，同一地址只有最新一封有效（§12）。
 

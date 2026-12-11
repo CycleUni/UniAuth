@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../env';
 import { AppError } from '../lib/errors';
+import { ipKey } from '../services/limits';
 
 /**
  * Per signed-in user, after requireSession: reads 60 a minute, changes 30 (the account center never needs more by hand).
@@ -18,6 +19,21 @@ export const userLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
 export const adminLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!(await c.env.UNIAUTH_LIMIT_60_PER_MIN.limit({ key: `admin:${c.get('session').userId}` })).success) {
     throw new AppError('common.errThrottled');
+  }
+  await next();
+};
+
+/**
+ * Per client address for endpoints that need no session (token links, public settings, school lists): reads 1500 a minute, changes
+ * 300 (campus-NAT sized, far above one person, far below a script). Keyed by `ipKey` (an IPv6 /64). No address (local runs) = no limit.
+ * The platform counter costs no D1, KV or Durable Object call.
+ */
+export const ipApiLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const ip = c.req.header('CF-Connecting-IP');
+  if (ip) {
+    const write = c.req.method !== 'GET' && c.req.method !== 'HEAD';
+    const binding = write ? c.env.UNIAUTH_API_WRITE_LIMIT : c.env.UNIAUTH_API_READ_LIMIT;
+    if (!(await binding.limit({ key: `${write ? 'w' : 'r'}:${ipKey(ip)}` })).success) throw new AppError('common.errThrottled');
   }
   await next();
 };

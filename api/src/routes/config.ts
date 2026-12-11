@@ -1,10 +1,11 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
+import { ipApiLimit } from '../middleware/limit';
 import { listPublicSchools } from '../services/schools';
 
 /** GET /config: public settings the hosted login page needs (docs/02-rpc-api.md §6.1). */
 export const configRoutes = new Hono<AppEnv>()
-  .get('/config', async (c) => {
+  .get('/config', ipApiLimit, async (c) => {
     const rows = await c.env.UNIAUTH_DB.prepare("SELECT key, value FROM platform_settings WHERE key LIKE 'terms.%'").all<{
       key: string;
       value: string;
@@ -19,7 +20,7 @@ export const configRoutes = new Hono<AppEnv>()
     });
   })
   // Public school names (no domains, no SSO). Cacheable: a school list changes rarely; `version` moves with every change.
-  .get('/schools', async (c) => {
+  .get('/schools', ipApiLimit, async (c) => {
     const region = c.req.query('region')?.trim().toUpperCase();
     const body = await listPublicSchools(c.env, region || undefined);
     return c.json(body, 200, { 'Cache-Control': 'public, max-age=300, s-maxage=300' });
