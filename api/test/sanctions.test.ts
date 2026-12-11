@@ -328,9 +328,15 @@ describe('privacy', () => {
     ];
     for (const o of outputs) expect(o).not.toContain(INTERNAL);
     const staffView = await (
-      await call('GET', `/admin/users/${u.id}/sanctions`, undefined, auditor.cookie)
+      await call('GET', `/admin/users/${u.id}/sanctions`, undefined, admin.cookie)
     ).json<{ sanctions: { internalNote: string | null }[] }>();
     expect(staffView.sanctions.map((s) => s.internalNote)).toContain(INTERNAL);
+    // Read-only staff (an auditor) see the sanction but never the internal note.
+    const readOnly = await (
+      await call('GET', `/admin/users/${u.id}/sanctions`, undefined, auditor.cookie)
+    ).json<{ sanctions: { internalNote: string | null }[] }>();
+    expect(readOnly.sanctions.length).toBeGreaterThan(0);
+    expect(JSON.stringify(readOnly)).not.toContain(INTERNAL);
   });
 });
 

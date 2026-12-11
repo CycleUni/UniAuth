@@ -73,7 +73,13 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   // ── sanctions (docs/08 §C): security lock, ban, suspension. The two routes above are the security_lock shortcut. ──
-  .get('/admin/users/:id/sanctions', need('users.read'), async (c) => c.json({ sanctions: await listSanctions(c.env, c.req.param('id')) }))
+  // Internal notes are for the people who may impose sanctions (users.lock / users.ban); read-only support staff see none.
+  .get('/admin/users/:id/sanctions', need('users.read'), async (c) => {
+    const perms = c.get('staff').perms;
+    const seesNotes = perms.has('users.ban') || perms.has('users.lock');
+    const sanctions = await listSanctions(c.env, c.req.param('id'));
+    return c.json({ sanctions: seesNotes ? sanctions : sanctions.map((x) => ({ ...x, internalNote: null })) });
+  })
   // Tagged users.lock because every holder of users.ban also holds users.lock today; the kind decides the permission checked below.
   .post('/admin/users/:id/sanctions', need('users.lock'), async (c) => {
     const body = parse(sanctionInput, await c.req.json());
