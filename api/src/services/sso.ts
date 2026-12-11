@@ -11,7 +11,7 @@ import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { verifyIdToken } from '../lib/oidc';
 import { s256 } from '../lib/pkce';
-import { seal, unseal } from '../lib/seal';
+import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
@@ -436,4 +436,34 @@ export async function finishSchoolSignIn(
   const { user } = await resolveAccount(env, profile);
   await completeSignIn(env, user, 'sso', { ip: input.ip, deferSecondFactor: true });
   return { user, returnTo: flow.returnTo, school: profile.school, needsSecondFactor: user.passkey_required === 1 };
+}
+
+/**
+ * After a SECRET_KEY rotation (or for values sealed in the old `v1` format): open every client secret that is not under the current
+ * key id and seal it again, in one batch. Compare-and-set on the old value, so an administrator's edit in between wins. Daily job.
+ */
+export async function resealSchoolSecrets(env: Env): Promise<number> {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    'SELECT school_id, client_secret_sealed FROM school_sso WHERE client_secret_sealed IS NOT NULL',
+  ).all<{ school_id: string; client_secret_sealed: string }>();
+  const stale = results.filter((r) => !isCurrentSeal(env, r.client_secret_sealed));
+  if (stale.length === 0) return 0;
+  const statements: D1PreparedStatement[] = [];
+  for (const r of stale) {
+    try {
+      statements.push(
+        env.UNIAUTH_DB.prepare('UPDATE school_sso SET client_secret_sealed = ? WHERE school_id = ? AND client_secret_sealed = ?').bind(
+          await seal(env, await unseal(env, r.client_secret_sealed)),
+          r.school_id,
+          r.client_secret_sealed,
+        ),
+      );
+    } catch (e) {
+      // One value that no configured key opens must not keep the others from moving.
+      console.error('[seal] cannot re-seal a school client secret', r.school_id, e instanceof Error ? e.message : 'unknown');
+    }
+  }
+  if (statements.length === 0) return 0;
+  await env.UNIAUTH_DB.batch(statements);
+  return statements.length;
 }

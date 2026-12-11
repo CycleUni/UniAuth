@@ -6,6 +6,7 @@ import type { MailMessage } from './mail/types';
 import { drainOutbox } from './services/events';
 import { cleanup } from './services/invites';
 import { schoolHousekeeping } from './services/school-review';
+import { resealSchoolSecrets } from './services/sso';
 import { purgeEndedSanctions, settleExpired } from './services/sanctions';
 
 export { CodeStore } from './durable-objects/CodeStore';
@@ -26,6 +27,7 @@ export default {
             ['cleanup', () => cleanup(env)],
             ['purgeEndedSanctions', () => purgeEndedSanctions(env)],
             ['schoolHousekeeping', () => schoolHousekeeping(env)],
+            ['resealSchoolSecrets', () => resealSchoolSecrets(env)],
           ] as const)
         : []),
     ]);

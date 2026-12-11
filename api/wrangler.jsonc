@@ -34,6 +34,8 @@
     // docs/11-standing-sync.md rollout switch: "mirror" = events carry the standing snapshot; "legacy" = old event shapes only.
     "UA_STANDING": "mirror",
     "RP_ID": "cycleuni.com",
+    // Id of the current SECRET_KEY inside sealed values (lib/seal.ts). Change it together with the secret; rotation: docs/04-deployment.md §8.
+    "SECRET_KEY_ID": "k1",
     "TURNSTILE_SITE_KEY": "TODO_TURNSTILE_SITE_KEY",
     "GOOGLE_CLIENT_IDS": "",
     "APPLE_CLIENT_IDS": "",

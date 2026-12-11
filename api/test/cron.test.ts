@@ -44,7 +44,7 @@ describe('scheduled jobs', () => {
     });
     await worker.scheduled?.(controller('17 3 * * *'), { ...env, UNIAUTH_DB: broken }, ctx);
     const tags = error.mock.calls.map((c) => c[0]);
-    for (const job of ['drainOutbox', 'settleExpired', 'cleanup', 'purgeEndedSanctions', 'schoolHousekeeping']) {
+    for (const job of ['drainOutbox', 'settleExpired', 'cleanup', 'purgeEndedSanctions', 'schoolHousekeeping', 'resealSchoolSecrets']) {
       expect(tags).toContain(`[cron] job=${job} failed`);
     }
     error.mockClear();

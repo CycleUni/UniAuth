@@ -32,7 +32,13 @@ export interface Env {
   MAILJET_SANDBOX?: string;
 
   // Secrets
+  /** At least 32 characters (enforced where it is used: lib/seal.ts). Rotation: docs/04-deployment.md. */
   SECRET_KEY: string;
+  /** Id of SECRET_KEY in sealed values (var, default "k1"); change it together with the secret. */
+  SECRET_KEY_ID?: string;
+  /** The secret before the last rotation and its id, kept until every sealed value is re-sealed (the daily job does it). */
+  SECRET_KEY_PREVIOUS?: string;
+  SECRET_KEY_PREVIOUS_ID?: string;
   TURNSTILE_SECRET: string;
   MAILJET_API_KEY?: string;
   MAILJET_SECRET_KEY?: string;

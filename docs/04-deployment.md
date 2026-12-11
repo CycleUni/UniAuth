@@ -39,7 +39,9 @@
 | `RP_ID` | var | `cycleuni.com`（passkey 綁定的網域，上線後不能改，改了舊 passkey 全部失效） | passkey 無法使用 |
 | `TURNSTILE_SITE_KEY` | var | Turnstile 的 site key（見 §5.3） | 目前是 `TODO_…`，託管頁會當作開發模式略過人機驗證；**正式建置用 `npm run build:production`（設 `UNIAUTH_PRODUCTION_BUILD=1`），site key 含 `TODO` 或為空時建置直接失敗**。一般 `npm run build`／`npm run check` 不受影響。Worker 端的 `verifyTurnstile` 一律 fail-closed |
 | `TURNSTILE_SECRET` | secret | 對應的 secret | 所有需要人機驗證的請求失敗 |
-| `SECRET_KEY` | secret | 至少 32 字元的隨機字串；加密校園 SSO 的 client secret | SSO 設定無法儲存或讀取 |
+| `SECRET_KEY` | secret | 至少 32 字元的隨機字串；加密校園 SSO 的 client secret（也是稽核紀錄 IP 雜湊的鹽）。**使用時檢查長度**：短於 32 字元或沒設，儲存與讀取 SSO 密鑰都會明確報錯（fail closed），不影響其他請求 | SSO 設定無法儲存或讀取 |
+| `SECRET_KEY_ID` | var | 目前 `SECRET_KEY` 的代號（1–16 字元的字母、數字、`_`、`-`；預設 `k1`），寫進密文 `v2.<代號>.…`；見 §8 | — |
+| `SECRET_KEY_PREVIOUS`、`SECRET_KEY_PREVIOUS_ID` | secret／var | 僅輪替期間：上一把金鑰與它的代號；見 §8 | — |
 | `MAILJET_API_KEY`、`MAILJET_SECRET_KEY` | secret | Mailjet 金鑰 | 沒設時：`ENVIRONMENT=development` 只把信印在日誌；其他環境佇列處理會丟錯、訊息重試（退避至多 1 小時，共 5 次）後進 `uniauth-mail-dlq`，不會被當成已寄出。**使用者收不到驗證信與重設信**，補上密鑰後重試即可寄出 |
 | `MAIL_FROM`、`MAIL_FROM_NAME` | var | `account@cycleuni.com`、`CycleUni`；`cycleuni.com` 要有 SPF／DKIM／DMARC 並在 Mailjet 驗證這個寄件者 | 信件被退回或進垃圾信 |
 | `MAIL_SUPPORT` | var | 信件頁尾「有查詢？」顯示的支援信箱；預設空字串＝不顯示（不會自己編一個地址）。有真的客服信箱再填 | 無（頁尾少一行） |
@@ -167,3 +169,14 @@ cd ../../UniBooks/server
 - 稽核紀錄保留 365 天、信件編號 7 天、未確認且未登入的註冊 14 天，由每日 cron 清理（與隱私權聲明一致）。
 - 學校驗證資料的保留（每日 cron，[06](06-school-verification.md) §5；**隱私權聲明需同步寫明**）：學生證照片＝審核決定或取消當下刪除，審核中最久 30 天；已拒絕／取消的申請列 365 天後刪；已核准的申請列與驗證列保留到帳號刪除（刪帳號時連同學號、校園信箱一併刪除）。`SELECT COUNT(*) FROM student_id_requests WHERE image_key IS NOT NULL AND status != 'pending'` 應該長期為 0（不為 0＝R2 刪除失敗，等待重試）；`wrangler r2 object` 清單與 `student_id_requests.image_key` 的差集即為孤兒（cron 會掃除）。
 - 學生證審核佇列：`SELECT COUNT(*) FROM student_id_requests WHERE status = 'pending'`（管理 API 的 `pendingCount` 也有）；沒有審核畫面前請由平台管理員直接呼叫管理 API。
+
+## 8. 輪替 `SECRET_KEY`
+
+密文格式是 `v2.<金鑰代號>.<iv>.<密文>`（代號同時是 AES-GCM 的附加驗證資料）；舊的 `v1.<iv>.<密文>`（沒有代號）仍可解開：先用目前金鑰，再用上一把。
+
+1. 產生新金鑰（至少 32 字元的隨機字串）。
+2. 把舊金鑰搬去 `SECRET_KEY_PREVIOUS`、舊代號搬去 `SECRET_KEY_PREVIOUS_ID`：`wrangler secret put SECRET_KEY_PREVIOUS`（貼上舊值）；在 `api/wrangler.jsonc` 的 `vars` 加 `"SECRET_KEY_PREVIOUS_ID": "k1"`。
+3. 設新金鑰：`wrangler secret put SECRET_KEY`；把 `SECRET_KEY_ID` 改成新代號（例如 `k2`，必須和上一把不同）。部署。從這一刻起新寫入的密文用新金鑰，舊密文仍可讀。
+4. 每日 cron（`resealSchoolSecrets`）會把所有不是目前代號的 `school_sso.client_secret_sealed` 解開再封一次（比對舊值才寫入，管理員同時編輯時以編輯為準；解不開的單筆只記 `[seal]` 錯誤，不擋其他筆）。想立刻做，可手動觸發 daily cron。
+5. 確認 `SELECT COUNT(*) FROM school_sso WHERE client_secret_sealed IS NOT NULL AND client_secret_sealed NOT LIKE 'v2.<新代號>.%'` 為 0 之後，才刪除 `SECRET_KEY_PREVIOUS`（`wrangler secret delete SECRET_KEY_PREVIOUS`）與 `SECRET_KEY_PREVIOUS_ID`。
+6. 注意：稽核紀錄的 IP 雜湊以 `SECRET_KEY` 為鹽（含日期），輪替後同一個 IP 的雜湊會變，無法與輪替前的紀錄比對；這是預期的。若金鑰遺失而沒有上一把，既有的 SSO client secret 無法復原，需由管理員重新輸入。
