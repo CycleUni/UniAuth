@@ -144,6 +144,10 @@ UniBooks 與 UniCou 在 `AUTH_BACKEND=uniauth` 時**不自己驗證** Turnstile�
 
 **切換後仍由產品自己處理**：passkey 登入、信箱變更、`/password/remove`。學校驗證（信箱、學生證、宣告的學校）改由 UniAuth 處理（RPC，見 `06-school-verification.md`），產品保留自己的信任政策。passkey 在 UniBooks 的 RP ID 是 `unibooks.app`，與 UniAuth 的 `cycleuni.com` 不同，所以不會搬進來（匯入工具會列出原本開啟 passkey 二次驗證的人，需通知他們重新新增）。
 
+### 5.6 `/account/admin` 有兩份 CSP（刻意的）
+
+員工後台（`/account/admin/*`）同時符合 web 的 `/account/*` 規則與 admin 自己的規則（`admin/public/_headers`，建置時由 `merge:admin` 附加到 `web/dist/_headers`），Cloudflare 會把兩份 `Content-Security-Policy` 都送出（以 `, ` 連接）。瀏覽器對每一份都會執行，所以這些頁面受**較嚴格的 admin 版本**限制（只連自己的來源、`frame-src 'none'`、沒有第三方 script／style），web 版開給 Google／Apple／Turnstile 的許可在這裡等於沒有作用。其他頁面（`/account`、`/account/*`）只有一份。`npm run verify:assets` 會檢查：admin 路徑恰好兩份、其中一份的 `script-src`／`style-src`／`connect-src` 只有 `'self'`、`frame-src`／`frame-ancestors` 是 `'none'`、沒有 `unsafe-inline` 或 https 來源；其餘路徑恰好一份。要放寬 admin 就得改 admin 的規則並同步改這個檢查。
+
 ## 6. 本機驗證 RPC
 
 兩個 Worker 一起跑，service binding 在本機會真的連起來：

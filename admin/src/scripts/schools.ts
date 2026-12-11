@@ -42,7 +42,7 @@ interface Sso {
   emailDomains: string[];
 }
 
-const me = await begin("schools", "schools.read");
+const me = await begin("schools.read");
 const canWrite = can(me, "schools.write");
 const canSso = can(me, "schools.sso");
 const msg = $("#msg");

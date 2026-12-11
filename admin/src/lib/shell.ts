@@ -65,7 +65,7 @@ async function pendingBadge(profileOf: Me): Promise<void> {
 }
 
 /** Run at the top of every page script. `perm` is the permission the page needs (null: any staff member). */
-export async function enter(current: string, perm: string | null): Promise<Me | undefined> {
+export async function enter(perm: string | null): Promise<Me | undefined> {
   let profileOf: Me;
   try {
     profileOf = await profile();
@@ -100,6 +100,6 @@ export function say(text: string, kind: "ok" | "error" | "info" = "ok"): void {
 
 
 /** `enter`, but a page that must not run simply never continues (its state is on screen): the script after it can rely on the profile. */
-export async function begin(current: string, perm: string | null): Promise<Me> {
-  return (await enter(current, perm)) ?? new Promise<Me>(() => undefined);
+export async function begin(perm: string | null): Promise<Me> {
+  return (await enter(perm)) ?? new Promise<Me>(() => undefined);
 }

@@ -5,7 +5,7 @@ import { begin } from "../lib/shell";
 import { auditTable, type AuditEvent } from "../lib/views";
 
 const PAGE = 50;
-await begin("audit", "audit.read");
+await begin("audit.read");
 const msg = $("#msg");
 const more = $<HTMLButtonElement>("#more");
 let events: AuditEvent[] = [];

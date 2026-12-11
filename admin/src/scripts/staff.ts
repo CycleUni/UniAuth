@@ -32,7 +32,7 @@ interface UserHit {
   displayName: string;
 }
 
-const me = await begin("staff", "staff.read");
+const me = await begin("staff.read");
 const canManage = can(me, "staff.manage");
 const canSearch = can(me, "users.read");
 const msg = $("#msg");

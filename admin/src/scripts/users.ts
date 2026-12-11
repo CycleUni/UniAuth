@@ -48,7 +48,7 @@ const REASON_KEY = { security: "reasonSecurity", fraud: "reasonFraud", harassmen
 const kindText = (k: string): string => t((KIND_KEY as Record<string, string>)[k] ?? "sanctionKindBan");
 const reasonText = (c: string): string => ((REASON_KEY as Record<string, string>)[c] ? t((REASON_KEY as Record<string, string>)[c]!) : c);
 
-const me = await begin("users", "users.read");
+const me = await begin("users.read");
 const msg = $("#msg");
 const items = $("#items");
 const panel = drawer();

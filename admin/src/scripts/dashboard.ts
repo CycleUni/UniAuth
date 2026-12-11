@@ -1,11 +1,11 @@
-import { fmtTime, onLangChange, t } from "../i18n/runtime";
+import { onLangChange, t } from "../i18n/runtime";
 import { $, el, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { can, regionsFor, scopeText, type Me } from "../lib/perm";
 import { auditTable, type AuditEvent } from "../lib/views";
 
-const me = await begin("dashboard", null);
+const me = await begin(null);
 
 let pending = 0;
 let events: AuditEvent[] | undefined;

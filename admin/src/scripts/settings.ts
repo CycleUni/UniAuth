@@ -12,7 +12,7 @@ interface Setting {
 }
 const LABEL: Record<string, string> = { "signup.paused": "settingSignupPaused", "username.cooldown_days": "settingCooldown" };
 
-const me = await begin("settings", "settings.read");
+const me = await begin("settings.read");
 const canWrite = can(me, "settings.write");
 const msg = $("#msg");
 

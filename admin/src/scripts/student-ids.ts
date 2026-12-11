@@ -1,5 +1,5 @@
 import { fmtTime, onLangChange, t } from "../i18n/runtime";
-import { $, button, drawer, el, emptyNote, fact, show, table, who } from "../lib/dom";
+import { $, drawer, el, emptyNote, fact, show, table, who } from "../lib/dom";
 import { ApiError, api, apiBlob, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { regionsFor } from "../lib/perm";
@@ -32,7 +32,7 @@ interface Detail {
 }
 
 const PAGE = 50;
-const me = await begin("student-ids", "student_id.review");
+const me = await begin("student_id.review");
 const regionOf = regionFilter(regionsFor(me, "student_id.review"), $("#scope-notice"));
 const msg = $("#msg");
 const items = $("#items");

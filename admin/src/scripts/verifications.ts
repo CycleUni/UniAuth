@@ -21,7 +21,7 @@ interface Row {
 }
 
 const PAGE = 50;
-const me = await begin("verifications", "school_verification.read");
+const me = await begin("school_verification.read");
 const canRevoke = can(me, "school_verification.revoke");
 const regionOf = regionFilter(regionsFor(me, "school_verification.read"), $("#scope-notice"));
 const msg = $("#msg");

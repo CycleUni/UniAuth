@@ -60,8 +60,37 @@ for (const p of ['/account/login', '/account/_astro/a.js', '/account/admin/users
   if (!h['content-security-policy'] || !h['x-content-type-options']) problems.push(`${p}: lost its Content-Security-Policy or nosniff`);
 }
 
+
+// Content-Security-Policy: /account/admin/* matches web's /account/* rule AND admin's own, so the response carries TWO policies (joined
+// with ", "). That is intended: a browser enforces every policy it receives, so the page is held to the stricter admin one (own origin
+// only) and web's third-party allowances (Google, Apple, Turnstile) buy nothing there. Everything else carries exactly one.
+const policies = (path) => (responseHeaders(path)['content-security-policy'] ?? '').split(', ').filter(Boolean);
+for (const p of ['/account', '/account/login', '/account/_astro/a.js']) {
+  if (policies(p).length !== 1) problems.push(`${p}: want exactly one Content-Security-Policy, got ${policies(p).length}`);
+}
+if (adminHeaders) {
+  const directive = (policy, name) => policy.split(';').map((d) => d.trim()).find((d) => d.startsWith(name + ' '));
+  for (const p of ['/account/admin', '/account/admin/users', '/account/admin/_astro/a.js']) {
+    const all = policies(p);
+    if (all.length !== 2) {
+      problems.push(`${p}: want two Content-Security-Policy values (web's /account/* plus admin's own), got ${all.length}`);
+      continue;
+    }
+    const strict = all.find((x) => directive(x, 'script-src') === "script-src 'self'");
+    if (!strict) problems.push(`${p}: neither policy limits script-src to 'self' (admin's own policy is missing or was loosened)`);
+    else {
+      for (const [name, want] of [['script-src', "'self'"], ['style-src', "'self'"], ['connect-src', "'self'"], ['frame-src', "'none'"], ['frame-ancestors', "'none'"]]) {
+        if (directive(strict, name) !== `${name} ${want}`) problems.push(`${p}: admin CSP must have "${name} ${want}", has "${directive(strict, name)}"`);
+      }
+      if (strict.includes('unsafe-inline') || strict.includes('https:')) problems.push(`${p}: admin CSP must not allow unsafe-inline or any https: source`);
+    }
+    // The other one is web's: it must not be the admin one twice, so a lost web rule (or a lost admin rule) is noticed.
+    if (all[0] === all[1]) problems.push(`${p}: both Content-Security-Policy values are identical; one rule is missing`);
+  }
+}
+
 if (problems.length) {
   console.error(problems.map((p) => `  - ${p}`).join('\n'));
   process.exit(1);
 }
-console.log('assets ok: run_worker_first limited to the API and webauthn, minify on, Cache-Control merges cleanly');
+console.log('assets ok: run_worker_first limited to the API and webauthn, minify on, Cache-Control merges cleanly, /account/admin carries web\'s and its own (stricter) CSP');

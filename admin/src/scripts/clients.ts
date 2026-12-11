@@ -16,7 +16,7 @@ interface Client {
   isActive: boolean;
 }
 
-const me = await begin("clients", "clients.read");
+const me = await begin("clients.read");
 const canWrite = can(me, "clients.write");
 const msg = $("#msg");
 const panel = drawer();

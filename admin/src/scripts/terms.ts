@@ -12,7 +12,7 @@ interface TermsDoc {
   history: { version: string; publishedAt?: number; note?: string | null }[];
 }
 
-const me = await begin("terms", "terms.read");
+const me = await begin("terms.read");
 const canPublish = can(me, "terms.publish");
 const msg = $("#msg");
 const NAMES: Record<string, string> = { cycleuni: "CycleUni", unibooks: "UniBooks", unicou: "UniCou" };
