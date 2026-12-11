@@ -1,0 +1,216 @@
+# 上線與切換手冊（可勾選）
+
+本文是**執行順序**，不重述設計。每個指令與名稱都來自 [04](04-deployment.md)、[03](03-unibooks-migration.md)、[08](08-account-boundary.md)、[11](11-standing-sync.md)、`api/wrangler.jsonc`、`scripts/`，以及 UniBooks `docs/uniauth-staff.md`、UniCou `docs/06-standing-mirror.md` §13。**所有密鑰值一律用 `<…>` 佔位，不要寫進本文、不要貼進聊天或 commit。** 標 **（未驗證）** 的是文件與程式裡找不到根據、需要你當場確認的事。
+
+記法：`UA_STANDING` 有兩處，不要混淆。**UniAuth 的**（`api/wrangler.jsonc` 的 `vars`，目前 `mirror`）決定事件是否帶 standing 快照；**產品的**（UniBooks `server/wrangler.jsonc`、UniCou `api/wrangler.jsonc`，目前 `legacy`）決定請求路徑用舊 RPC 還是本地鏡像。回滾旗標兩處各自有效。
+
+## 0. 前置條件與負責人
+
+- [ ] 指定一位**切換指揮**（唯一能喊停的人），一位 **Cloudflare 帳號管理員**，一位 **UniBooks 負責人**，一位 **UniCou 負責人**。寫在切換紀錄第一行。
+- [ ] Cloudflare：執行者能對 `cycleuni.com` zone 與同帳號部署 Worker、建立 D1／KV／R2／Queues、`wrangler secret put`。驗證：`wrangler whoami` 顯示正確帳號；`wrangler d1 list` 看得到（或能建立）`uniauth`。
+- [ ] 能操作 UniAuth 管理 API 的人持有 **`clients.write`**（`PATCH /admin/clients/:id` 需要它；`GET /admin/clients` 需要 `clients.read`），且**已註冊 passkey**（production 沒有 passkey 的 session 進不了 `/account/admin`，04 §5.2）。第一位平台管理員用 04 §5.2 的 SQL 設定。
+- [ ] Mailjet：帳號與 API key 已有；`account@cycleuni.com` 已在 Mailjet 驗證為寄件者；`cycleuni.com` 的 SPF／DKIM／DMARC DNS 已由網域管理者設好（04 §3）。
+- [ ] Cloudflare Turnstile：**一個共用 widget**，hostname 含 `cycleuni.com`、`unibooks.app`、UniCou 網域（04 §5.3）；site key 與 secret 備好。
+- [ ] Google Cloud client ID（Web：UniAuth 託管頁、UniBooks、UniCou；UniCou iOS／Android）與 Apple Services ID／bundle ID 備好，且「已授權的 JavaScript 來源」含 `cycleuni.com`（04 §4）。
+- [ ] 法務（見 §7）：上線前至少收到對制裁保留 2 年的書面意見，否則該功能的隱私文字不得發布。
+- [ ] 三個 repo（UniAuth、UniBooks、UniCou）都在**乾淨的、已通過各自 `npm run check`／測試**的 commit 上；UniBooks、UniCou 依專案規則，上線用分支，不在 main 直接改。記下三個 commit hash。
+- [ ] 選定切換時段：避開學期初高峰；確認 UniBooks 可進維護模式（§4、§5 步驟 0 需要）。
+
+## 1. 備份與回滾總則
+
+**每次對遠端 D1 套 migration 之前**都做這兩件事（§5 會逐步引用）：
+
+- [ ] 匯出：`wrangler d1 export uniauth --remote --output backup-<UTC 時間>.sql`。預期：檔案產生且大小合理；`grep -c "CREATE TABLE" backup-*.sql` 不為 0。備份含個資，存在受控位置，不進 git。**（未驗證：repo 文件沒有寫過 `d1 export`／`time-travel` 指令，這是 wrangler 的標準功能，上線前先在 staging 的 D1 試一次。）**
+- [ ] Time Travel 書籤：`wrangler d1 time-travel info uniauth`。預期：印出目前 bookmark／時間戳；**抄進切換紀錄**。還原指令是 `wrangler d1 time-travel restore uniauth --bookmark=<bookmark>`，但它是**整個資料庫回到那個時間點**，之後的所有寫入（含新註冊、密碼變更）都會消失；只在資料毀損時用，指揮官核可。
+
+各步驟的回滾方式：
+
+| 動作 | 回滾 | 不可逆之處 |
+| --- | --- | --- |
+| 產品 `UA_STANDING=mirror` | 改回 `legacy` 並重新部署（欄位只加不刪，舊程式保留，11 §11） | 無 |
+| UniAuth `UA_STANDING=mirror` | 改成 `legacy`（舊形狀事件、不送新事件型別，04 §5.2）。產品端不需動 | 已送出的快照事件收回不了（消費端以版本去重，無害） |
+| 產品 `AUTH_BACKEND=uniauth` | 改回 `local`。本地 `users.role`、`staff_managed_regions` 原樣保留（UniBooks uniauth-staff 〈Cutover order〉5） | 切換後在 UniAuth 改的角色、新註冊、改的密碼**不會回到本地**，要手動補 |
+| migration 0010、0011–0013 | 無反向 migration。觸發器異常：新增一支 `DROP TRIGGER trg_standing_…` 的 migration（15 個名稱見 `0011`／`0012` 檔），並改用 11 §3.1 的 `bumpStanding` 後備（需要程式改動，不是旗標） | 0012 把 `is_active=0` 的帳號回填成 `security_lock`（見 §4 步驟 3，**必須先修資料再套**）；0013 刪了 `ix_audit_action` |
+| UniBooks 使用者匯入 | 刪除這批 id 的 `user_products`、`user_identities`、`users` 列重跑（03 〈步驟〉回復） | 匯入後新增的帳號要排除再刪 |
+| 學校驗證匯入 | 刪 `school_verifications`（`id LIKE 'ub-rv-%'`）、清單內的 `student_id_requests`、`user_schools` 與 R2 搬入物件（03） | — |
+| 員工角色匯入 | `DELETE FROM staff_roles WHERE granted_by='migration'`（id 為 `mig-<role>-<scope>-<userId>`；執行前先 `SELECT` 確認筆數） | 觸發器會 bump `standing_version`，無害 |
+| 一次性 passkey SQL（04 §5.2） | 無。它升了 `token_version`，那些員工的產品 session 會被撤銷，要重新登入 | **不可逆**，但影響只是重新登入 |
+| 寄出的信、被刪的學生證照片、使用者已同意的條款 | 無 | **不可逆** |
+| `RP_ID` | **上線後不能改**（改了所有 passkey 失效） | — |
+
+- [ ] 指揮官確認：以上「不可逆」項目都已知悉。
+
+## 2. Staging 建置
+
+> 04 與 `api/wrangler.jsonc` 沒有定義 staging 環境（沒有 `env.staging`、沒有 staging 用的 Worker 名稱／網域）**（未驗證其存在）**。以下假設你用**另一個 Cloudflare 帳號或另一組名稱**建一份完整複本；若沒有可用網域，passkey 與 ROR 無法在 staging 真實驗證（`RP_ID` 與 origin 綁定），§3 的相關項目就只能在 production 的步驟 5 用測試帳號做。先決定這件事再往下。
+
+- [ ] 子模組：`git submodule update --init`（`vendor/cycleuni-logo`；沒有它 `sync:brand` 會失敗）。預期：`git submodule status` 的 hash 前面沒有 `-`。
+- [ ] 依賴：`cd web && npm ci`；`cd ../admin && npm ci`；`cd ../api && npm ci`。
+- [ ] 把 `api/wrangler.jsonc` 的 `vars` 填成 staging 值：`TURNSTILE_SITE_KEY`＝**真的 site key**（不可含 `TODO`）、`GOOGLE_CLIENT_IDS`、`APPLE_CLIENT_IDS`、`APPLE_SERVICES_ID`、`SECRET_KEY_ID`（`k1`）、`ABOUT_*`、`MAIL_FROM`、`MAIL_SUPPORT`（無真信箱就留空，§7）。`ENVIRONMENT` 保持 `production`，這樣才會測到員工 passkey 規則；本機開發才用 `development`。
+- [ ] 正式型建置：在 repo 根 `npm run build:production`。預期：成功，最後 `verify:assets` 通過；**把 `TURNSTILE_SITE_KEY` 改回 `TODO_…` 再跑一次，預期失敗**（驗證守門有效，驗完改回）。
+- [ ] 建 R2：`wrangler r2 bucket create uniauth-student-ids`。預期：成功。**私有檢查**：Dashboard → R2 → 該 bucket → Settings：沒有 Custom Domain、**Public Development URL（r2.dev）為 Disabled**；`curl -I https://pub-….r2.dev/` 之類的公開網址不存在。
+- [ ] 建 Queues（若不想等首次部署自動建）：`uniauth-mail`、`uniauth-mail-dlq`、`uniauth-events-unibooks`、`uniauth-events-unicou`。`wrangler queues list` 應看到全部。
+- [ ] **DLQ 缺口（需決定）**：`uniauth-events-unicou` 在 UniCou 的 `wrangler.jsonc` 有 `dead_letter_queue: uniauth-events-unicou-dlq`；**UniBooks 的 `uniauth-events-unibooks` consumer 目前沒有設 DLQ**（`UniBooks/server/wrangler.jsonc`），與 04 §2「各有 DLQ」不符。選一：補上 `"dead_letter_queue": "uniauth-events-unibooks-dlq"`（並先建該佇列），或接受「重試 5 次後丟棄，由 refresh 時的 `getStanding` 對帳」（02 §事件：事件是快路徑非唯一路徑）。結果寫入切換紀錄。
+- [ ] KV 與 Durable Object 隨首次 `wrangler deploy` 依名稱建立（`UNIAUTH_KV`；`CodeStore` migration tag `v1`）。部署後 `wrangler kv namespace list` 看得到。
+- [ ] 部署前 dry run：`cd api && wrangler deploy --dry-run`。預期：列出所有 bindings（D1、KV、R2、DO、3 個 queue producer、6 個 ratelimit）、2 條 route、2 個 cron，無錯誤。
+- [ ] 密鑰（逐個貼入，**不要用指令列參數帶值**）：`wrangler secret put SECRET_KEY`（≥32 字元隨機字串；`openssl rand -base64 48` 可產生，輸出不要留在終端紀錄）、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`。預期：`wrangler secret list` 列出這四個名稱。
+- [ ] `SECRET_KEY` 輪替演練（一次即可）：照 04 §8 在 staging 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。
+- [ ] 部署：`cd api && npm run deploy:first`（= `wrangler deploy` 後 `migrate:remote`）。**注意首次部署的順序與之後不同**；已有資料庫時用 `npm run deploy`（先 migrate 再 deploy）。預期：migration 0001–0013 全部 applied。
+- [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `allowedOrigins`（含 `https://`、無結尾斜線）、`googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 3 的規則。
+
+## 3. Staging 驗證
+
+### 3.1 資料庫與觸發器
+
+- [ ] 在 **D1 副本**上演練 migration：先把 production 匯出匯入一個新的 D1（`wrangler d1 export uniauth --remote --output prod-copy.sql`、`wrangler d1 create uniauth-copy`、`wrangler d1 execute uniauth-copy --remote --file prod-copy.sql`，**（未驗證）**），再 `wrangler d1 migrations apply <副本> --remote`。第一次部署（production 還沒有庫）則直接在 staging 全量套用。預期：0008–0013 全部成功、無錯誤。
+- [ ] 觸發器數量：`wrangler d1 execute <staging-db> --remote --command "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_standing%'"`。預期 **n = 15**。（04 §5.2：本機驗證過，遠端 D1 沒有驗證過，所以這項是**阻擋項**。）
+- [ ] 寫入測試：挑一位測試使用者，`SELECT id, standing_version FROM users WHERE id='<測試 id>'` 記下 v；在管理後台對他做一次 `school_prompted_at` 或授予一個角色（例如 `POST /admin/staff`）；再查一次。預期：`standing_version` 增加（> v）。再對同一欄位做 no-op 更新，預期**不增加**。任一不符＝觸發器在遠端行為異常 → **停止**，走 §1 的 DROP TRIGGER 路線。
+
+### 3.2 RPC 與事件
+
+- [ ] 部署 staging 版的 UniBooks、UniCou（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`，service binding 指向 staging 的 `uniauth`）。
+- [ ] Service-binding RPC 冒煙：從產品走註冊、密碼登入、Google 登入（真 token）、忘記密碼、改密碼；`/account/api` 的 `audit_events` 出現 `auth.login`。預期：全部成功、產品拿到 `standing`。
+- [ ] **5 MiB 學生證圖片**：用產品的學生證上傳（`submitStudentIdVerification`）送一張**剛好 ≤ 5 MiB**的 JPEG（例如 5,242,000 位元組）。預期：成功，`status:'pending'`，R2 有物件。再送 5 MiB + 1 位元組，預期 `school.errImageTooLarge`。再送副檔名與內容不符的檔案，預期 `school.errImageType`。**這一步要經過真的 service binding**（本機測試只驗了邏輯；跨 Worker 傳輸大 `Uint8Array` 的實際行為 **未驗證**）。
+- [ ] 審核端點讀圖：後台 `/admin/student-id-requests/{id}/image` 回得到圖；審核決定後 R2 物件消失、`SELECT COUNT(*) FROM student_id_requests WHERE image_key IS NOT NULL AND status != 'pending'` 為 0。
+- [ ] 事件端到端：對一位已在兩產品登入過的測試帳號，在 UniAuth 後台 (a) 授予／撤銷 `unibooks_admin` → UniBooks 收到 `staff.changed`（consumer log），鏡像的 `ua_staff` 更新；(b) 建立 `suspension` 制裁 → 產品鏡像 `ua_status='locked'`，產品請求回 403 `auth.errAccountDisabled` 且帶 `restriction`；(c) 解除 → 恢復。每一步都在秒級內反映（11 §2）。
+- [ ] 去重與重送：對同一事件重送兩次（或 `wrangler queues` 重新投遞），產品鏡像版本不倒退、不重複副作用。
+- [ ] `event_outbox` 重送：暫時讓某 events queue 的 consumer 不存在或拒收（**只在 staging**），觸發事件 → `SELECT COUNT(*) FROM event_outbox` 增加；恢復後 ≤ 10 分鐘（cron `*/10`）降回 0。
+
+### 3.3 Passkey 與 Related Origins
+
+- [ ] `curl -s https://<staging 網域>/.well-known/webauthn`。預期：JSON `origins` 只含啟用中產品的 https 來源（≤ 5 個不同網域）、**不含** staging 自己；CDN 最長快取 5 分鐘，改了 `allowedOrigins` 要等。
+- [ ] 在 **Safari 18+**（macOS／iOS）、**Chrome 128+**、**實體安全金鑰**（YubiKey 之類，跨平台）各做：在產品網站（非 `cycleuni.com` origin）用 passkey 登入一位 `passkey_required` 帳號。預期：成功；`PublicKeyCredential.getClientCapabilities()` 的 `relatedOrigins` 為 true。
+- [ ] **Firefox**（不支援 ROR）：同一帳號從產品網站登入。預期：產品登入頁顯示「用 CycleUni 登入」，導向 `https://<站>/api/v1/auth/uniauth/start?...&require=passkey` → UniAuth `/account/authorize` 頁做 passkey → 回到產品且帶 `role`。若未顯示或登入失敗 → 員工無法在 Firefox 登入（Flutter App 沒有這條路，見 §7）。
+- [ ] 帳號層規則：授予員工角色給**沒有 passkey** 的帳號，預期「休眠」（快照 roles 為空，`staff.dormant`）；註冊第一把 passkey 後生效且 `passkey_required=1`、舊 session 被撤銷；嘗試刪最後一把 passkey 被拒（`auth.errStaffPasskeyRequired`）。
+- [ ] 1Password 等密碼管理器：記錄結果即可（可能不支援 related origins，04 §5.1），不阻擋。
+
+### 3.4 信件、佇列、限流、Turnstile
+
+- [ ] 信件冒煙：用真信箱走註冊（驗證信）與忘記密碼（重設信），分別寄到 Gmail、Outlook、校園信箱。預期：收件匣（非垃圾信）、連結為 `https://cycleuni.com/...`、寄件者 `account@cycleuni.com`。在收到的信「顯示原始郵件」確認 `spf=pass`、`dkim=pass`、`dmarc=pass`。
+- [ ] 郵件佇列退避與 DLQ：**只在 staging** 暫時移除 `MAILJET_API_KEY`，寄一封 → 訊息重試（退避至多 1 小時、共 5 次）後進 `uniauth-mail-dlq`（等待太久時改看 `wrangler queues` 的 backlog／retry 計數，不必等滿）；補回密鑰後重試即寄出（04 §3）。
+- [ ] 三個佇列各確認一次有訊息被消費：mail（上一項）、events-unibooks、events-unicou（§3.2）。三個 DLQ 的深度在驗證結束時為 0（`uniauth-mail-dlq`、`uniauth-events-unicou-dlq`，以及 §2 決定後的 UniBooks DLQ）。
+- [ ] 限流 sanity：對一個用 `UNIAUTH_LIMIT_10_PER_MIN` 的端點（例如 `services/limits.ts` 的郵件頻率）一分鐘內連打 > 10 次。預期：超額回 **429 `common.errThrottled`**，下一分鐘恢復。用 `UNIAUTH_LOGIN_IP_LIMIT`（6000/分）不需壓測，只確認校園 NAT 場景下單 IP 登入不會誤擋（以文件數字為準）。
+- [ ] Turnstile 真 widget：在 `cycleuni.com`（託管頁）**與**產品網域（unibooks.app、UniCou 網域）各做一次註冊或登入，widget 為真實挑戰（不是開發模式略過）。預期：兩邊都成功；若產品側回 `auth.errTurnstileFailed` ＝ widget 沒有共用同一組 key/secret（04 §5.3）。
+
+### 3.5 自動檢查與效能
+
+- [ ] `npm run check`（repo 根）。預期：通過。其中 `check:contract` 必須**真的比對**：看輸出沒有 `skipped`（三個 repo 要並排在同一個父目錄，或設 `UNIAUTH_SIBLINGS`）。有 drift 就先修再繼續。
+- [ ] 效能預算：`cd api && npm test`（含 `perf-budget.test.ts`）通過。**真實流量下的效能未驗證**（09、11 §12 的節省數字是估算）；在 production 步驟 6 觀察 `getStanding` 呼叫量。
+- [ ] 第三階段整體結論寫入切換紀錄：全部勾完＝ **Go**；§3.1 觸發器、§3.3 的 Chrome／Safari 與 §3.4 的 Turnstile 任一失敗＝ **No-go**。
+
+## 4. 資料演練（在副本上完成，production 只重跑一次）
+
+- [ ] 匯出 UniBooks users（03 步驟 1）：`wrangler d1 execute <unibooks-db> --remote --json --command "SELECT * FROM users" > users.json`。
+- [ ] 產生 SQL 與報告：`node api/scripts/migrate-unibooks.mjs users.json import.sql`。預期：結束碼 0（有錯誤為 1，修來源資料重跑）；報告的 `pending`、`productDisabled`、`productBanned`、`skipped`、`passkey-owners` 都有數字。
+- [ ] 套到 D1 **副本／staging**：`wrangler d1 execute <副本> --remote --file import.sql`。預期：成功。
+- [ ] **筆數對帳**（每項寫進紀錄，差異必須能被報告解釋）：UniBooks `SELECT COUNT(*) FROM users` ＝ UniAuth `users` 新增數 ＋ 報告 `skipped`（合併後退役列、重複／格式錯誤 email）＋ 已刪除但匿名化匯入者（確認口徑，03 規則表）。另對：`user_identities`（provider='google'）數 ＝ UniBooks 有 `google_id` 者；`user_products`（unibooks）＝ 匯入使用者數。
+- [ ] **`is_active` 修正檢查（08 §C.4 第 4 點）**：匯入工具已修正（`is_active=0` 一律匯入為 1），但**如果 production 的 UniAuth 曾用舊邏輯匯入過**（**未驗證是否發生**），就有人被錯誤鎖定，而 **migration 0012 會把所有 `is_active=0`、未刪除的帳號回填成 `security_lock`**（`0012_account_sanctions.sql` 的 `INSERT … WHERE is_active = 0`），之後這些人就是「有處分的人」而不是單純資料錯誤。因此**在套 0012 之前**：
+  - [ ] 查 UniAuth：`SELECT id, email FROM users WHERE is_active = 0 AND deleted_at IS NULL`。預期：空，或每一筆都能說出是**真的**平台鎖定（有 `admin.user_locked` 稽核列：`SELECT 1 FROM audit_events WHERE action='admin.user_locked' AND target_id=<id>`）。
+  - [ ] 不是真鎖定的（UniBooks 本地 `is_active=0` 而 UniAuth 也 0、且無稽核列）：匯出名單、**人工確認**後 `UPDATE users SET is_active = 1 WHERE id IN (…)`，再套 0012。腳本現成沒有，這是 08 §C.4 的手動修正；指令由負責人逐案審過。若庫是空的（尚未匯入），此項標「不適用」。
+- [ ] 產品停用／停權人數：報告的 `productDisabled`、`productBanned` 與 UniBooks 本地 `is_active=0`／`is_banned=1` 列數一致；匯入後 UniBooks 本地列仍擋住他們（試一位：以他的密碼登入應被 `accountDisabled` 擋下）。
+- [ ] **merged／deleted**：`email LIKE 'merged+%@invalid.unibooks'` 的列**不在** UniAuth `users`（抽查 3 筆）；`deleted_at` 不為空者已匿名化、email 已釋出（`SELECT COUNT(*) FROM users WHERE deleted_at IS NOT NULL` 與預期一致，且其 email 不是原值）。
+- [ ] `passkey-owners.json` 的人數記下；通知信稿備好（§5 步驟 5 寄）。
+- [ ] 學校驗證資料（03 〈學校驗證資料〉）：先確認 UniAuth 學校主檔已用 `POST /admin/schools/import` 匯入；匯出六個檔、`node api/scripts/migrate-unibooks-school.mjs exports out`，預期結束碼 0 或衝突全部有人工決定；套 `out/school-import.sql` 到副本。`out/school-photos.json` 非空時用 03 的 `wrangler r2 object get/put` 迴圈搬圖，搬完用 `SELECT id FROM student_id_requests WHERE status='pending' AND image_key IS NOT NULL` 與 bucket 物件比對，缺圖列入清單。
+- [ ] **員工角色對應（每位現有 admin 在鏡像之前都要有角色）**：依 03 〈員工角色〉匯出（UniBooks `role != 'user'`＋`staff_managed_regions`；UniCou `role='admin'`＋`admin_scope`＋`school_id`；UniAuth users／regions／schools），`node api/scripts/migrate-staff-roles.mjs exports out`。預期：結束碼 0；`out/staff-report.json` 的 `conflicts` 空（或逐筆處理完）；`notes` 中「沒有地區 → 不授予」的 staff 名單交給 UniBooks 負責人確認是否合理。
+- [ ] 對帳：**每一位**產品現有 admin（UniBooks `role='admin'`；UniCou `role='admin'`，含 `admin_scope='school'`）對應 `staff_roles` 有一列（`SELECT user_id, role FROM staff_roles WHERE granted_by='migration'`）。**不在名單者＝切到 mirror 後立即失去管理權，視為 No-go。**
+- [ ] 決定誰是 `platform_admin`（`platformAdminCandidates` 只是候選，工具不會升級任何人）。
+- [ ] 每位要使用員工功能的人已**註冊至少一把 passkey**（沒有的角色休眠，11／08 A1）。清單與完成度逐人打勾。
+
+## 5. Production 切換（依序；每步一個停止條件）
+
+通用規則：每步開始前確認上一步的 **Go** 條件；任何 **Stop** 條件成立，先回滾**本步**再通知指揮官，不要硬往下走。每次 D1 migration 前都先做 §1 的匯出＋書籤。
+
+**步驟 0：凍結與基準**
+- [ ] 公告維護窗口；UniBooks 進維護模式（匯入期間不接受新註冊／改資料，03 步驟 4）。
+- [ ] 記錄基準：`SELECT COUNT(*) FROM users`（UniAuth）、`SELECT COUNT(*) FROM event_outbox`、三個 DLQ 深度。
+- Go：基準記下；Stop：無法進維護模式。
+
+**步驟 1：UniAuth migration（0008–0013）**
+- [ ] §1 的匯出＋Time Travel 書籤（抄進紀錄）。
+- [ ] 若 production 的 UniAuth 已有資料：確認 §4 的 `is_active` 修正已完成（0012 的回填不可事後撤銷成「沒發生過」）。
+- [ ] 若是第一次建庫：`cd api && npm run migrate:remote`（首次建庫也一樣；順序見 §2「部署」）。預期：列出 applied 的 migration，無錯誤。
+- [ ] 觸發器：同 §3.1 的 `SELECT COUNT(*)…` 在 **production** 重跑。預期 15；再用測試帳號做一次寫入測試（`standing_version` 增加）。
+- Go：15 個觸發器、寫入測試通過。Stop：數量不符或不 bump → 走 `DROP TRIGGER` migration 與 `bumpStanding` 後備（需要程式改動），**不要繼續**。
+
+**步驟 2：部署 UniAuth**
+- [ ] repo 根 `npm run build:production`，然後 `cd api && wrangler deploy`（`npm run deploy` 會先 migrate 再 deploy，步驟 1 已做就等同）。預期：route 兩條生效。
+- [ ] 驗證：`curl -I https://cycleuni.com/account` 200；`/account/admin` 回應有**兩份** CSP（04 §5.6）；`curl https://cycleuni.com/.well-known/webauthn` 有輸出（可能還是空 origins，client 登記後才有）；用平台管理員的 passkey 登入 `/account/admin` 成功。
+- [ ] 密鑰與變數：`wrangler secret list` 有 `SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`；`vars` 的 `SECRET_KEY_ID`、`ENVIRONMENT=production`、`UA_STANDING`（見下）。
+- [ ] UniAuth 的 `UA_STANDING`：這是加法，舊產品對快照與新事件型別無感（11 §11 步驟 1），可直接 `mirror`；若想最保守先用 `legacy`，之後再切。
+- Go：UniAuth 健康、管理後台可登入、無 5xx。Stop：5xx 或 passkey 無法登入管理後台 → `wrangler rollback`（回前一個 Worker 版本，**未在本專案驗證**，亦可重新部署前一個 commit 的建置）；D1 已 migrate 的部分保留（加法，向下相容）。
+
+**步驟 3：匯入資料（UniBooks 仍在維護模式）**
+- [ ] 重新匯出 users（§4 前三項，用**最新**資料），套用到 production：`wrangler d1 execute uniauth --remote --file import.sql`。重做 §4 的筆數對帳與 merged／deleted 抽查。
+- [ ] 學校資料與照片（§4 倒數第三項）、員工角色（§4）依序套用；員工角色要在**使用者匯入之後**。
+- [ ] `GET /admin/staff` 核對每位 admin。
+- Go：對帳全部吻合、`conflicts` 為空。Stop：筆數無法解釋 → 回滾匯入（§1 表）或 Time Travel，**不要切產品**。
+
+**步驟 4：登記 client（先讀再寫）**
+- [ ] `GET https://cycleuni.com/account/api/admin/clients`，把 `unibooks`、`unicou` 現有的 `redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences` 抄進紀錄。需要 `clients.write` 的人操作。
+- [ ] **`redirectUris` 是整個陣列取代**（UniCou 06 §13.3：沒送的欄位才保留原值）。送出時一定要包含**現有的全部項目**再加新的：
+  - `PATCH /admin/clients/unibooks`，`{"redirectUris":[…現有…, "https://<UniBooks 網站 origin>/api/v1/auth/uniauth/callback"]}`（路徑依 UniBooks `docs/uniauth-staff.md` 〈Passkey and the hosted page〉）
+  - `PATCH /admin/clients/unicou`，`{"redirectUris":[…現有…, "https://<UniCou 網站 origin>/api/v1/auth/uniauth/callback"]}`
+  - 每條須 https（localhost／127.0.0.1 才可 http）、不含 `#`、一個 client 最多 20 條。每個環境（production、staging）各一條。
+- [ ] 同時設 `allowedOrigins`、`googleAudiences`、`appleAudiences`（04 §4、§5.1）。
+- [ ] 再 `GET /admin/clients`，與抄錄對照：原有項目全在、新項目已加。`curl https://cycleuni.com/.well-known/webauthn` 現在含產品 origin。
+- Go：GET 對照無遺漏。Stop：少了舊項目 → 立刻用抄錄的值 PATCH 回去。
+
+**步驟 5：部署產品（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`）**
+- [ ] 先確認產品的 consumer 已綁 `uniauth-events-unibooks`／`uniauth-events-unicou`（UniBooks 見 §2 的 DLQ 決定）。
+- [ ] 先**用 `AUTH_BACKEND=local` 部署**產品新版本（UniBooks uniauth-staff 〈Cutover order〉3；套產品自己的鏡像 migration：UniBooks `0015_ua_standing`、UniCou `0003_ua_standing`，**產品也要先做 D1 備份與書籤**）。確認一切如舊。
+- [ ] 再把 `AUTH_BACKEND` 改成 `uniauth`、`UA_STANDING` 維持 `legacy`，重新部署。UniBooks 退出維護模式。UniCou：`GET /api/v1/config` 的 `uniauth_hosted` 為 `true`。
+- [ ] 寄通知給 `passkey-owners` 清單（原本開啟 UniBooks passkey 二次驗證的人需重新新增 passkey）。
+- Go：一般使用者可密碼／Google 登入；`audit_events` 有 `auth.login`。Stop：`auth.login_failed` 異常飆升、5xx → 產品 `AUTH_BACKEND` 改回 `local`（資料與本地列未動）。
+
+**步驟 6：影子觀察（`legacy` 下的 mismatch）**
+- [ ] 產品 `UA_STANDING_SAMPLE` 預設 0.01（UniBooks uniauth-staff）：約 1% 請求比對鏡像與舊路徑結果。觀察至少一個完整日 + 一次學校尖峰：`wrangler tail <product-worker> --search "[standing] mismatch"`（或 Dashboard Logs 搜 `[standing] mismatch`）。
+- [ ] 預期：mismatch 為 0。**有 mismatch 不能切 mirror**：逐筆查（常見原因：事件尚未送達、鏡像列未確認、角色休眠）。
+- [ ] 同時確認 `getStanding` 呼叫量、DLQ 深度為 0、`event_outbox` 不增長。
+- Go：mismatch 安靜（建議 ≥ 24 小時為 0）。Stop：mismatch 持續 → 留在 `legacy` 並查原因，不要切。
+
+**步驟 7：每個產品員工登入測試（切 mirror 之前，必做）**
+- [ ] UniBooks：用一位真的 admin 與一位區域 staff（各在 Chrome）登入，`/auth/me` 的 `role`、`managed_regions` 正確；用 Firefox 或 passkey-only 帳號走「用 CycleUni 登入」託管流程成功。
+- [ ] UniCou（06 §13.5 第 4–5 步）：用真的 admin 從 `/admin/login/` 走：進 UniAuth 頁、做 passkey、回後台且 `GET /me` 的 `role` 為 `admin`。同時用被鎖定、被本地停權的測試帳號各走一次，確認回到登入頁並顯示限制訊息。**未完成就切 mirror，admin 會登不進來。**
+- [ ] 被撤銷員工（在 UniAuth 撤銷後）在產品端權力在秒級內消失。
+- Go：以上全部通過。Stop：任一員工無法登入 → 不切 mirror，查 `staff_roles`、passkey、`redirectUris` 登記。
+
+**步驟 8：逐一切換 `UA_STANDING=mirror`（**一次一個產品**）**
+- [ ] 先 UniCou 或先 UniBooks 由指揮官決定（建議先流量較小者）。把該產品 `UA_STANDING` 改為 `mirror` 並部署。
+- [ ] 立即：員工登入（§步驟 7）再做一次、一般使用者登入、`wrangler tail` 看無新錯誤；Dashboard 查 `getStanding` 呼叫量降到預期（11 §12，**估算值**）。
+- [ ] 觀察至少一個完整日，再切第二個產品。
+- Go：錯誤率與切換前一致、無使用者回報被鎖／被降權。Stop：任何 403 `auth.errAccountDisabled` 異常增加、員工權力異常 → 該產品改回 `legacy`（立即生效，無資料遷移）。
+
+**步驟 9：清理（回滾窗口之後，另案進行）**
+- [ ] 回滾窗口長度未決（08 B7）。窗口過後才：刪產品的 `uniauthStanding.ts`、`staffAuthority.ts` 的快取、舊事件處理與 KV 去重、移除 `UA_STANDING` 旗標（11 §11 步驟 5）。`users.role`、`staff_managed_regions` 再留一個版本。**不屬於上線當天。**
+
+## 6. 監控與警報
+
+> 目前 repo **沒有**任何自動警報設定（沒有 Workers Observability 告警、Queues 告警、通知規則的 IaC）**（未驗證其他地方是否已設）**。`observability.enabled` 只有日誌，`head_sampling_rate=1`。下表「現況」欄標明哪些是手動。上線當天由專人輪流看。
+
+| 項目 | 看哪裡／怎麼查 | 門檻（建議，非文件規定） | 現況 |
+| --- | --- | --- | --- |
+| 三個 DLQ 深度：`uniauth-mail-dlq`、`uniauth-events-unicou-dlq`、（UniBooks DLQ，§2 決定後） | Dashboard → Queues，或 `wrangler queues list` | > 0 即查 | **手動** |
+| `event_outbox` 累積 | `SELECT COUNT(*) FROM event_outbox`（04 §7） | 持續 > 100 或 10 分鐘 cron 後不降 | **手動**；cron 每 10 分鐘重送，超過 7 天丟棄 |
+| 5xx 比例 | Workers 的 Metrics／Logs（`uniauth` 與兩個產品） | 明顯高於基準 | **手動** |
+| `auth.login_failed` 激增 | `SELECT COUNT(*) FROM audit_events WHERE action='auth.login_failed' AND at > <epoch-ms>`（`at` 為毫秒時間戳，欄位見 `0001_init.sql`） | 與 `auth.login` 的比例明顯上升 | **手動** |
+| cron 工作失敗 | 日誌搜 `[cron] job=` ＋ `failed`（`lib/jobs.ts` 輸出 `[cron] job=<name> failed`；工作名：`drainOutbox`、`settleExpired`、`cleanup`、`purgeEndedSanctions`、`schoolHousekeeping`、`resealSchoolSecrets`） | 出現一次就查 | **手動**（程式已輸出可比對的字串，**沒有設定警報規則**） |
+| standing mismatch | 產品日誌搜 `[standing] mismatch` | 切 mirror 前必須為 0 | **手動** |
+| 學生證審核佇列、R2 殘留 | `SELECT COUNT(*) FROM student_id_requests WHERE status='pending'`；`… WHERE image_key IS NOT NULL AND status != 'pending'` 應長期為 0（04 §7） | — | **手動** |
+
+- [ ] 在 Cloudflare Dashboard 為至少「Worker 錯誤率」「Queues 積壓」設通知規則並指定收件人（可選；做了就把規則名稱記進紀錄）。
+- [ ] 建一個值班表：切換日與其後 7 天，誰看、多久看一次。
+
+## 7. 程式碼之外的未完成事項（上線前或上線後的責任歸屬）
+
+- [ ] **法務確認（未完成）**：處分列結束後保留 **2 年**、`internal_note` 內容、刪除帳號後仍保留處分資料，是否合乎適用法規（08 §D.4(4)）。**「email 雜湊擋重新註冊」功能沒有實作**（`banned_email_hashes`、`SANCTION_HASH_KEY` 都不存在，11 §15）；若法務同意再做，要新增 migration、secret 與檢查點，且隱私文案才能提 1 年雜湊。在此之前**不要**在隱私權聲明宣稱有雜湊保留。
+- [ ] **About 隱私權聲明**：發布前由法務核可 08 §D.4 的建議文案，且須同步寫明（04 §7）：學生證照片審核決定當下刪除（審核中最久 30 天）、稽核紀錄 365 天、信件編號 7 天、未確認註冊 14 天、處分紀錄結束後 2 年、已核准學校驗證保留到帳號刪除。**「批次與事件不含校園信箱與學號」**是已做的隱私決定（11 §14），文案要一致。
+- [ ] **`MAIL_SUPPORT`**：目前為空字串（信件頁尾不顯示）。有真的客服信箱再填，**不要編造地址**；填後要重新部署。
+- [ ] **聯絡信箱**：制裁的申訴只提供聯絡方式（08 C2：`appeal_url` 空時用 client 設定的預設 email）。確認 `clients` 設定的預設申訴 email 為真實可收信的信箱，且有人處理。**（未驗證該欄位的實際名稱與目前值，請在管理後台 `GET /admin/clients` 檢視。）**
+- [ ] **Flutter App 的員工託管登入沒做**（UniCou 06 §13.6）：員工在 production 只能用 Web 後台；App 內 admin 功能暫不可用。須告知相關人員。
+- [ ] **管理後台尚缺的畫面**（11 §15）：制裁畫面（`admin/`）、web 託管頁 `errAccountRestricted` 文案與 `require=passkey` 的步驟——**以實際管理後台與託管頁為準逐項確認**，缺的以 API（`POST /admin/users/{id}/sanctions` 等，需 `users.ban`／`users.lock`）代替並限定操作人。
+- [ ] 登記後續追蹤（不阻擋上線）：
+  - 密碼雜湊目前是 PBKDF2-SHA256 10 萬次（01 §0 約定：格式帶 `iter`，可據以判斷何時 rehash）；評估 Argon2 或提高迭代數。
+  - 全域限流器：目前限流是 Cloudflare ratelimit binding（每 colo、近似），沒有全域精確限流。
+  - 對帳工作：沒有定期比對產品鏡像與 UniAuth 的 reconciliation job（現在靠 refresh 的 `getStanding` 與 `[standing] mismatch` 取樣）；11 §11 步驟 3 的暖機 cron（近 30 天活躍者）也是選配、未實作。
+  - 清理舊程式碼（§5 步驟 9）、UniBooks 三張舊學校表在回滾窗口後刪除（03）。
+- [ ] 上線後第 1、7、30 天各做一次回顧：DLQ、`event_outbox`、`auth.login_failed`、`[cron] … failed`、mismatch，並把結果寫進切換紀錄。
