@@ -503,7 +503,7 @@ C1→C2、C3。UniCou 的 `AUTH_BACKEND=uniauth` 切換任務（[09](09-performa
 - D1 trigger 的正式環境行為（§3.1）；D1 `batch()` 內讀取的交易隔離（§2-a）；Queues 單則大小上限（§4）——皆**未驗證**。
 - 所有節省數字（§12）是依 [09](09-performance.md) 的量測值與假設流量相乘的【估】，沒有真實流量。
 - refresh「約每 15 分鐘一次」是由 access token 壽命（已驗證 15 分鐘）推得；**客戶端實際的 refresh 計時器（UniBooks Angular `SessionRefreshService`、UniCou 的 App）沒有讀**，若客戶端在分頁隱藏時暫停 refresh，這些使用者的重驗改由請求路徑的 `STANDING_MAX_AGE` 接手（30 分鐘）。
-- 事件快照把 `eduEmail`、`studentNumber` 放進 Queue 訊息（與現行 `getSchoolStatus` 回給產品的內容相同，但多了一個存放位置：Queue 訊息最多保留至處理完／重試上限，outbox 表保留最長 7 天）。若不接受，可把快照的學校部分只放鏡像需要的欄位（`regionCode`、`schoolId`、`method`、`active`、`expiresAt`、`verifiedAt`），`eduEmail`／`studentNumber` 仍由 `getSchoolStatus` 即時讀；**這是一個待使用者確認的隱私取捨，預設保留完整（與 RPC 同內容）**。
+- **隱私決定（Claude 於 2026-12-11 決定，使用者可推翻）：** 事件快照與 outbox **不含** `eduEmail`、`studentNumber`，只放鏡像需要的欄位（`regionCode`、`schoolId`、`method`、`active`、`expiresAt`、`verifiedAt`）；這兩項仍只由使用者本人操作時的 `getSchoolStatus` 即時回傳。理由：資料最小化，且與隱私權聲明「批次與事件不含校園信箱與學號」一致。
 - 同一使用者在 UniAuth 側的多次寫入各自 bump 一次，版本會跳號；這只影響閘門比較（單調即可），不影響正確性。
 - 產品本地鏡像列「不存在」的人（從沒登入過該產品）收不到事件；他們首次登入時由登入結果建立，不會漏。
 - UniBooks／UniCou 兩份 `applyStanding` 有重複；是否抽成共用套件超出本文（兩個 repo 目前各自獨立）。
