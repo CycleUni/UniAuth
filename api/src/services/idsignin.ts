@@ -25,6 +25,8 @@ export interface IdSignInInput {
   locale?: MailLang;
   /** Hosted page only: leave a `passkey_required` account for the second step instead of refusing it. */
   deferSecondFactor?: boolean | undefined;
+  /** Hosted page: sign-in writes are collected here for the caller's batch (see `completeSignIn`). */
+  pending?: D1PreparedStatement[] | undefined;
 }
 
 export interface Verified {
@@ -107,7 +109,12 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
   if (ownerId) {
     const user = await findById(env, ownerId);
     if (!user || user.deleted_at !== null) throw new AppError('auth.errIdTokenInvalid');
-    await completeSignIn(env, user, input.provider, { ip: input.ip, clientId: input.clientId, deferSecondFactor: input.deferSecondFactor });
+    await completeSignIn(env, user, input.provider, {
+      ip: input.ip,
+      clientId: input.clientId,
+      deferSecondFactor: input.deferSecondFactor,
+      pending: input.pending,
+    });
     await env.UNIAUTH_DB.prepare('UPDATE user_identities SET last_used_at = ? WHERE provider = ? AND subject = ?')
       .bind(now(), input.provider, v.sub)
       .run();
@@ -147,7 +154,12 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     await linkIdentity(env, existing.id, input.provider, v);
     const user = (await findById(env, existing.id)) as UserRow;
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider: input.provider } });
-    await completeSignIn(env, user, input.provider, { ip: input.ip, clientId: input.clientId, deferSecondFactor: input.deferSecondFactor });
+    await completeSignIn(env, user, input.provider, {
+      ip: input.ip,
+      clientId: input.clientId,
+      deferSecondFactor: input.deferSecondFactor,
+      pending: input.pending,
+    });
     return { user, created: false };
   }
 
@@ -160,7 +172,12 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
   });
   await linkIdentity(env, user.id, input.provider, v);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.register', detail: { provider: input.provider } });
-  await completeSignIn(env, user, input.provider, { ip: input.ip, clientId: input.clientId, deferSecondFactor: input.deferSecondFactor });
+  await completeSignIn(env, user, input.provider, {
+    ip: input.ip,
+    clientId: input.clientId,
+    deferSecondFactor: input.deferSecondFactor,
+    pending: input.pending,
+  });
   return { user, created: true };
 }
 
@@ -179,6 +196,7 @@ export async function rebind(
     ip?: string | undefined;
     clientId?: string | undefined;
     deferSecondFactor?: boolean | undefined;
+    pending?: D1PreparedStatement[] | undefined;
   },
 ): Promise<UserRow> {
   await ipLimit(env, input.ip);
@@ -223,6 +241,7 @@ export async function rebind(
     ip: input.ip,
     clientId: input.clientId,
     deferSecondFactor: input.deferSecondFactor,
+    pending: input.pending,
   });
   return user;
 }

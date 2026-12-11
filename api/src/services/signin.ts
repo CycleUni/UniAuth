@@ -5,7 +5,7 @@ import { now } from '../lib/time';
 import { verifyTurnstile } from '../lib/turnstile';
 import { normalizeEmail } from '../lib/validate';
 import type { Amr } from '../rpc/types';
-import { audit } from './audit';
+import { audit, auditStatement } from './audit';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { findLiveByEmail, type UserRow } from './users';
 
@@ -16,6 +16,14 @@ export interface PasswordLoginInput {
   ip?: string | undefined;
   clientId?: string | undefined;
   deferSecondFactor?: boolean | undefined;
+  /** Hosted page: collect the sign-in writes here instead of running them, so the caller can batch them with the session insert. */
+  pending?: D1PreparedStatement[] | undefined;
+}
+
+/** Run the sign-in writes as one batch (one round trip), or hand them to the caller's batch. A failing audit insert fails the sign-in. */
+async function writeSignIn(env: Env, statements: D1PreparedStatement[], pending: D1PreparedStatement[] | undefined): Promise<void> {
+  if (pending) pending.push(...statements);
+  else await env.UNIAUTH_DB.batch(statements);
 }
 
 /** The shared checks and bookkeeping of every successful sign-in, whatever the method. */
@@ -23,7 +31,12 @@ export async function completeSignIn(
   env: Env,
   user: UserRow,
   method: Amr,
-  meta: { ip?: string | undefined; clientId?: string | undefined; deferSecondFactor?: boolean | undefined },
+  meta: {
+    ip?: string | undefined;
+    clientId?: string | undefined;
+    deferSecondFactor?: boolean | undefined;
+    pending?: D1PreparedStatement[] | undefined;
+  },
 ): Promise<void> {
   if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
   // A first factor alone must not open an account that requires a passkey. Only the hosted sign-in page can ask for the
@@ -32,27 +45,44 @@ export async function completeSignIn(
     if (meta.deferSecondFactor) return;
     throw new AppError('auth.errSecondFactorRequired');
   }
-  await env.UNIAUTH_DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id).run();
-  await audit(env, {
-    actorId: user.id,
-    actorKind: 'user',
-    ...(meta.clientId ? { clientId: meta.clientId } : {}),
-    action: 'auth.login',
-    ...(meta.ip ? { ip: meta.ip } : {}),
-    detail: { method },
-  });
+  await writeSignIn(
+    env,
+    [
+      env.UNIAUTH_DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id),
+      await auditStatement(env, {
+        actorId: user.id,
+        actorKind: 'user',
+        ...(meta.clientId ? { clientId: meta.clientId } : {}),
+        action: 'auth.login',
+        ...(meta.ip ? { ip: meta.ip } : {}),
+        detail: { method },
+      }),
+    ],
+    meta.pending,
+  );
 }
 
 /** The bookkeeping of a sign-in whose second step just passed (the first half was deferred). */
-export async function recordSignIn(env: Env, user: UserRow, amr: Amr[], meta: { ip?: string | undefined }): Promise<void> {
-  await env.UNIAUTH_DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id).run();
-  await audit(env, {
-    actorId: user.id,
-    actorKind: 'user',
-    action: 'auth.login',
-    ...(meta.ip ? { ip: meta.ip } : {}),
-    detail: { method: amr.join('+') },
-  });
+export async function recordSignIn(
+  env: Env,
+  user: UserRow,
+  amr: Amr[],
+  meta: { ip?: string | undefined; pending?: D1PreparedStatement[] | undefined },
+): Promise<void> {
+  await writeSignIn(
+    env,
+    [
+      env.UNIAUTH_DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id),
+      await auditStatement(env, {
+        actorId: user.id,
+        actorKind: 'user',
+        action: 'auth.login',
+        ...(meta.ip ? { ip: meta.ip } : {}),
+        detail: { method: amr.join('+') },
+      }),
+    ],
+    meta.pending,
+  );
 }
 
 /**
@@ -86,7 +116,12 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
   // The counter was read above: a KV write (the dearest call here) only when there is something to clear.
   if (failures > 0) await clearFailures(env, email);
 
-  await completeSignIn(env, user, 'pwd', { ip: input.ip, clientId: input.clientId, deferSecondFactor: input.deferSecondFactor });
+  await completeSignIn(env, user, 'pwd', {
+    ip: input.ip,
+    clientId: input.clientId,
+    deferSecondFactor: input.deferSecondFactor,
+    pending: input.pending,
+  });
   if (user.password_hash && needsRehash(user.password_hash)) {
     await env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
       .bind(await hashPassword(input.password), user.id)

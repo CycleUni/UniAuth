@@ -26,32 +26,39 @@ export interface AuthSession {
   school?: SchoolClaims;
 }
 
-export async function createSession(
+type SessionMeta = { ip?: string | undefined; userAgent?: string | undefined; school?: SchoolClaims | undefined };
+
+/** The new cookie value and the INSERT that makes it valid, not yet run: for a `db.batch` with the sign-in's other writes. */
+export async function sessionStatement(
   env: Env,
   userId: string,
   amr: Amr[],
-  meta: { ip?: string | undefined; userAgent?: string | undefined; school?: SchoolClaims | undefined },
-): Promise<string> {
+  meta: SessionMeta,
+): Promise<{ sid: string; statement: D1PreparedStatement }> {
   const sid = randomToken();
   const at = now();
-  await env.UNIAUTH_DB.prepare(
+  const statement = env.UNIAUTH_DB.prepare(
     'INSERT INTO auth_sessions (sid_hash, user_id, auth_time, amr, ip_hash, user_agent, created_at, last_seen_at, expires_at, school_id, student_no, affiliation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(
-      await sha256Hex(sid),
-      userId,
-      at,
-      JSON.stringify(amr),
-      await ipHash(env, meta.ip),
-      meta.userAgent?.slice(0, 200) ?? null,
-      at,
-      at,
-      at + SESSION_TTL,
-      meta.school?.schoolId ?? null,
-      meta.school?.studentNo ?? null,
-      meta.school?.affiliation ?? null,
-    )
-    .run();
+  ).bind(
+    await sha256Hex(sid),
+    userId,
+    at,
+    JSON.stringify(amr),
+    await ipHash(env, meta.ip),
+    meta.userAgent?.slice(0, 200) ?? null,
+    at,
+    at,
+    at + SESSION_TTL,
+    meta.school?.schoolId ?? null,
+    meta.school?.studentNo ?? null,
+    meta.school?.affiliation ?? null,
+  );
+  return { sid, statement };
+}
+
+export async function createSession(env: Env, userId: string, amr: Amr[], meta: SessionMeta): Promise<string> {
+  const { sid, statement } = await sessionStatement(env, userId, amr, meta);
+  await statement.run();
   return sid;
 }
 

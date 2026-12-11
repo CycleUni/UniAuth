@@ -17,7 +17,7 @@ import {
   loginWithPasskey,
 } from '../services/passkeys';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
-import { SESSION_TTL, COOKIE_NAME, createSession, revokeSession } from '../services/sessions';
+import { SESSION_TTL, COOKIE_NAME, revokeSession, sessionStatement } from '../services/sessions';
 import { passwordSignIn, recordSignIn } from '../services/signin';
 import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/users';
 import type { Amr } from '../rpc/types';
@@ -71,12 +71,17 @@ const ipOf = (c: Ctx) => c.req.header('CF-Connecting-IP');
 const localeOf = (c: Ctx) => pickMailLang(c.req.header('Accept-Language')?.split(',')[0]);
 
 /** Sign in to UniAuth itself: the browser gets a UniAuth session cookie; products only ever see the result through /authorize. */
-async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = []) {
+async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], pending: D1PreparedStatement[] = []) {
   // An account that requires a passkey is not signed in by its first factor: the page gets a challenge to answer instead.
   if (user.passkey_required === 1 && !extra.includes('passkey')) {
     return c.json({ secondFactor: await beginSecondFactor(c.env, user, amr) });
   }
-  const sid = await createSession(c.env, user.id, [amr, ...extra], { ip: ipOf(c), userAgent: c.req.header('User-Agent') });
+  // The sign-in's own writes (last login, audit) and the session row go in one batch: one round trip, all or nothing.
+  const { sid, statement } = await sessionStatement(c.env, user.id, [amr, ...extra], {
+    ip: ipOf(c),
+    userAgent: c.req.header('User-Agent'),
+  });
+  await c.env.UNIAUTH_DB.batch([...pending, statement]);
   setCookie(c, COOKIE_NAME, sid, { ...COOKIE, maxAge: SESSION_TTL / 1000 });
   return c.json({ user: toAuthUser(user) });
 }
@@ -84,17 +89,20 @@ async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = []) 
 export const authRoutes = new Hono<AppEnv>()
   .post('/auth/login', async (c) => {
     const body = parse(loginBody, await c.req.json());
+    const pending: D1PreparedStatement[] = [];
     const user = await passwordSignIn(c.env, {
       email: body.email,
       password: body.password,
       turnstileToken: body.turnstile,
       ip: ipOf(c),
       deferSecondFactor: true,
+      pending,
     });
-    return startSession(c, user, 'pwd');
+    return startSession(c, user, 'pwd', [], pending);
   })
   .post('/auth/google', async (c) => {
     const body = parse(credentialBody, await c.req.json());
+    const pending: D1PreparedStatement[] = [];
     const { user } = await idTokenSignIn(c.env, {
       provider: 'google',
       ...body,
@@ -102,11 +110,13 @@ export const authRoutes = new Hono<AppEnv>()
       ip: ipOf(c),
       locale: localeOf(c),
       deferSecondFactor: true,
+      pending,
     });
-    return startSession(c, user, 'google');
+    return startSession(c, user, 'google', [], pending);
   })
   .post('/auth/apple', async (c) => {
     const body = parse(credentialBody, await c.req.json());
+    const pending: D1PreparedStatement[] = [];
     const { user } = await idTokenSignIn(c.env, {
       provider: 'apple',
       ...body,
@@ -114,8 +124,9 @@ export const authRoutes = new Hono<AppEnv>()
       ip: ipOf(c),
       locale: localeOf(c),
       deferSecondFactor: true,
+      pending,
     });
-    return startSession(c, user, 'apple');
+    return startSession(c, user, 'apple', [], pending);
   })
   .post('/auth/rebind', async (c) => {
     const body = parse(rebindBody, await c.req.json());
@@ -123,14 +134,16 @@ export const authRoutes = new Hono<AppEnv>()
       google: ids(c.env.GOOGLE_CLIENT_IDS),
       apple: [...ids(c.env.APPLE_CLIENT_IDS), ...ids(c.env.APPLE_SERVICES_ID)],
     };
+    const pending: D1PreparedStatement[] = [];
     const user = await rebind(c.env, {
       rebindToken: body.rebind_token,
       proof: body.proof,
       audiences,
       ip: ipOf(c),
       deferSecondFactor: true,
+      pending,
     });
-    return startSession(c, user, body.proof.type === 'password' ? 'pwd' : body.proof.type);
+    return startSession(c, user, body.proof.type === 'password' ? 'pwd' : body.proof.type, [], pending);
   })
   // Sign-up and password reset answer the same way whatever the address is (a mail goes out in every case that matters).
   .post('/auth/register', async (c) => {
@@ -181,8 +194,9 @@ export const authRoutes = new Hono<AppEnv>()
     await ipLimit(c.env, ipOf(c));
     const body = parse(passkeyBody, await c.req.json());
     const user = await loginWithPasskey(c.env, { challengeId: body.challenge_id, response: asAuthentication(body.response) });
-    await recordSignIn(c.env, user, ['passkey'], { ip: ipOf(c) });
-    return startSession(c, user, 'passkey', ['passkey']);
+    const pending: D1PreparedStatement[] = [];
+    await recordSignIn(c.env, user, ['passkey'], { ip: ipOf(c), pending });
+    return startSession(c, user, 'passkey', ['passkey'], pending);
   })
   .post('/auth/second-factor/verify', async (c) => {
     await ipLimit(c.env, ipOf(c));
@@ -191,8 +205,9 @@ export const authRoutes = new Hono<AppEnv>()
       challengeId: body.challenge_id,
       response: asAuthentication(body.response),
     });
-    await recordSignIn(c.env, user, [first, 'passkey'], { ip: ipOf(c) });
-    return startSession(c, user, first, ['passkey']);
+    const pending: D1PreparedStatement[] = [];
+    await recordSignIn(c.env, user, [first, 'passkey'], { ip: ipOf(c), pending });
+    return startSession(c, user, first, ['passkey'], pending);
   })
   .post('/auth/email/change', async (c) => {
     await confirmEmailChange(c.env, parse(verifyBody, await c.req.json()), { acceptLanguage: c.req.header('Accept-Language') });
