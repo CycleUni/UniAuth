@@ -148,6 +148,14 @@ describe('round-trip budget', () => {
     within(m, BUDGET.getStaffScopes);
   });
 
+  it('RPC getSchoolStatus', async () => {
+    const m = await measure(async () => {
+      expect(await books().getSchoolStatus({ userId })).toMatchObject({ ok: true, data: { userId, declared: [], verifications: [] } });
+      expect(await books().getSchoolStatus({ userId: 'nobody' })).toMatchObject({ ok: false, code: 'common.errNotFound' });
+    });
+    within(m, { ...BUDGET.getSchoolStatus, d1: BUDGET.getSchoolStatus.d1 * 2, batch: BUDGET.getSchoolStatus.batch * 2 });
+  });
+
   it('GET /admin/me', async () => {
     const m = await measure(async () => {
       expect((await call('GET', '/admin/me', undefined, adminCookie)).status).toBe(200);
@@ -165,4 +173,5 @@ const BUDGET = {
   me: c(4, 0),
   adminMe: c(2, 1),
   getStaffScopes: c(1, 1),
+  getSchoolStatus: c(1, 1),
 };

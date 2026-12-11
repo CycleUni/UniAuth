@@ -194,31 +194,29 @@ async function liveVerificationOf(env: Env, userId: string, regionCode: string):
 // ── reading ──
 
 export async function getSchoolStatus(env: Env, userId: string, regionCode?: string): Promise<SchoolStatus> {
-  const user = await findById(env, userId);
-  if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
   const region = regionCode?.trim().toUpperCase();
   const where = region ? 'user_id = ?1 AND region_code = ?2' : 'user_id = ?1';
   const bind = region ? [userId, region] : [userId];
   const at = now();
-  const [declared, verifications, requests, prompted] = await Promise.all([
-    env.UNIAUTH_DB.prepare(`SELECT region_code, school_id, updated_at FROM user_schools WHERE ${where} ORDER BY region_code`)
-      .bind(...bind)
-      .all<{ region_code: string; school_id: string; updated_at: number }>(),
-    env.UNIAUTH_DB.prepare(`SELECT ${VERIFICATION_COLUMNS} FROM school_verifications WHERE ${where} ORDER BY region_code`)
-      .bind(...bind)
-      .all<VerificationRow>(),
-    env.UNIAUTH_DB.prepare(`SELECT * FROM student_id_requests WHERE ${where} ORDER BY created_at DESC, id DESC`)
-      .bind(...bind)
-      .all<RequestRow>(),
-    env.UNIAUTH_DB.prepare('SELECT school_prompted_at FROM users WHERE id = ?').bind(userId).first<{ school_prompted_at: number | null }>(),
+  // One batch (one round trip): the account row (existence and `school_prompted_at` in a single read) and the three lists.
+  const [account, declared, verifications, requests] = await env.UNIAUTH_DB.batch([
+    env.UNIAUTH_DB.prepare('SELECT deleted_at, school_prompted_at FROM users WHERE id = ?').bind(userId),
+    env.UNIAUTH_DB.prepare(`SELECT region_code, school_id, updated_at FROM user_schools WHERE ${where} ORDER BY region_code`).bind(...bind),
+    env.UNIAUTH_DB.prepare(`SELECT ${VERIFICATION_COLUMNS} FROM school_verifications WHERE ${where} ORDER BY region_code`).bind(...bind),
+    env.UNIAUTH_DB.prepare(`SELECT * FROM student_id_requests WHERE ${where} ORDER BY created_at DESC, id DESC`).bind(...bind),
   ]);
+  const prompted = (account?.results as { deleted_at: number | null; school_prompted_at: number | null }[])[0];
+  if (!prompted || prompted.deleted_at !== null) throw new AppError('common.errNotFound');
+  const declaredRows = (declared?.results ?? []) as { region_code: string; school_id: string; updated_at: number }[];
+  const verificationRows = (verifications?.results ?? []) as VerificationRow[];
+  const requestRows = (requests?.results ?? []) as RequestRow[];
   const newest = new Map<string, RequestRow>();
-  for (const r of requests.results) if (!newest.has(r.region_code)) newest.set(r.region_code, r);
+  for (const r of requestRows) if (!newest.has(r.region_code)) newest.set(r.region_code, r);
   return {
     userId,
-    promptedAt: prompted?.school_prompted_at ?? null,
-    declared: declared.results.map((d) => ({ regionCode: d.region_code, schoolId: d.school_id, updatedAt: d.updated_at })),
-    verifications: verifications.results.map((v) => toVerification(v, at)),
+    promptedAt: prompted.school_prompted_at,
+    declared: declaredRows.map((d) => ({ regionCode: d.region_code, schoolId: d.school_id, updatedAt: d.updated_at })),
+    verifications: verificationRows.map((v) => toVerification(v, at)),
     studentIdRequests: [...newest.values()].map(toRequest),
   };
 }
