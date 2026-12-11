@@ -11,7 +11,7 @@ import type { Env } from '../env';
 import { AppError, ok, toResult, type Result } from '../lib/errors';
 import { now } from '../lib/time';
 import { chunk, normalizeEmail, parse } from '../lib/validate';
-import { exchangeCode, type ExchangeResult } from '../services/authorize';
+import { exchangeCode, recordProductVisit, type ExchangeResult } from '../services/authorize';
 import { readClient, type ClientRow } from '../services/clients';
 import { acceptConsent, currentVersion, DOCUMENTS, missingConsents, type ConsentDocument } from '../services/consents';
 import { passwordSignIn, recordSignIn } from '../services/signin';
@@ -50,7 +50,7 @@ import type { UserRow } from '../services/users';
 import type { Amr } from './types';
 import { checkSession } from '../services/sessions';
 import { changePasswordForProduct } from '../services/profile';
-import { toAuthUser, touchProduct } from '../services/users';
+import { toAuthUser } from '../services/users';
 import type { AuthUser, ClientId, SessionCheck } from './types';
 
 const passwordInput = z.object({
@@ -367,12 +367,8 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   /** What a product needs after any successful sign-in: the profile, the evidence, whether it is a first visit, and missing terms. */
   private async productResult(row: UserRow, amr: Amr): Promise<ExchangeResult> {
     const at = now();
-    return {
-      user: toAuthUser(row),
-      ctx: { authTime: at, amr: [amr] },
-      isNewToProduct: await touchProduct(this.env, row.id, this.clientId, at),
-      consentsRequired: await missingConsents(this.env, row.id, this.clientId),
-    };
+    const visit = await recordProductVisit(this.env, { userId: row.id, clientId: this.clientId, consentDocument: this.clientId, at });
+    return { user: toAuthUser(row), ctx: { authTime: at, amr: [amr] }, ...visit };
   }
 
   private audiences(client: ClientRow): Record<Provider, string[]> {

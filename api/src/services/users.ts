@@ -59,12 +59,15 @@ export async function requireLiveUser(env: Env, id: string): Promise<UserRow> {
   return user;
 }
 
-export async function touchProduct(env: Env, userId: string, clientId: string, at: number): Promise<boolean> {
-  const inserted = await env.UNIAUTH_DB.prepare(
+/** The upsert behind `touchProduct`, for a `db.batch`; its row is `{ first_seen_at }`, and "new to the product" means it equals `at`. */
+export function touchProductStatement(env: Env, userId: string, clientId: string, at: number): D1PreparedStatement {
+  return env.UNIAUTH_DB.prepare(
     'INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, client_id) DO UPDATE SET last_seen_at = excluded.last_seen_at RETURNING first_seen_at',
-  )
-    .bind(userId, clientId, at, at)
-    .first<{ first_seen_at: number }>();
+  ).bind(userId, clientId, at, at);
+}
+
+export async function touchProduct(env: Env, userId: string, clientId: string, at: number): Promise<boolean> {
+  const inserted = await touchProductStatement(env, userId, clientId, at).first<{ first_seen_at: number }>();
   return inserted?.first_seen_at === at;
 }
 

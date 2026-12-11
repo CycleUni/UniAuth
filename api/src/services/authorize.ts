@@ -4,10 +4,10 @@ import { AppError } from '../lib/errors';
 import { CHALLENGE_RE, VERIFIER_RE, s256 } from '../lib/pkce';
 import { MINUTE, SECOND, now } from '../lib/time';
 import type { AuthContext, AuthUser, ClientId } from '../rpc/types';
-import { audit } from './audit';
+import { audit, auditStatement, type AuditInput } from './audit';
 import { readClient, type ClientRow } from './clients';
-import { missingConsents, type ConsentDocument } from './consents';
-import { findById, requireLiveUser, toAuthUser, touchProduct } from './users';
+import { missingConsents, missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
+import { findById, toAuthUser, touchProductStatement } from './users';
 import type { AuthSession, SchoolClaims } from './sessions';
 
 export const CODE_TTL = 60 * SECOND;
@@ -55,7 +55,7 @@ export async function authorize(env: Env, session: AuthSession, input: Authorize
   if (!allowed.includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
   if (!CHALLENGE_RE.test(input.codeChallenge)) throw new AppError('common.errValidation', { code_challenge: 'invalid' });
 
-  await requireLiveUser(env, session.userId);
+  // No `requireLiveUser` here: the session read behind `session` already joined users on is_active = 1 AND deleted_at IS NULL.
   const windows = [input.prompt === 'login' ? REAUTH_WINDOW : undefined, input.maxAge === undefined ? undefined : input.maxAge * SECOND];
   const limit = Math.min(...windows.filter((w): w is number => w !== undefined), Infinity);
   if (now() - session.authTime > limit) throw new AppError('auth.errRecentSignInRequired');
@@ -89,6 +89,23 @@ export interface ExchangeResult {
   consentsRequired: ConsentDocument[];
 }
 
+/**
+ * What a product needs once a person is signed in to it: remember the visit (and whether it is the first), write the audit row
+ * if there is one, and list the terms still to accept. One batch, one round trip; the reads run after the writes in the batch.
+ */
+export async function recordProductVisit(
+  env: Env,
+  v: { userId: string; clientId: string; consentDocument: ConsentDocument; at: number; audit?: AuditInput },
+): Promise<{ isNewToProduct: boolean; consentsRequired: ConsentDocument[] }> {
+  const statements = [touchProductStatement(env, v.userId, v.clientId, v.at)];
+  if (v.audit) statements.push(await auditStatement(env, v.audit));
+  statements.push(missingConsentsStatement(env, v.userId, v.consentDocument));
+  const results = await env.UNIAUTH_DB.batch(statements);
+  const touched = (results[0]?.results[0] as { first_seen_at: number } | undefined)?.first_seen_at;
+  const terms = (results[results.length - 1]?.results ?? []) as { accepted: number }[];
+  return { isNewToProduct: touched === v.at, consentsRequired: missingFromRows(terms, v.consentDocument) };
+}
+
 /** Redeem a code for the product named by the calling binding. Single use; every mismatch looks the same. */
 export async function exchangeCode(
   env: Env,
@@ -109,8 +126,13 @@ export async function exchangeCode(
   if (row.is_active !== 1) throw new AppError('auth.errAccountDisabled');
 
   const client = await loadClient(env, clientId, known);
-  const isNewToProduct = await touchProduct(env, row.id, clientId, now());
-  await audit(env, { actorId: row.id, actorKind: 'client', clientId, action: 'auth.code_exchanged' });
+  const { isNewToProduct, consentsRequired } = await recordProductVisit(env, {
+    userId: row.id,
+    clientId,
+    consentDocument: client.consent_document,
+    at: now(),
+    audit: { actorId: row.id, actorKind: 'client', clientId, action: 'auth.code_exchanged' },
+  });
   return {
     user: toAuthUser(row),
     ctx: {
@@ -128,6 +150,6 @@ export async function exchangeCode(
       ...(grant.nonce ? { nonce: grant.nonce } : {}),
     },
     isNewToProduct,
-    consentsRequired: await missingConsents(env, row.id, client.consent_document),
+    consentsRequired,
   };
 }
