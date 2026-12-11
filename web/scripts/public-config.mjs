@@ -25,21 +25,41 @@ export function parseJsonc(text) {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
+/** True for a build that is meant to be deployed: `UNIAUTH_PRODUCTION_BUILD=1` (root `npm run build:production`). Ordinary builds and `npm run check` stay unmarked. */
+export const isProductionBuild = (env = process.env) => env.UNIAUTH_PRODUCTION_BUILD === '1';
+
+/** A Turnstile site key that is a placeholder (the pages would skip the human check) or empty must never ship. Throws a clear message. */
+export function assertProductionConfig(cfg) {
+  const key = cfg.turnstile_site_key;
+  if (!key || key.includes('TODO')) {
+    throw new Error(
+      `Production build refused: TURNSTILE_SITE_KEY is ${key ? `a placeholder (${key})` : 'empty'}. Set the real site key in api/wrangler.jsonc vars (or the TURNSTILE_SITE_KEY environment variable) before building for production.`,
+    );
+  }
+}
+
 export function loadPublicConfig(env = process.env, file = new URL('../../api/wrangler.jsonc', import.meta.url)) {
   let vars;
   try {
     vars = parseJsonc(readFileSync(file, 'utf8')).vars ?? {};
   } catch {
+    if (isProductionBuild(env)) throw new Error('Production build refused: api/wrangler.jsonc cannot be read.');
     return null;
   }
   const v = (k) => env[k] ?? vars[k];
   const required = ['TURNSTILE_SITE_KEY', 'GOOGLE_CLIENT_IDS', 'APPLE_CLIENT_IDS', 'APPLE_SERVICES_ID', 'ABOUT_CYCLEUNI', 'ABOUT_UNIBOOKS', 'ABOUT_UNICOU'];
-  if (required.some((k) => typeof v(k) !== 'string')) return null;
-  return {
+  if (required.some((k) => typeof v(k) !== 'string')) {
+    // A production build must not quietly fall back to /config at runtime with unknown settings.
+    if (isProductionBuild(env)) throw new Error('Production build refused: the public settings cannot be read from api/wrangler.jsonc.');
+    return null;
+  }
+  const cfg = {
     about: { cycleuni: v('ABOUT_CYCLEUNI'), unibooks: v('ABOUT_UNIBOOKS'), unicou: v('ABOUT_UNICOU') },
     turnstile_site_key: v('TURNSTILE_SITE_KEY'),
     google_client_ids: v('GOOGLE_CLIENT_IDS').split(',').filter(Boolean),
     apple_services_id: v('APPLE_SERVICES_ID'),
     apple_enabled: v('APPLE_CLIENT_IDS') !== '' || v('APPLE_SERVICES_ID') !== '',
   };
+  if (isProductionBuild(env)) assertProductionConfig(cfg);
+  return cfg;
 }

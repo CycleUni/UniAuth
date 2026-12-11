@@ -37,10 +37,10 @@
 | `ENVIRONMENT` | var | `production`；此值下管理 API 需要 passkey 登入 | 設成其他值會放寬管理員的 passkey 要求 |
 | `SITE_ORIGIN` | var | `https://cycleuni.com`；寫進信件連結、也是 CSRF 檢查的來源 | 信件連結錯誤、表單被拒（`errForbiddenOrigin`） |
 | `RP_ID` | var | `cycleuni.com`（passkey 綁定的網域，上線後不能改，改了舊 passkey 全部失效） | passkey 無法使用 |
-| `TURNSTILE_SITE_KEY` | var | Turnstile 的 site key（見 §5.3） | 目前是 `TODO_…`，託管頁會當作開發模式略過人機驗證 |
+| `TURNSTILE_SITE_KEY` | var | Turnstile 的 site key（見 §5.3） | 目前是 `TODO_…`，託管頁會當作開發模式略過人機驗證；**正式建置用 `npm run build:production`（設 `UNIAUTH_PRODUCTION_BUILD=1`），site key 含 `TODO` 或為空時建置直接失敗**。一般 `npm run build`／`npm run check` 不受影響。Worker 端的 `verifyTurnstile` 一律 fail-closed |
 | `TURNSTILE_SECRET` | secret | 對應的 secret | 所有需要人機驗證的請求失敗 |
 | `SECRET_KEY` | secret | 至少 32 字元的隨機字串；加密校園 SSO 的 client secret | SSO 設定無法儲存或讀取 |
-| `MAILJET_API_KEY`、`MAILJET_SECRET_KEY` | secret | Mailjet 金鑰 | 沒設時信件只印在日誌，**使用者收不到驗證信與重設信** |
+| `MAILJET_API_KEY`、`MAILJET_SECRET_KEY` | secret | Mailjet 金鑰 | 沒設時：`ENVIRONMENT=development` 只把信印在日誌；其他環境佇列處理會丟錯、訊息重試（退避至多 1 小時，共 5 次）後進 `uniauth-mail-dlq`，不會被當成已寄出。**使用者收不到驗證信與重設信**，補上密鑰後重試即可寄出 |
 | `MAIL_FROM`、`MAIL_FROM_NAME` | var | `account@cycleuni.com`、`CycleUni`；`cycleuni.com` 要有 SPF／DKIM／DMARC 並在 Mailjet 驗證這個寄件者 | 信件被退回或進垃圾信 |
 | `MAIL_SUPPORT` | var | 信件頁尾「有查詢？」顯示的支援信箱；預設空字串＝不顯示（不會自己編一個地址）。有真的客服信箱再填 | 無（頁尾少一行） |
 | `GOOGLE_CLIENT_IDS` | var | 見 §4，以逗號分隔 | 託管頁沒有 Google 按鈕 |

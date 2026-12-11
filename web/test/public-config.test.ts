@@ -23,6 +23,16 @@ describe("public config inlined at build time", () => {
     });
     expect(loadPublicConfig({}, new URL("file:///nonexistent.jsonc"))).toBeNull();
   });
+  it("a production build (UNIAUTH_PRODUCTION_BUILD=1) refuses a TODO or empty Turnstile site key; other builds do not", () => {
+    const prod = { UNIAUTH_PRODUCTION_BUILD: "1" };
+    expect(() => loadPublicConfig({ ...prod, TURNSTILE_SITE_KEY: "TODO_TURNSTILE_SITE_KEY" })).toThrow(/TURNSTILE_SITE_KEY/);
+    expect(() => loadPublicConfig({ ...prod, TURNSTILE_SITE_KEY: "" })).toThrow(/TURNSTILE_SITE_KEY/);
+    expect(() => loadPublicConfig({ ...prod, TURNSTILE_SITE_KEY: "0x4AAAAAAAreal" })).not.toThrow();
+    expect(() => loadPublicConfig({ ...prod }, new URL("file:///nonexistent.jsonc"))).toThrow(/cannot be read/);
+    // Not marked: the placeholder is fine (local dev, `npm run check`).
+    expect(loadPublicConfig({ TURNSTILE_SITE_KEY: "TODO_x" })?.turnstile_site_key).toBe("TODO_x");
+    expect(loadPublicConfig({ UNIAUTH_PRODUCTION_BUILD: "0", TURNSTILE_SITE_KEY: "TODO_x" })).not.toBeNull();
+  });
   it("only the consent step reads /config on load; every other page uses the inlined values", () => {
     const src = new URL("../src/", import.meta.url).pathname;
     const users: string[] = [];

@@ -16,6 +16,13 @@ export class MailjetRejected extends Error {
   }
 }
 
+/** Mailjet credentials are missing outside development: transient from the queue's point of view (fix the secret, the retry works). */
+export class MailNotConfigured extends Error {
+  constructor() {
+    super('Mailjet is not configured');
+  }
+}
+
 /** A 4xx is about the message, except rate limiting (429), a timeout (408) and our own credentials (401/403). */
 function isPermanentRejection(status: number): boolean {
   return status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status);
@@ -53,9 +60,13 @@ export async function processMailMessage(msg: MailMessage, env: Env): Promise<vo
   if (!env.MAILJET_API_KEY || !env.MAILJET_SECRET_KEY) {
     // Local development only: print the mail so a sign-up can be finished without a provider. Production never logs a body
     // (account links are bearer tokens).
-    if (env.ENVIRONMENT === 'development') console.log(`[mail:dev] to=${mail.to}\n${mail.subject}\n${mail.text}`);
-    else console.warn(`[mail] Mailjet not configured; ${msg.type} mail not sent`);
-    return;
+    if (env.ENVIRONMENT === 'development') {
+      console.log(`[mail:dev] to=${mail.to}\n${mail.subject}\n${mail.text}`);
+      return;
+    }
+    // Anywhere else a missing key is a deployment fault, not a reason to drop the mail: throwing makes the queue retry
+    // (backed off) and, after the last attempt, park the message in the DLQ, and handleMailQueue then does not mark it sent.
+    throw new MailNotConfigured();
   }
   await sendViaMailjet(env, mail);
 }
@@ -89,7 +100,7 @@ export async function handleMailQueue(batch: MessageBatch<MailMessage>, env: Env
     } catch (error) {
       console.error(
         `[mail] failed to send ${message.body.type} mail`,
-        error instanceof MailjetRejected ? error.message : 'transient error',
+        error instanceof MailjetRejected || error instanceof MailNotConfigured ? error.message : 'transient error',
       );
       if (error instanceof MailjetRejected) message.ack();
       else message.retry({ delaySeconds: Math.min(30 * 2 ** (message.attempts - 1), 3600) });

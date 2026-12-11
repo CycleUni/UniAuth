@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildMail } from '../src/mail/render';
-import { handleMailQueue, MailjetRejected, processMailMessage } from '../src/mail/queue';
+import { handleMailQueue, MailjetRejected, MailNotConfigured, processMailMessage } from '../src/mail/queue';
 import type { MailMessage } from '../src/mail/types';
 
 const link: MailMessage = {
@@ -142,13 +142,31 @@ describe('mail delivery', () => {
     });
   });
 
-  it('sends nothing, and logs no body, when Mailjet is not configured', async () => {
+  it('development without Mailjet keys prints the mail and sends nothing', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await processMailMessage(link, { ...env, ENVIRONMENT: 'development' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledOnce();
+  });
+
+  it('outside development a missing Mailjet key throws (retry / DLQ), sends nothing and logs no body', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const log = vi.spyOn(console, 'log');
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await processMailMessage(link, env);
+    for (const ENVIRONMENT of ['production', 'test'] as const) {
+      await expect(processMailMessage(link, { ...env, ENVIRONMENT })).rejects.toBeInstanceOf(MailNotConfigured);
+    }
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it('a production message without keys is retried, not acked, and not recorded as sent', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const m = { id: 'nokeys', attempts: 1, body: link, ack: vi.fn(), retry: vi.fn() };
+    await handleMailQueue({ messages: [m] } as unknown as MessageBatch<MailMessage>, { ...env, ENVIRONMENT: 'production' });
+    expect(m.retry).toHaveBeenCalled();
+    expect(m.ack).not.toHaveBeenCalled();
+    expect(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM mail_sent WHERE message_id = ?').bind('nokeys').first()).toBeNull();
   });
 
   const message = (over: Partial<{ id: string; attempts: number }> = {}) => ({
