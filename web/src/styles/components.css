@@ -311,6 +311,15 @@ button:disabled {
 .msg:empty {
   display: none;
 }
+/* A message with several lines (the restriction text: headline, reason, appeal link). */
+.msg-body p + p {
+  margin-top: var(--space-1);
+}
+.msg-body a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
 .msg.error {
   background: var(--danger-bg);
   color: var(--danger);

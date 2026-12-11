@@ -1,6 +1,7 @@
 import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
-import { ApiError, api, errorText, publicConfig } from "../lib/api";
+import { ApiError, api, publicConfig } from "../lib/api";
+import { showError } from "../lib/restriction";
 import { goto } from "../lib/session";
 import { createCredential, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
@@ -90,7 +91,7 @@ const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"
     show(msg, ok(), "ok");
     await load();
   } catch (e) {
-    show(msg, errorText(e), "error");
+    showError(msg, e);
   }
 };
 

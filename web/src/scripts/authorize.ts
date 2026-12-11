@@ -1,7 +1,9 @@
 // The browser entry products send people to: GET /account/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256[&nonce][&prompt=login][&max_age]
 import { t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
-import { ApiError, api, config, errorText } from "../lib/api";
+import { ApiError, api, config } from "../lib/api";
+import { getAssertion, passkeysSupported } from "../lib/passkey";
+import { showError } from "../lib/restriction";
 import { goto } from "../lib/session";
 import { PRODUCT_NAMES, applyProduct } from "../lib/products";
 
@@ -16,6 +18,7 @@ const body = {
   ...(q.get("nonce") ? { nonce: q.get("nonce") } : {}),
   ...(q.get("prompt") === "login" ? { prompt: "login" } : {}),
   ...(q.get("max_age") ? { max_age: Number(q.get("max_age")) } : {}),
+  ...(q.get("require") === "passkey" ? { require: "passkey" } : {}),
 };
 applyProduct(body.client_id);
 if (body.client_id in PRODUCT_NAMES) {
@@ -72,8 +75,41 @@ async function attempt(): Promise<void> {
       return goto(here());
     }
     if (e.code === "auth.errConsentRequired") return askConsent(e.body.documents ?? []);
-    show(msg, errorText(e), "error");
+    // require=passkey and the session was not proven with one: ask for it once, then continue. A second refusal is shown, not looped.
+    if (e.code === "auth.errSecondFactorRequired" && body.require === "passkey" && !passkeyTried) return askPasskey();
+    showError(msg, e);
   }
+}
+
+let passkeyTried = false;
+/** The product asked for `require=passkey` (docs/08 §D.1): sign in with a passkey on this site's own origin, then run the authorization again. */
+function askPasskey(): void {
+  show(msg, "");
+  $("#passkey-intro").textContent = t("authorizePasskeyIntro", { product: PRODUCT_NAMES[body.client_id] ?? "CycleUni" });
+  const go = $<HTMLButtonElement>("#passkey-go");
+  $("#passkey-step").classList.remove("hidden");
+  if (!passkeysSupported()) {
+    go.classList.add("hidden");
+    return show(msg, t("authorizePasskeyUnsupported"), "error");
+  }
+  go.onclick = async () => {
+    go.disabled = true;
+    show(msg, "");
+    try {
+      const { challengeId, options } = await api("POST", "/auth/passkey/options", {});
+      await api("POST", "/auth/passkey/verify", { challenge_id: challengeId, response: await getAssertion(options) });
+      passkeyTried = true;
+      $("#passkey-step").classList.add("hidden");
+      show(msg, t("working"), "loading");
+      await attempt();
+    } catch (e) {
+      // A cancelled or failed browser prompt is a DOMException, not an ApiError.
+      if (e instanceof ApiError) showError(msg, e);
+      else show(msg, t("errPasskeyFailed"), "error");
+    } finally {
+      go.disabled = false;
+    }
+  };
 }
 
 async function askConsent(documents: string[]): Promise<void> {
@@ -128,7 +164,7 @@ async function askConsent(documents: string[]): Promise<void> {
       $("#consents").classList.add("hidden");
       await attempt();
     } catch (e) {
-      show(msg, errorText(e), "error");
+      showError(msg, e);
     }
   };
 }

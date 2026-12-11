@@ -1,7 +1,8 @@
 import { ssoError, t } from "../i18n/runtime";
 import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
 import { $, show } from "../lib/dom";
-import { api, errorText } from "../lib/api";
+import { api } from "../lib/api";
+import { showError } from "../lib/restriction";
 import { finishSignIn, goto, returnTarget, type SignInResult } from "../lib/session";
 import { getAssertion, passkeysSupported } from "../lib/passkey";
 import { appleButton, googleButton } from "../lib/social";
@@ -28,7 +29,7 @@ const run = async (fn: () => Promise<unknown>) => {
     show(msg, "");
     await fn();
   } catch (e) {
-    show(msg, errorText(e), "error");
+    showError(msg, e);
   }
 };
 
