@@ -52,7 +52,7 @@ async function onlyAdminsMayTouchStaff(c: Context<AppEnv>): Promise<void> {
 export const adminRoutes = new Hono<AppEnv>()
   .use('/admin/*', requireStaff, adminLimit)
   // Who am I and what may I do: the admin app draws only what is allowed (the server checks every route again).
-  .get('/admin/me', anyStaff, async (c) => c.json(await adminMe(c.env, c.get('session').userId)))
+  .get('/admin/me', anyStaff, async (c) => c.json(await adminMe(c.env, c.get('session').userId, c.get('staff'))))
   .get('/admin/users', need('users.read'), async (c) => c.json({ users: await searchUsers(c.env, c.req.query('q') ?? '') }))
   .get('/admin/users/:id', need('users.read'), async (c) => c.json(await getUserDetail(c.env, c.req.param('id'))))
   .post('/admin/users/:id/lock', need('users.lock'), async (c) => {

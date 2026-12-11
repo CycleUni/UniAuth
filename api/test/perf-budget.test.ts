@@ -141,6 +141,13 @@ describe('round-trip budget', () => {
     within(m, BUDGET.me);
   });
 
+  it('RPC getStaffScopes', async () => {
+    const m = await measure(async () => {
+      expect(await books().getStaffScopes({ userId })).toMatchObject({ ok: true, data: { roles: [], permissions: {} } });
+    });
+    within(m, BUDGET.getStaffScopes);
+  });
+
   it('GET /admin/me', async () => {
     const m = await measure(async () => {
       expect((await call('GET', '/admin/me', undefined, adminCookie)).status).toBe(200);
@@ -156,5 +163,6 @@ const BUDGET = {
   exchangeCode: c(5, 0),
   checkSession: c(3, 0),
   me: c(4, 0),
-  adminMe: c(6, 0),
+  adminMe: c(2, 1),
+  getStaffScopes: c(1, 1),
 };

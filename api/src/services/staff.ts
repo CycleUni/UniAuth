@@ -113,15 +113,18 @@ export const platformAdminId = (userId: string) => `platform_admin:${userId}`;
 
 /** A live account's grants. An inactive, locked or deleted account has none. */
 export async function loadGrants(env: Env, userId: string): Promise<Grant[]> {
-  const user = await env.UNIAUTH_DB.prepare('SELECT is_platform_admin FROM users WHERE id = ? AND is_active = 1 AND deleted_at IS NULL')
-    .bind(userId)
-    .first<{ is_platform_admin: number }>();
+  // One round trip for both reads. The role rows are simply ignored when the account is not live.
+  const [userRows, roleRows] = await env.UNIAUTH_DB.batch<
+    { is_platform_admin: number } | { id: string; user_id: string; role: string; scope_type: ScopeType; scope_value: string }
+  >([
+    env.UNIAUTH_DB.prepare('SELECT is_platform_admin FROM users WHERE id = ? AND is_active = 1 AND deleted_at IS NULL').bind(userId),
+    env.UNIAUTH_DB.prepare(
+      'SELECT id, user_id, role, scope_type, scope_value FROM staff_roles WHERE user_id = ? ORDER BY created_at, id',
+    ).bind(userId),
+  ]);
+  const user = userRows?.results[0] as { is_platform_admin: number } | undefined;
   if (!user) return [];
-  const { results } = await env.UNIAUTH_DB.prepare(
-    'SELECT id, user_id, role, scope_type, scope_value FROM staff_roles WHERE user_id = ? ORDER BY created_at, id',
-  )
-    .bind(userId)
-    .all<{ id: string; user_id: string; role: string; scope_type: ScopeType; scope_value: string }>();
+  const results = (roleRows?.results ?? []) as { id: string; user_id: string; role: string; scope_type: ScopeType; scope_value: string }[];
   const grants: Grant[] = results
     // A role removed from the catalogue grants nothing.
     .filter((r) => roleDef(r.role))
@@ -162,9 +165,8 @@ export async function staffScope(env: Env, userId: string, permission: Permissio
 const toGrantJson = (g: Grant) => ({ id: g.id, role: g.role, scopeType: g.scopeType, scopeValue: g.scopeValue });
 
 /** What the admin app needs to draw only what is allowed. */
-export async function adminMe(env: Env, userId: string) {
-  const grants = await loadGrants(env, userId);
-  const perms = scopesOf(grants);
+export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]; perms: Map<Permission, Scope> }) {
+  const { grants, perms } = staff; // already loaded by requireStaff for this very request
   const user = await env.UNIAUTH_DB.prepare('SELECT id, email, display_name FROM users WHERE id = ?')
     .bind(userId)
     .first<{ id: string; email: string; display_name: string }>();
