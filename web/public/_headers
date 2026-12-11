@@ -10,3 +10,16 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Cache-Control: no-cache
+
+# Caching. Cloudflare joins the same header from every matching rule with commas, so a rule that wants a different value must
+# first detach what earlier rules set ("! Cache-Control") and must come AFTER them (docs/09-performance.md 3.5). Order matters here.
+# Pages and the unhashed boot.js: revalidate every time (a conditional request answered 304 by Static Assets, no Worker call) so a deploy shows at once.
+# Built bundles carry a content hash in the name: cache for a year, never revalidate.
+/account/_astro/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+# Brand SVGs keep their names (the logo can change): a day fresh, then served stale for a week while revalidating in the background.
+/account/brand/*
+  ! Cache-Control
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

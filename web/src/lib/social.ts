@@ -1,4 +1,4 @@
-import { config } from "./api";
+import { publicConfig } from "./api";
 import { loadScript } from "./dom";
 
 async function nonceHash(): Promise<{ raw: string; hashed: string }> {
@@ -12,7 +12,7 @@ async function nonceHash(): Promise<{ raw: string; hashed: string }> {
 
 /** Render the Google button (GIS). `onCredential(credential, nonce)`. Returns false when Google sign-in is off. */
 export async function googleButton(container: HTMLElement, onCredential: (credential: string, nonce: string) => unknown): Promise<boolean> {
-  const { google_client_ids: ids } = await config();
+  const { google_client_ids: ids } = await publicConfig();
   if (!ids.length) return false;
   if (!window.google?.accounts) await loadScript("https://accounts.google.com/gsi/client");
   const n = await nonceHash();
@@ -35,7 +35,7 @@ export async function appleButton(
   button: HTMLElement,
   onCredential: (identityToken: string, nonce: string, name: string | undefined) => unknown,
 ): Promise<boolean> {
-  const { apple_services_id: servicesId } = await config();
+  const { apple_services_id: servicesId } = await publicConfig();
   if (!servicesId) return false;
   if (!window.AppleID) await loadScript("https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js");
   button.classList.remove("hidden");

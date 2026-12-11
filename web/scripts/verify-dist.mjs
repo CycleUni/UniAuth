@@ -24,6 +24,22 @@ for (const directive of ['script-src', 'style-src']) {
   if (value.includes("'unsafe-inline'")) problems.push(`CSP ${directive} allows 'unsafe-inline'`);
 }
 
+// Caching: hashed bundles immutable (detached from the /account/* no-cache, rule AFTER it), pages and boot.js revalidate.
+const ruleOf = (pattern) => headers.split(/\n(?=\S)/).findIndex((b) => b.startsWith(`${pattern}\n`));
+const wildcard = ruleOf('/account/*');
+for (const [pattern, value] of [['/account/_astro/*', 'public, max-age=31536000, immutable'], ['/account/brand/*', 'public, max-age=86400, stale-while-revalidate=604800']]) {
+  const i = ruleOf(pattern);
+  const block = i < 0 ? '' : headers.split(/\n(?=\S)/)[i];
+  if (i < 0 || !block.includes('! Cache-Control') || !block.includes(`Cache-Control: ${value}`) || i < wildcard) problems.push(`_headers: ${pattern} must detach Cache-Control and set "${value}", after /account/*`);
+}
+if (!/\/account\/\*\n(?:[ \t]+.*\n)*?[ \t]+Cache-Control: no-cache/.test(headers)) problems.push('_headers: /account/* (pages) must stay Cache-Control: no-cache');
+
+// No page may need the Worker to load: the settings come inlined at build time (scripts/public-config.mjs). Only the consent step reads /config.
+const expectedAbout = readFileSync(new URL('../../api/wrangler.jsonc', import.meta.url), 'utf8').match(/"ABOUT_CYCLEUNI":\s*"([^"]+)"/)?.[1];
+const bundle = readdirSync(join(dist, 'account', '_astro')).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(dist, 'account', '_astro', f), 'utf8')).join('\n');
+if (!expectedAbout || !bundle.includes(expectedAbout)) problems.push('the public settings (ABOUT_CYCLEUNI) are not inlined into the bundles; pages would call /config on every load');
+if (bundle.includes('__PUBLIC_CONFIG__')) problems.push('__PUBLIC_CONFIG__ was not replaced at build time');
+
 const htmlFiles = [join(dist, 'account.html'), ...readdirSync(join(dist, 'account')).filter((f) => f.endsWith('.html')).map((f) => join(dist, 'account', f))];
 for (const file of htmlFiles) {
   const html = readFileSync(file, 'utf8');

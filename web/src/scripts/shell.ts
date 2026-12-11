@@ -1,7 +1,7 @@
 // The footer links (CycleUni's own terms and privacy pages) come from the server's configuration (about.cycleuni), so no
 // address is written into the pages. Until it is known the links stay hidden.
 import { afterApply, lang } from "../i18n/runtime";
-import { config } from "../lib/api";
+import { publicConfig } from "../lib/api";
 
 const terms = document.querySelector<HTMLAnchorElement>("#foot-terms");
 const privacy = document.querySelector<HTMLAnchorElement>("#foot-privacy");
@@ -15,7 +15,7 @@ function fill(): void {
   terms.hidden = privacy.hidden = false;
 }
 afterApply(fill);
-config()
+publicConfig()
   .then((c) => {
     base = c.about.cycleuni ?? "";
     fill();

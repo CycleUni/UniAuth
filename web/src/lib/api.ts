@@ -44,13 +44,21 @@ export async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob>
 /** Text for any thrown value: the API's error code when it has one, the generic message otherwise. */
 export const errorText = (e: unknown): string => errorTextOf(e instanceof ApiError ? e.code : undefined);
 
-export interface Config {
+export interface PublicConfig {
   turnstile_site_key: string;
   google_client_ids: string[];
   apple_services_id: string;
   apple_enabled: boolean;
-  terms: Record<string, string>;
   about: Record<string, string>;
 }
+export interface Config extends PublicConfig {
+  terms: Record<string, string>;
+}
+// The Worker's public vars, inlined at build time (web/scripts/public-config.mjs); null when the build could not read them.
+declare const __PUBLIC_CONFIG__: PublicConfig | null | undefined;
 let configPromise: Promise<Config> | undefined;
+/** GET /config: the dynamic part (`terms`, the published document versions) and everything else. Only the consent step needs it. */
 export const config = (): Promise<Config> => (configPromise ??= api<Config>("GET", "/config"));
+/** The settings that cannot change without a deploy: from the bundle, no request. Falls back to /config only when the build had none. */
+export const publicConfig = (): Promise<PublicConfig> =>
+  typeof __PUBLIC_CONFIG__ !== "undefined" && __PUBLIC_CONFIG__ ? Promise.resolve(__PUBLIC_CONFIG__) : config();

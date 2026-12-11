@@ -9,6 +9,8 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  // Bundle 1.85 MB -> 1.04 MB (docs/09-performance.md 2); add upload_source_maps if readable production stack traces are needed.
+  "minify": true,
   // Route (not a Custom Domain): cycleuni.com has other content, /account/* is only ours. Needs the zone in this account.
   // The second route is the WebAuthn related-origins document (passkeys of cycleuni.com used from the products' own origins).
   "routes": [

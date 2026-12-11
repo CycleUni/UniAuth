@@ -1,6 +1,6 @@
 import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
 import { $, show } from "../lib/dom";
-import { ApiError, api, config, errorText } from "../lib/api";
+import { ApiError, api, errorText, publicConfig } from "../lib/api";
 import { goto } from "../lib/session";
 import { createCredential, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
@@ -315,7 +315,7 @@ const spy = new IntersectionObserver(
 for (const s of sections) spy.observe(s);
 
 // The School note links to the products' own sites (from the server's configuration, never written into the page).
-config()
+publicConfig()
   .then((c) => {
     for (const [id, name] of [["unibooks", "UniBooks"], ["unicou", "UniCou"]] as const) {
       const a = document.querySelector<HTMLAnchorElement>(`#school-link-${id}`);

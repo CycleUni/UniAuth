@@ -1,4 +1,5 @@
 import { defineConfig } from 'astro/config';
+import { loadPublicConfig } from './scripts/public-config.mjs';
 
 // Static pages for https://cycleuni.com/account/*, served by the uniauth Worker's Static Assets binding (api/wrangler.jsonc).
 // - build.format 'file': /account/login is dist/account/login.html (Static Assets html_handling "drop-trailing-slash" serves it without .html).
@@ -8,6 +9,7 @@ export default defineConfig({
   output: 'static',
   trailingSlash: 'ignore',
   build: { format: 'file', assets: 'account/_astro', inlineStylesheets: 'never' },
-  vite: { build: { assetsInlineLimit: 0, target: 'esnext' } },
+  // __PUBLIC_CONFIG__: the Worker's public vars inlined at build time (scripts/public-config.mjs), so pages need no /config call on load.
+  vite: { define: { __PUBLIC_CONFIG__: JSON.stringify(loadPublicConfig()) }, build: { assetsInlineLimit: 0, target: 'esnext' } },
   devToolbar: { enabled: false },
 });

@@ -1,4 +1,4 @@
-import { config } from "./api";
+import { publicConfig } from "./api";
 import { loadScript } from "./dom";
 
 /**
@@ -7,7 +7,7 @@ import { loadScript } from "./dom";
  * Rejects when the script cannot load: callers wire their form first and ignore that failure.
  */
 export async function turnstile(container: HTMLElement): Promise<() => string> {
-  const { turnstile_site_key: key } = await config();
+  const { turnstile_site_key: key } = await publicConfig();
   if (!key || key.startsWith("TODO")) return () => "dev";
   if (!window.turnstile) await loadScript("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit");
   let token = "";
