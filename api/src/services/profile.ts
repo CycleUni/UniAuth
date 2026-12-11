@@ -275,13 +275,13 @@ export async function removePassword(env: Env, session: AuthSession, currentPass
 
 /** Password proof for the signed-in person: the same failure counter as sign-in, so this is no way around the lockout. */
 async function verifyOwnPassword(env: Env, user: UserRow, password: string | undefined): Promise<void> {
-  await assertNotLockedOut(env, user.email);
+  const failures = await assertNotLockedOut(env, user.email);
   const good = password !== undefined && user.password_hash !== null && (await verifyPassword(password, user.password_hash));
   if (!good) {
     await recordFailure(env, user.email);
     throw new AppError('auth.errInvalidCredentials');
   }
-  await clearFailures(env, user.email);
+  if (failures > 0) await clearFailures(env, user.email);
 }
 
 /** Prove it is still them (password or the provider they signed up with) to make the session "recent" again. */

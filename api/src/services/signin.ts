@@ -66,7 +66,7 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   await ipLimit(env, input.ip);
   await keyLimit(env, `login:${email}`);
-  await assertNotLockedOut(env, email);
+  const failures = await assertNotLockedOut(env, email);
 
   const user = await findLiveByEmail(env, email);
   const matches = user?.password_hash
@@ -83,7 +83,8 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
     });
     throw new AppError('auth.errInvalidCredentials');
   }
-  await clearFailures(env, email);
+  // The counter was read above: a KV write (the dearest call here) only when there is something to clear.
+  if (failures > 0) await clearFailures(env, email);
 
   await completeSignIn(env, user, 'pwd', { ip: input.ip, clientId: input.clientId, deferSecondFactor: input.deferSecondFactor });
   if (user.password_hash && needsRehash(user.password_hash)) {

@@ -34,9 +34,11 @@ export const FAIL_LIMIT = 5;
 export const FAIL_WINDOW = 15 * MINUTE;
 const failKey = (email: string) => `fail:${email}`;
 
-export async function assertNotLockedOut(env: Env, email: string): Promise<void> {
+/** Throws when locked out; otherwise answers the failures counted so far, so a success can skip `clearFailures` when there are none. */
+export async function assertNotLockedOut(env: Env, email: string): Promise<number> {
   const count = Number((await env.UNIAUTH_KV.get(failKey(email))) ?? '0');
   if (count >= FAIL_LIMIT) throw new AppError('common.errThrottled');
+  return count;
 }
 
 export async function recordFailure(env: Env, email: string): Promise<void> {
