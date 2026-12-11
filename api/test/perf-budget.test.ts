@@ -155,6 +155,6 @@ const BUDGET = {
   authorize: c(5, 0),
   exchangeCode: c(5, 0),
   checkSession: c(3, 0),
-  me: c(5, 0),
+  me: c(4, 0),
   adminMe: c(6, 0),
 };

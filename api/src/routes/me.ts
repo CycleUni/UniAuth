@@ -56,7 +56,7 @@ const reauthBody = z.discriminatedUnion('type', [
 ]);
 
 export const meRoutes = new Hono<AppEnv>()
-  .use('/me', requireSession, userLimit)
+  // One registration: '/me/*' also matches '/me' itself, so a second one for '/me' ran the session read and the limiter twice.
   .use('/me/*', requireSession, userLimit)
   .get('/me', async (c) => c.json(await getMe(c.env, c.get('session').userId)))
   .patch('/me', async (c) => c.json({ user: await updateProfile(c.env, c.get('session').userId, parse(profilePatch, await c.req.json())) }))
