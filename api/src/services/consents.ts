@@ -15,15 +15,18 @@ export async function currentVersion(env: Env, document: ConsentDocument): Promi
 /** Documents a user must accept (at their current version) before using `clientDocument`: the account terms plus the product's. */
 export async function missingConsents(env: Env, userId: string, clientDocument: ConsentDocument): Promise<ConsentDocument[]> {
   const required: ConsentDocument[] = ['cycleuni', clientDocument];
-  const missing: ConsentDocument[] = [];
-  for (const document of required) {
-    const version = await currentVersion(env, document);
-    const row = await env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM user_consents WHERE user_id = ? AND document = ? AND version = ?')
-      .bind(userId, document, version)
-      .first();
-    if (!row) missing.push(document);
-  }
-  return missing;
+  // One statement for both documents: the current version of each (a document with no setting row counts as '0', as in
+  // `currentVersion`) and whether the user holds exactly that version. `ord` keeps the order and any duplicate of `required`.
+  const { results } = await env.UNIAUTH_DB.prepare(
+    `SELECT d.ord AS ord,
+            EXISTS (SELECT 1 FROM user_consents c WHERE c.user_id = ?1 AND c.document = d.document AND c.version = COALESCE(s.value, '0')) AS accepted
+       FROM (SELECT 0 AS ord, ?2 AS document UNION ALL SELECT 1, ?3) d
+       LEFT JOIN platform_settings s ON s.key = 'terms.' || d.document
+      ORDER BY d.ord`,
+  )
+    .bind(userId, required[0], required[1])
+    .all<{ ord: number; accepted: number }>();
+  return required.filter((_, i) => results[i]?.accepted !== 1);
 }
 
 /** Accepting a version that is not the current one fails (the documents changed while they were open). */

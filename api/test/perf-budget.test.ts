@@ -152,9 +152,9 @@ describe('round-trip budget', () => {
 const c = (d1: number, batch: number, kvGet = 0, kvPut = 0, kvDel = 0): Counts => ({ d1, batch, kvGet, kvPut, kvDel });
 const BUDGET = {
   login: c(4, 0, 1, 0, 1),
-  authorize: c(8, 0),
-  exchangeCode: c(9, 0),
-  checkSession: c(6, 0),
+  authorize: c(5, 0),
+  exchangeCode: c(6, 0),
+  checkSession: c(3, 0),
   me: c(5, 0),
   adminMe: c(6, 0),
 };
