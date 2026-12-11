@@ -46,6 +46,7 @@
 | `GOOGLE_CLIENT_IDS` | var | 見 §4，以逗號分隔 | 託管頁沒有 Google 按鈕 |
 | `APPLE_SERVICES_ID`、`APPLE_CLIENT_IDS` | var | 見 §4 | 託管頁沒有 Apple 按鈕 |
 | `ABOUT_CYCLEUNI`、`ABOUT_UNIBOOKS`、`ABOUT_UNICOU` | var | 各 About 站網址（結尾有 `/`；`ABOUT_CYCLEUNI` 也用在信件頁尾的條款連結，必須是 https）；同意畫面在框架內讀取條款（`?embed`）；CSP 的 `frame-src` 要列出這三個網域（`web/public/_headers`） | 條款對話框空白 |
+| 頁面用的公開設定（建置期內嵌） | build | `web/` 建置時從 `api/wrangler.jsonc` 的 `vars` 讀 `TURNSTILE_SITE_KEY`、`GOOGLE_CLIENT_IDS`、`APPLE_CLIENT_IDS`、`APPLE_SERVICES_ID`、`ABOUT_*`，內嵌進頁面腳本，頁面載入不再呼叫 `GET /config`（只有同意步驟為了條款版本仍會呼叫）。改了這些 vars 要重新 `npm run build` 再 `wrangler deploy`；建置環境若以其他方式提供這些值，可用同名環境變數覆蓋（`scripts/public-config.mjs`）。讀不到時頁面退回 `/config`。 | 頁面用到舊的金鑰／連結 |
 | `MAILJET_SANDBOX` | var | 僅本機用 | — |
 
 ## 4. Google 與 Apple 的 client ID
