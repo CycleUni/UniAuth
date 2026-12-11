@@ -55,6 +55,9 @@ function mayImpose(c: Context<AppEnv>, kind: SanctionKind): void {
   if (!c.get('staff').perms.has(kind === 'security_lock' ? 'users.lock' : 'users.ban')) throw new AppError('common.errForbidden');
 }
 
+/** `{ reason }` for an action that must say why (lock, lift, reject, revoke): trimmed, 1 to `max` characters. */
+const reasonBody = (max: number) => z.object({ reason: z.string().trim().min(1).max(max) });
+
 export const adminRoutes = new Hono<AppEnv>()
   .use('/admin/*', requireStaff, adminLimit)
   // Who am I and what may I do: the admin app draws only what is allowed (the server checks every route again).
@@ -63,7 +66,7 @@ export const adminRoutes = new Hono<AppEnv>()
   .get('/admin/users/:id', need('users.read'), async (c) => c.json(await getUserDetail(c.env, c.req.param('id'))))
   .post('/admin/users/:id/lock', need('users.lock'), async (c) => {
     await onlyAdminsMayTouchStaff(c);
-    const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(200) }), await c.req.json());
+    const { reason } = parse(reasonBody(200), await c.req.json());
     await lockUser(c.env, c.get('session').userId, c.req.param('id'), reason);
     return c.body(null, 204);
   })
@@ -88,7 +91,7 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.json(await createSanction(c.env, c.get('session').userId, c.req.param('id'), body), 201);
   })
   .post('/admin/sanctions/:id/lift', need('users.lock'), async (c) => {
-    const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(300) }), await c.req.json());
+    const { reason } = parse(reasonBody(300), await c.req.json());
     const target = await sanctionKindOf(c.env, c.req.param('id'));
     mayImpose(c, target.kind);
     await onlyAdminsMayTouchStaff(c, target.userId);
@@ -176,7 +179,7 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .post('/admin/student-id-requests/:id/reject', need('student_id.review'), async (c) => {
-    const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(500) }), await c.req.json());
+    const { reason } = parse(reasonBody(500), await c.req.json());
     await rejectStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'), reason, regionsOf(c.get('scope')));
     return c.body(null, 204);
   })
@@ -198,7 +201,7 @@ export const adminRoutes = new Hono<AppEnv>()
     );
   })
   .post('/admin/school-verifications/:id/revoke', need('school_verification.revoke'), async (c) => {
-    const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(200) }), await c.req.json());
+    const { reason } = parse(reasonBody(200), await c.req.json());
     await revokeSchoolVerification(c.env, c.get('session').userId, c.req.param('id'), reason, regionsOf(c.get('scope')));
     return c.body(null, 204);
   })

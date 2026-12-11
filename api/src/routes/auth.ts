@@ -4,6 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { pickMailLang } from '../mail/locales';
+import { audiencesOf, proofBody } from '../lib/providers';
 import { parse } from '../lib/validate';
 import { passwordSchema, register, requestPasswordReset, resetPassword, verifyEmail } from '../services/accounts';
 import { ipApiLimit } from '../middleware/limit';
@@ -17,7 +18,7 @@ import {
   loginOptions,
   loginWithPasskey,
 } from '../services/passkeys';
-import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
+import { idTokenSignIn, rebind } from '../services/idsignin';
 import { SESSION_TTL, COOKIE_NAME, revokeSession, sessionStatement } from '../services/sessions';
 import { passwordSignIn, recordSignIn } from '../services/signin';
 import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/users';
@@ -50,22 +51,10 @@ const credentialBody = z.object({
   nonce: z.string().max(256).optional(),
   name: z.string().max(100).optional(),
 });
-const rebindBody = z.object({
-  rebind_token: z.string().min(1).max(256),
-  proof: z.discriminatedUnion('type', [
-    z.object({ type: z.literal('password'), password: z.string().min(1).max(256) }),
-    z.object({ type: z.literal('google'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
-    z.object({ type: z.literal('apple'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
-  ]),
-});
+const rebindBody = z.object({ rebind_token: z.string().min(1).max(256), proof: proofBody });
 
 const passkeyBody = z.object({ challenge_id: z.string().min(1).max(128), response: authenticationResponse });
 const COOKIE = { path: '/account', httpOnly: true, secure: true, sameSite: 'Lax' } as const;
-const ids = (raw: string) =>
-  raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
 
 type Ctx = Context<AppEnv>;
 const ipOf = (c: Ctx) => c.req.header('CF-Connecting-IP');
@@ -107,7 +96,7 @@ export const authRoutes = new Hono<AppEnv>()
     const { user } = await idTokenSignIn(c.env, {
       provider: 'google',
       ...body,
-      audiences: ids(c.env.GOOGLE_CLIENT_IDS),
+      audiences: audiencesOf(c.env).google,
       ip: ipOf(c),
       locale: localeOf(c),
       deferSecondFactor: true,
@@ -121,7 +110,7 @@ export const authRoutes = new Hono<AppEnv>()
     const { user } = await idTokenSignIn(c.env, {
       provider: 'apple',
       ...body,
-      audiences: [...ids(c.env.APPLE_CLIENT_IDS), ...ids(c.env.APPLE_SERVICES_ID)],
+      audiences: audiencesOf(c.env).apple,
       ip: ipOf(c),
       locale: localeOf(c),
       deferSecondFactor: true,
@@ -131,15 +120,11 @@ export const authRoutes = new Hono<AppEnv>()
   })
   .post('/auth/rebind', async (c) => {
     const body = parse(rebindBody, await c.req.json());
-    const audiences: Record<Provider, string[]> = {
-      google: ids(c.env.GOOGLE_CLIENT_IDS),
-      apple: [...ids(c.env.APPLE_CLIENT_IDS), ...ids(c.env.APPLE_SERVICES_ID)],
-    };
     const pending: D1PreparedStatement[] = [];
     const user = await rebind(c.env, {
       rebindToken: body.rebind_token,
       proof: body.proof,
-      audiences,
+      audiences: audiencesOf(c.env),
       ip: ipOf(c),
       deferSecondFactor: true,
       pending,

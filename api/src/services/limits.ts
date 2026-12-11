@@ -14,7 +14,10 @@ export function ipKey(ip: string): string {
   if (a.includes('.')) {
     // An embedded IPv4 address in the last 32 bits becomes two groups.
     const colon = a.lastIndexOf(':');
-    v4 = a.slice(colon + 1).split('.').map(Number);
+    v4 = a
+      .slice(colon + 1)
+      .split('.')
+      .map(Number);
     if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return ip;
     a = `${a.slice(0, colon + 1)}${((v4[0] ?? 0) * 256 + (v4[1] ?? 0)).toString(16)}:${((v4[2] ?? 0) * 256 + (v4[3] ?? 0)).toString(16)}`;
   }
@@ -27,7 +30,10 @@ export function ipKey(ip: string): string {
   if (groups.length !== 8 || (halves.length === 2 && fill < 1) || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return ip;
   const num = groups.map((g) => parseInt(g, 16));
   if (v4 && num.slice(0, 5).every((n) => n === 0) && num[5] === 0xffff) return v4.join('.');
-  return `${num.slice(0, 4).map((n) => n.toString(16)).join(':')}::/64`;
+  return `${num
+    .slice(0, 4)
+    .map((n) => n.toString(16))
+    .join(':')}::/64`;
 }
 
 /** Per client address, for the whole sign-in family (login, ID token, register, forgot): sized for a campus NAT. */

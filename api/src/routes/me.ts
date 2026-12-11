@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { audiencesOf, proofBody } from '../lib/providers';
 import { parse } from '../lib/validate';
 import { userLimit } from '../middleware/limit';
 import { requireSession } from '../middleware/session';
@@ -36,25 +37,8 @@ import {
   verifyRegistration,
 } from '../services/passkeys';
 import { COOKIE_NAME } from '../services/sessions';
-import type { Provider } from '../services/idsignin';
-
-const ids = (raw: string) =>
-  raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-const audiences = (env: AppEnv['Bindings']): Record<Provider, string[]> => ({
-  google: ids(env.GOOGLE_CLIENT_IDS),
-  apple: [...ids(env.APPLE_CLIENT_IDS), ...ids(env.APPLE_SERVICES_ID)],
-});
 
 const credential = z.object({ credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() });
-const reauthBody = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('password'), password: z.string().min(1).max(256) }),
-  z.object({ type: z.literal('google'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
-  z.object({ type: z.literal('apple'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
-]);
-
 export const meRoutes = new Hono<AppEnv>()
   // One registration: '/me/*' also matches '/me' itself, so a second one for '/me' ran the session read and the limiter twice.
   .use('/me/*', requireSession, userLimit)
@@ -65,7 +49,7 @@ export const meRoutes = new Hono<AppEnv>()
     return c.json({ user: await setUsername(c.env, c.get('session').userId, username) });
   })
   .post('/me/reauth', async (c) => {
-    await reauthenticate(c.env, c.get('session'), parse(reauthBody, await c.req.json()), audiences(c.env));
+    await reauthenticate(c.env, c.get('session'), parse(proofBody, await c.req.json()), audiencesOf(c.env));
     return c.body(null, 204);
   })
   .get('/me/identities', async (c) => c.json({ identities: (await getMe(c.env, c.get('session').userId)).identities }))
@@ -73,7 +57,7 @@ export const meRoutes = new Hono<AppEnv>()
     const provider = parse(z.enum(['google', 'apple']), c.req.param('provider'));
     const body = parse(credential, await c.req.json());
     return c.json({
-      identities: await linkProvider(c.env, c.get('session'), provider, body.credential, body.nonce, audiences(c.env)[provider]),
+      identities: await linkProvider(c.env, c.get('session'), provider, body.credential, body.nonce, audiencesOf(c.env)[provider]),
     });
   })
   .delete('/me/identities/:provider', async (c) =>

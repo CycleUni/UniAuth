@@ -97,8 +97,12 @@ describe('seal', () => {
     const rotated = { ...env, SECRET_KEY: K2, SECRET_KEY_ID: 'k2', SECRET_KEY_PREVIOUS: K1, SECRET_KEY_PREVIOUS_ID: 'k1' };
     expect(await resealSchoolSecrets(rotated)).toBe(2);
     const row = async (id: string) =>
-      (await env.UNIAUTH_DB.prepare('SELECT client_secret_sealed AS s FROM school_sso WHERE school_id = ?').bind(id).first<{ s: string }>())?.s ?? '';
-    for (const [id, plain] of [['TW-SA', 'a-secret'], ['TW-SB', 'b-secret']] as const) {
+      (await env.UNIAUTH_DB.prepare('SELECT client_secret_sealed AS s FROM school_sso WHERE school_id = ?').bind(id).first<{ s: string }>())
+        ?.s ?? '';
+    for (const [id, plain] of [
+      ['TW-SA', 'a-secret'],
+      ['TW-SB', 'b-secret'],
+    ] as const) {
       expect(await row(id)).toMatch(/^v2\.k2\./);
       expect(await unseal({ SECRET_KEY: K2, SECRET_KEY_ID: 'k2' }, await row(id))).toBe(plain);
     }

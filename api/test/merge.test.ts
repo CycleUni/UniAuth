@@ -217,27 +217,49 @@ describe('merging accounts', () => {
         expect(await res.json()).toMatchObject({ error: { code: 'auth.errAccountDisabled' } });
         expect(await isActive(p.keep)).toBe(1);
         expect(await activeOn(p.keep)).toEqual([]);
-        expect((await env.UNIAUTH_DB.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(p.gone).first<{ deleted_at: number | null }>())?.deleted_at).toBeNull();
+        expect(
+          (await env.UNIAUTH_DB.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(p.gone).first<{ deleted_at: number | null }>())
+            ?.deleted_at,
+        ).toBeNull();
         expect(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM merge_requests WHERE from_user_id = ?').bind(p.gone).first()).toBeNull();
       }
     });
 
     it('carries a sanction imposed while the merge waits for a product over to the surviving account', async () => {
       const p = await pair({ fromProduct: 'unibooks' });
-      const { requestId } = await (await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie)).json<{ requestId: string }>();
-      await createSanction(env, await staff(), p.gone, { kind: 'ban', reasonCode: 'fraud', publicNote: 'fake listings', internalNote: 'staff only' });
+      const { requestId } = await (
+        await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie)
+      ).json<{ requestId: string }>();
+      await createSanction(env, await staff(), p.gone, {
+        kind: 'ban',
+        reasonCode: 'fraud',
+        publicNote: 'fake listings',
+        internalNote: 'staff only',
+      });
       expect(await books().ackMerge({ requestId, ok: true })).toEqual({ ok: true, data: { status: 'done' } });
       expect(await activeOn(p.keep)).toEqual([{ kind: 'ban', reason_code: 'fraud', public_note: 'fake listings' }]);
       expect(await isActive(p.keep)).toBe(0);
       expect((await call('GET', '/me', undefined, p.keepCookie)).status).toBe(401); // its sessions are gone
       expect(
-        (await app.request(`${API}/auth/login`, { method: 'POST', body: JSON.stringify({ email: `keep${p.k}@example.com`, password: PW, turnstile: 'ok' }), headers: { 'Content-Type': 'application/json' } }, env)).status,
+        (
+          await app.request(
+            `${API}/auth/login`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ email: `keep${p.k}@example.com`, password: PW, turnstile: 'ok' }),
+              headers: { 'Content-Type': 'application/json' },
+            },
+            env,
+          )
+        ).status,
       ).toBe(403);
     });
 
     it('does not carry lifted sanctions, and merges normally when none is in force', async () => {
       const p = await pair({ fromProduct: 'unibooks' });
-      const { requestId } = await (await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie)).json<{ requestId: string }>();
+      const { requestId } = await (
+        await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie)
+      ).json<{ requestId: string }>();
       const { id } = await createSanction(env, await staff(), p.gone, { kind: 'ban', reasonCode: 'fraud', publicNote: 'x' });
       await env.UNIAUTH_DB.prepare('UPDATE account_sanctions SET lifted_at = 5 WHERE id = ?').bind(id).run();
       await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 1 WHERE id = ?').bind(p.gone).run();

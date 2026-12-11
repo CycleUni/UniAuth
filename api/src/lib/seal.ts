@@ -62,7 +62,11 @@ async function derive(secret: string): Promise<CryptoKey> {
 export async function seal(env: SealEnv, plain: string): Promise<string> {
   const { id, secret } = current(env);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(`v2.${id}`) }, await derive(secret), enc.encode(plain));
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: enc.encode(`v2.${id}`) },
+    await derive(secret),
+    enc.encode(plain),
+  );
   return `v2.${id}.${b64(iv)}.${b64(ct)}`;
 }
 
@@ -73,7 +77,13 @@ export async function unseal(env: SealEnv, sealed: string): Promise<string> {
     const [, id = '', iv = '', ct = ''] = parts;
     const key = candidates(env).find((k) => k.id === id);
     if (!key) throw new Error(`sealed value uses unknown key id "${id}" (SECRET_KEY_ID / SECRET_KEY_PREVIOUS_ID)`);
-    return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv), additionalData: enc.encode(`v2.${id}`) }, await derive(key.secret), unb64(ct)));
+    return dec.decode(
+      await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: unb64(iv), additionalData: enc.encode(`v2.${id}`) },
+        await derive(key.secret),
+        unb64(ct),
+      ),
+    );
   }
   if (parts[0] === 'v1' && parts.length === 3 && parts[1] && parts[2]) {
     // Sealed before key ids existed: it was made with whichever secret was current then.

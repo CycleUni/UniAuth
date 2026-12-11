@@ -72,7 +72,11 @@ describe('limits on unauthenticated and lightly protected endpoints', () => {
   const send = (method: string, path: string, over: Record<string, unknown>, headers: Record<string, string> = {}, body?: unknown) =>
     app.request(
       `${API}${path}`,
-      { method, headers: { 'Content-Type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
+      {
+        method,
+        headers: { 'Content-Type': 'application/json', ...headers },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
       { ...env, ...over },
     );
 
