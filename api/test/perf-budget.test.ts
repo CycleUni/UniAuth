@@ -23,29 +23,37 @@ interface Counts {
 const zero = (): Counts => ({ d1: 0, batch: 0, kvGet: 0, kvPut: 0, kvDel: 0 });
 let counts = zero();
 
+type Methods = Record<string, (...a: unknown[]) => unknown>;
+/** The method or a loud failure: a missing one means the binding changed shape and the counts would silently be zero. */
+const method = (o: Methods, name: string) => {
+  const fn = o[name];
+  if (!fn) throw new Error(`no ${name} to count`);
+  return fn;
+};
+
 function installSpies(): void {
-  const db = env.UNIAUTH_DB as unknown as Record<string, (...a: unknown[]) => unknown>;
-  const stmt = Object.getPrototypeOf(db.prepare!('SELECT 1')) as Record<string, (...a: unknown[]) => unknown>;
+  const db = env.UNIAUTH_DB as unknown as Methods;
+  const stmt = Object.getPrototypeOf(method(db, 'prepare').call(db, 'SELECT 1')) as Methods;
   for (const m of ['first', 'all', 'run', 'raw']) {
-    const orig = stmt[m]!;
+    const orig = method(stmt, m);
     stmt[m] = function (this: unknown, ...a: unknown[]) {
       counts.d1++;
       return orig.apply(this, a);
     };
   }
-  const proto = Object.getPrototypeOf(db) as Record<string, (...a: unknown[]) => unknown>;
-  const batch = proto.batch!;
+  const proto = Object.getPrototypeOf(db) as Methods;
+  const batch = method(proto, 'batch');
   proto.batch = function (this: unknown, ...a: unknown[]) {
     counts.batch++;
     return batch.apply(this, a);
   };
-  const kv = env.UNIAUTH_KV as unknown as Record<string, (...a: unknown[]) => unknown>;
+  const kv = env.UNIAUTH_KV as unknown as Methods;
   for (const [m, k] of [
     ['get', 'kvGet'],
     ['put', 'kvPut'],
     ['delete', 'kvDel'],
   ] as const) {
-    const orig = kv[m]!.bind(kv);
+    const orig = method(kv, m).bind(kv);
     kv[m] = (...a: unknown[]) => {
       counts[k]++;
       return orig(...a);
