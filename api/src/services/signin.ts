@@ -6,6 +6,7 @@ import { verifyTurnstile } from '../lib/turnstile';
 import { normalizeEmail } from '../lib/validate';
 import type { Amr } from '../rpc/types';
 import { audit, auditStatement } from './audit';
+import { refuseIfRestricted } from './sanctions';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { findLiveByEmail, type UserRow } from './users';
 
@@ -38,7 +39,7 @@ export async function completeSignIn(
     pending?: D1PreparedStatement[] | undefined;
   },
 ): Promise<void> {
-  if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
+  await refuseIfRestricted(env, user);
   // A first factor alone must not open an account that requires a passkey. Only the hosted sign-in page can ask for the
   // second step (it defers and runs it); the product RPCs fail closed and send the person there.
   if (user.passkey_required === 1) {

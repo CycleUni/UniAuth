@@ -43,6 +43,7 @@ import {
   verifySchoolEmailWithGoogle,
 } from '../services/school-verification';
 import { checkProductStaff, productStaff } from '../services/staff';
+import { readStanding, readStandingRaw, standingResultFor } from '../services/standing';
 import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
 import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
@@ -51,7 +52,7 @@ import type { Amr } from './types';
 import { checkSession } from '../services/sessions';
 import { changePasswordForProduct } from '../services/profile';
 import { toAuthUser } from '../services/users';
-import type { AuthUser, ClientId, SessionCheck } from './types';
+import type { AuthUser, ClientId, SessionCheck, Standing, StandingResult } from './types';
 
 const passwordInput = z.object({
   email: z.string().min(3).max(254),
@@ -242,12 +243,14 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.run(async (client) => {
       const i = parse(passkeyRegVerifyInput, input);
       await keyLimit(this.env, `passkey:${i.userId}`);
-      return verifyRegistrationFor(
+      const out = await verifyRegistrationFor(
         this.env,
         i.userId,
         { challengeId: i.challengeId, response: asRegistration(i.response), name: i.name, locale: i.locale },
         { clientId: this.clientId, origin: i.origin, allowedOrigins: client.allowed_origins },
       );
+      // A staff member's powers wake up with the first passkey: the answer carries the new standing.
+      return this.withStanding(client, i.userId, out);
     });
   }
 
@@ -288,21 +291,27 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Declare (or clear with `schoolId: null`) the school in a region; `skip: true` only records that the person was asked. */
   declareSchool(input: unknown) {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(declareSchoolInput, input);
       if (i.skip !== true && i.schoolId === undefined) throw new AppError('common.errValidation', { schoolId: 'required' });
-      return declareSchool(this.env, this.clientId, {
+      const out = await declareSchool(this.env, this.clientId, {
         userId: i.userId,
         regionCode: i.regionCode,
         schoolId: i.schoolId ?? null,
         skip: i.skip,
       });
+      return this.withStanding(client, i.userId, out);
     });
   }
 
   /** Mail a link to a campus address, verify at once when it is the account's own confirmed address, or (no `eduEmail`, with `regionCode`) renew the bound one. */
   startSchoolEmailVerification(input: unknown) {
-    return this.run(async () => startSchoolEmailVerification(this.env, this.clientId, parse(startSchoolEmailInput, input)));
+    return this.run(async (client) => {
+      const i = parse(startSchoolEmailInput, input);
+      const out = await startSchoolEmailVerification(this.env, this.clientId, i);
+      // Verified on the spot: the standing changed with this call (the mailed-link case changes nothing yet).
+      return out.status === 'verified' ? this.withStanding(client, i.userId, out) : out;
+    });
   }
 
   /** The person followed the mailed link (products that host their own page; the hosted page uses HTTP). */
@@ -314,19 +323,21 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   verifySchoolEmailWithGoogle(input: unknown) {
     return this.run(async (client) => {
       const i = parse(schoolGoogleInput, input);
-      return verifySchoolEmailWithGoogle(this.env, this.clientId, {
+      const out = await verifySchoolEmailWithGoogle(this.env, this.clientId, {
         userId: i.userId,
         credential: i.credential,
         nonce: i.nonce,
         audiences: this.audiences(client).google,
       });
+      return this.withStanding(client, i.userId, out);
     });
   }
 
-  unbindSchoolVerification(input: unknown): Promise<Result<{ status: 'unbound' }>> {
-    return this.run(async () => {
-      await unbindSchoolVerification(this.env, this.clientId, parse(schoolRegionInput, input));
-      return { status: 'unbound' as const };
+  unbindSchoolVerification(input: unknown): Promise<Result<{ status: 'unbound'; standing: Standing }>> {
+    return this.run(async (client) => {
+      const i = parse(schoolRegionInput, input);
+      await unbindSchoolVerification(this.env, this.clientId, i);
+      return this.withStanding(client, i.userId, { status: 'unbound' as const });
     });
   }
 
@@ -446,7 +457,23 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.run((client) => exchangeCode(this.env, this.clientId, parse(exchangeInput, input), client));
   }
 
-  /** Call at refresh-token rotation: ban/locked/deleted status, token version, outdated terms, fresh profile mirror. */
+  /**
+   * Everything a product mirrors about a person, filtered for THIS product, in one round trip (docs/11 §5): account status with the
+   * public restriction, this product's staff roles (`dormant` without a passkey), terms accepted/current, school state without
+   * campus address or student number, `tokenVersion` and the `version` to apply by. Call at refresh-token rotation and when the
+   * mirror is old; `status` carries not_found / deleted / locked instead of an error.
+   */
+  getStanding(input: unknown): Promise<Result<StandingResult>> {
+    return toResult(async () => {
+      const { userId } = parse(idInput, input);
+      // The product guard (`run`) would cost a round trip of its own: its `clients` read rides in this batch instead.
+      const raw = await readStandingRaw(this.env, userId, { clientId: this.clientId });
+      if (!raw.client || raw.client.is_active !== 1) throw new AppError('common.errForbidden');
+      return standingResultFor(raw, this.clientId, raw.client.consent_document);
+    });
+  }
+
+  /** Call at refresh-token rotation: ban/locked/deleted status, token version, outdated terms, fresh profile mirror. (Superseded by `getStanding`.) */
   checkSession(input: unknown): Promise<Result<SessionCheck>> {
     return this.run(async () => checkSession(this.env, parse(idInput, input).userId, this.clientId));
   }
@@ -488,7 +515,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * document can be accepted here, and only at their current version (an outdated one is a conflict: the text changed).
    * Answers what is still missing.
    */
-  acceptConsents(input: unknown): Promise<Result<{ missing: ConsentDocument[] }>> {
+  acceptConsents(input: unknown): Promise<Result<{ missing: ConsentDocument[]; standing: Standing }>> {
     return this.run(async (client) => {
       const i = parse(consentsInput, input);
       const allowed = this.requiredDocuments(client);
@@ -498,8 +525,13 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
         .first();
       if (!user) throw new AppError('common.errNotFound');
       for (const d of i.documents) await acceptConsent(this.env, i.userId, d.document, d.version);
-      return { missing: await missingConsents(this.env, i.userId, allowed[1]) };
+      return this.withStanding(client, i.userId, { missing: await missingConsents(this.env, i.userId, allowed[1]) });
     });
+  }
+
+  /** Write-through (docs/11 S9): the answer to an action that changed the person's standing carries the new standing, so the product need not wait for the event. */
+  private async withStanding<T extends object>(client: ClientRow, userId: string, data: T): Promise<T & { standing: Standing }> {
+    return { ...data, standing: await readStanding(this.env, userId, this.clientId, client.consent_document) };
   }
 
   private requiredDocuments(client: ClientRow): [ConsentDocument, ConsentDocument] {

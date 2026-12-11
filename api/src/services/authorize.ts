@@ -3,10 +3,12 @@ import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { CHALLENGE_RE, VERIFIER_RE, s256 } from '../lib/pkce';
 import { MINUTE, SECOND, now } from '../lib/time';
-import type { AuthContext, AuthUser, ClientId } from '../rpc/types';
+import type { AuthContext, AuthUser, ClientId, Standing } from '../rpc/types';
 import { audit, auditStatement, type AuditInput } from './audit';
 import { readClient, type ClientRow } from './clients';
 import { missingConsents, missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
+import { refuseIfRestricted } from './sanctions';
+import { standingFor, standingStatements } from './standing';
 import { findById, toAuthUser, touchProductStatement } from './users';
 import type { AuthSession, SchoolClaims } from './sessions';
 
@@ -43,6 +45,12 @@ export interface AuthorizeInput {
   prompt?: 'login' | undefined;
   /** Seconds: refuse a sign-in older than this (RFC 6749 / OIDC max_age). */
   maxAge?: number | undefined;
+  /**
+   * `passkey`: only a browser session that was proven with a passkey may be given a code (docs/08 §D.1). The proof is the session's own
+   * `amr`, recorded by the server; the hosted page reacts to `auth.errSecondFactorRequired` by asking for the passkey. Lets a
+   * product send people whose browser cannot use related-origin passkeys (Firefox) through this site's own origin.
+   */
+  require?: 'passkey' | undefined;
 }
 
 /**
@@ -59,6 +67,7 @@ export async function authorize(env: Env, session: AuthSession, input: Authorize
   const windows = [input.prompt === 'login' ? REAUTH_WINDOW : undefined, input.maxAge === undefined ? undefined : input.maxAge * SECOND];
   const limit = Math.min(...windows.filter((w): w is number => w !== undefined), Infinity);
   if (now() - session.authTime > limit) throw new AppError('auth.errRecentSignInRequired');
+  if (input.require === 'passkey' && !session.amr.includes('passkey')) throw new AppError('auth.errSecondFactorRequired');
   const missing = await missingConsents(env, session.userId, client.consent_document);
   if (missing.length > 0) throw new AppError('auth.errConsentRequired', undefined, { documents: missing });
 
@@ -87,6 +96,8 @@ export interface ExchangeResult {
   ctx: AuthContext & { nonce?: string };
   isNewToProduct: boolean;
   consentsRequired: ConsentDocument[];
+  /** The person's standing for this product right now (docs/11 §5): mirror it, no `getStanding` is needed after a sign-in. */
+  standing: Standing;
 }
 
 /**
@@ -95,15 +106,20 @@ export interface ExchangeResult {
  */
 export async function recordProductVisit(
   env: Env,
-  v: { userId: string; clientId: string; consentDocument: ConsentDocument; at: number; audit?: AuditInput },
-): Promise<{ isNewToProduct: boolean; consentsRequired: ConsentDocument[] }> {
+  v: { userId: string; clientId: ClientId; consentDocument: ConsentDocument; at: number; audit?: AuditInput },
+): Promise<{ isNewToProduct: boolean; consentsRequired: ConsentDocument[]; standing: Standing }> {
   const statements = [touchProductStatement(env, v.userId, v.clientId, v.at)];
   if (v.audit) statements.push(await auditStatement(env, v.audit));
   statements.push(missingConsentsStatement(env, v.userId, v.consentDocument));
-  const results = await env.UNIAUTH_DB.batch(statements);
+  const read = standingStatements(env, v.userId, v.at);
+  const results = await env.UNIAUTH_DB.batch([...statements, ...read.statements]);
   const touched = (results[0]?.results[0] as { first_seen_at: number } | undefined)?.first_seen_at;
-  const terms = (results[results.length - 1]?.results ?? []) as { accepted: number }[];
-  return { isNewToProduct: touched === v.at, consentsRequired: missingFromRows(terms, v.consentDocument) };
+  const terms = (results[statements.length - 1]?.results ?? []) as { accepted: number }[];
+  return {
+    isNewToProduct: touched === v.at,
+    consentsRequired: missingFromRows(terms, v.consentDocument),
+    standing: standingFor(read.parse(results.slice(statements.length)), v.clientId, v.consentDocument),
+  };
 }
 
 /** Redeem a code for the product named by the calling binding. Single use; every mismatch looks the same. */
@@ -123,10 +139,10 @@ export async function exchangeCode(
 
   const row = await findById(env, grant.userId);
   if (!row || row.deleted_at !== null) throw new AppError('auth.errInvalidCode');
-  if (row.is_active !== 1) throw new AppError('auth.errAccountDisabled');
+  await refuseIfRestricted(env, row);
 
   const client = await loadClient(env, clientId, known);
-  const { isNewToProduct, consentsRequired } = await recordProductVisit(env, {
+  const { isNewToProduct, consentsRequired, standing } = await recordProductVisit(env, {
     userId: row.id,
     clientId,
     consentDocument: client.consent_document,
@@ -151,5 +167,6 @@ export async function exchangeCode(
     },
     isNewToProduct,
     consentsRequired,
+    standing,
   };
 }

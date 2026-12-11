@@ -51,7 +51,7 @@ describe('the clients row is read once per RPC call', () => {
         async () => (result = await cou().acceptConsents({ userId: id, documents: [{ document: 'unicou', version: '2026-12-01' }] })),
       ),
     ).toBe(1);
-    expect(result).toEqual({ ok: true, data: { missing: ['cycleuni'] } });
+    expect(result).toMatchObject({ ok: true, data: { missing: ['cycleuni'] } });
   });
 
   it('passkey options check the origin against the same row', async () => {

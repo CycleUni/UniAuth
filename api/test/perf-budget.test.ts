@@ -156,6 +156,13 @@ describe('round-trip budget', () => {
     within(m, BUDGET.getStaffScopes);
   });
 
+  it('RPC getStanding: the whole standing in ONE round trip (docs/11 §5)', async () => {
+    const m = await measure(async () => {
+      expect(await books().getStanding({ userId })).toMatchObject({ ok: true, data: { userId, status: 'ok' } });
+    });
+    within(m, BUDGET.getStanding);
+  });
+
   it('RPC getSchoolStatus', async () => {
     const m = await measure(async () => {
       expect(await books().getSchoolStatus({ userId })).toMatchObject({ ok: true, data: { userId, declared: [], verifications: [] } });
@@ -181,5 +188,6 @@ const BUDGET = {
   me: c(4, 0),
   adminMe: c(2, 1),
   getStaffScopes: c(1, 1),
+  getStanding: c(0, 1),
   getSchoolStatus: c(1, 1),
 };

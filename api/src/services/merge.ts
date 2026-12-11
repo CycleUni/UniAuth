@@ -192,7 +192,8 @@ async function commit(env: Env, requestId: string): Promise<void> {
     ).bind(`merged-${from}@deleted.invalid`, at, at, from),
     env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, from),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(from),
-    env.UNIAUTH_DB.prepare('UPDATE users SET updated_at = ? WHERE id = ?').bind(at, to),
+    // standing_version too, explicitly: the resync event below must carry a version newer than any the products hold, even when nothing moved.
+    env.UNIAUTH_DB.prepare('UPDATE users SET updated_at = ?, standing_version = standing_version + 1 WHERE id = ?').bind(at, to),
     // Last, in the same transaction: if any move fails the request stays pending and can be retried.
     env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'done', updated_at = ? WHERE id = ? AND status = 'pending'").bind(
       at,
@@ -202,6 +203,7 @@ async function commit(env: Env, requestId: string): Promise<void> {
   await audit(env, { actorId: to, actorKind: 'user', action: 'account.merge', detail: { from, requestId } });
   for (const d of doomed.results) await deleteRequestImage(env, d.id, d.image_key);
   for (const product of staffProducts) await publishEvent(env, { type: 'staff.changed', userId: from, product });
-  // The products acked before this moved: tell them what the surviving account's school state is now.
+  // The products acked before this moved: tell them what the surviving account's school state is now (and its whole standing).
   if ((hadSchoolData?.n ?? 0) > 0) await republishSchoolState(env, to);
+  await publishEvent(env, { type: 'standing.changed', userId: to, reason: 'resync' });
 }

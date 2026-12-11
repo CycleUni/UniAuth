@@ -39,7 +39,7 @@ describe('product events', () => {
     const sent = spyQueues();
     vi.spyOn(env.UNIAUTH_EVENTS_UNICOU, 'send').mockRejectedValue(new Error('down'));
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect(await publishEvent(env, { type: 'consent.changed', document: 'cycleuni', version: '2' })).toEqual(['unibooks']);
+    expect(await publishEvent(env, { type: 'consent.changed', document: 'cycleuni', version: '2', publishedAt: 1 })).toEqual(['unibooks']);
     expect(sent.books).toHaveLength(1);
   });
 
@@ -101,7 +101,7 @@ describe('event outbox', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const down = vi.spyOn(env.UNIAUTH_EVENTS_UNICOU, 'send').mockRejectedValue(new Error('down'));
     vi.spyOn(env.UNIAUTH_EVENTS_UNIBOOKS, 'send').mockResolvedValue({ metadata: {} } as never);
-    await publishEvent(env, { type: 'consent.changed', document: 'cycleuni', version: 'outbox-1' });
+    await publishEvent(env, { type: 'consent.changed', document: 'cycleuni', version: 'outbox-1', publishedAt: 1 });
     const queued = await env.UNIAUTH_DB.prepare("SELECT id, product, payload FROM event_outbox WHERE payload LIKE '%outbox-1%'").all<{
       id: string;
       product: string;
@@ -112,7 +112,7 @@ describe('event outbox', () => {
     expect(await drainOutbox(env)).toBe(0); // still down: it stays
     down.mockResolvedValue({ metadata: {} } as never);
     expect(await drainOutbox(env)).toBeGreaterThanOrEqual(1); // plus anything an earlier test left behind
-    expect(down).toHaveBeenLastCalledWith(expect.objectContaining({ eventId: queued.results[0]?.id, version: 'outbox-1' }));
+    expect(down).toHaveBeenLastCalledWith(expect.objectContaining({ eventId: queued.results[0]?.id, version: 'outbox-1', publishedAt: 1 }));
     expect(await env.UNIAUTH_DB.prepare("SELECT 1 FROM event_outbox WHERE payload LIKE '%outbox-1%'").first()).toBeNull();
   });
 

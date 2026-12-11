@@ -8,6 +8,8 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: './wrangler.jsonc' },
       miniflare: {
+        // A second, empty database for test/migration-copy.test.ts: old migrations are applied by hand, data seeded, then the new ones.
+        d1Databases: { MIGRATION_DB: 'migration-copy-test-db' },
         bindings: {
           ENVIRONMENT: 'test',
           SECRET_KEY: 'test-secret-key-0123456789abcdef-0123456789abcdef',

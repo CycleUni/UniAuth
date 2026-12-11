@@ -17,6 +17,7 @@ export type Product = 'unibooks' | 'unicou';
 export const PERMISSIONS = [
   'users.read',
   'users.lock',
+  'users.ban',
   'clients.read',
   'clients.write',
   'terms.read',
@@ -65,8 +66,8 @@ export const ROLES = {
   school_editor: { scopes: ['global'], product: null, permissions: ['schools.read', 'schools.write'] },
   terms_editor: { scopes: ['global'], product: null, permissions: ['terms.read', 'terms.publish'] },
   client_admin: { scopes: ['global'], product: null, permissions: ['clients.read', 'clients.write'] },
-  /** Customer support: find an account and lock or unlock it. */
-  user_support: { scopes: ['global'], product: null, permissions: ['users.read', 'users.lock'] },
+  /** Customer support: find an account, lock or unlock it, and (docs/08 C1) ban or suspend it. Staff accounts still need `staff.manage`. */
+  user_support: { scopes: ['global'], product: null, permissions: ['users.read', 'users.lock', 'users.ban'] },
   /** Read only. No photos, no changes. */
   auditor: {
     scopes: ['global'],
@@ -91,7 +92,7 @@ export const ROLES = {
 export type RoleName = keyof typeof ROLES;
 export const ROLE_NAMES = Object.keys(ROLES) as RoleName[];
 
-const roleDef = (role: string): RoleDef | undefined => (role in ROLES ? ROLES[role as RoleName] : undefined);
+export const roleDef = (role: string): RoleDef | undefined => (role in ROLES ? ROLES[role as RoleName] : undefined);
 
 export interface Grant {
   /** `staff_roles.id`, or `platform_admin:<userId>` for the pseudo-role. */
@@ -111,19 +112,22 @@ export interface Scope {
 
 export const platformAdminId = (userId: string) => `platform_admin:${userId}`;
 
-/** A live account's grants. An inactive, locked or deleted account has none. */
-export async function loadGrants(env: Env, userId: string): Promise<Grant[]> {
+/** A live account's grants plus whether the person has any passkey (a product's roles are dormant without one). Not live: no grants. */
+export async function loadGrantsWithPasskey(env: Env, userId: string): Promise<{ grants: Grant[]; hasPasskey: boolean }> {
   // One round trip for both reads. The role rows are simply ignored when the account is not live.
   const [userRows, roleRows] = await env.UNIAUTH_DB.batch<
-    { is_platform_admin: number } | { id: string; user_id: string; role: string; scope_type: ScopeType; scope_value: string }
+    | { is_platform_admin: number; has_passkey: number }
+    | { id: string; user_id: string; role: string; scope_type: ScopeType; scope_value: string }
   >([
-    env.UNIAUTH_DB.prepare('SELECT is_platform_admin FROM users WHERE id = ? AND is_active = 1 AND deleted_at IS NULL').bind(userId),
+    env.UNIAUTH_DB.prepare(
+      'SELECT is_platform_admin, EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = users.id) AS has_passkey FROM users WHERE id = ? AND is_active = 1 AND deleted_at IS NULL',
+    ).bind(userId),
     env.UNIAUTH_DB.prepare(
       'SELECT id, user_id, role, scope_type, scope_value FROM staff_roles WHERE user_id = ? ORDER BY created_at, id',
     ).bind(userId),
   ]);
-  const user = userRows?.results[0] as { is_platform_admin: number } | undefined;
-  if (!user) return [];
+  const user = userRows?.results[0] as { is_platform_admin: number; has_passkey: number } | undefined;
+  if (!user) return { grants: [], hasPasskey: false };
   const results = (roleRows?.results ?? []) as { id: string; user_id: string; role: string; scope_type: ScopeType; scope_value: string }[];
   const grants: Grant[] = results
     // A role removed from the catalogue grants nothing.
@@ -132,7 +136,12 @@ export async function loadGrants(env: Env, userId: string): Promise<Grant[]> {
   if (user.is_platform_admin === 1) {
     grants.unshift({ id: platformAdminId(userId), userId, role: 'platform_admin', scopeType: 'global', scopeValue: '' });
   }
-  return grants;
+  return { grants, hasPasskey: user.has_passkey === 1 };
+}
+
+/** A live account's grants. An inactive, locked or deleted account has none. */
+export async function loadGrants(env: Env, userId: string): Promise<Grant[]> {
+  return (await loadGrantsWithPasskey(env, userId)).grants;
 }
 
 /** permission → scope, unioned over every grant whose role carries it. */
@@ -179,12 +188,18 @@ export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]
 
 // ── products ──
 
-/** Roles and permissions that belong to one product, for its RPC. Nothing about other products leaks. */
+/**
+ * Roles and permissions that belong to one product, for its RPC. Nothing about other products leaks. In production a person who
+ * holds roles here but has no passkey yet has none of the power (`dormant`, docs/08 A1): roles and permissions come back empty.
+ */
 export async function productStaff(env: Env, product: Product, userId: string) {
-  const grants = (await loadGrants(env, userId)).filter((g) => roleDef(g.role)?.product === product);
+  const { grants: all, hasPasskey } = await loadGrantsWithPasskey(env, userId);
+  const grants = all.filter((g) => roleDef(g.role)?.product === product);
+  const dormant = grants.length > 0 && env.ENVIRONMENT === 'production' && !hasPasskey;
   return {
-    roles: grants.map((g) => ({ role: g.role, scopeType: g.scopeType, scopeValue: g.scopeValue })),
-    permissions: Object.fromEntries([...scopesOf(grants)]),
+    roles: dormant ? [] : grants.map((g) => ({ role: g.role, scopeType: g.scopeType, scopeValue: g.scopeValue })),
+    permissions: dormant ? {} : Object.fromEntries([...scopesOf(grants)]),
+    dormant,
   };
 }
 
@@ -276,6 +291,19 @@ export interface GrantInput {
   scopeValue?: string | undefined;
 }
 
+/**
+ * Production only (no-op statement elsewhere): the account holds a staff role and has a passkey → `passkey_required = 1` and a new
+ * `token_version`. Written as ONE statement that does nothing when the conditions are not met, so it can sit in any batch.
+ */
+export function enforcePasskeyStatement(env: Env, userId: string, at: number): D1PreparedStatement {
+  return env.UNIAUTH_DB.prepare(
+    `UPDATE users SET passkey_required = 1, token_version = token_version + 1, updated_at = ?2
+     WHERE id = ?1 AND passkey_required = 0 AND ?3 = 1
+       AND EXISTS (SELECT 1 FROM passkeys WHERE user_id = ?1)
+       AND (is_platform_admin = 1 OR EXISTS (SELECT 1 FROM staff_roles WHERE user_id = ?1))`,
+  ).bind(userId, at, env.ENVIRONMENT === 'production' ? 1 : 0);
+}
+
 const touchesProduct = (role: string): Product | null => roleDef(role)?.product ?? null;
 
 export async function grantRole(env: Env, actorId: string, input: GrantInput): Promise<{ id: string }> {
@@ -302,22 +330,28 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
 
   const at = now();
   let id: string;
+  // Production: a person who holds a staff role and has a passkey must sign in with it (docs/08 A1). Anyone granted a role who already
+  // has one gets `passkey_required` now and every earlier session of theirs ends (it was not backed by the passkey).
+  const enforce = enforcePasskeyStatement(env, input.userId, at);
   if (input.role === 'platform_admin') {
-    const res = await env.UNIAUTH_DB.prepare(
-      'UPDATE users SET is_platform_admin = 1, updated_at = ? WHERE id = ? AND is_platform_admin = 0',
-    )
-      .bind(at, input.userId)
-      .run();
-    if (res.meta.changes === 0) throw new AppError('common.errConflict');
+    const [res] = await env.UNIAUTH_DB.batch([
+      env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1, updated_at = ? WHERE id = ? AND is_platform_admin = 0').bind(
+        at,
+        input.userId,
+      ),
+      enforce,
+    ]);
+    if (res?.meta.changes === 0) throw new AppError('common.errConflict');
     id = platformAdminId(input.userId);
   } else {
     id = uuidv7(at);
-    const res = await env.UNIAUTH_DB.prepare(
-      'INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
-    )
-      .bind(id, input.userId, input.role, scopeType, scopeValue, actorId, at)
-      .run();
-    if (res.meta.changes === 0) throw new AppError('common.errConflict');
+    const [res] = await env.UNIAUTH_DB.batch([
+      env.UNIAUTH_DB.prepare(
+        'INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+      ).bind(id, input.userId, input.role, scopeType, scopeValue, actorId, at),
+      enforce,
+    ]);
+    if (res?.meta.changes === 0) throw new AppError('common.errConflict');
   }
   await audit(env, {
     actorId,

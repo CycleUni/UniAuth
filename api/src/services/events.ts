@@ -1,21 +1,37 @@
 /**
- * UniAuth → product events (docs/02-rpc-api.md §5): one Queue per product, at-least-once, every message has an `eventId`
- * so the consumer can de-duplicate. A failed send never fails the action that caused it: the products also reconcile at
- * refresh (`checkSession`), so an event is the fast path, not the only one. A send the queue refuses is kept in
- * `event_outbox` and sent again by the cron (`drainOutbox`) with the same eventId, until it works or is a week old.
+ * UniAuth → product events (docs/02-rpc-api.md §5, docs/11-standing-sync.md §4, §6): one Queue per product, at-least-once and
+ * unordered. Every event about a person carries that person's whole standing as the receiving product may know it, and its
+ * version; a consumer applies it only when the version is greater than the one it holds, so a duplicate, a late or a re-sent
+ * event does nothing and no event needs a lookup to be understood.
+ *
+ * A failed send never fails the action that caused it: products also read `getStanding` at every refresh, so an event is the fast
+ * path, not the only one. A send the queue refuses is kept in `event_outbox` and sent again by the cron (`drainOutbox`) with the
+ * same eventId and the same (older) snapshot — its version is then simply not newer, and the mirror never goes backwards.
  */
 import type { Env } from '../env';
 import { uuidv7 } from '../lib/ids';
 import { DAY, now } from '../lib/time';
+import type { Restriction, Standing } from '../rpc/types';
+import { isProduct, readStandingRaw, standingFor, type StandingRaw } from './standing';
+import type { Product } from './staff';
 
 export type SchoolMethod = 'email' | 'google' | 'staff' | 'student_id';
 
-export type AuthEvent =
+/** What a caller says happened. `publishEvent` adds the standing, the eventId and the time. */
+export type AuthEventDraft =
   | { type: 'account.deleted'; userId: string }
   | { type: 'account.merged'; requestId: string; fromUserId: string; toUserId: string }
+  /** ok → locked (any kind). */
   | { type: 'account.locked'; userId: string }
+  /** locked → ok: the last sanction in force ended or was lifted. */
+  | { type: 'account.unlocked'; userId: string }
+  /** Already locked, one more sanction. */
+  | { type: 'sanction.created'; userId: string; sanctionId: string; kind: Restriction['kind'] }
+  /** One sanction lifted, others still in force. */
+  | { type: 'sanction.lifted'; userId: string; sanctionId: string }
+  /** Anything else that changed what products see: a staff passkey added or removed, a merge. */
+  | { type: 'standing.changed'; userId: string; reason: 'passkey' | 'resync' }
   | { type: 'school.changed'; version: number }
-  // Per-user school state (docs/06-school-verification.md §8). Signals only: the consumer re-reads `getSchoolStatus`.
   | {
       type: 'school.verified';
       userId: string;
@@ -35,43 +51,90 @@ export type AuthEvent =
       status: 'approved' | 'rejected';
       rejectReason?: string;
     }
-  // A person's staff roles for one product changed (granted, revoked, account gone): drop any cached scopes and ask `getStaffScopes` again.
-  | { type: 'staff.changed'; userId: string; product: 'unibooks' | 'unicou' }
-  | { type: 'consent.changed'; document: string; version: string };
+  // A person's staff roles for one product changed (granted, revoked, account gone).
+  | { type: 'staff.changed'; userId: string; product: Product }
+  /** `publishedAt` is the ordering key: a late older event must not put an older current version back. */
+  | { type: 'consent.changed'; document: string; version: string; publishedAt: number };
 
+/** Events about one person carry a snapshot (merge and the two platform-wide events do not). */
+type WithStanding = Extract<AuthEventDraft, { userId: string }>;
+export type AuthEvent = Exclude<AuthEventDraft, WithStanding> | (WithStanding & { standing: Standing });
 export type AuthEventMessage = AuthEvent & { eventId: string; at: number };
 
 const QUEUES = { unibooks: 'UNIAUTH_EVENTS_UNIBOOKS', unicou: 'UNIAUTH_EVENTS_UNICOU' } as const;
 
-/** Products that know the user (account events), or every product (platform events). */
-async function recipients(env: Env, event: AuthEvent): Promise<(keyof typeof QUEUES)[]> {
-  // Roles belong to one product: only that product hears about them (and it need not have seen the person yet).
+/** Event types that exist only with the standing snapshot (the old consumers ignore unknown types; in `legacy` mode they are not sent). */
+const STANDING_ONLY = new Set<AuthEventDraft['type']>(['account.unlocked', 'sanction.created', 'sanction.lifted', 'standing.changed']);
+
+const hasUser = (e: AuthEventDraft): e is WithStanding => 'userId' in e;
+
+/** Products that must hear: the product a role belongs to, the products that know the person, or every product (platform events). */
+function recipientsOf(event: AuthEventDraft, raw: StandingRaw | null, merged: string[]): Product[] {
   if (event.type === 'staff.changed') return [event.product];
-  const userIds = 'userId' in event ? [event.userId] : 'fromUserId' in event ? [event.fromUserId, event.toUserId] : [];
-  if (userIds.length === 0) return Object.keys(QUEUES) as (keyof typeof QUEUES)[];
-  const marks = userIds.map(() => '?').join(',');
-  const { results } = await env.UNIAUTH_DB.prepare(`SELECT DISTINCT client_id FROM user_products WHERE user_id IN (${marks})`)
-    .bind(...userIds)
-    .all<{ client_id: string }>();
-  return results.map((r) => r.client_id).filter((c): c is keyof typeof QUEUES => c in QUEUES);
+  const names = !hasUser(event) ? (event.type === 'account.merged' ? merged : Object.keys(QUEUES)) : (raw?.products ?? []);
+  return names.filter(isProduct);
 }
 
-export async function publishEvent(env: Env, event: AuthEvent): Promise<string[]> {
-  const message: AuthEventMessage = { ...event, eventId: uuidv7(), at: now() };
+/** The documents a product needs accepted come from its `clients` row (today the product's id); default to its id if the row is missing. */
+const documentOf = (raw: StandingRaw, product: Product) => raw.clients.find((c) => c.id === product)?.consent_document ?? product;
+
+/**
+ * Tell the products. Never throws and never fails the caller: whatever cannot be sent is logged (and kept in the outbox when the
+ * queue refused it).
+ */
+export async function publishEvent(env: Env, event: AuthEventDraft): Promise<string[]> {
+  try {
+    return await publish(env, event);
+  } catch (e) {
+    console.error(`event ${event.type} not published`, e instanceof Error ? e.message : 'unknown');
+    return [];
+  }
+}
+
+async function publish(env: Env, event: AuthEventDraft): Promise<string[]> {
+  const legacy = env.UA_STANDING === 'legacy';
+  if (legacy && STANDING_ONLY.has(event.type)) return [];
+  const at = now();
+  const eventId = uuidv7(at);
   const sent: string[] = [];
-  for (const product of await recipients(env, event)) {
+  const send = async (product: Product, message: AuthEventMessage) => {
     try {
       await env[QUEUES[product]].send(message);
       sent.push(product);
     } catch (e) {
       console.error(`event ${event.type} to ${product} failed`, e instanceof Error ? e.message : 'unknown');
       await env.UNIAUTH_DB.prepare('INSERT OR IGNORE INTO event_outbox (id, product, payload, created_at) VALUES (?, ?, ?, ?)')
-        .bind(message.eventId, product, JSON.stringify(message), message.at)
+        .bind(eventId, product, JSON.stringify(message), at)
         .run()
         .catch(() => undefined); // nothing more to try here; the products still reconcile at refresh
     }
+  };
+
+  if (!hasUser(event)) {
+    // Platform-wide, or a merge (two people, no snapshot): tell the products that know them.
+    const merged = event.type === 'account.merged' ? await productsOf(env, [event.fromUserId, event.toUserId]) : [];
+    for (const product of recipientsOf(event, null, merged)) await send(product, { ...event, eventId, at });
+    return sent;
+  }
+
+  // One batch: the snapshot, the version it belongs to, every product's terms document, and who to tell.
+  const raw = await readStandingRaw(env, event.userId, { allClients: true, recipients: true });
+  for (const product of recipientsOf(event, raw, [])) {
+    if (legacy) {
+      await send(product, { ...event, eventId, at } as AuthEventMessage);
+      continue;
+    }
+    await send(product, { ...event, standing: standingFor(raw, product, documentOf(raw, product)), eventId, at });
   }
   return sent;
+}
+
+async function productsOf(env: Env, userIds: string[]): Promise<string[]> {
+  const marks = userIds.map(() => '?').join(',');
+  const { results } = await env.UNIAUTH_DB.prepare(`SELECT DISTINCT client_id FROM user_products WHERE user_id IN (${marks})`)
+    .bind(...userIds)
+    .all<{ client_id: string }>();
+  return results.map((r) => r.client_id);
 }
 
 const OUTBOX_MAX_AGE = 7 * DAY;

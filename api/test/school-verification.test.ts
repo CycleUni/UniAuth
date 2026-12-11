@@ -266,7 +266,7 @@ describe('school e-mail verification', () => {
     const u = await person({ email: `unb${++n}@ntu.edu.tw` });
     await books().startSchoolEmailVerification({ userId: u.id, eduEmail: u.email });
     events.length = 0;
-    expect(data(await books().unbindSchoolVerification({ userId: u.id, regionCode: 'TW' }))).toEqual({ status: 'unbound' });
+    expect(data(await books().unbindSchoolVerification({ userId: u.id, regionCode: 'TW' }))).toMatchObject({ status: 'unbound' });
     expect(events).toMatchObject([{ type: 'school.verification_revoked', userId: u.id, schoolId: 'TW-NTU', reason: 'unbound' }]);
     const s = data(await books().getSchoolStatus({ userId: u.id }));
     expect(s.verifications[0]).toMatchObject({ active: false, live: false });

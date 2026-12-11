@@ -31,6 +31,8 @@
   "vars": {
     "ENVIRONMENT": "production",
     "SITE_ORIGIN": "https://cycleuni.com",
+    // docs/11-standing-sync.md rollout switch: "mirror" = events carry the standing snapshot; "legacy" = old event shapes only.
+    "UA_STANDING": "mirror",
     "RP_ID": "cycleuni.com",
     "TURNSTILE_SITE_KEY": "TODO_TURNSTILE_SITE_KEY",
     "GOOGLE_CLIENT_IDS": "",

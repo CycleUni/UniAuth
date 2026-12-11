@@ -19,7 +19,7 @@ describe('terms over RPC', () => {
   it('acceptConsents records them and answers what is still missing', async () => {
     const id = await seedUser({ email: 'consent1@example.com' });
     const first = await books().acceptConsents({ userId: id, documents: [{ document: 'cycleuni', version: '2026-12-01' }] });
-    expect(first).toEqual({ ok: true, data: { missing: ['unibooks'] } });
+    expect(first).toMatchObject({ ok: true, data: { missing: ['unibooks'] } });
     const both = await books().acceptConsents({
       userId: id,
       documents: [
@@ -27,7 +27,7 @@ describe('terms over RPC', () => {
         { document: 'unibooks', version: '2026-12-01' },
       ],
     });
-    expect(both).toEqual({ ok: true, data: { missing: [] } });
+    expect(both).toMatchObject({ ok: true, data: { missing: [] } });
     expect(await books().checkSession({ userId: id })).toMatchObject({ ok: true, data: { consentsOutdated: false } });
   });
 

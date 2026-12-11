@@ -7,7 +7,6 @@ import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
 import { currentVersion, DOCUMENTS } from './consents';
 import { publishEvent } from './events';
-import { findById } from './users';
 
 const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 
@@ -72,38 +71,8 @@ export async function getUserDetail(env: Env, id: string) {
   };
 }
 
-/** Account-level lock (not a product ban): ends every session, makes products refuse their next refresh and tells them now. */
-export async function lockUser(env: Env, adminId: string, id: string, reason: string): Promise<void> {
-  if (id === adminId) throw new AppError('common.errConflict', { user: 'self' });
-  const user = await findById(env, id);
-  if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
-  const at = now();
-  await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare(
-      'UPDATE users SET is_active = 0, lock_reason = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?',
-    ).bind(reason.slice(0, 200), at, id),
-    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, id),
-  ]);
-  await audit(env, {
-    actorId: adminId,
-    actorKind: 'admin',
-    action: 'admin.user_locked',
-    targetId: id,
-    detail: { reason: reason.slice(0, 200) },
-  });
-  await publishEvent(env, { type: 'account.locked', userId: id });
-}
-
-export async function unlockUser(env: Env, adminId: string, id: string): Promise<void> {
-  const user = await findById(env, id);
-  if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
-  await env.UNIAUTH_DB.prepare(
-    'UPDATE users SET is_active = 1, lock_reason = NULL, token_version = token_version + 1, updated_at = ? WHERE id = ?',
-  )
-    .bind(now(), id)
-    .run();
-  await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.user_unlocked', targetId: id });
-}
+// Locking, unlocking and the other sanctions: services/sanctions.ts (the old lock/unlock routes are its security_lock shortcut).
+export { lockUser, unlockUser } from './sanctions';
 
 // ── clients ──
 
@@ -339,5 +308,6 @@ export async function publishTerms(env: Env, adminId: string, document: string, 
     ).bind(`terms.${document}`, input.version, at, adminId),
   ]);
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.terms_published', detail: { document, version: input.version } });
-  await publishEvent(env, { type: 'consent.changed', document, version: input.version });
+  // publishedAt is the order products compare: a late older event must not bring an older version back (docs/11 §4).
+  await publishEvent(env, { type: 'consent.changed', document, version: input.version, publishedAt: at });
 }

@@ -8,6 +8,11 @@ import type { Grant, Permission, Scope } from './services/staff';
 export interface Env {
   ENVIRONMENT: 'production' | 'development' | 'test';
   SITE_ORIGIN: string;
+  /**
+   * Rollout switch for docs/11-standing-sync.md. 'mirror' (default): events carry the standing snapshot and the new event types are sent.
+   * 'legacy': events are sent as before (no snapshot, no new types). `getStanding` and the sanctions admin work either way.
+   */
+  UA_STANDING?: 'mirror' | 'legacy';
   /** WebAuthn RP ID (the registrable domain, so passkeys are shared by anything under it). */
   RP_ID: string;
   TURNSTILE_SITE_KEY: string;

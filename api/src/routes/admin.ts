@@ -31,6 +31,7 @@ import {
   revokeSchoolVerification,
 } from '../services/school-review';
 import { deleteSso, getSso, putSso, ssoInput } from '../services/sso';
+import { createSanction, liftSanction, listSanctions, sanctionInput, sanctionKindOf, type SanctionKind } from '../services/sanctions';
 import { adminMe, grantRole, holdsStaffRole, listStaff, regionsOf, revokeGrant, roleCatalogue } from '../services/staff';
 import { AppError } from '../lib/errors';
 
@@ -43,10 +44,15 @@ const numberOrUndefined = (v: string | undefined): number | undefined => {
 const importBody = z.object({ action: z.enum(['preview', 'apply']), items: z.array(z.unknown()).min(1).max(500) });
 
 /** Locking ends a person's powers (no grants for a locked account), so a lower role must not be able to lock staff: that takes `staff.manage`. */
-async function onlyAdminsMayTouchStaff(c: Context<AppEnv>): Promise<void> {
-  if (!c.get('staff').perms.has('staff.manage') && (await holdsStaffRole(c.env, c.req.param('id') ?? ''))) {
+async function onlyAdminsMayTouchStaff(c: Context<AppEnv>, userId: string = c.req.param('id') ?? ''): Promise<void> {
+  if (!c.get('staff').perms.has('staff.manage') && (await holdsStaffRole(c.env, userId))) {
     throw new AppError('common.errForbidden');
   }
+}
+
+/** A security lock takes `users.lock`; a ban or suspension takes `users.ban` (docs/08 C1). The route itself only requires one of them. */
+function mayImpose(c: Context<AppEnv>, kind: SanctionKind): void {
+  if (!c.get('staff').perms.has(kind === 'security_lock' ? 'users.lock' : 'users.ban')) throw new AppError('common.errForbidden');
 }
 
 export const adminRoutes = new Hono<AppEnv>()
@@ -64,6 +70,23 @@ export const adminRoutes = new Hono<AppEnv>()
   .post('/admin/users/:id/unlock', need('users.lock'), async (c) => {
     await onlyAdminsMayTouchStaff(c);
     await unlockUser(c.env, c.get('session').userId, c.req.param('id'));
+    return c.body(null, 204);
+  })
+  // ── sanctions (docs/08 §C): security lock, ban, suspension. The two routes above are the security_lock shortcut. ──
+  .get('/admin/users/:id/sanctions', need('users.read'), async (c) => c.json({ sanctions: await listSanctions(c.env, c.req.param('id')) }))
+  // Tagged users.lock because every holder of users.ban also holds users.lock today; the kind decides the permission checked below.
+  .post('/admin/users/:id/sanctions', need('users.lock'), async (c) => {
+    const body = parse(sanctionInput, await c.req.json());
+    mayImpose(c, body.kind);
+    await onlyAdminsMayTouchStaff(c);
+    return c.json(await createSanction(c.env, c.get('session').userId, c.req.param('id'), body), 201);
+  })
+  .post('/admin/sanctions/:id/lift', need('users.lock'), async (c) => {
+    const { reason } = parse(z.object({ reason: z.string().trim().min(1).max(300) }), await c.req.json());
+    const target = await sanctionKindOf(c.env, c.req.param('id'));
+    mayImpose(c, target.kind);
+    await onlyAdminsMayTouchStaff(c, target.userId);
+    await liftSanction(c.env, c.get('session').userId, c.req.param('id'), reason);
     return c.body(null, 204);
   })
   .get('/admin/clients', need('clients.read'), async (c) => c.json({ clients: await listClients(c.env) }))

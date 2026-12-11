@@ -20,6 +20,8 @@ export const ERROR_CODES = {
   'auth.errSessionExpired': 401,
   'auth.errRecentSignInRequired': 401,
   'auth.errAccountDisabled': 403,
+  /** A ban or suspension (or security lock) is in force; `extra` carries { kind, reasonCode, publicNote, expiresAt, appealUrl }. */
+  'auth.errAccountRestricted': 403,
   'auth.errTurnstileFailed': 400,
   'auth.errInvalidCode': 400,
   'auth.errInvalidRedirect': 400,
@@ -41,6 +43,8 @@ export const ERROR_CODES = {
   'auth.errPasskeyFailed': 401,
   'auth.errPasskeyLimit': 409,
   'auth.errPasskeyNeeded': 409,
+  /** Production: a person who holds a staff role must keep `passkey_required` on and keep a passkey. */
+  'auth.errStaffPasskeyRequired': 409,
   'auth.errPasswordNotSet': 409,
   'users.errEmailTaken': 409,
 

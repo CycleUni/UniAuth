@@ -13,6 +13,62 @@ export const REDIRECT = 'https://unibooks.app/auth/callback';
 const ctx = { waitUntil() {}, passThroughOnException() {} } as never;
 export const books = () => new UniBooksClient(ctx, env);
 export const cou = () => new UniCouClient(ctx, env);
+/** The same bindings with `ENVIRONMENT` set to production: rules that apply only there (dormant staff powers, passkey enforcement). */
+export const production = () => ({ ...env, ENVIRONMENT: 'production' as const }) as typeof env;
+export const booksIn = (e: typeof env) => new UniBooksClient(ctx, e);
+export const couIn = (e: typeof env) => new UniCouClient(ctx, e);
+
+/** Unwrap an RPC Result in a test: the data, or a loud failure naming the error code. */
+export function data<T>(r: { ok: true; data: T } | { ok: false; code: string }): T {
+  if (!r.ok) throw new Error(`expected ok, got ${r.code}`);
+  return r.data;
+}
+
+/** A staff role written straight to D1 (no HTTP, no event): for tests that are not about granting. */
+export async function putRole(userId: string, role: string, scopeType = 'global', scopeValue = ''): Promise<void> {
+  await env.UNIAUTH_DB.prepare(
+    'INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, 1)',
+  )
+    .bind(crypto.randomUUID(), userId, role, scopeType, scopeValue)
+    .run();
+}
+
+/** A passkey row without the ceremony (the standing only looks at whether one exists). */
+export async function putPasskey(userId: string): Promise<string> {
+  const id = `pk-${crypto.randomUUID()}`;
+  await env.UNIAUTH_DB.prepare(
+    "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, name, rp_id, created_at) VALUES (?, ?, 'k', 0, 'singleDevice', 'Test', 'cycleuni.com', 1)",
+  )
+    .bind(id, userId)
+    .run();
+  return id;
+}
+
+export const versionOf = async (userId: string): Promise<number> =>
+  (await env.UNIAUTH_DB.prepare('SELECT standing_version AS v FROM users WHERE id = ?').bind(userId).first<{ v: number }>())?.v ?? -1;
+
+/** Capture the events the queues would get, by product. */
+export function captureEvents() {
+  const out = {
+    books: [] as Record<string, unknown>[],
+    cou: [] as Record<string, unknown>[],
+    all: [] as Record<string, unknown>[],
+    clear() {
+      out.books.length = out.cou.length = out.all.length = 0;
+    },
+  };
+  vi.spyOn(env.UNIAUTH_EVENTS_UNIBOOKS, 'send').mockImplementation((m) => {
+    out.books.push(m);
+    out.all.push(m);
+    return Promise.resolve(undefined as never);
+  });
+  vi.spyOn(env.UNIAUTH_EVENTS_UNICOU, 'send').mockImplementation((m) => {
+    out.cou.push(m);
+    out.all.push(m);
+    return Promise.resolve(undefined as never);
+  });
+  return out;
+}
 
 /** Turnstile answers success for the token "ok" and failure for anything else; nothing else may leave the Worker. */
 export function stubTurnstile(): void {
