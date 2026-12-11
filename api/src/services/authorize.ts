@@ -5,6 +5,7 @@ import { CHALLENGE_RE, VERIFIER_RE, s256 } from '../lib/pkce';
 import { MINUTE, SECOND, now } from '../lib/time';
 import type { AuthContext, AuthUser, ClientId } from '../rpc/types';
 import { audit } from './audit';
+import { readClient, type ClientRow } from './clients';
 import { missingConsents, type ConsentDocument } from './consents';
 import { findById, requireLiveUser, toAuthUser, touchProduct } from './users';
 import type { AuthSession, SchoolClaims } from './sessions';
@@ -12,13 +13,6 @@ import type { AuthSession, SchoolClaims } from './sessions';
 export const CODE_TTL = 60 * SECOND;
 /** `prompt=login` accepts only a sign-in this recent: the page makes the user sign in again, and this is the server-side proof. */
 export const REAUTH_WINDOW = 2 * MINUTE;
-
-interface ClientRow {
-  id: ClientId;
-  redirect_uris: string;
-  consent_document: ConsentDocument;
-  is_active: number;
-}
 
 interface CodeGrant {
   userId: string;
@@ -31,10 +25,9 @@ interface CodeGrant {
   nonce?: string;
 }
 
-async function loadClient(env: Env, id: string): Promise<ClientRow> {
-  const client = await env.UNIAUTH_DB.prepare('SELECT id, redirect_uris, consent_document, is_active FROM clients WHERE id = ?')
-    .bind(id)
-    .first<ClientRow>();
+/** `known` is the row the caller already read in this call (the RPC `run()` guard): no second read. */
+async function loadClient(env: Env, id: string, known?: ClientRow): Promise<ClientRow> {
+  const client = known ?? (await readClient(env, id));
   if (!client || client.is_active !== 1) throw new AppError('auth.errInvalidRedirect');
   return client;
 }
@@ -101,6 +94,7 @@ export async function exchangeCode(
   env: Env,
   clientId: ClientId,
   input: { code: string; codeVerifier: string; redirectUri: string },
+  known?: ClientRow,
 ): Promise<ExchangeResult> {
   if (!VERIFIER_RE.test(input.codeVerifier)) throw new AppError('auth.errInvalidCode');
   const raw = await (await codeStub(env, input.code)).take();
@@ -114,7 +108,7 @@ export async function exchangeCode(
   if (!row || row.deleted_at !== null) throw new AppError('auth.errInvalidCode');
   if (row.is_active !== 1) throw new AppError('auth.errAccountDisabled');
 
-  const client = await loadClient(env, clientId);
+  const client = await loadClient(env, clientId, known);
   const isNewToProduct = await touchProduct(env, row.id, clientId, now());
   await audit(env, { actorId: row.id, actorKind: 'client', clientId, action: 'auth.code_exchanged' });
   return {

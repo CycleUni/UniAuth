@@ -12,6 +12,7 @@ import { AppError, ok, toResult, type Result } from '../lib/errors';
 import { now } from '../lib/time';
 import { chunk, normalizeEmail, parse } from '../lib/validate';
 import { exchangeCode, type ExchangeResult } from '../services/authorize';
+import { readClient, type ClientRow } from '../services/clients';
 import { acceptConsent, currentVersion, DOCUMENTS, missingConsents, type ConsentDocument } from '../services/consents';
 import { passwordSignIn, recordSignIn } from '../services/signin';
 import {
@@ -198,22 +199,22 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * product saw and must match one of them exactly or SITE_ORIGIN. Discoverable credentials, user verification required.
    */
   passkeyLoginOptions(input: unknown): Promise<Result<{ challengeId: string; options: unknown }>> {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(passkeyOptionsInput, input ?? {});
       await ipLimit(this.env, i.clientIp);
-      return loginOptions(this.env, { clientId: this.clientId, origin: i.origin });
+      return loginOptions(this.env, { clientId: this.clientId, origin: i.origin, allowedOrigins: client.allowed_origins });
     });
   }
 
   /** A passkey alone signs in (possession plus user verification), also for accounts that require one as the second step. */
   signInWithPasskey(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(passkeySignInInput, input);
       await ipLimit(this.env, i.clientIp);
       const user = await loginWithPasskey(
         this.env,
         { challengeId: i.challengeId, response: asAuthentication(i.response) },
-        { clientId: this.clientId, origin: i.origin },
+        { clientId: this.clientId, origin: i.origin, allowedOrigins: client.allowed_origins },
       );
       await recordSignIn(this.env, user, ['passkey'], { ip: i.clientIp });
       return this.productResult(user, 'passkey');
@@ -226,22 +227,26 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   }
 
   passkeyRegistrationOptions(input: unknown) {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(passkeyRegOptionsInput, input);
       await keyLimit(this.env, `passkey:${i.userId}`);
-      return registrationOptionsFor(this.env, i.userId, { clientId: this.clientId, origin: i.origin });
+      return registrationOptionsFor(this.env, i.userId, {
+        clientId: this.clientId,
+        origin: i.origin,
+        allowedOrigins: client.allowed_origins,
+      });
     });
   }
 
   verifyPasskeyRegistration(input: unknown) {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(passkeyRegVerifyInput, input);
       await keyLimit(this.env, `passkey:${i.userId}`);
       return verifyRegistrationFor(
         this.env,
         i.userId,
         { challengeId: i.challengeId, response: asRegistration(i.response), name: i.name, locale: i.locale },
-        { clientId: this.clientId, origin: i.origin },
+        { clientId: this.clientId, origin: i.origin, allowedOrigins: client.allowed_origins },
       );
     });
   }
@@ -307,13 +312,13 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** A campus Google account proves the address (verified against this product's `google_audiences`). */
   verifySchoolEmailWithGoogle(input: unknown) {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(schoolGoogleInput, input);
       return verifySchoolEmailWithGoogle(this.env, this.clientId, {
         userId: i.userId,
         credential: i.credential,
         nonce: i.nonce,
-        audiences: (await this.audiences()).google,
+        audiences: this.audiences(client).google,
       });
     });
   }
@@ -350,13 +355,12 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   }
 
   /** Every call runs for an active product only (a deactivated client is refused at once), and turns AppError into a Result. */
-  private run<T>(fn: () => Promise<T>): Promise<Result<T>> {
+  private run<T>(fn: (client: ClientRow) => Promise<T>): Promise<Result<T>> {
     return toResult(async () => {
-      const row = await this.env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM clients WHERE id = ? AND is_active = 1')
-        .bind(this.clientId)
-        .first();
-      if (!row) throw new AppError('common.errForbidden');
-      return fn();
+      // The one read of this product's row in this call: `fn` gets it, so audiences, origins, documents and redirect URIs cost nothing more.
+      const client = await readClient(this.env, this.clientId);
+      if (!client || client.is_active !== 1) throw new AppError('common.errForbidden');
+      return fn(client);
     });
   }
 
@@ -371,11 +375,8 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     };
   }
 
-  private async audiences(): Promise<Record<Provider, string[]>> {
-    const row = await this.env.UNIAUTH_DB.prepare('SELECT google_audiences, apple_audiences FROM clients WHERE id = ? AND is_active = 1')
-      .bind(this.clientId)
-      .first<{ google_audiences: string; apple_audiences: string }>();
-    return { google: JSON.parse(row?.google_audiences ?? '[]') as string[], apple: JSON.parse(row?.apple_audiences ?? '[]') as string[] };
+  private audiences(client: ClientRow): Record<Provider, string[]> {
+    return { google: JSON.parse(client.google_audiences) as string[], apple: JSON.parse(client.apple_audiences) as string[] };
   }
 
   /**
@@ -383,9 +384,9 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * this product's own audiences. A 409 mismatch carries `extra.rebindToken` for `rebind`.
    */
   signInWithIdToken(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(idTokenInput, input);
-      const audiences = (await this.audiences())[i.provider];
+      const audiences = this.audiences(client)[i.provider];
       const { user } = await idTokenSignIn(this.env, {
         provider: i.provider,
         credential: i.credential,
@@ -401,12 +402,12 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Move a Google/Apple binding after a mismatch, proven with one of the account's existing sign-in methods. */
   rebind(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(rebindInput, input);
       const user = await rebind(this.env, {
         rebindToken: i.rebindToken,
         proof: i.proof,
-        audiences: await this.audiences(),
+        audiences: this.audiences(client),
         ip: i.clientIp,
         clientId: this.clientId,
       });
@@ -446,7 +447,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Web and native SSO: redeem the one-time code the browser brought back from /account/authorize. */
   exchangeCode(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run(() => exchangeCode(this.env, this.clientId, parse(exchangeInput, input)));
+    return this.run((client) => exchangeCode(this.env, this.clientId, parse(exchangeInput, input), client));
   }
 
   /** Call at refresh-token rotation: ban/locked/deleted status, token version, outdated terms, fresh profile mirror. */
@@ -478,8 +479,8 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** The documents this product needs accepted, with their current versions (what to show before calling acceptConsents). */
   getTerms(): Promise<Result<{ documents: { document: ConsentDocument; version: string }[] }>> {
-    return this.run(async () => {
-      const documents = await this.requiredDocuments();
+    return this.run(async (client) => {
+      const documents = this.requiredDocuments(client);
       return {
         documents: await Promise.all(documents.map(async (document) => ({ document, version: await currentVersion(this.env, document) }))),
       };
@@ -492,9 +493,9 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * Answers what is still missing.
    */
   acceptConsents(input: unknown): Promise<Result<{ missing: ConsentDocument[] }>> {
-    return this.run(async () => {
+    return this.run(async (client) => {
       const i = parse(consentsInput, input);
-      const allowed = await this.requiredDocuments();
+      const allowed = this.requiredDocuments(client);
       if (i.documents.some((d) => !allowed.includes(d.document))) throw new AppError('common.errForbidden');
       const user = await this.env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM users WHERE id = ? AND deleted_at IS NULL AND is_active = 1')
         .bind(i.userId)
@@ -505,11 +506,8 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     });
   }
 
-  private async requiredDocuments(): Promise<[ConsentDocument, ConsentDocument]> {
-    const row = await this.env.UNIAUTH_DB.prepare('SELECT consent_document FROM clients WHERE id = ?')
-      .bind(this.clientId)
-      .first<{ consent_document: ConsentDocument }>();
-    return ['cycleuni', row?.consent_document ?? this.clientId];
+  private requiredDocuments(client: ClientRow): [ConsentDocument, ConsentDocument] {
+    return ['cycleuni', client.consent_document];
   }
 
   /** The shared school registry. With `since` (a version from an earlier answer) only what changed, inactive schools included. */

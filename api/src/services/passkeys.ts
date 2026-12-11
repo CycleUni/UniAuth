@@ -95,9 +95,14 @@ export async function allowedOrigins(env: Env, clientId?: string): Promise<strin
 }
 
 /** `origin` unset means SITE_ORIGIN (the HTTP routes). Anything outside the allowed set is refused. */
-async function resolveOrigin(env: Env, clientId: string | undefined, origin: string | undefined): Promise<string> {
-  const target = origin ?? env.SITE_ORIGIN;
-  if (!(await allowedOrigins(env, clientId)).includes(target)) throw new AppError('common.errForbiddenOrigin');
+async function resolveOrigin(env: Env, caller: Caller): Promise<string> {
+  const target = caller.origin ?? env.SITE_ORIGIN;
+  // An RPC call already holds the product's row (its `run()` guard): its `allowed_origins` spares a second read.
+  const allowed =
+    caller.clientId && caller.allowedOrigins !== undefined
+      ? [env.SITE_ORIGIN, ...(JSON.parse(caller.allowedOrigins) as string[])]
+      : await allowedOrigins(env, caller.clientId);
+  if (!allowed.includes(target)) throw new AppError('common.errForbiddenOrigin');
   return target;
 }
 
@@ -105,6 +110,8 @@ async function resolveOrigin(env: Env, clientId: string | undefined, origin: str
 export interface Caller {
   clientId?: string | undefined;
   origin?: string | undefined;
+  /** The client's `allowed_origins` JSON as the RPC guard already read it (only with `clientId`). */
+  allowedOrigins?: string | undefined;
 }
 
 interface PasskeyRow {
@@ -148,7 +155,7 @@ export async function registrationOptions(env: Env, session: AuthSession) {
 
 /** The shared part; the HTTP wrapper checked the session's recency, a product checks its own. */
 export async function registrationOptionsFor(env: Env, userId: string, caller: Caller) {
-  await resolveOrigin(env, caller.clientId, caller.origin);
+  await resolveOrigin(env, caller);
   const user = await requireLiveUser(env, userId);
   const own = (await env.UNIAUTH_DB.prepare(`SELECT ${PK} FROM passkeys WHERE user_id = ?`).bind(user.id).all<PasskeyRow>()).results;
   if (own.length >= MAX_PASSKEYS) throw new AppError('auth.errPasskeyLimit');
@@ -180,7 +187,7 @@ export async function verifyRegistrationFor(
   input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined } & LangHint,
   caller: Caller,
 ) {
-  const expectedOrigin = await resolveOrigin(env, caller.clientId, caller.origin);
+  const expectedOrigin = await resolveOrigin(env, caller);
   const user = await requireLiveUser(env, userId);
   const c = await takeChallenge(env, input.challengeId, 'reg');
   if (c.userId !== user.id) throw new AppError('auth.errPasskeyChallenge');
@@ -284,7 +291,7 @@ export async function setPasskeyRequired(env: Env, session: AuthSession, on: boo
 // ── sign-in ──
 
 export async function loginOptions(env: Env, caller: Caller = {}) {
-  await resolveOrigin(env, caller.clientId, caller.origin);
+  await resolveOrigin(env, caller);
   const options = await generateAuthenticationOptions({ rpID: env.RP_ID, userVerification: 'required', allowCredentials: [] });
   return { challengeId: await putChallenge(env, { type: 'auth', challenge: options.challenge }), options };
 }
@@ -333,7 +340,7 @@ export async function loginWithPasskey(
   input: { challengeId: string; response: AuthenticationResponseJSON },
   caller: Caller = {},
 ): Promise<UserRow> {
-  const expectedOrigin = await resolveOrigin(env, caller.clientId, caller.origin); // before the challenge is spent
+  const expectedOrigin = await resolveOrigin(env, caller); // before the challenge is spent
   const c = await takeChallenge(env, input.challengeId, 'auth');
   return (await checkAssertion(env, input.response, c.challenge, expectedOrigin)).user;
 }
