@@ -76,6 +76,24 @@ describe("role names and error codes", () => {
   });
 });
 
+describe("sanctions panel texts", () => {
+  const api = Object.values(import.meta.glob("../../api/src/services/sanctions.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>)[0] ?? "";
+  const listOf = (name: string) => [...(api.match(new RegExp(`export const ${name} = \\[([^\\]]*)\\]`))?.[1] ?? "").matchAll(/'(\w+)'/g)].map((m) => m[1]!);
+  const page = Object.values(import.meta.glob("../src/scripts/users.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>)[0] ?? "";
+  const mapOf = (name: string) => Object.fromEntries([...(page.match(new RegExp(`const ${name} = \\{([^}]*)\\}`))?.[1] ?? "").matchAll(/(\w+): "(\w+)"/g)].map((m) => [m[1]!, m[2]!]));
+  it("has a label for every reason code and kind the API accepts, in every language", () => {
+    const reasons = listOf("REASON_CODES");
+    const kinds = listOf("KINDS");
+    expect(reasons.length).toBeGreaterThanOrEqual(7);
+    expect(kinds).toEqual(["security_lock", "ban", "suspension"]);
+    for (const [names, map] of [[reasons, mapOf("REASON_KEY")], [kinds, mapOf("KIND_KEY")]] as const)
+      for (const n of names) for (const lang of LANGS) expect([lang, n, DICTS[lang][map[n] ?? "missing"]]).not.toEqual([lang, n, undefined]);
+  });
+  it("words the person-facing restriction texts too (web dictionaries, shared)", () => {
+    for (const lang of LANGS) for (const k of ["errAccountRestricted", "errStaffPasskeyRequired"]) expect([lang, k, DICTS[lang][k]]).not.toEqual([lang, k, undefined]);
+  });
+});
+
 describe("permissions", () => {
   const me = { permissions: { "student_id.review": { global: false, regions: ["TW", "HK"], schools: [] }, "users.read": { global: true, regions: [], schools: [] } } };
   it("can() looks the permission up", () => {

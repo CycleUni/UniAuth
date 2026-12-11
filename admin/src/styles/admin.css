@@ -353,6 +353,41 @@ dialog.drawer h3 {
   font-weight: 700;
   letter-spacing: 0.04em;
 }
+/* Sanctions panel in the user drawer: one ruled block per sanction, a plain disclosure for the add form. */
+.sanction {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.sanction + .sanction,
+.sanctions > * + * {
+  margin-top: var(--space-3);
+}
+.sanction-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.sanction .actions {
+  margin-top: var(--space-3);
+}
+.sanction-add > summary {
+  min-height: 36px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.sanction-add > form {
+  margin-top: var(--space-3);
+}
+.sanction-add [hidden] {
+  display: none;
+}
+.sanction dd {
+  overflow-wrap: anywhere;
+}
 dialog.narrow {
   max-width: 440px;
 }

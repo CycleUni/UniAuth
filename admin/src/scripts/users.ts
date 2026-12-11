@@ -27,12 +27,36 @@ interface Detail {
   audit: { id: string; at: number; action: string; actor_id: string | null; detail_json: string | null }[];
 }
 
+interface Sanction {
+  id: string;
+  kind: "security_lock" | "ban" | "suspension";
+  reasonCode: string;
+  publicNote: string | null;
+  internalNote: string | null;
+  appealUrl: string | null;
+  startsAt: number;
+  expiresAt: number | null;
+  createdBy: string | null;
+  liftedAt: number | null;
+  liftedBy: string | null;
+  liftReason: string | null;
+  inForce: boolean;
+}
+// A suspension never lasts longer than this; the server refuses more (api/src/services/sanctions.ts MAX_SUSPENSION).
+const KIND_KEY = { security_lock: "sanctionKindLock", ban: "sanctionKindBan", suspension: "sanctionKindSuspension" } as const;
+const REASON_KEY = { security: "reasonSecurity", fraud: "reasonFraud", harassment: "reasonHarassment", spam: "reasonSpam", illegal: "reasonIllegal", tos: "reasonTos", other: "reasonOther" } as const;
+const kindText = (k: string): string => t((KIND_KEY as Record<string, string>)[k] ?? "sanctionKindBan");
+const reasonText = (c: string): string => ((REASON_KEY as Record<string, string>)[c] ? t((REASON_KEY as Record<string, string>)[c]!) : c);
+
 const me = await begin("users", "users.read");
 const msg = $("#msg");
 const items = $("#items");
 const panel = drawer();
 let rows: Row[] | undefined;
-let open: { id: string; detail: Detail } | undefined;
+let open: { id: string; detail: Detail; sanctions: Sanction[] | undefined } | undefined;
+let liftTarget: Sanction | undefined;
+// What the add form held when the drawer last drew, so a language change redraws without losing typed text.
+let draft: Record<string, string> = {};
 let loadedQuery = "";
 
 const stateOf = (r: Row) => (r.deleted ? badge(t("userDeleted"), "bad") : r.isActive ? badge(t("stateActive"), "ok") : badge(t("userLocked"), "bad"));
@@ -106,6 +130,7 @@ function renderDetail(): void {
     for (const x of texts) ul.append(el("li", x));
     return ul;
   };
+  if (!deleted) body.append(el("h3", t("sanctionsTitle")), sanctionsPanel(u, open.sanctions));
   section("userIdentities", list(identities.map((i) => [i.provider, i.school_id, i.email].filter(Boolean).join(", "))));
   section("userProducts", list(products.map((p) => `${p.client_id}, ${t("lastActive", { time: fmtTime(p.last_seen_at) })}`)));
   section("userConsents", list(consents.map((c) => `${c.document} ${c.version}, ${fmtTime(c.accepted_at)}`)));
@@ -113,16 +138,159 @@ function renderDetail(): void {
 
   if (can(me, "users.lock") && !deleted && u.id !== me.user.id) {
     const actions = el("div", undefined, "actions");
+    // The old shortcut lifts security locks only; with nothing but a ban or suspension in force it would only answer "conflict".
+    const shortcutLifts = !open.sanctions || !open.sanctions.some((x) => x.inForce) || open.sanctions.some((x) => x.inForce && x.kind === "security_lock");
     if (u.is_active) actions.append(button(t("lock"), () => lock.open(t("lockConfirm", { user: String(u.email) })), "danger"));
-    else actions.append(button(t("unlock"), () => void unlockUser(String(u.id)), "secondary"));
-    body.append(el("h3", t("userActions")), actions);
+    else if (shortcutLifts) actions.append(button(t("unlock"), () => void unlockUser(String(u.id)), "secondary"));
+    if (actions.children.length) body.append(el("h3", t("userActions")), actions);
   }
   $("#drawer-title").textContent = t("userDetail");
 }
 
+/** A sanction needs `users.lock` for a security lock and `users.ban` for a ban or suspension (the server checks again). */
+const mayImpose = (kind: Sanction["kind"]): boolean => can(me, kind === "security_lock" ? "users.lock" : "users.ban");
+const stateOfSanction = (x: Sanction): { text: string; tone?: "bad" } =>
+  x.liftedAt !== null ? { text: x.liftReason === "expired" ? t("sanctionStateExpired") : t("sanctionStateLifted") } : x.inForce ? { text: t("sanctionStateActive"), tone: "bad" } : { text: t("sanctionStateExpired") };
+
+function sanctionCard(x: Sanction, u: Record<string, string | number | null>): HTMLElement {
+  const card = el("section", undefined, "sanction");
+  const head = el("div", undefined, "sanction-head");
+  const st = stateOfSanction(x);
+  head.append(el("strong", `${kindText(x.kind)}, ${reasonText(x.reasonCode)}`), badge(st.text, st.tone));
+  card.append(head);
+  const facts = el("dl", undefined, "facts");
+  if (x.kind !== "security_lock") fact(facts, t("sanctionPublic"), x.publicNote ?? t("sanctionNoNote"));
+  // Staff only: the API sends it to users.read holders and never to the person, a product or the audit trail.
+  fact(facts, t("sanctionInternal"), x.internalNote ?? t("sanctionNoNote"));
+  if (x.appealUrl) {
+    const a = el("a", x.appealUrl);
+    a.href = x.appealUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    fact(facts, t("sanctionAppeal"), a);
+  }
+  fact(facts, t("sanctionStarts"), fmtTime(x.startsAt));
+  fact(facts, t("sanctionEnds"), x.expiresAt ? fmtTime(x.expiresAt) : t("sanctionNoEnd"));
+  if (x.createdBy) fact(facts, t("sanctionBy"), code(x.createdBy));
+  if (x.liftedAt !== null) fact(facts, t("sanctionLiftedAt"), [fmtTime(x.liftedAt), x.liftReason && x.liftReason !== "expired" ? x.liftReason : ""].filter(Boolean).join(", "));
+  card.append(facts);
+  if (x.liftedAt === null && x.inForce && mayImpose(x.kind) && u.id !== me.user.id) {
+    const actions = el("div", undefined, "actions");
+    actions.append(button(t("sanctionLift"), () => { liftTarget = x; lift.open(t("sanctionLiftConfirm", { user: String(u.email), kind: kindText(x.kind) })); }, "danger small"));
+    card.append(actions);
+  }
+  return card;
+}
+
+function sanctionsPanel(u: Record<string, string | number | null>, list: Sanction[] | undefined): HTMLElement {
+  const box = el("div", undefined, "sanctions");
+  if (!list) box.append(el("p", t("sanctionsLoadFailed"), "msg error"));
+  else if (!list.length) box.append(el("p", t("sanctionsEmpty"), "muted"));
+  else for (const x of list) box.append(sanctionCard(x, u));
+  const kinds = (["security_lock", "ban", "suspension"] as const).filter(mayImpose);
+  if (kinds.length && u.id !== me.user.id) box.append(sanctionForm(u, kinds));
+  return box;
+}
+
+function field(id: string, labelKey: string, control: HTMLElement, hintKey?: string): HTMLElement {
+  const wrap = el("div", undefined, "field");
+  const label = el("label", t(labelKey));
+  label.htmlFor = id;
+  control.id = id;
+  wrap.append(label, control);
+  if (hintKey) wrap.append(el("p", t(hintKey), "hint"));
+  return wrap;
+}
+
+function sanctionForm(u: Record<string, string | number | null>, kinds: readonly Sanction["kind"][]): HTMLElement {
+  const details = el("details", undefined, "sanction-add");
+  details.open = Object.keys(draft).length > 0;
+  details.append(el("summary", t("sanctionAdd")));
+  const form = el("form", undefined, "stack");
+  form.noValidate = true;
+  const kind = el("select");
+  for (const k of kinds) kind.append(new Option(kindText(k), k));
+  const reason = el("select");
+  const note = el("textarea");
+  note.rows = 3;
+  note.maxLength = 300;
+  const internal = el("textarea");
+  internal.rows = 3;
+  internal.maxLength = 1000;
+  const expires = el("input");
+  expires.type = "datetime-local";
+  const appeal = el("input");
+  appeal.type = "url";
+  appeal.maxLength = 500;
+  appeal.placeholder = "https://";
+  appeal.autocomplete = "off";
+  const fNote = field("s-note", "sanctionPublicNote", note, "sanctionPublicNoteHint");
+  const fExpires = field("s-expires", "sanctionExpiry", expires, "sanctionExpiryHint");
+  const fAppeal = field("s-appeal", "sanctionAppealUrl", appeal);
+  const lockHint = el("p", t("sanctionLockHint"), "hint");
+  const fail = el("p", undefined, "msg");
+  fail.setAttribute("role", "alert");
+  // Only what applies to the kind is shown: a lock has no public text, a suspension alone has an end.
+  const sync = () => {
+    const k = kind.value;
+    reason.replaceChildren(...Object.keys(REASON_KEY).filter((c) => (c === "security") === (k === "security_lock")).map((c) => new Option(reasonText(c), c)));
+    fNote.hidden = fAppeal.hidden = k === "security_lock";
+    fExpires.hidden = k !== "suspension";
+    lockHint.hidden = k !== "security_lock";
+  };
+  kind.addEventListener("change", sync);
+  const submit = el("button", t("sanctionCreate"), "danger");
+  submit.type = "submit";
+  form.append(field("s-kind", "sanctionKind", kind), field("s-reason", "sanctionReason", reason), lockHint, fNote, field("s-internal", "sanctionInternalNote", internal), fExpires, fAppeal, fail, submit);
+  const saved = draft;
+  if (saved.kind && kinds.includes(saved.kind as Sanction["kind"])) kind.value = saved.kind;
+  sync();
+  if (saved.reason) reason.value = saved.reason;
+  note.value = saved.note ?? "";
+  internal.value = saved.internal ?? "";
+  expires.value = saved.expires ?? "";
+  appeal.value = saved.appeal ?? "";
+  const keep = () => (draft = { kind: kind.value, reason: reason.value, note: note.value, internal: internal.value, expires: expires.value, appeal: appeal.value });
+  form.addEventListener("input", keep);
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const k = kind.value as Sanction["kind"];
+    const body: Record<string, unknown> = { kind: k, reasonCode: reason.value };
+    if (k !== "security_lock") {
+      if (!note.value.trim()) return show(fail, t("sanctionNoteRequired"), "error");
+      body.publicNote = note.value.trim();
+      if (appeal.value.trim()) body.appealUrl = appeal.value.trim();
+    }
+    if (internal.value.trim()) body.internalNote = internal.value.trim();
+    if (k === "suspension") {
+      const end = expires.value ? new Date(expires.value).getTime() : NaN;
+      if (Number.isNaN(end)) return show(fail, t("sanctionExpiryRequired"), "error");
+      body.expiresAt = end;
+    }
+    if (!confirm(t("sanctionConfirm", { user: String(u.email), kind: kindText(k) }))) return;
+    submit.disabled = true;
+    api("POST", `/admin/users/${encodeURIComponent(String(u.id))}/sanctions`, body)
+      .then(() => {
+        draft = {};
+        return refresh(t("sanctionCreated"));
+      })
+      .catch((e: unknown) => {
+        show(fail, errorText(e), "error");
+        submit.disabled = false;
+      });
+  });
+  details.append(form);
+  return details;
+}
+
 async function openDetail(id: string): Promise<void> {
   try {
-    open = { id, detail: await api<Detail>("GET", `/admin/users/${encodeURIComponent(id)}`) };
+    const [detail, sanctions] = await Promise.all([
+      api<Detail>("GET", `/admin/users/${encodeURIComponent(id)}`),
+      api<{ sanctions: Sanction[] }>("GET", `/admin/users/${encodeURIComponent(id)}/sanctions`).then((r) => r.sanctions, () => undefined),
+    ]);
+    if (open?.id !== id) draft = {};
+    open = { id, detail, sanctions };
   } catch (e) {
     return show(msg, errorText(e), "error");
   }
@@ -136,6 +304,17 @@ const lock = reasonDialog(
     if (!open) return;
     await api("POST", `/admin/users/${encodeURIComponent(open.id)}/lock`, { reason });
     await refresh(t("lockedDone"));
+  },
+  errorText,
+  () => t("reasonRequired"),
+);
+
+const lift = reasonDialog(
+  "lift",
+  async (reason) => {
+    if (!liftTarget) return;
+    await api("POST", `/admin/sanctions/${encodeURIComponent(liftTarget.id)}/lift`, { reason });
+    await refresh(t("sanctionLiftedDone"));
   },
   errorText,
   () => t("reasonRequired"),
@@ -165,7 +344,10 @@ $("#filters").addEventListener("submit", (ev) => {
   ev.preventDefault();
   void search();
 });
-panel.dlg.addEventListener("close", () => (open = undefined));
+panel.dlg.addEventListener("close", () => {
+  open = undefined;
+  draft = {};
+});
 onLangChange(() => {
   show(msg, "");
   renderList();
