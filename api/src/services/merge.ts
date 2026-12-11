@@ -18,6 +18,8 @@ import { deleteRequestImage } from './school-verification';
 import { productsWithRoles, staffPurgeStatements } from './staff';
 import { requireLiveUser } from './users';
 
+/** A sanction row that is in force at ?1 (not lifted, not yet ended). */
+const IN_FORCE = '(s.lifted_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > ?1))';
 const TOKEN_TTL = 10 * MINUTE;
 export const REQUEST_TTL = HOUR;
 const key = async (token: string) => `merge:${await sha256Hex(token)}`;
@@ -50,11 +52,17 @@ export async function requestMerge(
   if (grant.toUserId !== session.userId) throw new AppError('auth.errTokenInvalid');
   await env.UNIAUTH_KV.delete(await key(mergeToken));
   const to = await requireLiveUser(env, grant.toUserId);
-  const from = await env.UNIAUTH_DB.prepare('SELECT id, is_active, deleted_at, passkey_required FROM users WHERE id = ?')
-    .bind(grant.fromUserId)
-    .first<{ id: string; is_active: number; deleted_at: number | null; passkey_required: number }>();
+  const from = await env.UNIAUTH_DB.prepare(
+    `SELECT id, is_active, deleted_at, passkey_required,
+            (SELECT COUNT(*) FROM account_sanctions s WHERE s.user_id = users.id AND ${IN_FORCE}) AS sanctions
+       FROM users WHERE id = ?2`,
+  )
+    .bind(now(), grant.fromUserId)
+    .first<{ id: string; is_active: number; deleted_at: number | null; passkey_required: number; sanctions: number }>();
   if (!from || from.deleted_at !== null || from.id === to.id) throw new AppError('auth.errTokenInvalid');
-  if (from.is_active !== 1) throw new AppError('auth.errAccountDisabled');
+  // A sanction must not be shed by merging the sanctioned account away: refuse (is_active = 0 already says so; the row count is the
+  // second line, should the two ever disagree). A sanction that arrives while the request waits for a product is carried over in commit().
+  if (from.is_active !== 1 || from.sanctions > 0) throw new AppError('auth.errAccountDisabled');
   // A passkey-protected account is not absorbed on the strength of a Google or Apple token alone.
   if (from.passkey_required === 1) throw new AppError('auth.errPasskeyNeeded');
   const open = await env.UNIAUTH_DB.prepare(
@@ -192,6 +200,21 @@ async function commit(env: Env, requestId: string): Promise<void> {
     ).bind(`merged-${from}@deleted.invalid`, at, at, from),
     env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, from),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(from),
+    // A sanction in force on the retired account moves to the surviving one (the person is the same): a ban, suspension or lock cannot be
+    // shed by merging. Only reachable when it was imposed after the request was made (requestMerge refuses a sanctioned account);
+    // lifted and ended ones stay behind as history. The surviving account is switched off like createSanction does.
+    env.UNIAUTH_DB.prepare(
+      `INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, expires_at, created_by, created_at)
+       SELECT 'merge-' || lower(hex(randomblob(8))), ?1, kind, reason_code, public_note, internal_note, appeal_url, starts_at, expires_at, created_by, ?3
+       FROM account_sanctions s WHERE s.user_id = ?2 AND ${IN_FORCE.replace('?1', '?3')}`,
+    ).bind(to, from, at),
+    env.UNIAUTH_DB.prepare(
+      `UPDATE users SET is_active = 0, token_version = token_version + 1, updated_at = ?2
+       WHERE id = ?1 AND is_active = 1 AND EXISTS (SELECT 1 FROM account_sanctions s WHERE s.user_id = ?1 AND ${IN_FORCE.replace('?1', '?2')})`,
+    ).bind(to, at),
+    env.UNIAUTH_DB.prepare(
+      'UPDATE auth_sessions SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id = ?1 AND is_active = 0)',
+    ).bind(to, at),
     // standing_version too, explicitly: the resync event below must carry a version newer than any the products hold, even when nothing moved.
     env.UNIAUTH_DB.prepare('UPDATE users SET updated_at = ?, standing_version = standing_version + 1 WHERE id = ?').bind(at, to),
     // Last, in the same transaction: if any move fails the request stays pending and can be retried.

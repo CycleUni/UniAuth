@@ -211,7 +211,7 @@ describe('write-site inventory', () => {
       'services/consents.ts': 1,
       'services/idsignin.ts': 1,
       'services/invites.ts': 8, // the stale-account cleanup deletes the user's sanctions with the user: no standing to mirror
-      'services/merge.ts': 10,
+      'services/merge.ts': 12, // + the sanction carry-over (insert on the survivor, switch it off); the final standing_version bump covers both
       'services/passkeys.ts': 6,
       'services/profile.ts': 10,
       'services/sanctions.ts': 9,
