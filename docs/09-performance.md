@@ -1,8 +1,25 @@
 # 低負載最佳化：Worker 呼叫、D1 往返與列數的盤點與計畫
 
-> 狀態：**審計與計畫，沒有任何程式變更。** 範圍：UniAuth `api/`、`web/`、`admin/`；UniBooks `server/`（分支 `feat/uniauth-integration`）；UniCou `api/`（同名分支，目前請求路徑上不呼叫 UniAuth，見 §3.9）。
+> 狀態：**審計與計畫，沒有任何程式變更；§10 的政策題已由 Claude 依使用者的委託（判準：低負載）代為決定，見下方「決定表」，使用者可推翻。** 範圍：UniAuth `api/`、`web/`、`admin/`；UniBooks `server/`（分支 `feat/uniauth-integration`）；UniCou `api/`（同名分支，目前請求路徑上不呼叫 UniAuth，見 §3.9）。
 > 目標（使用者）：減少 Cloudflare Worker 呼叫、subrequest、D1 查詢與往返（`db.batch`、少語句、避免 N+1），**不犧牲正確性與安全**。
 > 讀法：每個發現有「位置／現況成本／提案／節省／風險／測試／優先級」。P0＝大且安全，P1＝中等或要改 schema／需政策決定，P2＝小或要先量測。§1 是結論，§9 是分階段計畫（可分給不同 agent，附檔案歸屬），§10 是要使用者決定的政策題。
+
+## 決定表（decided by Claude on 2026-12-11, user may override）
+
+> 使用者把 §10 的政策題與其他開放項目委託給我們，判準是**低負載（最少 Worker 呼叫與 D1 往返）**。**§5 選項 C（產品本地投影）採用**，完整設計在 [11-standing-sync.md](11-standing-sync.md)；它**取代**選項 A（否定快取、`getStanding` 當 per-request 快取）與每請求 60 秒快取（UniBooks `uniauthStanding.ts`、`staffAuthority.ts`）。
+> 題號對照：委託清單的編號與 §10 不完全一致，下表**以內容對應**——Q1–Q4 同 §10；委託的「學校 `/me`」＝§10 Q5；「audit」＝§10 Q7；「`/me` 限流、取樣、`allowed_origins`」＝§10 Q8＋Q6（§10 沒有 Q9）。
+
+| # | 決定 | 一行理由 |
+| --- | --- | --- |
+| **Q1**（鎖定在產品生效的時限）| 事件遞送時間（Queue 5 秒批次內，**所有 isolate 同時**，因為寫進產品 D1 的使用者列）；事件完全遺失時上限＝下一次 refresh（≤15 分鐘）。產品本地停權維持每請求即時 | 請求路徑 0 RPC；比現況（其他 isolate 要等 60 秒 TTL）更快 |
+| **Q2**（新授權延遲）| 同 Q1：事件秒級；登入與 refresh 時強制重驗＝實務上即時 | 同上 |
+| **Q3**（條款「過期」能否快取）| **不快取答案**，改為本地比對：使用者已接受版本（鏡像）對現行版本（`ua_state`）。本地判定過期時**先打 1 次 `getStanding` 確認再擋**；接受後走 write-through 回應即時解鎖 | 平常 0 RPC；只有真被擋的使用者才多 1 次；保留「接受後下一個請求即解鎖」的體驗 |
+| **Q4**（UniAuth 故障 fail-open／closed）| 請求路徑不受影響（不打 RPC）。只在 refresh 與鏡像過舊時才受影響：**員工權限與已知鎖定在最後一次成功重驗後 6 小時內沿用鏡像，超過 6 小時員工權限歸零（fail closed）；已知鎖定絕不因失敗而解除；一般使用者功能永遠不受影響** | 與 [02](02-rpc-api.md) 的 `CHECK_GRACE` 一致；「未知」不等於「鎖定」 |
+| **Q5（委託稱 Q6）**（學校 e-mail 確認後 `/me` 是否等事件）| `/me` 的學校狀態：使用者**行動當下**用該 RPC 回應裡的快照寫入鏡像（write-through），其餘靠 `school.*` 事件（事件自帶快照，不再回頭打 `getSchoolStatus`）；不再每次 `/me` 呼叫 `getSchoolStatus`，`probeSchoolMirror` 退為只在鏡像過舊時才用 | 無變更時 `/me` 0 RPC、0 寫列 |
+| **Q6（委託稱 Q9 之一）**（取樣率、`allowed_origins`）| `observability.head_sampling_rate` 取 **0.25**；`allowed_origins` 移除的生效延遲 **30 秒可接受**（isolate 內 client 記憶 TTL＝30 秒） | 兩者都是低風險的降負載；錯誤改由 Sentry／Analytics 補 |
+| **Q7（委託稱 Q8）**（audit 完整度）| 資訊性 audit（`auth.login`、`login_failed`）可用 `waitUntil`（偶爾遺失可接受）；`auth.code_issued`／`auth.code_exchanged` **併成單筆 `auth.login`**（`detail.client` 帶產品）；封鎖、員工授權變更、鎖定／解鎖、條款發布、管理員動作**維持同步**寫入（與動作同一個 batch）；檢視學生證照片等敏感存取維持同步 | 每次 SSO 少 2 筆 audit（約 12 寫列）；安全相關仍原子 |
+| **Q8（委託稱 Q9 之一）**（`/me` 限流）| 接受修正雙重中介層：`userLimit` 讀取名義值 **60 次／分鐘**（現況因雙扣實際 30）；文件註明該數值 | 行為變寬鬆但符合原設計意圖 |
+
 
 ## 0. 先說清楚：什麼是量到的、什麼是估的
 
@@ -188,6 +205,8 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 格式：位置／現況／提案／節省／風險／測試／優先級。「往返」＝D1 往返。
 
 ### P0-1 非員工每請求一次 `getStaffScopes`（UniBooks）
+
+> **（已被 [11-standing-sync.md](11-standing-sync.md) 取代，不單獨實作）**：以下提案保留作為量測與理由；實際採用選項 C，請求路徑 0 RPC。
 - 位置：UniBooks `server/src/services/accounts/staffAuthority.ts:69-94`（`:82` 只在 `isStaff` 才存）。
 - 現況：每個非員工已驗證請求 1 次 RPC＝UniAuth 3 往返＋1 次被呼叫端 CPU。
 - 提案：也快取「沒權限」，TTL `STAFF_NEG_TTL_MS = 60_000`（短於或等於正向）；`staff.changed`／`account.*` 事件已會 `dropStaffCache`。加 **in-flight 合併**（`Map<userId, Promise>`）避免 thundering herd。UniAuth 不可達時**不要**快取否定（維持 fail-closed 且不凍結）。
@@ -197,6 +216,8 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 - 優先：P0。
 
 ### P0-2 `getStanding`：一個 RPC、一個 batch（跨 UniAuth／UniBooks）
+
+> **（已採用並擴充，見 [11-standing-sync.md](11-standing-sync.md) §5）**：`getStanding` 的用途從「per-request 快取來源」改為「refresh 重驗＋鏡像過舊兜底」，回應形狀以 11 §4 為準（比此處的草案多 `version`、`restriction`、`staff.dormant`、`terms`、`school`）。
 - 位置：UniAuth `rpc/index.ts`（新方法）、`sessions.ts:99-106`、`staff.ts:115-190`、`consents.ts:16-27`；UniBooks `uniauthStanding.ts`、`staffAuthority.ts`、`middleware/auth.ts:173-196`。
 - 現況：兩個 RPC（`checkSession` 6 往返、`getStaffScopes` 3 往返）＝2 次 Worker 呼叫、9 往返；新授權／鎖定分別快取。
 - 提案：UniAuth 新增 `getStanding({userId})` → `{ status, tokenVersion, consentsOutdated, staff: {roles, permissions}, schoolRev, user? }`，內部：一個 `db.batch([users 列＋clients 啟用(join)、staff_roles、terms 版本 JOIN user_consents])`＝**1 往返**。UniBooks 一個快取、一次 RPC 取代兩個。`checkSession`、`getStaffScopes` 保留（refresh 對帳與管理後台用；向後相容）。
@@ -269,6 +290,8 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 見 §3.5 問題 A。位置 `web/public/_headers`（及 admin 合併規則）；節省：每個頁面載入少數個條件式驗證往返（免費，但是延遲）；風險：detach 順序寫反會無效（**文件明說**），要有 `verify-dist` 斷言。測試：`web/scripts/verify-dist.mjs` 加對 `_headers` 內容的檢查；`wrangler dev` 用 `curl -I` 實測回應 header（**實測只列在測試策略，沒有跑過**）。優先 P0。
 
 ### P1-1 UniBooks school mirror：版本沒變就不寫、不打 RPC
+
+> **（`school_rev` 併入 `users.standing_version`，見 [11-standing-sync.md](11-standing-sync.md) S10；不另建 `school_rev` 欄位與 migration）**：下方提案 1 的「`school_rev`」一律讀作 `standing_version`，其餘（寫入閘門、`ON CONFLICT … WHERE` 不變不寫、`PROBE_TTL` 放寬或移除）由 11 §7.1 實作。
 - 位置：UniBooks `schoolData.ts:75-154,163-173,186-281`、`users.ts:198-203`、`queues/uniauthEvents.ts:80-90`。
 - 現況：每次 `/me`（3 秒合併）→ `getSchoolStatus` RPC（UniAuth 6 往返）→ `syncSchoolMirror` 批次：每個驗證 1–2 句、每個宣告 1 句、另 2–3 句（`NOT IN`、`prompted`），其中 `INSERT … ON CONFLICT DO UPDATE` **即使內容相同也算寫列**（含索引列）；再多一次 `SELECT school_prompted_at`（`users.ts:203`）。`probeSchoolMirror` 另外每 60 秒（每使用者每 isolate）打一次 `getSchoolStatuses`＋本地一次 `json_each` 比對。
 - 提案：
@@ -286,6 +309,8 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 見 §3.4。位置：UniBooks `queues/uniauthEvents.ts:27-44`、UniCou `queues/uniauthEvents.ts`。節省：每則事件 −1 KV 讀、−1 KV 寫（寫 $5／百萬）。風險：`staff.changed`、`account.locked`、`school.*` 本就冪等；`account.deleted`／`merged` 保留去重。測試：既有事件測試 + 「consent.changed 不碰 KV」。優先 P1（小）。
 
 ### P1-3 `audit_events` 索引與冗餘 audit
+
+> **migration 編號改為 `0013_audit_index.sql`**（`0011` 已留給 `standing_version`、`0012` 留給處分，見 [11](11-standing-sync.md) S12；舊文寫 `0011` 與 T13 的 `0012` 都撞號，以此處與 11 為準）。審計完整度已決定（決定表 Q7）。
 見 #10。位置：新 migration `0011`：`DROP INDEX ix_audit_action`（【EXPLAIN】無查詢使用；`queryAudit` 的 `action LIKE` 走 `ix_audit_at`）。合併 `auth.code_issued`／`auth.code_exchanged`／`auth.login`：SSO 一次寫 3 筆（每筆 1 列＋PK 自動索引＋4 個二級索引＝6 寫列，刪索引後 5）→ 若只留 `auth.login`（`detail.client` 帶產品）＝1 筆。→ **審計完整度屬政策題（Q7）**：隱私文件寫「audit 保留 365 天」，內容範圍沒有規定到這個細度，但管理員看「這個人何時授權給哪個產品」可能有價值。節省：每次 SSO 約 18→5～14 寫列。風險：索引刪除可逆；移除 audit 種類要使用者同意。優先 P1。
 
 ### P1-4 `/me/overview` 單一請求與 `getSchoolView` N+1
@@ -298,7 +323,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 見 §3.6、§3.7。優先 P1。
 
 ### P1-7 UniBooks 本地投影（零 RPC 路徑）
-見 §5 選項 C。優先 P1（需 schema＋政策決定）。
+見 §5 選項 C 與 [11-standing-sync.md](11-standing-sync.md)（**已採用**）。優先 P1（政策已決定）。
 
 ### P2（小或先量測）
 - `loadGrants` 兩次循序→1 次（`staff.ts:115-134`）；`adminMe` 重用 `c.get('staff')`；`getUserDetail`／`listTerms`／`listStudentIdRequests` 改 `db.batch`；`getSchoolStatus` 免第二次讀 `users`。
@@ -326,6 +351,8 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 選項 C 的關鍵優點（也是採納它的理由）：目前事件只清掉**消費訊息的那個 isolate** 的記憶體；改成事件**寫進 D1 同一列**之後，**所有 isolate 同時生效**，撤銷延遲從「TTL（60 秒）」變成「Queue 遞送時間（數秒）」，**比現況更快**且 RPC 更少。失敗模式：事件遺失（Queue 會重試 5 次＋DLQ；UniAuth 側 outbox cron 最多 7 天補送）→ 以「背景重驗 TTL」為下限。fail-open／fail-closed：背景重驗失敗時**保留上一個已知的鎖定／員工狀態**（不降級也不升級），這比現況（RPC 失敗＝員工權限歸零、鎖定放行）更一致。
 
 建議路線：**先做 A（P0，數天，零 schema），再做 C（P1，需 Q1–Q4 答案）**；D、B 不做。
+
+> **（已決定，見頂部決定表）直接做 C，跳過 A**：A 的否定快取與 `getStanding` 當 per-request 快取是 C 的過渡品，且仍每分鐘每 isolate 打一次 RPC；C 的請求路徑是 0 RPC。完整設計（含亂序處理、`standing_version`、事件快照、遷移與回滾）在 [11-standing-sync.md](11-standing-sync.md)。因此 T5、T8 與 P0-1 不做，見 §9 與 §4 的標註。
 
 ## 6. 索引與 D1 列數：什麼值得、什麼不值得
 
@@ -366,16 +393,16 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 | T2 | `getClient` isolate 記憶（P0-4） | UniAuth `api/src/rpc/index.ts`（`run`、`audiences`、`requiredDocuments`）、`services/passkeys.ts`（`allowedOrigins`）、`services/admin.ts`（`patchClient` 清快取）；新檔 `services/clients.ts` |
 | T3 | 登入／授權／換 code 併 batch、audit 分級（P0-5）＋`clearFailures` 條件式（P0-7） | UniAuth `services/signin.ts`、`sessions.ts`、`authorize.ts`、`audit.ts`、`limits.ts`、`routes/auth.ts`；**與 T1 相依 `missingConsents` 新簽章**，建議 T1 先合併 |
 | T4 | `/me` 雙重中介層修正（P0-6）＋`/admin/me` 重載 grants＋`loadGrants` 1 往返 | UniAuth `routes/me.ts`、`middleware/admin.ts`、`services/staff.ts`（`loadGrants`、`adminMe`） |
-| T5 | UniBooks 否定快取＋in-flight 合併（P0-1） | UniBooks `server/src/services/accounts/staffAuthority.ts`、`uniauthStanding.ts`＋測試 |
+| ~~T5~~ | ~~UniBooks 否定快取＋in-flight 合併（P0-1）~~ **不做，被 [11](11-standing-sync.md) 取代** | — |
 | T6 | 靜態資源 `_headers`、`minify`（P0-8/9） | `web/public/_headers`、`web/scripts/verify-dist.mjs`、`admin` 合併腳本（根 `package.json` 的 `merge:admin`）、三個 `wrangler.jsonc` 的 `minify` |
 
 **階段 2（P0/P1，依賴階段 1）**
 
 | 任務 | 內容 | 檔案 |
 | --- | --- | --- |
-| T7 | `getStanding` RPC（P0-2）＋`docs/02-rpc-api.md` 更新 | UniAuth `rpc/index.ts`（新方法）、`rpc/types.ts`、`services/standing.ts`（新）、`docs/02-rpc-api.md`；**與 T2/T3 的 `rpc/index.ts` 修改有衝突，須在 T2 合併後開始** |
-| T8 | UniBooks 改用 `getStanding`（A）＋事件消費者跳過 KV（P1-2） | UniBooks `uniauthStanding.ts`、`staffAuthority.ts`、`middleware/auth.ts`、`queues/uniauthEvents.ts`；UniCou `queues/uniauthEvents.ts` |
-| T9 | audit：刪 `ix_audit_action` migration 0011、（待決）合併冗餘 audit（P1-3） | UniAuth `db/migrations/0011_*.sql`、`services/audit.ts`、`authorize.ts`（與 T3 衝突，T3 先） |
+| T7 | `getStanding` RPC（P0-2）＋`docs/02-rpc-api.md` 更新 **（已併入 [11](11-standing-sync.md) 的 U1／U3）** | UniAuth `rpc/index.ts`（新方法）、`rpc/types.ts`、`services/standing.ts`（新）、`docs/02-rpc-api.md`；**與 T2/T3 的 `rpc/index.ts` 修改有衝突，須在 T2 合併後開始** |
+| T8 | UniBooks 改用 `getStanding`（A）＋事件消費者跳過 KV（P1-2） **（改為 [11](11-standing-sync.md) 的 B1–B3；UniCou 部分為 C1–C3）** | UniBooks `uniauthStanding.ts`、`staffAuthority.ts`、`middleware/auth.ts`、`queues/uniauthEvents.ts`；UniCou `queues/uniauthEvents.ts` |
+| T9 | audit：刪 `ix_audit_action` migration **0013**、合併冗餘 audit（P1-3，Q7 已決定） | UniAuth `db/migrations/0013_*.sql`、`services/audit.ts`、`authorize.ts`（與 T3 衝突，T3 先） |
 | T10 | `/me/overview`、`getSchoolView` N+1、`web` 首頁改 1 請求（P1-4） | UniAuth `routes/me.ts`、`profile.ts`、`services/school-verification.ts`（`getSchoolView`）、`web/src/scripts/home.ts`；**與 T4 同檔 `routes/me.ts`，T4 先** |
 | T11 | `/config` 建置期內嵌／Cache API，`/schools`（P1-5） | `web/src/scripts/shell.ts`、`web/src/lib/api.ts`、`web/astro.config.mjs`／Layout、UniAuth `routes/config.ts`、`routes/sso.ts` |
 | T12 | `sweepOrphans`、`searchUsers`、admin batch（P1-6） | UniAuth `services/school-review.ts`（`sweepOrphans`）、`services/admin.ts`（`searchUsers`、`getUserDetail`、`listTerms`；與 T2 同檔，T2 先）、`routes/admin.ts` |
@@ -384,15 +411,17 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 
 | 任務 | 內容 | 檔案 |
 | --- | --- | --- |
-| T13 | UniAuth `school_rev`＋`getStanding`／`getSchoolStatuses` 回 rev（P1-1 前半） | UniAuth migration 0012、`school-verification.ts`、`school-review.ts`、`merge.ts`、`profile.ts`（所有寫入點）、`rpc/index.ts` |
-| T14 | UniBooks 本地投影（選項 C）＋mirror「沒變不寫」（P1-1 後半、P1-7） | UniBooks `server/src/db/migrations/*`、`services/accounts/schoolData.ts`、`staffAuthority.ts`、`uniauthStanding.ts`、`queues/uniauthEvents.ts`、`middleware/auth.ts`、`users.ts` |
-| T15 | UniCou 接 UniAuth 時採用 C（不複製每請求 RPC） | UniCou（等其 `AUTH_BACKEND` 切換任務） |
+| ~~T13~~ | ~~UniAuth `school_rev`~~ **併入 `standing_version`（[11](11-standing-sync.md) U1，用 trigger，不必逐一修改寫入點）** | — |
+| T14 | UniBooks 本地投影（選項 C）＋mirror「沒變不寫」（P1-1 後半、P1-7） **（即 [11](11-standing-sync.md) B1–B3，migration `0015_ua_standing`）** | UniBooks `server/src/db/migrations/*`、`services/accounts/schoolData.ts`、`staffAuthority.ts`、`uniauthStanding.ts`、`queues/uniauthEvents.ts`、`middleware/auth.ts`、`users.ts` |
+| T15 | UniCou 接 UniAuth 時採用 C（不複製每請求 RPC） **（即 [11](11-standing-sync.md) C1–C3，migration `0003_ua_standing`）** | UniCou（等其 `AUTH_BACKEND` 切換任務） |
 
 **階段 4（P2，量測後再決定）**：`@simplewebauthn` 動態 import、`limits.cpu_ms`、observability 取樣、Smart Placement、D1 replication、outbox cron 小調、`/.well-known/webauthn` Cache API。
 
 衝突警示：`rpc/index.ts`（T2、T3 的 `run`／`audiences`，T7）、`routes/me.ts`（T4、T10）、`services/admin.ts`（T2、T12）、`authorize.ts`（T3、T9）。同一時間只讓一個 agent 持有。
 
 ## 10. 要使用者決定的政策題（陳舊性 vs 成本）
+
+> **已由 Claude 代為決定（2026-12-11，使用者可推翻）**，答案見頂部決定表；以下為原題目與選項，保留供推翻時參考。
 
 1. **Q1 鎖定帳號多久內必須在產品生效？** 現況實際 ≤60 秒（isolate 快取）。選項 A 維持 60 秒；選項 C 變成事件遞送時間（數秒）、事件遺失時 ≤5 分鐘（可調）。UniBooks 本地停權（`is_banned`）維持**即時**（每請求讀本地 D1），除非另行決定。
 2. **Q2 新授權員工權限可以延後多久？** 現況即時（但代價是每請求一次 RPC）。建議 ≤60 秒（登入／refresh 時強制重驗＝即時，所以實際人感受不到）。

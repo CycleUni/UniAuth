@@ -1,11 +1,34 @@
 # 帳號邊界：產品員工的 passkey、什麼搬到 UniAuth、平台層級停權
 
-> 狀態：**討論稿，尚未決定，沒有任何程式變更。** 每一節都以「現況（附程式位置）→ 選項 → 建議 → 要請使用者決定的問題」組成；最後有一份「待決事項總表」。
+> 狀態：**部分已決定（2026-12-11，Claude 依使用者的委託代為決定，使用者可推翻），沒有任何程式變更。** 使用者把 A1–A4、B1、B2、C0–C5 交給我們決定，判準是「低負載」（最少 Worker 呼叫與 D1 往返）；決定列在下方「決定表」，**設計補充在最後的 §D**。A5、A6、B3–B7、C6–C8 **仍待使用者決定**。§A–§C 的原始分析與選項保留作為理由；與決定表衝突之處**以決定表為準**。
+> 每一節都以「現況（附程式位置）→ 選項 → 建議 → 要請使用者決定的問題」組成；最後有一份「待決事項總表」（已更新）。
 > 範圍：UniAuth `api/src`、UniBooks `server/src`（分支 `feat/uniauth-integration`）、UniCou `api/src`（同名分支）。程式位置以「檔案：函式」為主，只在看過的地方附行號；**標「未驗證」的是沒有實際跑過或沒讀到全部程式碼的判斷**。
 > 與既有文件的關係：
 > - 取代 [07-admin-roles.md](07-admin-roles.md) §6 最後一點「第二因素：產品管理後台要自己在 session 端要求（UniBooks 比照）」。本文 §A 建議**不要**讓產品自己做 passkey 要求。
 > - 取代 UniBooks `docs/uniauth-staff.md` 的「Second factor」一節（「UniBooks 不加 passkey 要求；要加是新工作」）。
 > - **修改**已決定事項：[00-concept.md](00-concept.md) §9、[01-schema.md](01-schema.md) 寫「停權只在各產品，UniAuth 不存 `is_banned`」。本文 §C 只改「**另外**要有平台層級的停權」，**每產品停權仍留在產品**（使用者已再次確認）；這是對已決定事項的增補，需要使用者明確同意（§C 待決 C0）。
+
+## 決定表（decided by Claude on 2026-12-11, user may override）
+
+> 判準：低負載。與 [11-standing-sync.md](11-standing-sync.md)（standing 鏡像同步）搭配：產品請求路徑不再打 UniAuth RPC，所以本文原先建議的「`checkSession` 合併＋60 秒快取」（§A.4）與每請求的 `getStaffScopes` 都**被取代**。
+
+| # | 決定 | 一行理由 |
+| --- | --- | --- |
+| **A1** | 授予角色給沒有 passkey 的人：**允許授予，但權力休眠**（`staff.dormant`，快照裡 roles 為空）直到註冊第一把 passkey。非 production（本機／staging）**不休眠**。持有員工角色且有 passkey 的帳號強制 `passkey_required=1`、不可關閉、不可刪最後一把 | 授角色不被擋、不會「授了卻登入不了」；規則只在 UniAuth 登入端與 standing 推導各執行一次，請求路徑零成本 |
+| **A2** | **只做帳號層級**（選項 4）。**不做**每個 session 的 `amr`／`signInRef`（選項 1、1b）、**不做**近期 passkey step-up 當敏感動作保護（選項 2）；既有的 `requireRecentSignIn`（產品）與 UniAuth 帳號中心的 10 分鐘窗口維持 | 不需要產品 token 多帶 claim、不需要 `product_signins` 表與每請求驗證 |
+| **A3** | 「`checkSession` 合併後快取無權限 60 秒」**被取代**：鏡像在產品的 `users` 列，撤銷延遲＝事件遞送（數秒、所有 isolate 同時）；事件遺失時上限一個 access token 壽命（15 分鐘） | 見 [11](11-standing-sync.md) §2–§7 |
+| **A4** | **支援 Firefox 員工**：UniBooks 補「託管頁登入」fallback（`/account/authorize?require=passkey`），設計見 §D.1 | 這條路也修好 `passkey_required` 帳號在不支援 ROR 的瀏覽器登入不了的洞；成本是一次導向，不是每請求 |
+| **B1** | 顯示名稱與頭像**全域**放 UniAuth；產品只管「誰看得到頭像」（`show_avatar`）。產品不再提供改名／換頭像入口，導向 UniAuth 帳號中心；鏡像在 refresh 的 `getStanding.user.profileVersion` 改變時更新 | 不用為了各產品覆寫而增加同步欄位與 RPC |
+| **B2** | 產品內「刪除」＝**離開本產品**：刪產品資料並明講「CycleUni 帳號仍保留」，附連結到 UniAuth 刪除整個帳號；之後再登入視為新使用者（清掉 `deletedAt`） | 不新增 RPC；UniAuth 側帳號刪除另有既有流程與 `account.deleted` 事件 |
+| **C0** | **接受**增補「平台層級處分」；[00-concept](00-concept.md) §9、[01-schema](01-schema.md) 的「UniAuth 不存 `is_banned`」改寫為「UniAuth 不存**產品**停權，但存**平台**處分」（那兩份文件的文字修訂另案） | 產品停權仍留在產品，平台處分補上跨產品的洞 |
+| **C1** | 發動者：**`platform_admin` 與 `user_support`**，新權限 `users.ban`（加進 `user_support` 的權限，`platform_admin` 本來就含所有 admin 權限）。**不新增 `trust_safety` 角色**。對員工帳號仍要 `staff.manage`（現行規則）。`users.lock` 持有者仍只能建立／解除 `security_lock` | 不增加角色目錄與 UI；用既有角色機制 |
+| **C2** | 申訴＝**只提供聯絡方式**（`appeal_url` 空時用 `clients` 設定的預設 email），**沒有申訴流程、沒有第二位覆核** | 不建立工單／佇列／事件 |
+| **C3** | **不做** `requestPlatformSanction`（沒有新 RPC、`sanction_requests` 表、`sanction.request_decided` 事件與審核佇列）。產品管理員仍用產品本地停權，需要平台處分時以 email 轉交客服 | 這是整個處分功能裡最重的一塊（RPC＋表＋事件＋後台佇列），而且低頻；日後有量再做 |
+| **C4** | 平台處分生效（三種 kind 都一樣）時，**軟隱藏**該使用者在 UniBooks 的刊登：由鏡像狀態（`ua_status='locked'` 且未過期）在查詢述詞中過濾，**解除或到期自動恢復**，不寫刊登資料、不發事件；進行中的訂單不自動取消，交產品既有流程。UniCou 的名冊／討論內容不隱藏（另案） | 不需要任何額外寫入或事件；到期靠本地時間判斷 |
+| **C5** | 保留：**處分列在結束後保留 2 年**（含內部備註，只員工可見）；使用者**刪除帳號**時，僅對「刪除當下有生效中 `ban`」的人保留「加鹽的 email 雜湊」**1 年**，只用於擋重新註冊。隱私影響與 About 文案見 §D.4 | 最小化：雜湊只針對被停權者、期限短、不可逆；處分紀錄的 2 年用於申訴與累犯判斷 |
+
+**未委託、仍待使用者決定**：A5（UniCou 何時接 `getStaffScopes`）、A6（本地 passkey 2FA 使用者遷移期）、B3（學校主檔）、B4（語系）、B5（`is_banned` 欄位）、B6（機構／書展角色）、B7（回滾窗口長度）、C6（處分／到期是否寄信）、C7（舊 ban 資料顯示）、C8（`security_lock` 自助解除）。
+
 
 ## 0. 原則提案（B 的依據，A、C 也用）
 
@@ -92,6 +115,8 @@
 **結論**：任何方案都需要 UniBooks 補一條「託管頁登入／step-up」（authorize＋callback）。這是 Firefox（以及不支援 ROR 的密碼管理器）使用者的唯一出路，也是 `passkey_required` 帳號在產品內登入的唯一出路，**不論員工政策怎麼選都值得做**。
 
 ### A.4 對「每請求一次 `getStaffScopes`」成本的影響
+
+> **（已被決定表 A3 與 [11-standing-sync.md](11-standing-sync.md) 取代）**：以下是當時的分析；實際採用的是「事件＋refresh 重驗＋產品本地鏡像」，請求路徑 0 RPC，不做 `checkSession` 合併與 60 秒快取。`staff.blockedReason:'passkey_required'` 在新設計中是 `staff.dormant:true`。
 
 現況（已驗證）：一般使用者的每個已驗證請求 = 本地 D1 讀＋**1 次 RPC**（`getStaffScopes`，無權限不快取）；另外每人每分鐘約 1 次 `checkSession`（條款閘，只快取「已同意」）。
 
@@ -265,7 +290,7 @@ checkSession({ userId, ref?, wantStaff?: boolean }) → {
 | `ban` | 政策違規的永久停權 | 立即、無期限 | 無（可解除）| 原因代碼＋公開說明＋申訴方式 |
 | `suspension` | 暫時停權（到期自動解除）| 立即 | 必填 `expires_at` | 同 ban，加上到期時間 |
 
-**欄位（建議 schema，migration `0011_account_sanctions.sql`）**：
+**欄位（建議 schema，migration `0012_account_sanctions.sql`；`0011` 已留給 `standing_version`，見 [11](11-standing-sync.md) §3.1；本表須加讓 `standing_version` 遞增的 trigger）**：
 
 ```sql
 CREATE TABLE account_sanctions (
@@ -298,7 +323,7 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
 **產品如何在「下一個請求」拒絕**：
 - `checkSession` 擴充（§A.4）：`status` 維持 `'ok'|'locked'|'deleted'|'not_found'`（任何生效中處分＝`'locked'`，與既有契約相容；產品今天沒有人依賴它），並新增 `restriction?: { kind, reasonCode, publicNote, expiresAt, appealUrl }`（**永遠不含 `internal_note`**）。
 - UniBooks `resolveUser` 併入同一次 `checkSession`（60 秒快取）；`status !== 'ok'` → 401/403 `auth.errAccountDisabled` 並在 `extra` 帶 `restriction`；refresh 輪替同樣檢查（直接解掉「事件延遲期間 refresh 照常」）。UniCou 同樣在 `authenticate` 與 refresh 加（需新增 `checkSession` 呼叫與快取，其餘已有 `token_version` 即時失效）。
-- 事件是快路徑：`account.locked` 沿用名稱與語意（「立刻結束這個人的 session」），payload 加 `kind?`、`reasonCode?`、`expiresAt?`；新增 `account.unlocked`（解除或到期）。舊版消費者忽略多出的欄位。**事件投遞失敗時**由 `checkSession` 兜底，所以延遲上限＝快取 TTL（待決 A3）。
+- 事件是快路徑：`account.locked` 沿用名稱，**改為帶完整 standing 快照**（含 `restriction`）；新增 `account.unlocked`、`sanction.created`、`sanction.lifted`（皆帶快照；**到期不發事件**，產品以本地時間判斷）。舊版消費者忽略多出的欄位。**事件投遞失敗時**由 refresh 的 `getStanding` 兜底，延遲上限＝一個 access token 壽命（15 分鐘）。精確 payload 見 [11](11-standing-sync.md) §4。
 - 本地副作用（刊登可見、推播、排程信件）：產品增加本地欄位 `platform_restricted_at`（事件／`checkSession` 設，`account.unlocked` 清），並把 `accountDisabled` 與**十幾個**直接讀 `isActive／isBanned` 的 SQL 述詞（UniBooks：`jobs/index.ts`、`queues/push.ts`、`queues/email.ts`、`routes/accounts.ts: /users/:id`、`drives.ts`、`admin/organizations.ts` 等）收斂成同一個 helper。**是否因平台停權而隱藏刊登**是政策問題（待決 C4），預設建議：`security_lock` 隱藏（可能被盜）、`ban`／`suspension` 隱藏並暫停進行中訂單的推播，不自動取消訂單（交產品流程處理）。
 
 **使用者在登入頁看到什麼**：憑證驗證成功後（維持防列舉），`auth.errAccountRestricted`（HTTP 403）帶 `extra: {kind, reasonCode, publicNote, expiresAt, appealUrl}`；託管頁、產品 RPC 轉送（UniBooks `unwrapAuth` 會帶 `extra`）都顯示同一組文字（i18n 以 `reasonCode` 查，`publicNote` 附在後面）。已登入瀏覽器：`readSession` 回 null 時目前顯示「未登入」；建議託管頁登入後的錯誤才是解釋的地方，不另外做「被鎖定頁」（避免洩漏）。`security_lock` 的文字固定通用，**不顯示 `publicNote`**。
@@ -308,10 +333,10 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
 | 動作 | 建議權限 | 備註 |
 | --- | --- | --- |
 | 建立 `security_lock`、解除 `security_lock` | `users.lock`（現有）| `user_support` 保留；對員工帳號仍要 `staff.manage` |
-| 建立 `ban`／`suspension` | 新 `users.ban`（新角色 `trust_safety` 或加給 `platform_admin`）| 必填 `reason_code`＋`public_note`；對員工帳號要 `staff.manage` |
-| 解除 `ban`／`suspension` | `users.ban`；是否要第二位員工覆核另議（待決 C2）| 稽核必填 `lift_reason` |
+| 建立 `ban`／`suspension` | 新 `users.ban`（**已決定 C1**：`platform_admin`＋`user_support`，不新增 `trust_safety`）| 必填 `reason_code`＋`public_note`；對員工帳號要 `staff.manage` |
+| 解除 `ban`／`suspension` | `users.ban`；**不需要第二位覆核（已決定 C2）** | 稽核必填 `lift_reason` |
 | 看 `internal_note` | `users.read` 以上 | 不進任何產品 API |
-| 產品管理員「請求」平台處分 | RPC `requestPlatformSanction`（見 C.5）| 只進審核佇列，不直接生效 |
+| 產品管理員「請求」平台處分 | **不做（已決定 C3）** | 以 email 轉交客服 |
 
 **稽核**：`admin.sanction_created／lifted／expired`（`actorKind`: `admin`／`system`；`detail`: `kind`、`reasonCode`、`expiresAt`，**不含** `internal_note`、`public_note` 全文）；產品請求另寫 `sanction.requested`。保留期限：處分列與稽核一起保留（待決 C5）。
 
@@ -325,16 +350,16 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
   3. `is_banned=1`、`ban_reason`：留本地，不進 UniAuth（維持現狀）；匯入報告列出數量供人工確認。
   4. 若正式環境已用舊邏輯匯入：用一支修正腳本，把「UniBooks 本地 `is_active=0` 且 UniAuth `is_active=0` 且 UniAuth 無 `admin.user_locked` 稽核列」的人改回 UniAuth `is_active=1`（先匯出名單人工確認；**未驗證是否已發生**）。
   5. 若真有人在 UniBooks 已被處分且政策上要升級為平台處分，那是人工逐案建立 `ban`，不是批次轉換。
-- **產品管理員請求平台處分**（C.5）：新 RPC `requestPlatformSanction({userId, reasonCode, note})`（`note` 是給審核者看的內部文字）寫入 `sanction_requests`（`client_id`＝綁定決定，不可偽造），在 UniAuth 後台以 `users.ban` 持有者的佇列處理；處理結果用 `sanction.request_decided` 事件通知該產品（不含內部備註）。不直接賦予產品管理員 `users.ban`。
+- **（已決定 C3：不做）產品管理員請求平台處分**（C.5）：新 RPC `requestPlatformSanction({userId, reasonCode, note})`（`note` 是給審核者看的內部文字）寫入 `sanction_requests`（`client_id`＝綁定決定，不可偽造），在 UniAuth 後台以 `users.ban` 持有者的佇列處理；處理結果用 `sanction.request_decided` 事件通知該產品（不含內部備註）。不直接賦予產品管理員 `users.ban`。
 
 ### C.5 RPC／事件變更摘要
 
 | 項目 | 變更 |
 | --- | --- |
-| `checkSession` | 加 `restriction?`；（§A.4）加 `staff?`／`ref?`；`status:'locked'` 涵蓋所有生效處分 |
+| `checkSession` / `getStanding` | `status:'locked'` 涵蓋所有生效處分；`restriction` 與 `staff`（含 `dormant`）放在新的 `getStanding`（[11](11-standing-sync.md)），`checkSession` 保留相容，不再擴充；不做 `ref` |
 | `getProfiles` 等 | 「已鎖定視為不存在」維持（含 `ban`／`suspension`）|
-| 事件 | `account.locked` 加 `kind?／reasonCode?／expiresAt?`；新增 `account.unlocked`（解除與到期）；新增 `sanction.request_decided`（只送請求的產品）|
-| 新 RPC | `requestPlatformSanction`（待決 C3）|
+| 事件 | `account.locked` 帶完整快照（含 `restriction`）；新增 `account.unlocked`、`sanction.created`、`sanction.lifted`（到期不發事件）；~~`sanction.request_decided`~~（C3 不做）。見 [11](11-standing-sync.md) §4 |
+| 新 RPC | ~~`requestPlatformSanction`~~（C3 不做）；新增 `getStanding`（見 [11](11-standing-sync.md)）|
 | 錯誤碼 | 新 `auth.errAccountRestricted`（保留 `auth.errAccountDisabled` 給刪除／遷移用）；Web／產品 i18n 補 `reasonCode` 文字 |
 | Admin API | `POST /admin/users/:id/sanctions`、`POST /admin/sanctions/:id/lift`、`GET /admin/users/:id/sanctions`、`GET /admin/sanction-requests`；舊 `lock／unlock` 保留為 `security_lock` 的捷徑 |
 
@@ -362,35 +387,84 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
 
 | # | 主題 | 決定什麼 | 我的建議 |
 | --- | --- | --- | --- |
-| A1 | 員工與 passkey | 沒有 passkey 就被授角色怎麼辦；非 production 是否豁免 | 授予但權限休眠；staging 可豁免 |
-| A2 | 保護層級 | 帳號層（選項 4）還是 session／近期層（1b／2）；哪些動作要近期 passkey、窗口多久 | 先做帳號層，敏感動作（改角色、批次處分）用 step-up，窗口 10 分鐘 |
-| A3 | 快取 | `checkSession` 合併後快取「無權限」60 秒；停權可接受延遲 | 接受 60 秒；事件清快取 |
-| A4 | Firefox | 是否支援員工在 Firefox 使用 UniBooks | 先補託管頁登入流程（也修 `passkey_required` 使用者的登入洞）|
-| A5 | UniCou | 何時接 `getStaffScopes`、退役本地 passkey／角色 | 與 A 同一批做 |
-| A6 | 本地 passkey 2FA | `passkeyOwners` 遷移期限與方式 | 站內提示重新註冊，成功後設 `passkey_required`，期滿再刪本地機制 |
-| B1 | 顯示名稱／頭像 | 全域還是各產品可覆寫 | 全域；產品只管可見度 |
-| B2 | 產品內「刪除」 | 離開本產品／刪整個帳號／並存 | 並存，預設按鈕為「離開本產品」|
-| B3 | 學校主檔 | 單一擁有者 | UniAuth |
-| B4 | 語系 | `users.locale` 與介面語言是否統一 | 不統一：locale 管帳號信件 |
-| B5 | UniBooks `is_banned` | 欄位是否可刪 | 先確認無寫入者再刪 |
-| B6 | 機構／書展角色 | 是否留產品 | 留 |
-| B7 | 回滾窗口 | 何時清本地憑證與欄位 | 由使用者定（影響 B.5 第 3 步）|
-| C0 | 改變已決定事項 | 接受新增平台處分 | 接受 |
-| C1 | 發動權 | 誰能 ban／suspend | 新角色 `trust_safety`＋`platform_admin`；員工帳號要 `staff.manage` |
-| C2 | 申訴 | 有無申訴、覆核 | 先有申訴資訊（email），覆核之後再說 |
-| C3 | 產品請求 | 要不要 `requestPlatformSanction` | 要，進審核佇列 |
-| C4 | 隱藏刊登 | 平台處分是否隱藏 UniBooks 刊登 | `security_lock`、`ban`、`suspension` 皆隱藏，訂單交產品流程 |
-| C5 | 保留 | 處分與重註冊防護的保留期限 | 需政策決定 |
-| C6 | 通知 | 處分／到期是否寄信 | 處分與到期都寄 |
-| C7 | 舊 ban 資料 | 是否顯示歷史 | 視 B5 |
-| C8 | 鎖定自助解除 | 本人能否自助解 `security_lock` | 能，經忘記密碼＋信箱驗證 |
+| A1 | 員工與 passkey | 沒有 passkey 就被授角色怎麼辦；非 production 是否豁免 | **已決定**：授予但權力休眠；非 production 不休眠 |
+| A2 | 保護層級 | 帳號層還是 session／近期層 | **已決定**：只做帳號層，不做 per-session amr／step-up |
+| A3 | 快取 | 無權限快取與停權延遲 | **已決定（取代）**：產品本地鏡像＋事件，無 TTL 快取，見 [11](11-standing-sync.md) |
+| A4 | Firefox | 是否支援員工在 Firefox 使用 UniBooks | **已決定**：支援，託管頁登入 fallback（§D.1）|
+| A5 | UniCou | 何時接 `getStaffScopes`、退役本地 passkey／角色 | **待使用者決定**（建議：與 A 同一批；其 standing 接線見 [11](11-standing-sync.md) C1–C3）|
+| A6 | 本地 passkey 2FA | `passkeyOwners` 遷移期限與方式 | **待使用者決定**（建議：站內提示重新註冊，成功後設 `passkey_required`，期滿再刪本地機制）|
+| B1 | 顯示名稱／頭像 | 全域還是各產品可覆寫 | **已決定**：全域 |
+| B2 | 產品內「刪除」 | 離開本產品／刪整個帳號／並存 | **已決定**：「離開本產品」，說明 CycleUni 帳號仍在並附刪除連結（§D.5）|
+| B3 | 學校主檔 | 單一擁有者 | **待使用者決定**（建議：UniAuth）|
+| B4 | 語系 | `users.locale` 與介面語言是否統一 | **待使用者決定**（建議：不統一）|
+| B5 | UniBooks `is_banned` | 欄位是否可刪 | **待使用者決定**（建議：先確認無寫入者再刪）|
+| B6 | 機構／書展角色 | 是否留產品 | **待使用者決定**（建議：留）|
+| B7 | 回滾窗口 | 何時清本地憑證與欄位 | **待使用者決定**（影響 B.5 第 3 步與 [11](11-standing-sync.md) §11 第 5 步）|
+| C0 | 改變已決定事項 | 接受新增平台處分 | **已決定**：接受 |
+| C1 | 發動權 | 誰能 ban／suspend | **已決定**：`platform_admin`＋`user_support`（權限 `users.ban`），不新增角色；員工帳號要 `staff.manage` |
+| C2 | 申訴 | 有無申訴、覆核 | **已決定**：只提供聯絡方式，無流程、無覆核 |
+| C3 | 產品請求 | 要不要 `requestPlatformSanction` | **已決定**：不做 |
+| C4 | 隱藏刊登 | 平台處分是否隱藏 UniBooks 刊登 | **已決定**：三種 kind 都軟隱藏，由鏡像狀態過濾，解除自動恢復 |
+| C5 | 保留 | 處分與重註冊防護的保留期限 | **已決定**：處分列結束後 2 年；僅有生效 ban 者刪帳後保留加鹽 email 雜湊 1 年（§D.4）|
+| C6 | 通知 | 處分／到期是否寄信 | **待使用者決定**（建議：處分寄信，到期不寄以省佇列）|
+| C7 | 舊 ban 資料 | 是否顯示歷史 | **待使用者決定**（視 B5）|
+| C8 | 鎖定自助解除 | 本人能否自助解 `security_lock` | **待使用者決定**（建議：能，經忘記密碼＋信箱驗證）|
 
 ### 建議的實作順序（若全部採用建議）
 
-1. **先修正確性洞（小、獨立）**：UniBooks→UniAuth 匯入對 `is_active` 的處理（§C.4）；UniBooks 未閘的帳號路由；`checkSession.status` 在 UniBooks／UniCou 被實際採用。
-2. UniAuth：`account_sanctions`＋`checkSession` 擴充＋`account.unlocked`＋`auth.errAccountRestricted`＋後台頁。
-3. `checkSession` 合併 `getStaffScopes`（UniBooks `resolveUser`）＋60 秒快取。
-4. 託管頁登入／step-up（UniAuth `require=passkey`；UniBooks authorize＋callback）。
-5. 員工 `passkey_required` 強制與休眠授權；UniBooks／UniCou 本地 passkey 退役。
-6. UniCou 接 `getStaffScopes`。
-7. 選項 1b（`signInRef`、跨產品裝置清單）視需求。
+1. **先修正確性洞（小、獨立）**：UniBooks→UniAuth 匯入對 `is_active` 的處理（§C.4）；UniBooks 未閘的帳號路由。
+2. [11-standing-sync.md](11-standing-sync.md) U1–U3、B1–B3（standing 鏡像；取代原本的「`checkSession` 合併＋60 秒快取」與「採用 `checkSession.status`」）。
+3. UniAuth：`account_sanctions`（`0012`）＋`auth.errAccountRestricted`＋後台頁；產品以 `ua_status`／`ua_restriction` 拒絕與隱藏刊登（§D.3）。
+4. 託管頁登入 fallback（UniAuth `require=passkey`；UniBooks start／callback，§D.1）。
+5. 員工 `passkey_required` 強制與休眠授權（§D.2）；UniBooks／UniCou 本地 passkey 退役（A6 待決）。
+6. UniCou 接 standing（A5 待決）。
+7. ~~選項 1b~~（已決定不做）。
+
+---
+
+## D. 已決定事項的設計補充（decided by Claude on 2026-12-11, user may override）
+
+### D.1 UniBooks 的「託管頁登入」fallback（A4）
+
+**觸發**：(a) 登入頁偵測 `PublicKeyCredential.getClientCapabilities().relatedOrigins` 不為真（Firefox、部分密碼管理器），而該帳號需要 passkey；(b) 任何產品 RPC 登入回 `auth.errSecondFactorRequired`（`passkey_required` 帳號用密碼／Google／Apple）；(c) 使用者按「用 CycleUni 登入」。三者都導向同一條路：
+
+1. `GET {API}/auth/uniauth/start?require=passkey&next=/path`（`{API}` 為 UniBooks 現有的 API 前綴，未驗證實際字首）。伺服器產生 `state`、PKCE `verifier`、`nonce`，**存在簽章的短效 HttpOnly cookie**（`__Host-` 前綴、10 分鐘、`SameSite=Lax`、內容用 `SECRET_KEY` 做 HMAC；`next` 只接受以單一 `/` 開頭的站內路徑，擋開放重導向），**不寫 D1／KV**。回 302 到 `https://cycleuni.com/account/authorize?client_id=unibooks&redirect_uri={origin}/{API}/auth/uniauth/callback&state=…&code_challenge=…&code_challenge_method=S256&nonce=…&require=passkey`。
+2. UniAuth 託管頁（[02](02-rpc-api.md) §4.1 的靜態頁）：已登入且 session 的 `amr` 含 `passkey` → 直接 `POST /authorize`；否則顯示 passkey 步驟（儀式發生在 `cycleuni.com` 自己的 origin，**不需要 ROR，Firefox 可用**）。**UniAuth 要新增**：`POST /authorize` 欄位 `require: 'passkey'`；`services/authorize.ts: authorize()` 在 `session.amr` 不含 `passkey` 時回 `auth.errSecondFactorRequired`（伺服器端證明，與 `prompt=login` 的 `REAUTH_WINDOW` 同一類檢查）；`web` 的 authorize 頁在收到該錯誤時進入 passkey 步驟。`ctx.amr` 已會隨 `exchangeCode` 回傳。
+3. `GET {API}/auth/uniauth/callback?code&state`：比對 cookie 的 `state`、清掉 cookie、`AUTH.exchangeCode({code, codeVerifier, redirectUri})`，其餘同現有 `finishUniauthSignIn`（`mirrorUser` 寫入結果裡的 `standing`、處理 `consentsRequired`、發產品 session），最後 302 到 `next`。`error` 參數或 state 不符 → 302 到登入頁並帶 `?sso_error=`。
+4. 需要在 UniAuth 的 `clients.redirect_uris` 為 `unibooks` 登記這個 callback（管理後台操作，`redirect_uri` 必須精確相等）。
+
+**測試**：PKCE 驗證失敗、`state` 不符與重放、`next` 開放重導向（`//evil`、`https://…`、`/\evil`）、cookie 旗標、未註冊的 `redirect_uri`、`session.amr` 缺 `passkey` 時 `require=passkey` 被擋、不支援 ROR 的瀏覽器走此路、`consentsRequired` 非空時導向條款頁。**成本**：每次登入多一次整頁往返，只在 fallback 時發生；請求路徑 0 影響。UniCou 的 App 流程（[02](02-rpc-api.md) §4.2）同形，細節隨 A5。
+
+### D.2 員工 passkey 的執行點（A1／A2）
+
+- **授角色**（`grantRole`）：不檢查 passkey，直接寫入；快照的 `staff.dormant=true`、roles 為空，帳號中心與後台對該使用者提示「註冊 passkey 後角色才生效」。**非 production 不休眠**（`ENVIRONMENT !== 'production'`）。
+- **註冊第一把 passkey 且持有員工角色**：同一批設 `passkey_required=1`，並 `token_version+1`（把註冊前、沒有 passkey 背書的產品 session 作廢；註冊當下那個 session 也會被作廢，使用者要用 passkey 重新登入，這是刻意的）。產品在下一次 refresh 看到 `tokenVersion` 上升就撤銷 family。
+- **持有員工角色者**：不可把 `passkey_required` 關掉、不可刪最後一把 passkey（`auth.errStaffPasskeyRequired`；現行 `deletePasskeyFor` 在刪到最後一把時會自動把 `passkey_required` 關成 0，對員工要改成拒絕）。
+- **登入端執行一次**：`passkey_required=1` 的帳號，產品 RPC 的密碼／Google／Apple 登入本來就 fail closed（`completeSignIn`），成功的產品登入必定是 passkey 登入或託管頁二步驟，所以產品 token 天生有 passkey 背書，**產品不記 `amr`、不做自己的 passkey**。產品端沒有任何 per-request 判斷（只看快照的 `dormant`）。
+- 這同時是 UniBooks／UniCou 退役本地 passkey 的前提；退役的時程（A6）與 UniCou 切換（A5）待使用者決定。
+
+### D.3 平台處分的簽發、顯示與產品端效果（C1／C4）
+
+- 簽發：`platform_admin` 與 `user_support`（權限 `users.ban`）；`security_lock` 沿用 `users.lock`；員工帳號一律要 `staff.manage`；不做產品請求流程（C3）。後台 API 與表 schema 見 §C.3／§C.5（migration 編號改 `0012`）。
+- 產品端：鏡像欄位 `ua_status='locked'`、`ua_restricted_until`、`ua_restriction`（[11](11-standing-sync.md) §3.2）。**拒絕**：`resolveUser` 對鎖定中者回 403 `auth.errAccountDisabled`，`extra` 帶 `restriction`（`security_lock` 不帶 `publicNote`）。
+- **UniBooks 刊登軟隱藏（C4）**：在目前直接讀 `users.isActive`／`isBanned` 的地方（§C.3 列的 `jobs/index.ts`、`queues/push.ts`、`queues/email.ts`、`routes/accounts.ts: /users/:id`、`drives.ts`、`admin/organizations.ts` 與刊登列表查詢）收斂成一個共用述詞 helper：
+
+```sql
+-- 平台處分生效中（ms 時間，傳入 now）：
+(users.ua_status = 'locked' AND (users.ua_restricted_until IS NULL OR users.ua_restricted_until > :now))
+```
+
+  刊登可見＝賣家**本地未停權**且**不滿足上式**。不寫入任何刊登資料，所以解除（鏡像更新）或到期（時間經過）時**自動恢復**，不需要事件或排程。進行中的訂單不自動取消（交產品既有流程）；推播與排程信件對上式為真者略過。
+- 註：這些列表查詢的 SQL 述詞要能用 index／join 賣家的 `users` 列；實際查詢計畫未驗證，實作時用 `EXPLAIN` 確認不引入全表掃描。
+
+### D.4 保留期限與隱私影響（C5）
+
+- **處分列**（`account_sanctions`，含 `internal_note`）：處分結束（解除或到期）後保留 **2 年**，由每日 cron 刪除；**帳號被刪除不會提前刪除處分列**（帳號列是軟刪除，`user_id` 仍有效）。
+- **重註冊防護**：帳號被刪除當下，若該帳號有**生效中的 `ban`**，才寫入 `banned_email_hashes(hash PRIMARY KEY, sanction_id, created_at, expires_at)`，`hash = HMAC-SHA256(SANCTION_HASH_KEY, 小寫正規化 email)`（`SANCTION_HASH_KEY` 是 Worker secret，不在資料庫，所以只拿到資料庫無法對照 email）；`expires_at = 刪除時間 + 1 年`，cron 清除。`suspension`、`security_lock`、已解除的 `ban` **不**保留雜湊。檢查點：email 即將成為「已驗證」的當下（註冊確認、第一次 Google／Apple 建立帳號），命中則以通用的 `auth.errAccountRestricted` 拒絕；註冊回應本身維持一致（不洩漏）。實際檢查點與現有 `register`／`activate` 程式碼的對應**尚未讀碼驗證**，由處分任務（U4）確認。
+- **About 隱私文案（建議，法務確認前不要發布）**：「若你的帳號因違反使用規範被停權，之後又刪除了帳號，我們會保留你電子郵件地址經不可逆雜湊後的值最長 1 年，只用來防止同一地址被用來重新註冊；不保留明文地址，也不用於其他目的。處分紀錄（類型、原因代碼、對你顯示的說明、起訖時間，以及員工內部備註）在處分結束後保留 2 年，用於處理申訴與判斷重複違規，之後刪除。」
+- **隱私影響**：(1) 使用者行使刪除權後仍有個資（處分紀錄與雜湊）保留至多 2 年／1 年；(2) 雜湊雖不可逆，但對「是否被停權過」仍是可比對的識別碼（持有 secret 者可驗證某 email）；(3) `internal_note` 可能含第三方資訊，**最小化**做法：只有 `users.read` 以上員工可見、不進任何 RPC／事件／稽核 detail；(4) 是否符合適用法規（個資法／GDPR 的正當利益與保存期限）**未經法務確認**，這是上線前須做的事，而不是本文已解決的事。
+
+### D.5 B1／B2 的落地
+
+- **B1**：產品移除 `PATCH /me` 的 `first_name`／`last_name`／頭像上傳（uniauth 模式回 409＋UniAuth 帳號中心連結）；`users.name`、`avatar_url` 為鏡像，只由 `mirrorUser` 與 refresh 時 `getStanding.user.profileVersion` 變動更新（[11](11-standing-sync.md) §7.3）。UniAuth 側 `updateProfile`／`setUsername` 的 RPC 不做（導向帳號中心即可，省 RPC 面）；頭像上傳在 UniAuth 帳號中心（`/me/avatar` 仍屬規劃中，未實作）。
+- **B2**：產品內「刪除帳號」的確認畫面改為「離開 UniBooks」：說明刪除本產品資料、**CycleUni 帳號與其他產品不受影響**，並附連結到 UniAuth 帳號中心的刪除頁。`deleteAccount`（產品側）保持只刪產品資料；`mirrorUser` 遇到 `deletedAt` 已設的列時，視為新使用者（清掉 `deletedAt`、`isActive=1`、重建預設設定），不再永遠 403。UniCou 同（擁有課程者仍須先處理課程，既有規則）。
