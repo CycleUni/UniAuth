@@ -55,7 +55,7 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
     'AND id NOT IN (SELECT user_id FROM user_identities) AND id NOT IN (SELECT user_id FROM passkeys))';
   const ids = `SELECT id FROM users WHERE ${stale}`;
   const mine = (sql: string) => env.UNIAUTH_DB.prepare(sql).bind(at, at - INVITE_TTL);
-  const [, , , , , , , , , users] = await env.UNIAUTH_DB.batch([
+  const [, , , , , , , , , , users] = await env.UNIAUTH_DB.batch([
     mine(`DELETE FROM staff_roles WHERE user_id IN (${ids})`),
     mine(`DELETE FROM user_schools WHERE user_id IN (${ids})`),
     mine(`DELETE FROM school_verifications WHERE user_id IN (${ids})`),
@@ -64,6 +64,8 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
     mine(`DELETE FROM one_time_tokens WHERE user_id IN (${ids})`),
     mine(`DELETE FROM auth_sessions WHERE user_id IN (${ids})`),
     mine(`DELETE FROM user_consents WHERE user_id IN (${ids})`),
+    // account_sanctions.user_id REFERENCES users (migration 0012): a staff-imposed lock on a never-used account must not block the delete.
+    mine(`DELETE FROM account_sanctions WHERE user_id IN (${ids})`),
     mine(`DELETE FROM merge_requests WHERE from_user_id IN (${ids}) OR to_user_id IN (${ids})`),
     mine(`DELETE FROM users WHERE ${stale}`),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE expires_at < ?').bind(at - DAY),
