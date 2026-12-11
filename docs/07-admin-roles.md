@@ -31,14 +31,14 @@
 | `school_editor`        | global         | `schools.read`、`schools.write`                                                                                                     | 維護學校主檔（**不含**校園 SSO 設定與密鑰）                      |
 | `terms_editor`         | global         | `terms.read`、`terms.publish`                                                                                                       | 發布條款版本                                                     |
 | `client_admin`         | global         | `clients.read`、`clients.write`                                                                                                     | 產品登記（redirect URI、audiences…）                             |
-| `user_support`         | global         | `users.read`、`users.lock`                                                                                                          | 查帳號、鎖定／解鎖                                               |
+| `user_support`         | global         | `users.read`、`users.lock`、`users.ban`                                                                                              | 查帳號、鎖定／解鎖、平台停權（ban／suspension）                  |
 | `auditor`              | global         | `audit.read`、`users.read`、`clients.read`、`terms.read`、`schools.read`、`settings.read`、`school_verification.read`、`staff.read` | 唯讀；**沒有**學生證照片、不能改任何東西                         |
 | `unibooks_admin`       | global         | `unibooks.admin`、`unibooks.staff`                                                                                                  | 對應 UniBooks `role='admin'`（產品自己執行）                     |
 | `unibooks_staff`       | region         | `unibooks.staff`                                                                                                                    | 對應 UniBooks `role='staff'`＋`staff_managed_regions`            |
 | `unicou_admin`         | global         | `unicou.admin`、`unicou.school_admin`                                                                                               | 對應 UniCou `admin`＋`admin_scope='platform'`                    |
 | `unicou_school_admin`  | school         | `unicou.school_admin`                                                                                                               | 對應 UniCou `admin`＋`admin_scope='school'`（`users.school_id`） |
 
-UniAuth 後台權限（`platform_admin` 全有）：`users.read`、`users.lock`、`clients.read`、`clients.write`、`terms.read`、`terms.publish`、`schools.read`、`schools.write`、`schools.sso`、`settings.read`、`settings.write`、`audit.read`、`student_id.review`、`school_verification.read`、`school_verification.revoke`、`staff.read`、`staff.manage`。只有 `platform_admin` 有 `schools.sso`（密鑰）、`settings.write`、`staff.manage`。
+UniAuth 後台權限（`platform_admin` 全有）：`users.read`、`users.lock`、`users.ban`（建立／解除 ban 與 suspension）、`clients.read`、`clients.write`、`terms.read`、`terms.publish`、`schools.read`、`schools.write`、`schools.sso`、`settings.read`、`settings.write`、`audit.read`、`student_id.review`、`school_verification.read`、`school_verification.revoke`、`staff.read`、`staff.manage`。只有 `platform_admin` 有 `schools.sso`（密鑰）、`settings.write`、`staff.manage`。
 
 規則：
 
@@ -77,6 +77,8 @@ CREATE TABLE staff_roles (
 | `DELETE /admin/staff/{id}`                                                         | `staff.manage`                        | 撤銷；id 可為 `platform_admin:<userId>` |
 | `GET /admin/users`、`/admin/users/{id}`                                            | `users.read`                          | —                                       |
 | `POST /admin/users/{id}/lock｜unlock`                                              | `users.lock`                          | —                                       |
+| `GET /admin/users/{id}/sanctions`                                                  | `users.read`                          | —                                       |
+| `POST /admin/users/{id}/sanctions`、`POST /admin/sanctions/{id}/lift`              | `security_lock`：`users.lock`；`ban`／`suspension`：`users.ban` | 對員工帳號另需 `staff.manage`；對自己 409 |
 | `GET /admin/clients`、`PATCH /admin/clients/{id}`                                  | `clients.read`／`clients.write`       | —                                       |
 | `GET /admin/audit`                                                                 | `audit.read`                          | —                                       |
 | `GET /admin/terms`、`POST /admin/terms/{document}`                                 | `terms.read`／`terms.publish`         | —                                       |
@@ -149,6 +151,16 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 
 - 授予或撤銷**該產品的角色**、帳號刪除或合併而移除該產品的角色時發送；**只送給那個產品**（不看 `user_products`：被授權的人可能還沒用過該產品）。UniAuth 自己的後台角色（`student_id_reviewer` 等）不發事件（UniAuth 每次都讀 D1）。
 - 消費規則同其他事件：至少一次、無序、可重複；收到就丟掉該 `userId` 的快取，下次再呼叫 `getStaffScopes`。事件是快路徑，**真相永遠是 RPC**。
+
+## 7.1 休眠角色與 passkey（決定 A1）
+
+正式環境（`ENVIRONMENT=production`；staging／本機不適用）中：
+
+- **持有任何員工角色（含 `platform_admin`）的帳號必須有 passkey**。授予角色時若對方已有 passkey，同一個 batch 把 `passkey_required=1` 並 `token_version+1`；第一把 passkey 註冊時同樣處理。
+- **休眠**：持有產品角色但還沒有 passkey → `getStaffScopes`／`getStanding` 回空的 `roles`／`permissions` 與 `dormant:true`（只看該產品的角色）；註冊 passkey 後 `standing_version` 增加並發 `standing.changed{reason:'passkey'}`，角色即時生效。
+- **不能自斷退路**：員工不能刪最後一把 passkey、不能關閉 `passkey_required`（409 `auth.errStaffPasskeyRequired`）。
+- 既有員工的 `passkey_required` 不會被 migration 改（migration 不知道環境）：上線時依 [04](04-deployment.md) §5.2 的 SQL 一次補上。
+- 平台制裁在生效的帳號沒有任何員工權限（`getStanding` 的 `staff` 為空）。
 
 ## 8. 帳號生命週期
 

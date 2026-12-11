@@ -54,9 +54,9 @@ type Result<T> = Ok<T> | Err;
 | --- | --- |
 | 400 | `common.errValidation`、`auth.errTurnstileFailed`、`auth.errInvalidCode`、`auth.errInvalidRedirect`、`auth.errTokenInvalid`、`auth.errRebindTokenInvalid`、`auth.errSchoolSsoNoEmail`、`auth.errPasskeyChallenge` |
 | 401 | `common.errUnauthorized`、`auth.errInvalidCredentials`、`auth.errSessionExpired`、`auth.errRecentSignInRequired`、`auth.errIdTokenInvalid`、`auth.errSchoolSsoFailed`、`auth.errPasskeyFailed` |
-| 403 | `common.errForbidden`、`common.errForbiddenOrigin`、`auth.errAccountDisabled`、`auth.errConsentRequired`、`auth.errSecondFactorRequired`、`auth.errEmailUnverified` |
+| 403 | `common.errForbidden`、`common.errForbiddenOrigin`、`auth.errAccountDisabled`、`auth.errAccountRestricted`（有制裁在生效；`extra:{kind,reasonCode,publicNote,expiresAt,appealUrl}`，安全鎖定的 `publicNote` 恆為 null，網頁登入回應同形）、`auth.errConsentRequired`、`auth.errSecondFactorRequired`、`auth.errEmailUnverified` |
 | 404 | `common.errNotFound`、`auth.errSchoolSsoUnavailable` |
-| 409 | `common.errConflict`、`auth.errGoogleAccountMismatch`、`auth.errAppleAccountMismatch`、`auth.errIdentityTaken`、`auth.errLastSignInMethod`、`auth.errPasskeyLimit`、`auth.errPasskeyNeeded`、`auth.errPasswordNotSet`、`users.errEmailTaken`、`users.errUsernameTaken`、`users.errUsernameReserved` |
+| 409 | `common.errConflict`、`auth.errGoogleAccountMismatch`、`auth.errAppleAccountMismatch`、`auth.errIdentityTaken`、`auth.errLastSignInMethod`、`auth.errPasskeyLimit`、`auth.errPasskeyNeeded`、`auth.errStaffPasskeyRequired`（正式環境員工不能刪最後一把 passkey 或關閉 passkey_required）、`auth.errPasswordNotSet`、`users.errEmailTaken`、`users.errUsernameTaken`、`users.errUsernameReserved` |
 | 429 | `common.errThrottled`、`users.errUsernameCooldown` |
 | 500／503 | `common.errInternal`／`common.errUnavailable`、`auth.errProviderNotConfigured` |
 
@@ -106,6 +106,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 
 | 方法 | 用途 |
 | --- | --- |
+| `getStanding({userId})` → `Result<StandingResult>`（**新**，一次 `db.batch`＝一趟 D1）| 單一入口：`{userId, status:'ok'\|'locked'\|'deleted'\|'not_found', version, tokenVersion, restriction:{kind,reasonCode,publicNote,expiresAt,appealUrl}\|null, user?, staff:{roles,permissions,dormant}, school:{promptedAt,declared,verifications(無 eduEmail／studentNumber)}, terms:{current,accepted}, readAt}`，已依呼叫的產品過濾（看不到別的產品的角色，也看不到 `platform_admin`）。`version` ＝ `users.standing_version`；`tokenVersion` 另以 MAX 套用。`restriction.expiresAt`：任一生效制裁沒有結束時間則為 null，否則取最大者；到期**以本地時鐘為準**，到期後 `status` 已回 `ok`（由 UniAuth 惰性／cron 結算，不發事件）。登入結果（`ExchangeResult.standing`）與寫入類 RPC（`acceptConsents`、`declareSchool`、`startSchoolEmailVerification`（已驗證時）、`verifySchoolEmailWithGoogle`、`unbindSchoolVerification`、`verifyPasskeyRegistration`）的回應都帶同一份 `standing`（同一趟 batch，不多一次往返）。細節與消費端規則見 [11](11-standing-sync.md) |
 | `checkSession({userId})` → `Result<{status:'ok'\|'locked'\|'deleted'\|'not_found', tokenVersion, consentsOutdated: boolean, user?}>` | 產品在 **refresh 輪替時**呼叫。輸入只有 `userId`（**不帶** tokenVersion）；產品自己比對回傳的 `tokenVersion` 與本地記錄，不同＝已改密碼／登出所有裝置，應撤銷整個 refresh family。`status='ok'` 時一併回最新 `user`（更新鏡像）|
 
 **失敗策略（fail-open 有上限）**：`checkSession` 因 UniAuth 故障而丟例外時，產品最多沿用「上次成功檢查」`CHECK_GRACE`（建議 6 小時）；超過才拒絕 refresh。產品在 refresh 資料列記 `auth_checked_at`。這是產品端的責任，UniAuth 沒有對應程式。
@@ -217,7 +218,7 @@ interface SchoolBrief {                         // 批次、給別人看的徽�
 
 | 方法 | 輸入 → 輸出 |
 | --- | --- |
-| `getStaffScopes` | `{userId}` → `{roles:[{role, scopeType:'global'\|'region'\|'school', scopeValue}], permissions:{[permission]: {global:boolean, regions:string[], schools:string[]}}}`。帳號鎖定／停用／刪除或沒有角色 → 空的 `roles`／`permissions` |
+| `getStaffScopes` | `{userId}` → `{dormant:boolean, roles:[{role, scopeType:'global'\|'region'\|'school', scopeValue}], permissions:{[permission]: {global:boolean, regions:string[], schools:string[]}}}`。帳號鎖定／停用／刪除或沒有角色 → 空的 `roles`／`permissions`。**休眠角色**：正式環境中，持有該產品角色但還沒有 passkey 的帳號 → 空的 `roles`／`permissions` 且 `dormant:true`（staging／本機不適用；只看該產品的角色，不洩漏別的產品）|
 | `checkStaff` | `{userId, permission, regionCode?, schoolId?}` → `{allowed:boolean, scope: {global,regions,schools} \| null}`。`permission` 須是自己產品的（`unibooks.admin`／`unibooks.staff`；`unicou.admin`／`unicou.school_admin`），否則 `common.errForbidden`。給 `regionCode`／`schoolId` 時檢查是否在範圍內（`global` 一律通過）|
 
 產品每個管理請求直接問最簡單；要快取就只快取「允許」、TTL ≤ 60 秒，收到 `staff.changed` 就清（07 §6）。
@@ -241,7 +242,7 @@ interface SchoolBrief {                         // 批次、給別人看的徽�
 ```
 
 - `/account/authorize` 是**靜態頁**；它從網址讀取參數，**直接把欄位 POST 到 `/account/api/authorize`**（沒有 `request` 識別碼，也沒有 `GET /authorize/context`）。
-- `POST /authorize` 欄位：`client_id`、`redirect_uri`、`state`、`code_challenge`、`code_challenge_method`（只接受 `S256`）、`nonce?`、`prompt?`（只接受 `login`）、`max_age?`（整數秒，**30～86400**）。回 `{redirect}`（已帶 `code` 與 `state`）。
+- `POST /authorize` 欄位：`client_id`、`redirect_uri`、`state`、`code_challenge`、`code_challenge_method`（只接受 `S256`）、`nonce?`、`prompt?`（只接受 `login`）、`max_age?`（整數秒，**30～86400**）、`require?`（只接受 `passkey`：session 的 `amr` 沒有 passkey 就回 `auth.errSecondFactorRequired`，託管頁改要求使用者用 passkey 登入；供不能用跨站 passkey 的瀏覽器改走本站來源）。回 `{redirect}`（已帶 `code` 與 `state`）。
 - `redirect_uri` 必須**精確**等於 `clients.redirect_uris` 其中之一，否則 `auth.errInvalidRedirect`（client 不存在或停用也是這個代碼）；`state` 由產品綁瀏覽器（cookie）驗證；`nonce` 帶回 `ctx.nonce`。
 - **code**：單次、**60 秒**、存在 Durable Object（`CodeStore`）內原子消耗，只存 code 的雜湊；綁 `client_id`、`redirect_uri`、PKCE challenge。
 - **新鮮度**：`prompt=login` 要求 session 的 `authTime` 在 **2 分鐘**內（頁面會讓使用者重登）；`max_age=N` 要求在 N 秒內；兩者並用取較小值。不符回 401 `auth.errRecentSignInRequired`。
@@ -298,6 +299,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 ```
 
 - **收件者**：`account.deleted`／`account.locked` 與四個 `school.*` 使用者事件只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品；`staff.changed` 只送給事件內 `product` 指定的那個產品（不看 `user_products`）。
+- **快照事件（`UA_STANDING=mirror`，預設）**：所有「關於某位使用者」的事件（`account.deleted`、`account.locked`、新的 `account.unlocked`、`sanction.created`、`sanction.lifted`、`standing.changed`、`staff.changed`、`school.verified`／`verification_revoked`／`declared`／`student_id_decided`）都帶 `standing: Standing`（該產品過濾後的快照，含 `version`）。消費端規則：**`standing.version` 大於本地才套用**（嚴格大於；相同＝重複，不做事），`tokenVersion` 另以 MAX 套用。事件型別由狀態轉換決定：未受限→受限＝`account.locked`；已受限再加＝`sanction.created`；仍受限但解除其中一筆＝`sanction.lifted`；最後一筆解除＝`account.unlocked`；員工 passkey 變動＝`standing.changed{reason:'passkey'}`；帳號合併後＝`standing.changed{reason:'resync'}`。**制裁到期不發事件**。`consent.changed` 多了 `publishedAt`（排序鍵）。內部備註、校園信箱、學號、`lock_reason` 不會出現在任何事件。`UA_STANDING=legacy`：舊形狀（無 `standing`）、不送新事件型別，供部署期間回退。
 - **去重與重送**：每則帶 `eventId`，消費端必須**冪等**。Queue 拒收的訊息不會讓原動作失敗，而是存進 `event_outbox`，由 **每 10 分鐘的 cron**（`*/10 * * * *`）以**同一個 `eventId`** 重送，每次最多 100 筆，超過 7 天的丟棄。事件是快路徑而非唯一路徑：產品也在 refresh 時用 `checkSession` 對帳。
 - **學校事件的規則**：無序、可能重複；**驗證過期不發事件**（事件與 `getSchoolStatus` 都帶 `expiresAt`，產品自己判斷）；帳號合併提交後，UniAuth 對留下的帳號重發其所有有效驗證的 `school.verified` 與所有 `school.declared`（產品回 `ackMerge` 時學校資料還沒搬）。
 - **cron**：`17 3 * * *` 每日執行 outbox、清理（§5.2）與學校資料維護（§5.2）；`*/10 * * * *` 只重送事件。
@@ -397,7 +399,10 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | 方法 路徑 | 說明 |
 | --- | --- |
 | `GET /admin/users?q=`、`GET /admin/users/{id}` | `users.read`。查詢（Email／username／id）；**不顯示密碼雜湊與 token** |
-| `POST /admin/users/{id}/lock｜unlock` | `users.lock`。`is_active`（帳號層鎖定，非停權）；lock 需 `{reason}`；結束其 session、寫 `audit_events` 並發 `account.locked`（lock）|
+| `POST /admin/users/{id}/lock｜unlock` | `users.lock`。舊入口保留：lock 建立 `security_lock`（內部備註 `{reason}`，稽核不含原因），unlock 只解除 security_lock（沒有可解除的，或仍有其他制裁而維持鎖定 → 409 `common.errConflict`，`fields.user='locked_by_other_sanction'`）|
+| `GET /admin/users/{id}/sanctions` | `users.read`。含 `internalNote` 的員工檢視 |
+| `POST /admin/users/{id}/sanctions` `{kind, reasonCode, publicNote?, internalNote?, expiresAt?, appealUrl?}` | `security_lock` 需 `users.lock`；`ban`／`suspension` 需 `users.ban`（`platform_admin`、`user_support`）。ban／suspension 必填 `publicNote`；suspension 必填 `expiresAt`（> 現在 60 秒、≤ 5 年）；對員工帳號另需 `staff.manage`；對自己 → 409；最後一位平台管理員 → 409 `admin.errLastPlatformAdmin`。同一個 batch：寫制裁、`is_active=0`、`token_version+1`、結束 session、寫稽核；之後發事件 |
+| `POST /admin/sanctions/{id}/lift` `{reason?}` | 同上權限規則 → 204；已解除 → 409，不存在 → 404 |
 | `GET /admin/schools?region=`、`POST /admin/schools/import` | `schools.read`／`schools.write`。學校主檔（含停用）與 SchoolList 匯入：`{action:'preview'\|'apply', items[1..500]}`；有錯誤時回 422 且不寫入；每次異動 `version +1` 並發 `school.changed` |
 | `GET／PUT／DELETE /admin/schools/{id}/sso` | `schools.sso`（僅平台管理員）。校園 OIDC 設定；`client_secret` 只寫不讀（AES-GCM 密封）|
 | `GET /admin/clients`、`PATCH /admin/clients/{id}` | `clients.read`／`clients.write`。產品設定：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive` |

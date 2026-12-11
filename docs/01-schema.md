@@ -55,7 +55,7 @@ CREATE TABLE users (
   family_name       TEXT,
   avatar_url        TEXT,                       -- 只收 https，且主機須在允許清單（過渡期沿用 UniBooks 的 assets.unibooks.app）
   locale            TEXT NOT NULL DEFAULT 'zh-TW' CHECK (locale IN ('zh-TW','en')),
-  is_active         INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),   -- 0 = 帳號鎖定（非停權）
+  is_active         INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),   -- 0 = 有制裁在生效（account_sanctions）或舊式鎖定；見 §2.1.1
   lock_reason       TEXT,
   passkey_required  INTEGER NOT NULL DEFAULT 0 CHECK (passkey_required IN (0,1)),  -- 1 = 密碼／Google／Apple／SSO 登入後還須通過 passkey
   is_platform_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_platform_admin IN (0,1)),
@@ -65,7 +65,8 @@ CREATE TABLE users (
   last_login_at     INTEGER,
   created_at        INTEGER NOT NULL,
   updated_at        INTEGER NOT NULL,
-  deleted_at        INTEGER
+  deleted_at        INTEGER,
+  standing_version  INTEGER NOT NULL DEFAULT 0       -- 0011：每次影響「帳號狀態快照」的寫入由觸發器 +1；只增不減
 );
 CREATE UNIQUE INDEX ux_users_email    ON users (email)    WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX ux_users_username ON users (username) WHERE username IS NOT NULL AND deleted_at IS NULL;
@@ -73,11 +74,34 @@ CREATE INDEX ix_users_invite_expiry   ON users (invite_expires_at) WHERE activat
 ```
 
 說明：
-- **沒有 `is_banned`**：停權只在各產品（已決定）。`is_active=0` 只代表帳號層鎖定，例如安全事件或刪除流程中。
+- **沒有 `is_banned` 欄**：平台層制裁在表 `account_sanctions`（§2.1.1）；`is_active` 是「沒有任何制裁在生效」的具體化旗標。產品內才有效的停權仍由各產品自己存。
 - **沒有 `role` 欄**：員工角色在表 `staff_roles`（[07](07-admin-roles.md)）；`is_platform_admin` 是 `platform_admin` 這個角色的存放處（救援用的 SQL 啟動方式），其他角色（地區審核人員、產品管理員…）都在 `staff_roles`。
 - **`avatar_url`**：UniBooks 現有網址原樣匯入，遷移時不搬檔案；`show_avatar` 是產品偏好，留在產品。日後要集中到 UniAuth 的 R2 時，新增 `avatar_key` 再逐步轉移。
 - **UniBooks 的 `first_name／last_name／name`**：匯入時 `display_name = name`（為空則 `first_name + last_name`），`given_name／family_name` 原值帶入。
 - **邀請帳號**（UniCou 名冊匯入）：由 UniCou 呼叫 `AUTH.createInvite(email, product)` 建立 `activated_at IS NULL` 的列，14 天到期，由 Google／Apple／SSO 認領，邏輯沿用 UniCou §6.7，清理 cron 移到 UniAuth。
+
+### 2.1.1 `account_sanctions`、`standing_version` 與觸發器（0011、0012、0013）
+
+```sql
+CREATE TABLE account_sanctions (
+  id            TEXT PRIMARY KEY NOT NULL,
+  user_id       TEXT NOT NULL REFERENCES users (id),
+  kind          TEXT NOT NULL CHECK (kind IN ('security_lock','ban','suspension')),
+  reason_code   TEXT NOT NULL,                 -- 固定代碼（security、tos、spam、harassment…）；security_lock 只能是 security
+  public_note   TEXT,                          -- 給當事人看的說明；ban／suspension 必填；security_lock 一律 NULL（固定文案）
+  internal_note TEXT,                          -- 只給員工；不出現在 RPC、事件、稽核
+  appeal_url    TEXT,                          -- https 申訴聯絡
+  starts_at     INTEGER NOT NULL,
+  expires_at    INTEGER,                       -- 只有 suspension 有（CHECK：(kind='suspension') = (expires_at IS NOT NULL)）
+  created_by    TEXT, created_at INTEGER NOT NULL,
+  lifted_at     INTEGER, lifted_by TEXT, lifted_reason TEXT
+);
+```
+
+- **生效**＝`lifted_at IS NULL` 且（`expires_at IS NULL` 或尚未到）。到期**不發事件**；以 `expires_at` 過期的列由登入時（惰性）與每 10 分鐘 cron 結算（`is_active` 轉回 1、寫稽核 `admin.sanction_expired`），結束滿 2 年的列每日 cron 刪除。0012 把既有 `is_active=0` 的帳號回填成 `security_lock`（`internal_note` = 原 `lock_reason`）。
+- **`standing_version`**：版本由 **15 個 `trg_standing_*` 觸發器**遞增（`AFTER UPDATE OF … WHEN` 只在受監看欄位真的改變時觸發；INSERT／DELETE 於 `staff_roles`、`user_schools`、`school_verifications`、`user_consents`、`account_sanctions`、員工的 `passkeys`）。`edu_email`、`student_number`、`expiry_reminded_for`、`last_login_at`、密碼、profile 等**不在**監看欄位內。版本在同一個 statement／batch 內提交，因此任何寫入點（含 SQL 手動修正）都自動帶版本。
+- **重建表會連觸發器一起丟**（SQLite 的 create／copy／drop／rename 會刪掉觸發器）：日後若重建上述任一表，須在同一個 migration 重建它的觸發器；`test/standing-version.test.ts` 會檢查 15 個觸發器都在。0008 那種「欄位換新再改名」不會丟（`test/migration-copy.test.ts` 驗過）。
+- **0013**：`DROP INDEX ix_audit_action`（寫入放大、沒有查詢使用）。
 
 ### 2.2 `user_identities`
 

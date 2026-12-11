@@ -98,6 +98,19 @@ wrangler d1 execute uniauth --remote --command "UPDATE users SET is_platform_adm
 
 部署時 migration `0010`（`staff_roles`）要跟程式一起套用（`npm run deploy` 會先套）；它只新增一張表，既有的 `is_platform_admin` 不動。
 
+**Migration 0011–0013（standing 鏡像）：** 依序 `0011_standing_version`（`users.standing_version` 與 15 個觸發器中的 13 個）、`0012_account_sanctions`（表、回填 `is_active=0` 的帳號為 `security_lock`、其餘觸發器）、`0013_audit_index`（刪 `ix_audit_action`）。**先在 staging 的 D1 套用並跑 `SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_standing%'`（應有 15 個）再上正式**：觸發器在本機 miniflare 與 `wrangler d1 migrations apply --local` 都驗證過，但遠端 D1 沒有驗證。若觸發器在遠端行為異常，新增 migration `DROP TRIGGER`，改用 docs/11 §3.1 的 `bumpStanding` 後備。
+
+**正式環境 passkey 補強（一次性 SQL，migration 不知道環境）：** 已有 passkey 的員工要開啟 `passkey_required`（沒有 passkey 的員工角色會休眠，直到註冊第一把）：
+
+```sql
+UPDATE users SET passkey_required = 1, token_version = token_version + 1
+WHERE passkey_required = 0
+  AND (is_platform_admin = 1 OR id IN (SELECT user_id FROM staff_roles))
+  AND id IN (SELECT user_id FROM passkeys);
+```
+
+**變數與 cron：** `UA_STANDING`（`mirror` 預設／`legacy`：舊形狀事件、不送新事件型別，部署期間回退用）；`*/10 * * * *` 另外結算到期的 suspension，每日 cron 另外刪除結束滿 2 年的制裁列。
+
 ### 5.3 Turnstile 必須共用同一組
 
 UniBooks 與 UniCou 在 `AUTH_BACKEND=uniauth` 時**不自己驗證** Turnstile，而是把網頁取得的 token 原樣交給 UniAuth，UniAuth 用**自己的** `TURNSTILE_SECRET` 驗證。token 是由某個 site key 簽發的，只有同一個 widget 的 secret 驗得過。

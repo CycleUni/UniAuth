@@ -1,6 +1,6 @@
 # Standing 鏡像同步：產品請求路徑零 UniAuth RPC 的完整設計
 
-> 狀態：**設計，尚未實作，沒有任何程式變更。** 這份文件把 [09-performance.md](09-performance.md) §5 的選項 C（本地投影）與 [08-account-boundary.md](08-account-boundary.md) 的員工／平台處分決定落成可實作的設計。
+> 狀態：**UniAuth 端（U1–U5）已實作並有測試**（`api/`，2026-12-11；實作與驗證結果見 §15）；UniBooks、UniCou 端尚未實作。 這份文件把 [09-performance.md](09-performance.md) §5 的選項 C（本地投影）與 [08-account-boundary.md](08-account-boundary.md) 的員工／平台處分決定落成可實作的設計。
 > 讀碼範圍（已逐一讀過）：UniAuth `api/src/services/{events,sessions,staff,admin,consents,authorize,passkeys,school-verification,school-review}.ts`、`rpc/{index,types}.ts`、`db/migrations/0001,0007,0009,0010`；UniBooks `server/src/services/accounts/{uniauthStanding,staffAuthority,schoolData,tokens}.ts`、`middleware/auth.ts`、`queues/uniauthEvents.ts`、`lib/uniauth.ts`、`db/schema.ts`；UniCou `api/src/middleware/auth.ts`、`queues/uniauthEvents.ts`、`services/accounts/users.ts`、`db/schema.ts`。標「未驗證」的是沒有實際跑過的判斷。
 > 名詞：**standing**＝一個人在 UniAuth 眼中的「現況」：帳號狀態（正常／鎖定／已刪除）與處分、該產品的員工權限、條款同意、學校狀態、`tokenVersion`。**鏡像**＝產品把 standing 存在自己 `users` 列的欄位。
 
@@ -497,6 +497,22 @@ B1 先合併；B2、B3 依賴 B1 的 `standing.ts` 簽章。B3 與 B2 共同觸�
 | **C3 事件** | `queues/uniauthEvents.ts` 加新事件與 `applyStanding`；`account.deleted` 既有邏輯不動 | `api/src/queues/uniauthEvents.ts` |
 
 C1→C2、C3。UniCou 的 `AUTH_BACKEND=uniauth` 切換任務（[09](09-performance.md) T15）與 C2 合併進行：**不要先做每請求 RPC 的版本**。
+
+## 15. UniAuth 端實作結果與假設驗證（2026-12-11）
+
+**實作：** U1 `0011_standing_version.sql`、`services/standing.ts`、`getStanding`、登入與 write-through 的 `standing`；U2 `services/events.ts`（快照事件、事件型別依轉換選、無到期事件、`UA_STANDING`）；U3 休眠角色、passkey 規則、`authorize(require=passkey)`；U4 `0012_account_sanctions.sql`、`services/sanctions.ts`、`/admin/users/{id}/sanctions`、`/admin/sanctions/{id}/lift`、`users.ban`、登入拒絕 `auth.errAccountRestricted`、cron 到期結算與 2 年清除；U5 `0013_audit_index.sql`、perf-budget 的 `getStanding` 預算。未做：`banned_email_hashes`（C5，需要 `SANCTION_HASH_KEY` 密鑰與法務確認）、管理後台（`admin/`）的制裁畫面、web 託管頁的 `errAccountRestricted` 文案與 `require=passkey` 的步驟（皆不在 `api/`）。
+
+**假設驗證（`api/test/d1-assumptions.test.ts`、`migration-copy.test.ts`，本機 vitest Workers／D1）：**
+
+| 假設 | 結果 |
+| --- | --- |
+| `AFTER UPDATE OF … WHEN` 觸發器可用、可更新同一張表且不遞迴 | **已驗證（本機）**；no-op／COALESCE 更新、沒插入的 `INSERT OR IGNORE`／`ON CONFLICT DO NOTHING` 不觸發；`DELETE … RETURNING` 觸發 |
+| 觸發器經 `wrangler d1 migrations apply --local` 與 vitest 的 `readD1Migrations` 兩條路都能套用（含 `BEGIN…END` 分句） | **已驗證** |
+| batch 內後面的語句看得到前面的寫入；失敗的語句使整批回滾（含版本） | **已驗證（本機）** |
+| 讀取批次與寫入批次並行時版本與內容一致 | 本機單寫入者 SQLite 未見不一致（80 讀／40 寫）；**不能證明遠端 D1 的隔離**，未驗證 |
+| Queue 單則 128 KB 上限 | **本機無法驗證**（200 KB 也被接受）；以最大合理 payload（每個地區都有角色、學校與驗證）量測，遠小於上限 |
+| 重建表會丟觸發器；欄位換新（0008 手法）不丟 | **已驗證**，並有測試守住 15 個觸發器存在 |
+| 遠端（正式）D1 的觸發器行為 | **未驗證**：先在 staging 套用（04 §5.2） |
 
 ## 14. 沒有驗證的與風險
 

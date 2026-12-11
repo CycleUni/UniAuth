@@ -31,9 +31,23 @@
    - `checkSession`：帳號列與條款檢查一個 batch。
    - `getSchoolStatus`：users 列（存在與 `school_prompted_at`）只讀一次，四個讀取一個 batch。
 
+## Standing 鏡像（docs/11 的 UniAuth 端，2026-12-11）
+
+| 路徑 | 之前 | 之後 |
+| --- | --- | --- |
+| 產品請求路徑取得 standing（`checkSession`＋`getStaffScopes`＋`getSchoolStatus`＋條款） | 3-4 次 RPC、各 1 趟 D1 | `getStanding` 1 次 RPC、**1 趟 `db.batch`**（`perf-budget` 的 `getStanding: c(0,1)`）；消費端改為鏡像後請求路徑零 RPC |
+| 登入結果（`exchangeCode`、`signInWith*`） | visit batch 後各產品再問 | `ExchangeResult.standing` 的 standing 語句**併入同一個 visit batch**（往返數不變；預算沒有提高） |
+| 寫入類 RPC 的回應 | 只回 `missing` 等 | 附 `standing`（`withStanding`：寫入後多 1 趟 batch 讀快照，S9 的取捨）|
+| 事件 | 無快照；產品收到後再問 | `publishEvent` 讀一次快照（1 趟 batch）再依產品過濾；一個動作對所有產品共用一個 eventId |
+| `audit_events` | 另有 `ix_audit_action` | 0013 刪除（寫入放大、沒有查詢使用） |
+
+**行為變更：** 平台制裁（ban／suspension／security_lock）在登入當下拒絕並回 `auth.errAccountRestricted`；正式環境員工在有 passkey 前角色休眠；員工不能刪最後一把 passkey；`consent.changed` 多 `publishedAt`；制裁到期不發事件。
+
+**驗證（本機 vitest Workers／D1，見 [11](11-standing-sync.md) §14）：** 觸發器含 `AFTER UPDATE OF … WHEN`、同表 UPDATE 皆可用且不遞迴；batch 內後面的語句看得到前面的寫入、失敗整批回滾；Queue 單則 128 KB 上限在本機**無法驗證**（本機佇列接受 200 KB），以 `test/events-standing.test.ts` 量測最大合理 payload（遠小於上限）作替代。
+
 ## 沒做（等設計或不在範圍）
 
-- `getStanding` RPC、queue／mirror 變更、audit `waitUntil`、sanctions：依指示等設計。
+- audit `waitUntil`：依指示等設計。
 - `clients` 跨呼叫（isolate）快取：政策題，見上。
 - `/authorize` 的 `clients` 讀取與 `readSession` 無法再併（條款查詢需要 `consent_document`）；`last_seen_at` 的 5 分鐘更新仍是獨立寫入。
 - `getSchoolStatuses`、`getSchoolView` 的 N+1、`/admin/terms` 13 次、`getUserDetail` 10 次、註冊流程的 batch：留給後續（都在 docs/09 §6）。
