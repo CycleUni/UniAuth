@@ -48,8 +48,12 @@ export async function findLiveByEmail(env: Env, email: string): Promise<UserRow 
   return env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM users WHERE email = ? AND deleted_at IS NULL`).bind(email).first<UserRow>();
 }
 
+export function findByIdStatement(env: Env, id: string): D1PreparedStatement {
+  return env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM users WHERE id = ?`).bind(id);
+}
+
 export async function findById(env: Env, id: string): Promise<UserRow | null> {
-  return env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM users WHERE id = ?`).bind(id).first<UserRow>();
+  return findByIdStatement(env, id).first<UserRow>();
 }
 
 export async function requireLiveUser(env: Env, id: string): Promise<UserRow> {

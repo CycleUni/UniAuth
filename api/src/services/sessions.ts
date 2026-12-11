@@ -2,8 +2,8 @@ import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { DAY, now } from '../lib/time';
 import type { Amr, SessionCheck } from '../rpc/types';
-import { missingConsents, type ConsentDocument } from './consents';
-import { findById, toAuthUser } from './users';
+import { missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
+import { findByIdStatement, toAuthUser, type UserRow } from './users';
 import { ipHash } from './audit';
 
 /** UniAuth's own SSO sign-in (cookie `__Secure-ua_sid`), not the products' sessions. 30 days absolute, 7 days idle. */
@@ -104,10 +104,15 @@ export async function revokeSession(env: Env, sid: string): Promise<void> {
 
 /** Products call this when they rotate a refresh token (docs/02-rpc-api.md §3.2). */
 export async function checkSession(env: Env, userId: string, clientDocument: ConsentDocument): Promise<SessionCheck> {
-  const user = await findById(env, userId);
+  // The account row and the terms check in one round trip; the terms are simply not looked at for a missing, deleted or locked account.
+  const [account, terms] = await env.UNIAUTH_DB.batch([
+    findByIdStatement(env, userId),
+    missingConsentsStatement(env, userId, clientDocument),
+  ]);
+  const user = (account?.results[0] as UserRow | undefined) ?? null;
   if (!user) return { status: 'not_found', tokenVersion: 0, consentsOutdated: false };
   if (user.deleted_at !== null) return { status: 'deleted', tokenVersion: user.token_version, consentsOutdated: false };
   if (user.is_active !== 1) return { status: 'locked', tokenVersion: user.token_version, consentsOutdated: false };
-  const missing = await missingConsents(env, userId, clientDocument);
+  const missing = missingFromRows((terms?.results ?? []) as { accepted: number }[], clientDocument);
   return { status: 'ok', tokenVersion: user.token_version, consentsOutdated: missing.length > 0, user: toAuthUser(user) };
 }
