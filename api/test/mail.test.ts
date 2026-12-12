@@ -99,6 +99,16 @@ describe('mail layout', () => {
     expect(html(link, { ABOUT_CYCLEUNI: 'http://insecure.test/about/' })).not.toContain('insecure.test');
   });
 
+  it('an empty, blank or missing MAIL_SUPPORT leaves no support line and no dangling "Questions?" in any language', () => {
+    for (const MAIL_SUPPORT of [undefined, '', '   ', '\n']) {
+      for (const lang of ['en', 'zh-TW', 'zh-HK'] as const) {
+        const out = html({ ...link, lang }, { MAIL_SUPPORT });
+        expect(out).not.toMatch(/Questions\?|有問題|有查詢|mailto:|\{address\}/);
+        expect(out).toContain('cycleuni.com</p>'); // the footer still ends with the site domain
+      }
+    }
+  });
+
   it('escapes the recipient address, the passkey name and the support text in the HTML', () => {
     const m = buildMail(
       { type: 'passkey_added', to: '"><img src=x>@example.com', name: '', lang: 'en', passkeyName: '<b>key</b>' },
