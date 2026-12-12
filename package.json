@@ -6,6 +6,7 @@
     "sync:brand": "node scripts/sync-brand.mjs",
     "build": "npm run sync:brand && npm --prefix web run build && npm run build:admin && npm run merge:admin && npm run verify:assets",
     "build:production": "node -e \"require('child_process').execSync('npm run build',{stdio:'inherit',env:{...process.env,UNIAUTH_PRODUCTION_BUILD:'1'}})\"",
+    "build:staging": "node -e \"require('child_process').execSync('npm run build',{stdio:'inherit',env:{...process.env,UNIAUTH_PRODUCTION_BUILD:'1',UNIAUTH_BUILD_ENV:'staging'}})\"",
     "verify:assets": "node scripts/verify-assets.mjs",
     "build:admin": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('admin/package.json')){console.log('admin/: no project yet, skipped');process.exit(0)}cp.execSync('npm --prefix admin run build',{stdio:'inherit'})\"",
     "merge:admin": "node -e \"const fs=require('fs');if(!fs.existsSync('admin/dist')){console.log('admin/dist: nothing to merge');process.exit(0)}if(!fs.existsSync('web/dist'))throw new Error('build web/ first');const to='web/dist/account/admin';fs.rmSync(to,{recursive:true,force:true});fs.cpSync('admin/dist',to,{recursive:true});const h=to+'/_headers';if(fs.existsSync(h)){const t=fs.readFileSync(h,'utf8'),r='web/dist/_headers';if(!fs.existsSync(r)||!fs.readFileSync(r,'utf8').includes(t))fs.appendFileSync(r,'\\\\n'+t);fs.rmSync(h)}console.log('admin/dist merged into '+to)\"",

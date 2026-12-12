@@ -1,12 +1,13 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../env';
+import { staffPasskeyEnforced } from '../lib/environment';
 import { AppError } from '../lib/errors';
 import { isAdminPermission, loadGrants, scopesOf, type Permission } from '../services/staff';
 import { requireSession } from './session';
 
 /**
  * Every /admin/* request: a session, then the person's grants read from D1 NOW (no cache: a revoked role stops working at once),
- * at least one UniAuth admin permission, and in production a passkey in the session for ALL staff, not only platform admins.
+ * at least one UniAuth admin permission, and in production and staging a passkey in the session for ALL staff, not only platform admins.
  * Not being staff is answered before the passkey question so an ordinary account learns nothing.
  */
 export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -14,7 +15,7 @@ export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
     const grants = await loadGrants(c.env, c.get('session').userId);
     const perms = scopesOf(grants);
     if (![...perms.keys()].some(isAdminPermission)) throw new AppError('common.errForbidden');
-    if (c.env.ENVIRONMENT === 'production' && !c.get('session').amr.includes('passkey')) throw new AppError('auth.errSecondFactorRequired');
+    if (staffPasskeyEnforced(c.env) && !c.get('session').amr.includes('passkey')) throw new AppError('auth.errSecondFactorRequired');
     c.set('staff', { grants, perms });
     await next();
   });

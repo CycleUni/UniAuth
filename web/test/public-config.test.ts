@@ -33,6 +33,13 @@ describe("public config inlined at build time", () => {
     expect(loadPublicConfig({ TURNSTILE_SITE_KEY: "TODO_x" })?.turnstile_site_key).toBe("TODO_x");
     expect(loadPublicConfig({ UNIAUTH_PRODUCTION_BUILD: "0", TURNSTILE_SITE_KEY: "TODO_x" })).not.toBeNull();
   });
+  it("UNIAUTH_BUILD_ENV=staging reads env.staging.vars (not the production ones) and never falls back", () => {
+    const staging = loadPublicConfig({ UNIAUTH_BUILD_ENV: "staging", UNIAUTH_PRODUCTION_BUILD: "1" });
+    expect(staging.turnstile_site_key).toBe("1x00000000000000000000AA"); // Cloudflare's published always-passes test key
+    expect(loadPublicConfig({ UNIAUTH_BUILD_ENV: "staging", TURNSTILE_SITE_KEY: "k" }).turnstile_site_key).toBe("k");
+    expect(() => loadPublicConfig({ UNIAUTH_BUILD_ENV: "staging" }, new URL("file:///nonexistent.jsonc"))).toThrow();
+    expect(loadPublicConfig({ UNIAUTH_BUILD_ENV: "other" }).turnstile_site_key).toBe(loadPublicConfig({}).turnstile_site_key);
+  });
   it("only the consent step reads /config on load; every other page uses the inlined values", () => {
     const src = new URL("../src/", import.meta.url).pathname;
     const users: string[] = [];

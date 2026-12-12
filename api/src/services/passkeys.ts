@@ -13,6 +13,7 @@ import {
 } from '@simplewebauthn/server';
 import { isoBase64URL, isoUint8Array } from '@simplewebauthn/server/helpers';
 import type { Env } from '../env';
+import { staffPasskeyEnforced } from '../lib/environment';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { MINUTE, now } from '../lib/time';
@@ -277,7 +278,7 @@ export async function deletePasskeyFor(env: Env, userId: string, id: string): Pr
   ]);
   // Production: the passkey of a staff member is what makes their powers count (docs/08 D.2): the last one stays.
   const staff = await holdsStaffRole(env, user.id);
-  if (staff && env.ENVIRONMENT === 'production' && (others?.n ?? 0) === 0) throw new AppError('auth.errStaffPasskeyRequired');
+  if (staff && staffPasskeyEnforced(env) && (others?.n ?? 0) === 0) throw new AppError('auth.errStaffPasskeyRequired');
   if ((others?.n ?? 0) + (ids?.n ?? 0) + (user.password_hash ? 1 : 0) === 0) throw new AppError('auth.errLastSignInMethod');
   await env.UNIAUTH_DB.batch([
     env.UNIAUTH_DB.prepare('DELETE FROM passkeys WHERE id = ?').bind(id),
@@ -294,7 +295,7 @@ export async function setPasskeyRequired(env: Env, session: AuthSession, on: boo
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
   if (on && (await listPasskeys(env, user.id)).length === 0) throw new AppError('auth.errPasskeyNeeded');
-  if (!on && env.ENVIRONMENT === 'production' && (await holdsStaffRole(env, user.id))) throw new AppError('auth.errStaffPasskeyRequired');
+  if (!on && staffPasskeyEnforced(env) && (await holdsStaffRole(env, user.id))) throw new AppError('auth.errStaffPasskeyRequired');
   await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = ?, updated_at = ? WHERE id = ?')
     .bind(on ? 1 : 0, now(), user.id)
     .run();

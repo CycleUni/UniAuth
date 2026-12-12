@@ -38,11 +38,18 @@ export function assertProductionConfig(cfg) {
   }
 }
 
+/** `UNIAUTH_BUILD_ENV=staging` (root `npm run build:staging`): read the vars of `env.staging` (wrangler does not inherit `vars`) instead of the production ones. */
+export const buildEnvName = (env = process.env) => (env.UNIAUTH_BUILD_ENV === 'staging' ? 'staging' : null);
+
 export function loadPublicConfig(env = process.env, file = new URL('../../api/wrangler.jsonc', import.meta.url)) {
   let vars;
   try {
-    vars = parseJsonc(readFileSync(file, 'utf8')).vars ?? {};
-  } catch {
+    const wrangler = parseJsonc(readFileSync(file, 'utf8'));
+    const name = buildEnvName(env);
+    if (name && !wrangler.env?.[name]?.vars) throw new Error(`api/wrangler.jsonc has no env.${name}.vars`);
+    vars = (name ? wrangler.env[name].vars : wrangler.vars) ?? {};
+  } catch (e) {
+    if (buildEnvName(env)) throw e; // a staging build never falls back to production values or to /config
     if (isProductionBuild(env)) throw new Error('Production build refused: api/wrangler.jsonc cannot be read.');
     return null;
   }

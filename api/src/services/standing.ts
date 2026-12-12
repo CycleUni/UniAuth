@@ -7,6 +7,7 @@
  * campus address, no student number, no other product's roles. test/standing-privacy.test.ts scans the serialized outputs.
  */
 import type { Env } from '../env';
+import { staffPasskeyEnforced } from '../lib/environment';
 import { now } from '../lib/time';
 import type { AuthUser, ConsentDocument, Restriction, Scope, Standing, StandingResult, VerificationSnapshot } from '../rpc/types';
 import { roleDef, scopesOf, type Grant, type Product, type ScopeType } from './staff';
@@ -81,7 +82,7 @@ export interface ClientTerms {
 export interface StandingRaw {
   at: number;
   userId: string;
-  /** Whether dormancy applies (production only: docs/08 A1). */
+  /** Whether dormancy applies (production and staging, lib/environment.ts; docs/08 A1). */
   production: boolean;
   user: UserRow | null;
   roles: RoleRow[];
@@ -169,7 +170,7 @@ export function standingStatements(
       return {
         at,
         userId,
-        production: env.ENVIRONMENT === 'production',
+        production: staffPasskeyEnforced(env),
         user: rows<UserRow>(0)[0] ?? null,
         roles: rows<RoleRow>(1),
         sanctions: rows<SanctionRow>(2),

@@ -1,11 +1,24 @@
 /** Staff and passkeys (decision A1) and authorize(require=passkey): production-only rules, exempt elsewhere. */
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { staffPasskeyEnforced } from '../src/lib/environment';
 import { deletePasskeyFor, setPasskeyRequired } from '../src/services/passkeys';
 import { grantRole } from '../src/services/staff';
 import { authorize } from '../src/services/authorize';
 import type { AuthSession } from '../src/services/sessions';
-import { books, data, pkce, production, putPasskey, putRole, registerRedirect, REDIRECT, seedUser, stubTurnstile } from './helpers';
+import {
+  books,
+  booksIn,
+  data,
+  pkce,
+  production,
+  putPasskey,
+  putRole,
+  registerRedirect,
+  REDIRECT,
+  seedUser,
+  stubTurnstile,
+} from './helpers';
 
 let n = 0;
 const person = () => seedUser({ email: `pk${++n}@staff-passkey.test`, password: 'right-password' });
@@ -75,5 +88,28 @@ describe('authorize(require=passkey)', () => {
     await expect(authorize(env, session(u, ['pwd']), input)).rejects.toMatchObject({ code: 'auth.errSecondFactorRequired' });
     const ok = await authorize(env, session(u, ['pwd', 'passkey']), input);
     expect(ok.redirect).toContain(REDIRECT);
+  });
+});
+
+describe('staging enforces the staff passkey rules like production (lib/environment.ts)', () => {
+  const staging = () => ({ ...env, ENVIRONMENT: 'staging' as const }) as typeof env;
+
+  it('only development and test are exempt', () => {
+    expect((['production', 'staging', 'development', 'test'] as const).map((ENVIRONMENT) => staffPasskeyEnforced({ ENVIRONMENT }))).toEqual(
+      [true, true, false, false],
+    );
+  });
+
+  it('keeps the last passkey and the requirement of a staff member, and makes a passkey-less one dormant', async () => {
+    const stg = staging();
+    const s = await person();
+    await putRole(s, 'unibooks_staff', 'region', 'TW');
+    const k = await putPasskey(s);
+    await expect(deletePasskeyFor(stg, s, k)).rejects.toMatchObject({ code: 'auth.errStaffPasskeyRequired' });
+    await expect(setPasskeyRequired(stg, sess(s), false)).rejects.toMatchObject({ code: 'auth.errStaffPasskeyRequired' });
+
+    const d = await person();
+    await putRole(d, 'unibooks_staff', 'region', 'TW');
+    expect(data(await booksIn(stg).getStaffScopes({ userId: d }))).toMatchObject({ roles: [], dormant: true });
   });
 });

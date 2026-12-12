@@ -4,6 +4,7 @@
  * revocation takes effect on the very next request. Products read their own roles through RPC (`getStaffScopes`, `checkStaff`).
  */
 import type { Env } from '../env';
+import { staffPasskeyEnforced } from '../lib/environment';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { now } from '../lib/time';
@@ -195,7 +196,7 @@ export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]
 export async function productStaff(env: Env, product: Product, userId: string) {
   const { grants: all, hasPasskey } = await loadGrantsWithPasskey(env, userId);
   const grants = all.filter((g) => roleDef(g.role)?.product === product);
-  const dormant = grants.length > 0 && env.ENVIRONMENT === 'production' && !hasPasskey;
+  const dormant = grants.length > 0 && staffPasskeyEnforced(env) && !hasPasskey;
   return {
     roles: dormant ? [] : grants.map((g) => ({ role: g.role, scopeType: g.scopeType, scopeValue: g.scopeValue })),
     permissions: dormant ? {} : Object.fromEntries([...scopesOf(grants)]),
@@ -301,7 +302,7 @@ export function enforcePasskeyStatement(env: Env, userId: string, at: number): D
      WHERE id = ?1 AND passkey_required = 0 AND ?3 = 1
        AND EXISTS (SELECT 1 FROM passkeys WHERE user_id = ?1)
        AND (is_platform_admin = 1 OR EXISTS (SELECT 1 FROM staff_roles WHERE user_id = ?1))`,
-  ).bind(userId, at, env.ENVIRONMENT === 'production' ? 1 : 0);
+  ).bind(userId, at, staffPasskeyEnforced(env) ? 1 : 0);
 }
 
 const touchesProduct = (role: string): Product | null => roleDef(role)?.product ?? null;
