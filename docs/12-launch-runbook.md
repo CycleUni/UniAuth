@@ -245,8 +245,8 @@
 | C8 | 本人能否自助解除 `security_lock` | 能（忘記密碼＋信箱驗證） | **是（目前不能）** | `services/sanctions.ts` 只有員工的 `unlockUser`／lift；沒有自助路徑，也沒有相關測試。選「能」要新增流程 |
 | M1 | `MAIL_SUPPORT`：有沒有真的客服信箱 | — | **是（使用者 2026-12-12 決定）** | 按產品區分：`support@cycleuni.com`、`support@unibooks.app`、`support@unicou.app`；`MAIL_SUPPORT=support@cycleuni.com` 已設。信箱要先建好能收信（§7） |
 | M2 | 申訴的聯絡方式 | 08 C2：只提供聯絡方式 | **是（使用者 2026-12-12 決定）** | 同 M1，按產品的信箱；`appealUrl`（https）優先，沒有時顯示該產品信箱（§7） |
-| M3 | 「email 雜湊擋重新註冊」要不要做 | 法務同意才做 | **是（沒做）** | `banned_email_hashes`、`SANCTION_HASH_KEY` 不存在（11 §15）；隱私權文字不得提雜湊保留（[13](13-privacy-text-gaps.md)） |
-| M4 | 法務：處分保留 2 年、`internal_note`、刪帳後仍保留處分 | — | **是（已實作 2 年）** | `services/sanctions.ts` 的 `SANCTION_RETENTION`（2 × 365 天）與每日 cron `purgeEndedSanctions`（`index.ts`）；書面意見未取得前，隱私文字不得發布該功能 |
+| M3 | 「email 雜湊擋重新註冊」要不要做 | 法務同意才做 | **不做（Claude 代為決定 2026-12-12，使用者可推翻）** | 被停權的帳號刪不掉（`deleteAccount` 先過 `requireLiveUser`，停用帳號丟 `errAccountDisabled`），原 email 的列還在、email 唯一，同 email 本來就註冊不了；換 email 雜湊也擋不住。省一個 migration、一個 secret、每次註冊一次 D1 查詢。`banned_email_hashes`、`SANCTION_HASH_KEY` 不建；隱私權文字不得提雜湊保留（[13](13-privacy-text-gaps.md)） |
+| M4 | 法務：處分保留 2 年、`internal_note`、刪帳後仍保留處分 | — | **預設已定，書面意見仍待法務（2026-12-12）** | 預設（法務沒回時）：已結束處分保留 2 年（`SANCTION_RETENTION`，1 行常數可改）；刪帳時一併清掉 `internal_note`／`public_note` 並收掉仍開啟的處分（實作中）；隱私文字用「假名化」說法，不寫「刪帳後稽核與你無關」。要問法務：(a) 2 年必要性；(b) 刪帳後是否還要保留處分骨架（類型、原因代碼、日期），不需要就直接刪列；(c) 清自由文字是否足夠；(d)「假名化」說法是否可接受 |
 | M5 | 真人要不要保護；預發佈方案的前提 | — | **是（使用者 2026-12-12 決定，細節由 Claude 擬定）** | 真人要保護：產品對真人維持 `AUTH_BACKEND=local`、`UA_STANDING=legacy`，到資料遷移進 UniAuth 並驗證才切換；預發佈只用測試帳號、只在 UniAuth 本身與本機雙 Worker；旗標是全域的，所以切換是「匯入＋對帳＋窗口＋可回滾」的一次動作（04 §9.2a、§5 步驟 5）。UniCou：沒有使用者匯入工具（未實作），有真人就不切。UniCou 的 production 網址 `https://unicou.app`（已決定） |
 | M6 | 測試帳號的標記與審計列清理策略 | — | **是（使用者 2026-12-12 決定，細節由 Claude 擬定）** | 取代「`uatest-` ＋ 刪 `at < 關卡時間` 的全部審計列」（那會刪掉真人的稽核紀錄）。標記：保留網域 `@uatest.cycleuni.com`（社群登入的測試帳號手動登記 id）；清理只刪屬於這些使用者 id 的列（含 `actor_id`／`target_id` 屬於它們的審計列），不以時間刪（04 §9.3、§9.7）。不需要新程式；子網域的 Email Routing 未驗證 |
 
