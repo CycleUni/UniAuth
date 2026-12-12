@@ -54,7 +54,7 @@ CREATE TABLE users (
   given_name        TEXT,
   family_name       TEXT,
   avatar_url        TEXT,                       -- 只收 https，且主機須在允許清單（過渡期沿用 UniBooks 的 assets.unibooks.app）
-  locale            TEXT NOT NULL DEFAULT 'zh-TW' CHECK (locale IN ('zh-TW','en')),
+  locale            TEXT NOT NULL DEFAULT 'zh-TW' CHECK (locale IN ('zh-TW','zh-HK','en')),  -- 0001 只有 zh-TW／en；0008 加入 zh-HK（見下）
   is_active         INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),   -- 0 = 有制裁在生效（account_sanctions）或舊式鎖定；見 §2.1.1
   lock_reason       TEXT,
   passkey_required  INTEGER NOT NULL DEFAULT 0 CHECK (passkey_required IN (0,1)),  -- 1 = 密碼／Google／Apple／SSO 登入後還須通過 passkey
@@ -101,6 +101,7 @@ CREATE TABLE account_sanctions (
 - **生效**＝`lifted_at IS NULL` 且（`expires_at IS NULL` 或尚未到）。到期**不發事件**；以 `expires_at` 過期的列由登入時（惰性）與每 10 分鐘 cron 結算（`is_active` 轉回 1、寫稽核 `admin.sanction_expired`），結束滿 2 年的列每日 cron 刪除。0012 把既有 `is_active=0` 的帳號回填成 `security_lock`（`internal_note` = 原 `lock_reason`）。
 - **`standing_version`**：版本由 **15 個 `trg_standing_*` 觸發器**遞增（`AFTER UPDATE OF … WHEN` 只在受監看欄位真的改變時觸發；INSERT／DELETE 於 `staff_roles`、`user_schools`、`school_verifications`、`user_consents`、`account_sanctions`、員工的 `passkeys`）。`edu_email`、`student_number`、`expiry_reminded_for`、`last_login_at`、密碼、profile 等**不在**監看欄位內。版本在同一個 statement／batch 內提交，因此任何寫入點（含 SQL 手動修正）都自動帶版本。
 - **重建表會連觸發器一起丟**（SQLite 的 create／copy／drop／rename 會刪掉觸發器）：日後若重建上述任一表，須在同一個 migration 重建它的觸發器；`test/standing-version.test.ts` 會檢查 15 個觸發器都在。0008 那種「欄位換新再改名」不會丟（`test/migration-copy.test.ts` 驗過）。
+- **0008（locale）**：SQLite 無法就地改 CHECK，所以 migration 以「加新欄位 `locale_new`（CHECK 含 `zh-HK`）→ 複製 → 刪舊欄位 → 改名」處理；結果是 `users.locale` 在實體欄位順序上移到最後面（只影響 `SELECT *` 的欄位順序，不影響名稱）。上面的 DDL 寫的是效果，不是 0001 的原文。
 - **0013**：`DROP INDEX ix_audit_action`（寫入放大、沒有查詢使用）。
 
 ### 2.2 `user_identities`
