@@ -271,8 +271,11 @@ describe('account center', () => {
     });
     expect(san?.lifted_at).toBeGreaterThan(1);
     expect(
-      (await env.UNIAUTH_DB.prepare('SELECT last_login_at, deleted_at FROM users WHERE id = ?').bind(a.id).first<{ last_login_at: number | null; deleted_at: number }>())
-        ?.last_login_at,
+      (
+        await env.UNIAUTH_DB.prepare('SELECT last_login_at, deleted_at FROM users WHERE id = ?')
+          .bind(a.id)
+          .first<{ last_login_at: number | null; deleted_at: number }>()
+      )?.last_login_at,
     ).not.toBeNull();
     expect(
       (await env.UNIAUTH_DB.prepare("SELECT actor_id FROM audit_events WHERE id = 'aud-del-1'").first<{ actor_id: string }>())?.actor_id,

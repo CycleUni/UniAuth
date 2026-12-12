@@ -213,7 +213,7 @@ describe('write-site inventory', () => {
       'services/invites.ts': 8, // the stale-account cleanup deletes the user's sanctions with the user: no standing to mirror
       'services/merge.ts': 12, // + the sanction carry-over (insert on the survivor, switch it off); the final standing_version bump covers both
       'services/passkeys.ts': 6,
-      'services/profile.ts': 13, // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
+      'services/profile.ts': 14, // +1 setLocale: the locale is profile data, not standing (no standing_version bump) // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
       'services/sanctions.ts': 9,
       'services/school-review.ts': 8,
       'services/school-verification.ts': 6,

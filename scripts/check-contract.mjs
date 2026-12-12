@@ -35,7 +35,6 @@ const PENDING_EVENTS = {
 // stale entry (the product has the copy now, or UniAuth dropped the type) is reported as drift.
 const PENDING_TYPES = {
   UniBooks: { SetLocaleResult: 'RPC setLocale (docs/02 §3.2): the product copies the type when it starts calling it' },
-  UniCou: { SetLocaleResult: 'RPC setLocale (docs/02 §3.2): the product copies the type when it starts calling it' },
 };
 
 const PRODUCTS = [

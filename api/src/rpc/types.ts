@@ -117,6 +117,6 @@ export interface StandingResult extends Standing {
 
 /** `setLocale` answer: the stored locale and the account's new `profileVersion` (users.updated_at). No event follows (docs/02 §3.2). */
 export interface SetLocaleResult {
-  locale: AuthUser['locale'];
+  locale: 'zh-TW' | 'zh-HK' | 'en';
   profileVersion: number;
 }

@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { books, cou, data, seedUser, versionOf } from './helpers';
 
 const row = async (id: string) =>
-  (await env.UNIAUTH_DB.prepare('SELECT locale, updated_at FROM users WHERE id = ?').bind(id).first<{ locale: string; updated_at: number }>()) ?? {
+  (await env.UNIAUTH_DB.prepare('SELECT locale, updated_at FROM users WHERE id = ?')
+    .bind(id)
+    .first<{ locale: string; updated_at: number }>()) ?? {
     locale: '',
     updated_at: 0,
   };
@@ -36,7 +38,9 @@ describe('setLocale over RPC', () => {
   it('records the calling product from the binding', async () => {
     const id = await seedUser({ email: 'setloc2@example.com' });
     data(await cou().setLocale({ userId: id, locale: 'en' }));
-    const a = await env.UNIAUTH_DB.prepare("SELECT client_id FROM audit_events WHERE action = 'account.locale_changed' AND actor_id = ?").bind(id).first<{ client_id: string }>();
+    const a = await env.UNIAUTH_DB.prepare("SELECT client_id FROM audit_events WHERE action = 'account.locale_changed' AND actor_id = ?")
+      .bind(id)
+      .first<{ client_id: string }>();
     expect(a?.client_id).toBe('unicou');
   });
 
@@ -50,7 +54,11 @@ describe('setLocale over RPC', () => {
     await env.UNIAUTH_DB.prepare('UPDATE users SET deleted_at = 5 WHERE id = ?').bind(id).run();
     expect(await books().setLocale({ userId: id, locale: 'en' })).toMatchObject({ ok: false, code: 'common.errNotFound' });
     expect((await row(id)).locale).toBe('zh-TW');
-    const n = await env.UNIAUTH_DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'account.locale_changed' AND actor_id IN (?, 'nobody')").bind(id).first<{ n: number }>();
+    const n = await env.UNIAUTH_DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_events WHERE action = 'account.locale_changed' AND actor_id IN (?, 'nobody')",
+    )
+      .bind(id)
+      .first<{ n: number }>();
     expect(n?.n).toBe(0);
   });
 

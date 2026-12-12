@@ -126,7 +126,12 @@ export async function updateProfile(env: Env, userId: string, patch: z.infer<typ
  * mirror compares at its next `getStanding` / `checkSession` (docs/11 §7 step 4). No event and no `standing_version` bump: the locale is
  * not part of the standing. A deleted account is "not found".
  */
-export async function setLocaleForProduct(env: Env, clientId: string, userId: string, locale: (typeof MAIL_LANGS)[number]): Promise<{ locale: string; profileVersion: number }> {
+export async function setLocaleForProduct(
+  env: Env,
+  clientId: string,
+  userId: string,
+  locale: (typeof MAIL_LANGS)[number],
+): Promise<{ locale: string; profileVersion: number }> {
   const at = now();
   const res = await env.UNIAUTH_DB.prepare('UPDATE users SET locale = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
     .bind(locale, at, userId)
@@ -483,7 +488,9 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
     // Sanctions stay (anti-evasion) but lose their free text, and any still open is closed: nothing is "in force" on a deleted account.
     // No event: `account.deleted` below already tells products, and the users UPDATE above bumps standing_version once.
     env.UNIAUTH_DB.prepare('UPDATE account_sanctions SET internal_note = NULL, public_note = NULL WHERE user_id = ?').bind(id),
-    env.UNIAUTH_DB.prepare("UPDATE account_sanctions SET lifted_at = ?, lift_reason = 'account_deleted' WHERE user_id = ? AND lifted_at IS NULL").bind(at, id),
+    env.UNIAUTH_DB.prepare(
+      "UPDATE account_sanctions SET lifted_at = ?, lift_reason = 'account_deleted' WHERE user_id = ? AND lifted_at IS NULL",
+    ).bind(at, id),
     env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(id),
