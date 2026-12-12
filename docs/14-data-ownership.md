@@ -115,7 +115,7 @@
 | `banned_email_hashes`（重註冊防護） | **不存在** | — | 08 §D.4 寫了，程式沒有（三個 repo 皆無）；13 §0.1 已標明，文案不得提 |
 | UniBooks 產品資料 | 收到 `account.deleted` → 同自刪：有他人歷史則匿名化，否則整列刪；訂單、聊天、刊登照片、推播裝置、鏡像表、passkey 處理如 §2.2 | — | `drive_claims.student_number` 與 `organization_members.student_number` 未見處理（未驗證） |
 | UniCou 產品資料 | 同自刪：個資、好友、課表、裝置刪；課程紀錄匿名保留；**擁有課程者只停用並登出** | — | 該情況下 email／姓名保留在列上，隱私文字未涵蓋 |
-| UniBooks `region_verifications.edu_email/student_number` 鏡像 | 隨帳號刪 | 90 天清除後 UniAuth 發 `school.pii_cleared`（無個資，每人一則，`sendBatch`；08 P3），**（已修正，UniAuth 端）**。**UniBooks 消費者尚未寫**：在它實作前，副本仍可能比 UniAuth 久留（mirror 模式下快照不帶這兩欄、「欄位維持原值」，`schoolData.ts:75`；legacy 模式等下次 `getSchoolStatus` 覆寫） | UniBooks 未實作前，隱私文字**不得**宣稱產品端同步清除 |
+| UniBooks `region_verifications.edu_email/student_number` 鏡像 | 隨帳號刪 | 90 天清除後 UniAuth 發 `school.pii_cleared`（無個資，每人一則，`sendBatch`；08 P3），**（已修正，UniAuth 端）**。**UniBooks 消費者已寫（UniBooks `d7b6c8a`，分支 `feat/uniauth-integration`）**：收到事件把已失效或過期的列的 `edu_email`／`student_number` 設 NULL（有效的列保留）；部署前送出的事件會被忽略，部署後要跑一次補清 SQL（UniBooks `docs/uniauth-school-data.md`） | 隱私文字可說 90 天清除會通知 UniBooks 清除副本，但有效中的列與部署前的資料要靠補清 SQL |
 
 附：`cycleuni.com/.well-known` 的路徑歸屬（UniAuth 只擁有三條，其餘屬於官方網站或其他擁有者）見 [04](04-deployment.md) §10。
 
@@ -123,7 +123,7 @@
 
 1. **UniBooks 仍讀 `is_banned` 39 處**（`middleware/auth.ts`、`jobs/index.ts`、`queues/*`、`routes/accounts.ts`、`messaging/people.ts` 等），而該欄位**沒有任何寫入者**（只有建列寫 0，`accountDisabled()` 等仍檢查它）。平台處分走 `ua_*`，兩條並存；是否刪欄位是 [08](08-account-boundary.md) 待決 B5。UniCou 的 `is_banned` 有寫入者（`admin/users.ts:139`），程式內共 28 處引用（含寫入）。
 2. **（已修正）`users.lock_reason` 洩漏內部備註**：修正後 `createSanction` 只寫 `reason_code`，遷移 `0014` 把舊列改為生效中處分的原因代碼（無則 NULL），`deleteAccount` 清為 NULL；以下為修正前的描述。每次建立處分都把 `internal_note`（沒有就用 `reason_code`）前 200 字寫進 `users.lock_reason`（`sanctions.ts:206`），`GET /admin/users/:id`（只需 `users.read`）原樣回傳，後台 `admin/src/scripts/users.ts:112` 顯示；`sanctions.test.ts` 的隱私測試先用 regex 刪掉這欄才斷言。→ 13 §0.3「只有 `users.ban`／`users.lock` 看得到」**不成立**（唯讀稽核員可看到前 200 字）。刪帳與永久停權也不會清它。
-3. **（授權碼旁路已修正；`getSchoolStatus` 副本以事件處理，UniBooks 消費者待實作）學號走兩條旁路到產品**（修正前的描述）：`getSchoolStatus`（本人操作；UniBooks 還存進 `region_verifications` 與 `drive_claims`）與授權碼 `ctx.schoolClaims.studentNo`（兩產品都不用）。後者已停止傳送，並且不再存進 `auth_sessions`（08 P1）；前者的副本以 `school.pii_cleared`（08 P3）通知 UniBooks 清除，UniBooks 端的處理待實作（[12](12-launch-runbook.md) §3.2）。UniBooks `drive_claims.student_number` 另見第 8 點，未處理。
+3. **（已修正：授權碼旁路停送；`getSchoolStatus` 副本由 `school.pii_cleared` 與 UniBooks 消費者處理）學號走兩條旁路到產品**（修正前的描述）：`getSchoolStatus`（本人操作；UniBooks 還存進 `region_verifications` 與 `drive_claims`）與授權碼 `ctx.schoolClaims.studentNo`（兩產品都不用）。後者已停止傳送，並且不再存進 `auth_sessions`（08 P1）；前者的副本以 `school.pii_cleared`（08 P3）通知 UniBooks 清除，UniBooks 消費者已實作（`d7b6c8a`）。UniBooks `drive_claims.student_number` 改為活動結束 30 天後清除（同一個提交），不由事件清除。
 
 > 編號對照：本節第 2 點（`lock_reason`）0014 已修；第 3 點如上；第 4 點（UniCou locale）**未修**。刪帳保留（§4 的 `auth_sessions`、`user_consents`、`user_products`）不屬於 §5 編號，由 08 P2 處理。
 4. **UniCou locale**：`mirrorRow` 每次登入把 UniAuth 的 `locale` 覆寫進本地列，`zh-HK` 折成 `zh-TW`；UniCou `PATCH` profile 仍可改本地 `locale`（`profile.ts:48`），下次登入就被蓋回，也不寫回 UniAuth。UniCou 的 `locale` CHECK 只有 `zh-TW`／`en`。

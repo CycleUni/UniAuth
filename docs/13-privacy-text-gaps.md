@@ -67,7 +67,7 @@
 - 已核准的申請列與驗證列（`school_verifications`）：保留到帳號刪除。但驗證**失效**（解除綁定、被撤銷、過期未續）滿 **90 天**（`INACTIVE_PII_RETENTION`）後，校園信箱、學號與撤銷原因被清空；已核准申請的學號在驗證不再持有同一學號時改為 `cleared:<id>`（`clearInactivePii`）。
 - 刪除帳號時：校園信箱、學號、驗證與申請一併清除、照片物件刪除（`schoolPurgeStatements`、`deleteStudentIdObjects`）。
 - 校園信箱與學號**不會**出現在給產品的批次或事件裡（[11](11-standing-sync.md) §14 的已做決定）；產品只拿到驗證狀態與學校。**用學校帳號（SSO）登入時，學校回傳的學號不保存、不傳給產品**：授權碼的 `ctx.schoolClaims` 只剩身分別（`affiliation`），`auth_sessions` 不存學號（[08](08-account-boundary.md) P1，migration `0015` 清掉舊值），所以學號「立即刪除」的說法對這條路徑成立（它從來不被保留）。
-- 本人在產品操作時，產品可呼叫 `getSchoolStatus` 取得自己的校園信箱與學號（UniBooks 存進 `region_verifications` 與 `drive_claims`）。UniAuth 在 90 天清除後會發 `school.pii_cleared`（無個資）通知 UniBooks 刪除副本（[08](08-account-boundary.md) P3）；**UniBooks 的消費者尚未實作，實作前文案不得宣稱產品端的副本會一併清除**。UniBooks 的 `drive_claims.student_number` 不受此事件影響（[14](14-data-ownership.md) §5 第 8 點，未處理）。
+- 本人在產品操作時，產品可呼叫 `getSchoolStatus` 取得自己的校園信箱與學號（UniBooks 存進 `region_verifications` 與 `drive_claims`）。UniAuth 在 90 天清除後會發 `school.pii_cleared`（無個資）通知 UniBooks 刪除副本（[08](08-account-boundary.md) P3）；UniBooks 的消費者已實作，但只清失效或過期的驗證列，部署前的事件要靠補清 SQL，文案要如實寫。UniBooks 的 `drive_claims.student_number` 不由此事件清除，改為活動結束 30 天後清除。
 - 員工審核時可看到照片、學號與校園信箱，檢視與審核決定寫入稽核。
 
 **隱私文字必須另外說的**：照片何時刪、審核中最長多久、已拒絕／已取消的申請紀錄多久後刪（365 天）、已核准後資料保留多久及失效後的清除（90 天）、刪帳時一併清除、不會提供給產品、員工可查看。
@@ -127,6 +127,6 @@
 - [ ] 永久停權與刪帳後的處分保留（§0 第 2 點）已決定並寫對。
 - [ ] 沒有任何地方宣稱有 email 雜湊保留。
 - [ ] 刪帳的說明與 §4.1 一致：登入連線、同意紀錄、用過的產品**已刪**；處分與稽核**保留**；不寫稽核「不再與你有關」。
-- [ ] 學號：SSO 登入的學號不保存、不傳給產品；產品端副本的清除要等 UniBooks 實作 `school.pii_cleared` 消費者後才能寫。
+- [ ] 學號：SSO 登入的學號不保存、不傳給產品；產品端副本由 `school.pii_cleared` 事件（UniBooks 消費者已實作，部署後跑補清 SQL）與活動結束 30 天的清除處理，文案如實寫。
 - [ ] 申訴管道的寫法與 [12](12-launch-runbook.md) §7 的決定一致。
 - [ ] 英文版與 zh-HK 版同步（About 站有 `en/`；zh-HK 沒有獨立頁，見 05 §17 第 5 點）。

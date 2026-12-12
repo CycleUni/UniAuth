@@ -25,10 +25,9 @@ const SCHOOL_LITERALS = ['email', 'google', 'staff', 'student_id'];
 
 // Events UniAuth sends that a product need not list yet, per product, each with the reason. Reported as a notice, not as drift; a stale
 // entry (the product lists it now, or UniAuth stopped sending it) is reported, so an entry cannot hide a real difference later.
-//   school.pii_cleared: sent only to UniBooks (it keeps campus address / student number copies). UniBooks has not added the type yet
-//   (its consumer ignores unknown types, so nothing breaks meanwhile); UniCou has no school mirror and is never sent it.
+//   school.pii_cleared: sent only to UniBooks (it keeps campus address / student number copies, and lists the type); UniCou has no
+//   school mirror and is never sent it.
 const PENDING_EVENTS = {
-  UniBooks: { 'school.pii_cleared': 'UniBooks consumer not written yet (docs/12 launch checklist)' },
   UniCou: { 'school.pii_cleared': 'never sent to UniCou: it holds no school data copy' },
 };
 
