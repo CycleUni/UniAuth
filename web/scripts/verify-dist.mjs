@@ -11,6 +11,9 @@ const pages = ['authorize', 'confirm-email', 'forgot-password', 'login', 'regist
 
 for (const p of pages) if (!existsSync(join(dist, 'account', `${p}.html`))) problems.push(`missing account/${p}.html`);
 if (!existsSync(join(dist, 'account.html'))) problems.push('missing account.html (the /account page)');
+// not_found_handling "404-page" serves the nearest 404.html with status 404 for any unknown /account/* URL; the root one covers every depth.
+if (!existsSync(join(dist, '404.html'))) problems.push('missing 404.html (assets.not_found_handling "404-page" needs it)');
+else if (!/<meta name="robots" content="noindex"/.test(readFileSync(join(dist, '404.html'), 'utf8'))) problems.push('404.html must be noindex');
 
 const headers = existsSync(join(dist, '_headers')) ? readFileSync(join(dist, '_headers'), 'utf8') : '';
 if (!headers) problems.push('missing _headers');
@@ -40,7 +43,7 @@ const bundle = readdirSync(join(dist, 'account', '_astro')).filter((f) => f.ends
 if (!expectedAbout || !bundle.includes(expectedAbout)) problems.push('the public settings (ABOUT_CYCLEUNI) are not inlined into the bundles; pages would call /config on every load');
 if (bundle.includes('__PUBLIC_CONFIG__')) problems.push('__PUBLIC_CONFIG__ was not replaced at build time');
 
-const htmlFiles = [join(dist, 'account.html'), ...readdirSync(join(dist, 'account')).filter((f) => f.endsWith('.html')).map((f) => join(dist, 'account', f))];
+const htmlFiles = [join(dist, 'account.html'), ...(existsSync(join(dist, '404.html')) ? [join(dist, '404.html')] : []), ...readdirSync(join(dist, 'account')).filter((f) => f.endsWith('.html')).map((f) => join(dist, 'account', f))];
 for (const file of htmlFiles) {
   const html = readFileSync(file, 'utf8');
   const name = file.slice(dist.length);

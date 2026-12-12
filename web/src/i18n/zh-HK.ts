@@ -98,6 +98,9 @@ export const zhHK: Record<Key, string> = {
   confirmNewEmail: "確認新 Email",
   authorizeTitle: "授權",
   accountTitle: "帳戶",
+  notFoundTitle: "搵唔到頁面",
+  notFoundText: "你要搵嘅頁面不存在，或者網址已經更改。",
+  notFoundHome: "前往帳戶首頁",
   termsFrameTitle: "條款內容",
   // Account home
   onThisPage: "本頁內容",

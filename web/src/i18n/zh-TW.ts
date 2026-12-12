@@ -96,6 +96,9 @@ export const zhTW = {
   confirmNewEmail: "確認新 Email",
   authorizeTitle: "授權",
   accountTitle: "帳號",
+  notFoundTitle: "找不到頁面",
+  notFoundText: "你要找的頁面不存在，或網址已經變更。",
+  notFoundHome: "前往帳號首頁",
   termsFrameTitle: "條款內容",
   // Account home
   onThisPage: "本頁內容",

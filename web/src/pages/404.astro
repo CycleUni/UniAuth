@@ -1,0 +1,18 @@
+---
+// The page Static Assets serves, with status 404, for any unknown URL under /account/* (api/wrangler.jsonc assets.not_found_handling
+// "404-page"; /account/api/* still answers JSON from the Worker). It is served at ANY depth (/account/x, /account/admin/x/y), so every
+// URL on it is absolute. The admin app's stricter CSP also covers it: it uses only own-origin files. Output: dist/404.html.
+import Layout from "../layouts/Layout.astro";
+import Card from "../components/Card.astro";
+import { zhTW as zh } from "../i18n/zh-TW";
+---
+
+<Layout titleKey="notFoundTitle" noindex>
+  <Card tkey="notFoundTitle">
+    <p class="muted" data-t="notFoundText">{zh.notFoundText}</p>
+    <div class="links">
+      <a href="/account/login" data-t="signIn">{zh.signIn}</a>
+      <a href="/account" data-t="notFoundHome">{zh.notFoundHome}</a>
+    </div>
+  </Card>
+</Layout>

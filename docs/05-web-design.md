@@ -208,6 +208,8 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 /account/verify-school-email 確認學校信箱（信中連結；只由頁面 POST，連結被掃描器 GET 不會消耗）
 /account/admin/*            管理後台（獨立專案 admin/，見 §8、§18）
 /account/admin-terms ...    舊網址，301 到 /account/admin/terms、student-ids、verifications
+其他 /account/*（含 /account/admin/*） 找不到頁面（web/src/pages/404.astro → dist/404.html，狀態 404、noindex；網址一律絕對路徑，任何深度都能用；
+                            由 api/wrangler.jsonc assets.not_found_handling "404-page" 提供）。/account/api/* 找不到仍回 JSON 404。
 ```
 
 管理頁已搬到 `admin/`（§8、§18）；§10 的管理頁段落只保留行為說明，畫面以 §8 為準。
