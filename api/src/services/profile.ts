@@ -439,9 +439,10 @@ export async function listConsents(env: Env, userId: string) {
  * name, avatar and every sign-in method are released. Products learn through `account.deleted` and anonymise their side.
  *
  * Gone with the account (docs/14 §4): sessions (deleted, not just revoked: they hold the IP hash, user agent and the school),
- * the consents and the list of products used. Kept on purpose: `account_sanctions` (safety and anti-evasion; ids and reason codes,
- * no free text reaches products) and `audit_events` (ids only, deleted by the 365-day cleanup). The `users` row keeps `locale`,
- * `created_at`, `last_login_at` and `activated_at`: none identifies anyone, and the stale-account cleanup keys on the last two.
+ * the consents and the list of products used. Kept on purpose: `account_sanctions` (safety and anti-evasion: kind, reason code, dates, appeal link; the free text
+ * `internal_note` / `public_note` is cleared and a still-open one is closed with `lift_reason = 'account_deleted'`, so the 2-year purge applies) and `audit_events` (ids only, deleted by the 365-day cleanup). The `users` row keeps `locale`,
+ * `created_at`, `last_login_at` (set to the deletion time when never signed in) and `activated_at`: none identifies anyone;
+ * the stale-account cleanup also skips `deleted_at IS NOT NULL`, so a deleted row is never picked up.
  */
 export async function deleteAccount(env: Env, session: AuthSession): Promise<void> {
   requireRecent(session);
@@ -462,8 +463,12 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
     // School data goes with the account: the campus address and the student number are released (docs/06-school-verification.md §5).
     ...schoolPurgeStatements(env, id),
     env.UNIAUTH_DB.prepare(
-      "UPDATE users SET school_prompted_at = NULL, email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Deleted user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, lock_reason = NULL, token_version = token_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?",
-    ).bind(`deleted-${id}@deleted.invalid`, at, at, id),
+      "UPDATE users SET school_prompted_at = NULL, email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Deleted user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, lock_reason = NULL, token_version = token_version + 1, deleted_at = ?, last_login_at = COALESCE(last_login_at, ?), updated_at = ? WHERE id = ?",
+    ).bind(`deleted-${id}@deleted.invalid`, at, at, at, id),
+    // Sanctions stay (anti-evasion) but lose their free text, and any still open is closed: nothing is "in force" on a deleted account.
+    // No event: `account.deleted` below already tells products, and the users UPDATE above bumps standing_version once.
+    env.UNIAUTH_DB.prepare('UPDATE account_sanctions SET internal_note = NULL, public_note = NULL WHERE user_id = ?').bind(id),
+    env.UNIAUTH_DB.prepare("UPDATE account_sanctions SET lifted_at = ?, lift_reason = 'account_deleted' WHERE user_id = ? AND lifted_at IS NULL").bind(at, id),
     env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(id),

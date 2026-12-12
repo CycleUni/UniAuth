@@ -234,7 +234,7 @@ describe('account center', () => {
       .bind(a.id)
       .run();
     await env.UNIAUTH_DB.prepare(
-      "INSERT INTO account_sanctions (id, user_id, kind, reason_code, starts_at, created_at) VALUES ('san-del-1', ?, 'ban', 'abuse', 1, 1)",
+      "INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, created_at) VALUES ('san-del-1', ?, 'ban', 'abuse', 'shown to person', 'staff only', 'https://example.com/appeal', 1, 1)",
     )
       .bind(a.id)
       .run();
@@ -256,6 +256,24 @@ describe('account center', () => {
     expect(await count('user_consents', a.id)).toBe(0);
     expect(await count('user_products', a.id)).toBe(0);
     expect(await count('account_sanctions', a.id)).toBe(1); // safety: kept
+    // free text gone, the rest kept, the open ban closed by the deletion
+    const san = await env.UNIAUTH_DB.prepare(
+      "SELECT kind, reason_code, public_note, internal_note, appeal_url, starts_at, lifted_at, lift_reason FROM account_sanctions WHERE id = 'san-del-1'",
+    ).first<Record<string, unknown>>();
+    expect(san).toMatchObject({
+      kind: 'ban',
+      reason_code: 'abuse',
+      public_note: null,
+      internal_note: null,
+      appeal_url: 'https://example.com/appeal',
+      starts_at: 1,
+      lift_reason: 'account_deleted',
+    });
+    expect(san?.lifted_at).toBeGreaterThan(1);
+    expect(
+      (await env.UNIAUTH_DB.prepare('SELECT last_login_at, deleted_at FROM users WHERE id = ?').bind(a.id).first<{ last_login_at: number | null; deleted_at: number }>())
+        ?.last_login_at,
+    ).not.toBeNull();
     expect(
       (await env.UNIAUTH_DB.prepare("SELECT actor_id FROM audit_events WHERE id = 'aud-del-1'").first<{ actor_id: string }>())?.actor_id,
     ).toBe(a.id);

@@ -9,8 +9,8 @@
 這些會影響文案能不能這樣寫，請在法務看稿前先決定：
 
 1. **「email 雜湊擋重新註冊」沒有做。** `banned_email_hashes`、`SANCTION_HASH_KEY` 都不存在（[11](11-standing-sync.md) §15）。08 §D.4 的建議文案裡「保留電子郵件雜湊最長 1 年」那一句**目前是不實的**，**不得**寫進隱私權聲明。若日後要做，才加（見 §6）。
-2. **「處分結束後保留 2 年」只涵蓋已結束的處分。** 每日 cron 只刪 `lifted_at IS NOT NULL AND lifted_at < 現在 − 2 年` 的列（`services/sanctions.ts` `purgeEndedSanctions`，`SANCTION_RETENTION = 2 × 365 天`）。**沒有結束日的 `ban`（永久停權）永遠不會被刪**，包含使用者之後刪除帳號的情況（帳號是軟刪除，處分列仍指向該列；`services/profile.ts` `deleteAccount` **有意**不碰 `account_sanctions`，決定見 [08](08-account-boundary.md) P2）。到期的 `suspension` 會被結算成 `lifted_at = expires_at`，之後 2 年刪除。文案必須如實寫，或由使用者決定要不要改程式（例如永久停權也設上限）。
-3. **內部備註的可見範圍比 08 §D.4 寫的更窄。** 08 寫「`users.read` 以上員工可見」；程式實際是：能呼叫 `GET /admin/users/:id/sanctions` 的 `users.read` 持有者，**只有同時持有 `users.ban` 或 `users.lock` 才看得到 `internalNote`**，其餘為 `null`（`routes/admin.ts`）。文案以程式為準（更嚴格）。`users.lock_reason` 曾把內部備註前 200 字複製出來、讓 `users.read` 持有者在 `GET /admin/users/:id` 看到（已修正）：該欄現在只存原因代碼（列舉值），遷移 `0014` 清除舊資料，備註只存在 `account_sanctions.internal_note`；刪帳時 `lock_reason` 也清為 NULL。
+2. **「處分結束後保留 2 年」只涵蓋已結束的處分。** 每日 cron 只刪 `lifted_at IS NOT NULL AND lifted_at < 現在 − 2 年` 的列（`services/sanctions.ts` `purgeEndedSanctions`，`SANCTION_RETENTION = 2 × 365 天`）。**沒有結束日的 `ban`（永久停權）在帳號存在期間永遠不會被刪**。使用者刪除帳號時（軟刪除，處分列仍指向該列；決定見 [08](08-account-boundary.md) P2），`services/profile.ts` `deleteAccount` 保留處分列，但把 `internal_note`、`public_note` 清為 NULL（類型、原因代碼、起訖、申訴連結保留），並把仍生效的處分以 `lifted_at`＝刪帳時間、`lift_reason='account_deleted'` 結束；因此刪帳後的處分列在 2 年後同樣被 `purgeEndedSanctions` 刪除。到期的 `suspension` 會被結算成 `lifted_at = expires_at`，之後 2 年刪除。文案必須如實寫，或由使用者決定要不要改程式（例如永久停權也設上限）。
+3. **內部備註的可見範圍比 08 §D.4 寫的更窄。** 08 寫「`users.read` 以上員工可見」；程式實際是：能呼叫 `GET /admin/users/:id/sanctions` 的 `users.read` 持有者，**只有同時持有 `users.ban` 或 `users.lock` 才看得到 `internalNote`**，其餘為 `null`（`routes/admin.ts`）。文案以程式為準（更嚴格）。`users.lock_reason` 曾把內部備註前 200 字複製出來、讓 `users.read` 持有者在 `GET /admin/users/:id` 看到（已修正）：該欄現在只存原因代碼（列舉值），遷移 `0014` 清除舊資料，備註只存在 `account_sanctions.internal_note`；刪帳時 `lock_reason` 也清為 NULL，`internal_note` 與 `public_note` 亦清為 NULL。
 
 ## 1. 處分（停權／暫停／安全鎖定）
 
@@ -100,7 +100,7 @@
 
 - **刪除**：登入方式（Google／Apple／SSO 綁定、passkey）、待處理的驗證信 token、**登入連線 `auth_sessions`（整列刪除）**、**條款同意紀錄 `user_consents`**、**用過哪些產品 `user_products`**、站務角色、學校宣告／驗證／學生證申請與照片。
 - **改寫**：帳號列變成匿名占位（電子郵件改 `deleted-<id>@deleted.invalid`、名稱 `Deleted user`，密碼、使用者名稱、頭像、名與姓清空）。列上仍有語言偏好、建立時間、最後登入時間（不識別個人）。
-- **有意保留**：**處分紀錄 `account_sanctions`**（類型、原因代碼、說明、起訖與申訴連結，另有員工內部備註；用於安全與防止規避，保留期限見 §0 第 2 點，永久停權不會到期）；**稽核紀錄 `audit_events`**（只有帳號識別碼、事件類型、時間與每日變動的 IP 雜湊，365 天後由既有排程刪除，沒有為刪帳另設期限）。
+- **有意保留**：**處分紀錄 `account_sanctions`**（類型、原因代碼、起訖與申訴連結；用於安全與防止規避，保留期限見 §0 第 2 點；刪帳時說明與內部備註已清除，刪帳後 2 年刪除）；**稽核紀錄 `audit_events`**（只有帳號識別碼、事件類型、時間與每日變動的 IP 雜湊，365 天後由既有排程刪除，沒有為刪帳另設期限）。
 - 稽核與處分紀錄上的帳號識別碼，仍指向那個已匿名的帳號列：**不可寫「刪除後稽核紀錄不再與你有關」**，只能寫「其中的個人資料（電子郵件、名稱等）已刪除，剩下的是識別碼與事件類型」。
 
 **草稿**

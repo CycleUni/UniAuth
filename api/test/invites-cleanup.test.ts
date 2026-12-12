@@ -31,4 +31,21 @@ describe('cleanup of stale accounts and their sanctions', () => {
     // The other account is activated, so it is not stale: untouched, sanction included.
     expect(await count('account_sanctions', kept)).toBe(1);
   });
+
+  it('never picks up a deleted account, even one that never signed in or verified (its sanctions stay)', async () => {
+    const id = await seedUser({ email: 'deleted-unverified@example.com' });
+    await env.UNIAUTH_DB.prepare(
+      'UPDATE users SET activated_at = NULL, invite_expires_at = NULL, email_verified_at = NULL, last_login_at = NULL, created_at = 1, deleted_at = 5, is_active = 0 WHERE id = ?',
+    )
+      .bind(id)
+      .run();
+    await env.UNIAUTH_DB.prepare(
+      "INSERT INTO account_sanctions (id, user_id, kind, reason_code, starts_at, lifted_at, lift_reason, created_at) VALUES ('del-ban', ?, 'ban', 'tos', 1, 5, 'account_deleted', 1)",
+    )
+      .bind(id)
+      .run();
+    await cleanup(env);
+    expect(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM users WHERE id = ?').bind(id).first()).not.toBeNull();
+    expect(await count('account_sanctions', id)).toBe(1);
+  });
 });

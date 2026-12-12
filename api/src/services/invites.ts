@@ -50,9 +50,9 @@ export const AUDIT_RETENTION = 365 * DAY;
 export async function cleanup(env: Env): Promise<{ invites: number }> {
   const at = now();
   const stale =
-    '(activated_at IS NULL AND invite_expires_at IS NOT NULL AND invite_expires_at < ?1) OR ' +
+    'deleted_at IS NULL AND ((activated_at IS NULL AND invite_expires_at IS NOT NULL AND invite_expires_at < ?1) OR ' +
     '(activated_at IS NULL AND invite_expires_at IS NULL AND email_verified_at IS NULL AND last_login_at IS NULL AND created_at < ?2 ' +
-    'AND id NOT IN (SELECT user_id FROM user_identities) AND id NOT IN (SELECT user_id FROM passkeys))';
+    'AND id NOT IN (SELECT user_id FROM user_identities) AND id NOT IN (SELECT user_id FROM passkeys)))';
   const ids = `SELECT id FROM users WHERE ${stale}`;
   const mine = (sql: string) => env.UNIAUTH_DB.prepare(sql).bind(at, at - INVITE_TTL);
   const [, , , , , , , , , , users] = await env.UNIAUTH_DB.batch([
