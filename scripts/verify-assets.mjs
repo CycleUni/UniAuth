@@ -34,6 +34,8 @@ if (staging) {
   if (staging.name !== `${wrangler.name}-staging`) problems.push(`env.staging.name must be "${wrangler.name}-staging"`);
 }
 
+if (!existsSync(new URL('web/dist/404.html', root))) problems.push('web/dist/404.html is missing: "404-page" would answer unknown /account/* URLs with an empty 404');
+
 let headers = existsSync(new URL('web/dist/_headers', root)) ? readFileSync(new URL('web/dist/_headers', root), 'utf8') : '';
 if (!headers) problems.push('web/dist/_headers is missing (build web/ first)');
 const adminHeaders = existsSync(new URL('admin/dist/_headers', root)) ? readFileSync(new URL('admin/dist/_headers', root), 'utf8') : '';
@@ -74,7 +76,7 @@ if (adminHeaders) {
   expect('/account/admin/brand/cycleuni/x.svg', 'public, max-age=86400, stale-while-revalidate=604800');
   expect('/account/admin/users', 'no-cache');
 }
-for (const p of ['/account/login', '/account/_astro/a.js', '/account/admin/users', '/account/admin/_astro/a.js']) {
+for (const p of ['/account/login', '/account/_astro/a.js', '/account/admin/users', '/account/admin/_astro/a.js', '/account/nope', '/account/admin/nope/deeper']) {
   const h = responseHeaders(p);
   if (!h['content-security-policy'] || !h['x-content-type-options']) problems.push(`${p}: lost its Content-Security-Policy or nosniff`);
 }
@@ -84,12 +86,12 @@ for (const p of ['/account/login', '/account/_astro/a.js', '/account/admin/users
 // with ", "). That is intended: a browser enforces every policy it receives, so the page is held to the stricter admin one (own origin
 // only) and web's third-party allowances (Google, Apple, Turnstile) buy nothing there. Everything else carries exactly one.
 const policies = (path) => (responseHeaders(path)['content-security-policy'] ?? '').split(', ').filter(Boolean);
-for (const p of ['/account', '/account/login', '/account/_astro/a.js']) {
+for (const p of ['/account', '/account/login', '/account/_astro/a.js', '/account/nope']) {
   if (policies(p).length !== 1) problems.push(`${p}: want exactly one Content-Security-Policy, got ${policies(p).length}`);
 }
 if (adminHeaders) {
   const directive = (policy, name) => policy.split(';').map((d) => d.trim()).find((d) => d.startsWith(name + ' '));
-  for (const p of ['/account/admin', '/account/admin/users', '/account/admin/_astro/a.js']) {
+  for (const p of ['/account/admin', '/account/admin/users', '/account/admin/_astro/a.js', '/account/admin/nope/deeper']) {
     const all = policies(p);
     if (all.length !== 2) {
       problems.push(`${p}: want two Content-Security-Policy values (web's /account/* plus admin's own), got ${all.length}`);
