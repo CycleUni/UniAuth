@@ -320,7 +320,7 @@ WHERE id = ?1 AND (ua_version IS NULL OR ua_version < ?2);
 
 ```ts
 // 1 次本地 D1（現行就有），多選 ua_* 欄位與條款現行值（純量子查詢，不增加往返）
-SELECT id, email, role, is_active, is_banned, ua_version, ua_checked_at, ua_status, ua_restricted_until,
+SELECT id, email, role, is_active, ua_version, ua_checked_at, ua_status, ua_restricted_until,
        ua_restriction, ua_staff, ua_terms, ua_token_version,
        (SELECT value FROM ua_state WHERE key = 'terms') AS terms_current
 FROM users WHERE id = ?

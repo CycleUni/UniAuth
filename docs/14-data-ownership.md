@@ -9,7 +9,7 @@
 
 1. **UniAuth＝你是誰、能不能登入、持有哪些身分與角色。** 帳號身分、憑證、帳號層級狀態、學校宣告與驗證、站務角色、平台層級處分。
 2. **產品＝你在產品裡做什麼。** 刊登、訂單、聊天、課程、點名、通知偏好、介面語言、誰看得到頭像（`show_avatar`）。
-3. **每產品的限制留在產品；全平台的處分在 UniAuth。** 產品可有自己的停權（UniBooks `is_active=0`、UniCou `is_banned`），平台處分是 `account_sanctions`，由快照傳給產品。
+3. **每產品的限制留在產品；全平台的處分在 UniAuth。** 產品可有自己的停權（UniBooks `is_active=0`、UniCou `is_banned`；UniBooks 的 `is_banned` 已在 0016 刪除，匯入時轉成 UniAuth 的 `ban` 處分），平台處分是 `account_sanctions`，由快照傳給產品。
 4. **產品只拿到「做事需要的最小集合」。** 快照與事件不帶校園信箱、學號、內部備註、別的產品的角色；要敏感值只能由本人操作時呼叫 `getSchoolStatus`。
 5. **產品裡的 UniAuth 資料只是鏡像**（`ua_*` 欄位、學校鏡像表），永遠以 UniAuth 為準，產品不得自己決定寫入。
 
@@ -65,7 +65,7 @@
 | --- | --- | --- | --- | --- | --- |
 | UniBooks：`listings`、`orders`、`order_items`、`reviews`、`conversations`＋訊息、`reports`、`chat_reports`、`subscriptions`、`course_wants`、`push_devices` | UniBooks | 以 UniAuth 的 `user.id` 為外鍵，無副本 | 否 | 有他人歷史（訂單、聊天、檢舉）→ 匿名化保留列、刊登改 `removed` 並清私人備註與照片；否則整列刪（`users.ts deleteAccount`） | 賣家是否被隱藏讀 `ua_*`（`restriction.ts`） |
 | UniBooks：`show_avatar`、`notify_new_message_email`、`notify_push`、`email_language`、`site_language`、`site_region` | UniBooks | 純產品偏好，不進 UniAuth（[08](08-account-boundary.md) B.2） | 否 | 隨列匿名化或刪除 | UniAuth `users.locale` 只管帳號信件預設語言 |
-| UniBooks：`is_active`、`is_banned`、`ban_reason`（產品停權） | UniBooks | 與平台處分並存；`is_active=0` 兼指「未啟用／管理員停用／自刪」 | 否 | — | `is_banned` **沒有寫入者**（只在建列時寫 0），讀取點 39 處（§5） |
+| UniBooks：`is_active`（產品停用）；`is_banned`、`ban_reason` **在 migration 0016 刪除**（分支 `feat/remove-is-banned`，尚未套用） | UniBooks | 與平台處分並存；`is_active=0` 兼指「未啟用／管理員停用／自刪」；被本地停權者在 0016 之前由匯入轉成 UniAuth `ban` 處分（`ban_reason` 不複製） | 否 | — | 刪除前 `is_banned` 沒有寫入者（只在建列時寫 0） |
 | UniBooks：`organizations`、`book_drives`、`drive_claims.student_number`、`organization_members.student_number`、`organization_admins`、`book_drive_staff` | UniBooks | 機構／書展角色不是站務角色，留產品。`drive_claims.student_number` 取自 `getSchoolStatus` | 否 | `deleteAccount` **未碰** `drive_claims`、`organization_members`（FK 行為**未驗證**） | 學號副本，見 §5 |
 | UniBooks：local 模式遺留 `password_hash`、`google_id`、`passkeys`、`passkey_2fa`、`refresh_tokens`、`one_time_tokens`、`role`、`staff_managed_regions`、`student_id_verifications`＋`R2_PRIVATE` | UniBooks | uniauth 模式不讀（見 [08](08-account-boundary.md) B.5：回滾窗口後清除） | 否 | 刪帳時清 | 遷移列仍帶舊 hash／id |
 | UniBooks：`ua_version`、`ua_checked_at`、`ua_status`、`ua_restricted_until`、`ua_restriction`、`ua_staff`、`ua_terms`、`ua_token_version`（`users`）＋`ua_state` | UniAuth（鏡像） | 只由 `services/accounts/standing.ts` 寫；版本閘門 | 否 | 隨列 | `ua_state` 只存目前條款版本 |
@@ -121,7 +121,7 @@
 
 ## 5. 已知邊界缺口（只列有驗證的）
 
-1. **UniBooks 仍讀 `is_banned` 39 處**（`middleware/auth.ts`、`jobs/index.ts`、`queues/*`、`routes/accounts.ts`、`messaging/people.ts` 等），而該欄位**沒有任何寫入者**（只有建列寫 0，`accountDisabled()` 等仍檢查它）。平台處分走 `ua_*`，兩條並存；是否刪欄位是 [08](08-account-boundary.md) 待決 B5。UniCou 的 `is_banned` 有寫入者（`admin/users.ts:139`），程式內共 28 處引用（含寫入）。
+1. **（已由分支 `feat/remove-is-banned` 處理，未合併）UniBooks 原本讀 `is_banned` 39 處**（`middleware/auth.ts`、`jobs/index.ts`、`queues/*`、`routes/accounts.ts`、`messaging/people.ts` 等），而該欄位**沒有任何寫入者**（只有建列寫 0，`accountDisabled()` 等仍檢查它）。平台處分走 `ua_*`，兩條並存；是否刪欄位是 [08](08-account-boundary.md) 待決 B5。UniCou 的 `is_banned` 有寫入者（`admin/users.ts:139`），程式內共 28 處引用（含寫入）。
 2. **（已修正）`users.lock_reason` 洩漏內部備註**：修正後 `createSanction` 只寫 `reason_code`，遷移 `0014` 把舊列改為生效中處分的原因代碼（無則 NULL），`deleteAccount` 清為 NULL；以下為修正前的描述。每次建立處分都把 `internal_note`（沒有就用 `reason_code`）前 200 字寫進 `users.lock_reason`（`sanctions.ts:206`），`GET /admin/users/:id`（只需 `users.read`）原樣回傳，後台 `admin/src/scripts/users.ts:112` 顯示；`sanctions.test.ts` 的隱私測試先用 regex 刪掉這欄才斷言。→ 13 §0.3「只有 `users.ban`／`users.lock` 看得到」**不成立**（唯讀稽核員可看到前 200 字）。刪帳與永久停權也不會清它。
 3. **（已修正：授權碼旁路停送；`getSchoolStatus` 副本由 `school.pii_cleared` 與 UniBooks 消費者處理）學號走兩條旁路到產品**（修正前的描述）：`getSchoolStatus`（本人操作；UniBooks 還存進 `region_verifications` 與 `drive_claims`）與授權碼 `ctx.schoolClaims.studentNo`（兩產品都不用）。後者已停止傳送，並且不再存進 `auth_sessions`（08 P1）；前者的副本以 `school.pii_cleared`（08 P3）通知 UniBooks 清除，UniBooks 消費者已實作（`d7b6c8a`）。UniBooks `drive_claims.student_number` 改為活動結束 30 天後清除（同一個提交），不由事件清除。
 

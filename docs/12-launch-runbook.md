@@ -107,13 +107,14 @@
 ## 4. 資料演練（在副本上完成，production 只重跑一次）
 
 - [ ] 匯出 UniBooks users（03 步驟 1）：`wrangler d1 execute <unibooks-db> --remote --json --command "SELECT * FROM users" > users.json`。
-- [ ] 產生 SQL 與報告：`node api/scripts/migrate-unibooks.mjs users.json import.sql`。預期：結束碼 0（有錯誤為 1，修來源資料重跑）；報告的 `pending`、`productDisabled`、`productBanned`、`skipped`、`passkey-owners` 都有數字。
+- [ ] 產生 SQL 與報告：`node api/scripts/migrate-unibooks.mjs users.json import.sql`。預期：結束碼 0（有錯誤為 1，修來源資料重跑）；報告的 `pending`、`productDisabled`、`bannedConverted`、`skipped`、`passkey-owners` 都有數字。
 - [ ] 套到 D1 **副本**（04 §9.2 的 `uniauth-copy`，沒有 Worker 綁定；不是 live 的 `uniauth`）：`wrangler d1 execute <副本> --remote --file import.sql`。預期：成功。
 - [ ] **筆數對帳**（每項寫進紀錄，差異必須能被報告解釋）：UniBooks `SELECT COUNT(*) FROM users` ＝ UniAuth `users` 新增數 ＋ 報告 `skipped`（合併後退役列、重複／格式錯誤 email）＋ 已刪除但匿名化匯入者（確認口徑，03 規則表）。另對：`user_identities`（provider='google'）數 ＝ UniBooks 有 `google_id` 者；`user_products`（unibooks）＝ 匯入使用者數。
 - [ ] **`is_active` 修正檢查（08 §C.4 第 4 點）**：匯入工具已修正（`is_active=0` 一律匯入為 1），但**如果 production 的 UniAuth 曾用舊邏輯匯入過**（**未驗證是否發生**），就有人被錯誤鎖定，而 **migration 0012 會把所有 `is_active=0`、未刪除的帳號回填成 `security_lock`**（`0012_account_sanctions.sql` 的 `INSERT … WHERE is_active = 0`），之後這些人就是「有處分的人」而不是單純資料錯誤。因此**在套 0012 之前**：
   - [ ] 查 UniAuth：`SELECT id, email FROM users WHERE is_active = 0 AND deleted_at IS NULL`。預期：空，或每一筆都能說出是**真的**平台鎖定（有 `admin.user_locked` 稽核列：`SELECT 1 FROM audit_events WHERE action='admin.user_locked' AND target_id=<id>`）。
   - [ ] 不是真鎖定的（UniBooks 本地 `is_active=0` 而 UniAuth 也 0、且無稽核列）：匯出名單、**人工確認**後 `UPDATE users SET is_active = 1 WHERE id IN (…)`，再套 0012。腳本現成沒有，這是 08 §C.4 的手動修正；指令由負責人逐案審過。若庫是空的（尚未匯入），此項標「不適用」。
-- [ ] 產品停用／停權人數：報告的 `productDisabled`、`productBanned` 與 UniBooks 本地 `is_active=0`／`is_banned=1` 列數一致；匯入後 UniBooks 本地列仍擋住他們（試一位：以他的密碼登入應被 `accountDisabled` 擋下）。
+- [ ] 產品停用人數：報告的 `productDisabled` 與 UniBooks 本地 `is_active=0`（非待啟用）列數一致；匯入後 UniBooks 本地列仍擋住他們（試一位：以他的密碼登入應被 `accountDisabled` 擋下）。
+- [ ] **本地停權轉 ban 處分（決定 C7）**：報告的 `bannedConverted` 筆數 ＝ UniBooks `SELECT COUNT(*) FROM users WHERE is_banned=1 AND deleted_at IS NULL`（**要在 UniBooks migration 0016 之前查與匯出**）；UniAuth `SELECT COUNT(*) FROM account_sanctions WHERE id LIKE 'import-ban-%' AND kind='ban' AND lifted_at IS NULL` 與對應使用者 `is_active=0` 的筆數都等於該數；`SELECT COUNT(*) FROM account_sanctions WHERE id LIKE 'import-ban-%' AND internal_note != 'imported from UniBooks local ban'` 為 0；試一位：以他的密碼登入 UniAuth 應得 `auth.errAccountRestricted`（顯示通用的 `public_note`）。**前提**：UniAuth 已套 migration `0012`（匯入要寫 `account_sanctions`；0012 的回填只處理當時 `is_active=0` 的帳號，所以匯入必須在 0012 之後，否則轉換出的 ban 會被回填再補一筆 `security_lock`）。**順序**：①匯出 UniBooks users（含 is_banned）②跑匯入、套到 UniAuth（副本演練後正式）③核對上面筆數 ④之後才對 UniBooks 套 `0016`（分支 `feat/remove-is-banned`）。若先套了 0016，被停權者會以啟用帳號進來；補救只能從 0016 前的備份／Time Travel 取回 `is_banned=1` 名單。
 - [ ] **merged／deleted**：`email LIKE 'merged+%@invalid.unibooks'` 的列**不在** UniAuth `users`（抽查 3 筆）；`deleted_at` 不為空者已匿名化、email 已釋出（`SELECT COUNT(*) FROM users WHERE deleted_at IS NOT NULL` 與預期一致，且其 email 不是原值）。
 - [ ] `passkey-owners.json` 的人數記下；通知信稿備好（§5 步驟 5 寄）。
 - [ ] 學校驗證資料（03 〈學校驗證資料〉）：先確認 UniAuth 學校主檔已用 `POST /admin/schools/import` 匯入；匯出六個檔、`node api/scripts/migrate-unibooks-school.mjs exports out`，預期結束碼 0 或衝突全部有人工決定；套 `out/school-import.sql` 到副本。`out/school-photos.json` 非空時用 03 的 `wrangler r2 object get/put` 迴圈搬圖，搬完用 `SELECT id FROM student_id_requests WHERE status='pending' AND image_key IS NOT NULL` 與 bucket 物件比對，缺圖列入清單。
@@ -237,11 +238,11 @@
 | A6 | UniBooks／UniCou 本地 passkey 2FA 的使用者遷移期限與方式 | 站內提示重新註冊，期滿再刪本地機制 | **部分是** | UniAuth 不遷移舊 passkey（RP ID 不同，`services/passkeys.ts` 檔頭）；遷移工具只輸出 `passkey-owners`，通知信由人寄（§5 步驟 5）。本地機制沒有被刪。沒有期限的程式 |
 | B3 | 學校主檔的單一擁有者 | UniAuth | **部分是** | UniAuth 有 `schools` 與 `POST /admin/schools/import`、遷移腳本；UniBooks 本地 `schools` 仍可編輯（改 `code`／`region` 被 409 擋，08 B.2）。兩邊並存是目前的實際狀態 |
 | B4 | `users.locale` 與各產品介面語言是否統一 | 不統一 | **UniCou 部分是（要注意）** | UniAuth 的 `locale` 用於帳號信件（`mail/`）。**UniCou 每次 refresh 把 `users.locale` 覆寫成 UniAuth 的值**（`services/accounts/standing.ts` `syncProfile`），而且把 `zh-HK` 收斂成 `zh-TW`（只認 `en`）；UniBooks 沒有這個覆寫。也就是 UniCou 事實上已偏向「統一」，且丟掉 zh-HK。請決定這是否是你要的 |
-| B5 | UniBooks `is_banned` 欄位是否可刪 | 先確認沒有寫入者再刪 | **否（讀取還在）** | `server/src` 的 16 個 .ts 檔、約 40 處仍出現 `is_banned`／`isBanned`（不含 migration；08 的分析是「沒有寫入者」，讀取與以 0 建立仍在）；遷移報告也以它算 `productBanned`（§4）。刪欄位是回滾窗口（B7）之後的事 |
+| B5 | UniBooks `is_banned` 欄位是否可刪 | 先確認沒有寫入者再刪 | **否（分支已完成，未合併、未套用）** | 使用者決定刪（08 B5）。UniBooks 分支 `feat/remove-is-banned`（migration `0016`）移除了讀寫；匯入工具已改成把 `is_banned=1` 轉成 UniAuth `ban` 處分（報告 `bannedConverted`，見 03、本檔 §4）。**`0016` 必須在匯入之後才能套用**；刪欄位仍是回滾窗口（B7）之後的事 |
 | B6 | 機構／書展角色是否留在產品 | 留 | **是** | UniAuth 的角色目錄（`services/staff.ts`）沒有機構／書展角色，遷移工具也不處理；程式等於已選「留在產品」 |
 | B7 | 回滾窗口多長（何時清本地憑證與欄位） | — | **否** | 沒有任何程式依賴；`AUTH_BACKEND`、`UA_STANDING` 兩個旗標讓回滾隨時可行，清理（§5 步驟 9）因此無法排程 |
 | C6 | 處分／到期是否寄信 | 處分寄、到期不寄 | **是（目前不寄）** | `mail/types.ts` 只有 `account_link`、`passkey_added`、`security_notice`、`account_exists`、`school_notice`，**沒有處分信**，到期結算也不發信。決定「要寄」＝新增信件型別與觸發點 |
-| C7 | 舊 ban 資料（產品本地）是否顯示歷史 | 視 B5 | **否** | 取決於 B5；目前只顯示 UniAuth 的處分（鏡像），產品本地舊 ban 不會出現在 UniAuth |
+| C7 | 舊 ban 資料（產品本地）是否顯示歷史 | 視 B5 | **匯入工具已做；production 尚未執行** | 匯入會把 UniBooks 本地被停權者轉成 UniAuth `ban` 處分（舊的 `ban_reason` 文字不複製）；實際轉換要等 production 匯入跑過（§4） |
 | C8 | 本人能否自助解除 `security_lock` | 能（忘記密碼＋信箱驗證） | **是（目前不能）** | `services/sanctions.ts` 只有員工的 `unlockUser`／lift；沒有自助路徑，也沒有相關測試。選「能」要新增流程 |
 | M1 | `MAIL_SUPPORT`：有沒有真的客服信箱 | — | **是（使用者 2026-12-12 決定）** | 按產品區分：`support@cycleuni.com`、`support@unibooks.app`、`support@unicou.app`；`MAIL_SUPPORT=support@cycleuni.com` 已設。信箱要先建好能收信（§7） |
 | M2 | 申訴的聯絡方式 | 08 C2：只提供聯絡方式 | **是（使用者 2026-12-12 決定）** | 同 M1，按產品的信箱；`appealUrl`（https）優先，沒有時顯示該產品信箱（§7） |

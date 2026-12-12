@@ -4,12 +4,18 @@
  *   - UniBooks creates an account only after the mailed link (or Google) was followed, so every address counts as confirmed.
  *   - google_id becomes a `google` identity; passkeys are not imported (the RP ID changes), so `passkey_2fa` is switched off
  *     here and the owners are listed to be told to add a passkey again.
- *   - bans, roles, notification and region settings stay in UniBooks; deleted accounts come over anonymised and deleted.
+ *   - roles, notification and region settings stay in UniBooks; deleted accounts come over anonymised and deleted.
+ *   - UniBooks' local ban (is_banned=1, decision C7: that column is dropped by UniBooks migration 0016, so this import must run
+ *     BEFORE 0016) becomes a UniAuth `ban` sanction, built the way createSanction builds one: a permanent `account_sanctions` row
+ *     (reason code 'other', a fixed generic public note, an internal note that says only where it came from, created_by 'migration', like the staff import;
+ *     the old free-text ban_reason is never read or copied), then users.is_active = 0 / lock_reason = 'other' / token_version + 1.
+ *     The sanction id is deterministic and inserted OR IGNORE, and the users update only runs while that sanction is still in
+ *     force, so a re-run neither duplicates it nor re-bans someone staff lifted. No audit row, no event (nobody is signed in yet).
  *   - UniBooks' is_active=0 means "pending registration", "an admin switched it off" or "being deleted", never a platform
- *     lock (docs/08 §C): every imported account is UniAuth-active. A pending registration (inactive, not banned, no password,
+ *     lock (docs/08 §C): every imported account is UniAuth-active (except banned ones, see above). A pending registration (inactive, not banned, no password,
  *     no Google, never signed in) comes over unverified and unactivated, which UniAuth treats as an unconfirmed
- *     self-registration and purges after 14 days. A switched-off or banned account is imported active and listed in the
- *     report (productDisabled / productBanned): UniBooks' own columns stay authoritative for denying it locally.
+ *     self-registration and purges after 14 days. A switched-off account is imported active and listed in the report
+ *     (productDisabled): UniBooks' own column stays authoritative for denying it locally.
  *     A row retired by an account merge (address merged+<id>@invalid.unibooks) is not an account and is skipped.
  *   - consents are not imported: everyone accepts the layered terms at their next sign-in.
  */
@@ -25,6 +31,8 @@ export interface UniBooksUser {
   passkey_2fa?: number | null;
   is_active?: number | null;
   is_banned?: number | null;
+  /** Free text from a moderator: present in `SELECT *` exports, never read or copied. */
+  ban_reason?: string | null;
   last_login_at?: string | null;
   email_language?: string | null;
   site_language?: string | null;
@@ -44,12 +52,16 @@ export interface ImportPlan {
   pending: number;
   /** Switched off in UniBooks (is_active=0, not pending): imported active; UniBooks keeps denying them locally. */
   productDisabled: string[];
-  /** is_banned=1 in UniBooks: imported active; UniBooks keeps denying them locally. */
-  productBanned: string[];
+  /** is_banned=1 in UniBooks (not deleted): imported with a permanent `ban` sanction and is_active=0 (ids only). */
+  bannedConverted: string[];
   /** Rows that are not accounts (merged-away): not imported. */
   skipped: { id: string; reason: string }[];
   errors: string[];
 }
+
+/** Fixed texts: the old ban_reason is free text that may hold personal data and is never copied. */
+const BAN_PUBLIC_NOTE = 'Your account was banned in UniBooks. That restriction now applies to your whole CycleUni account.';
+const BAN_INTERNAL_NOTE = 'imported from UniBooks local ban';
 
 const q = (v: string | number | null): string =>
   v === null ? 'NULL' : typeof v === 'number' ? String(Math.trunc(v)) : `'${v.replace(/'/g, "''")}'`;
@@ -70,7 +82,7 @@ export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId
     passkeyOwners: [],
     pending: 0,
     productDisabled: [],
-    productBanned: [],
+    bannedConverted: [],
     skipped: [],
     errors: [],
   };
@@ -115,11 +127,19 @@ export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId
       emails.add(email);
       if (pending) plan.pending++;
       else if (inactive) plan.productDisabled.push(u.id);
-      if (banned) plan.productBanned.push(u.id);
       const lastLogin = u.last_login_at ? ms(u.last_login_at, created) : null;
       plan.statements.push(
         `INSERT INTO users (id, email, email_verified_at, password_hash, display_name, given_name, family_name, avatar_url, locale, is_active, activated_at, last_login_at, created_at, updated_at) VALUES (${q(u.id)}, ${q(email)}, ${pending ? 'NULL' : created}, ${q(u.password_hash || null)}, ${q(display)}, ${q(clean(u.first_name).slice(0, 50) || null)}, ${q(clean(u.last_name).slice(0, 50) || null)}, ${q(u.avatar_url?.startsWith('https://') ? u.avatar_url : null)}, ${q(locale)}, 1, ${pending ? 'NULL' : created}, ${lastLogin === null ? 'NULL' : lastLogin}, ${created}, ${ms(u.updated_at, created)});`,
       );
+      if (banned) {
+        plan.bannedConverted.push(u.id);
+        const sid = `import-ban-${u.id}`;
+        // Same two writes createSanction batches (standing_version goes up by the insert trigger and by the is_active trigger).
+        plan.statements.push(
+          `INSERT OR IGNORE INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, starts_at, expires_at, created_by, created_at) VALUES (${q(sid)}, ${q(u.id)}, 'ban', 'other', ${q(BAN_PUBLIC_NOTE)}, ${q(BAN_INTERNAL_NOTE)}, ${Math.trunc(at)}, NULL, 'migration', ${Math.trunc(at)});`,
+          `UPDATE users SET is_active = 0, lock_reason = 'other', token_version = token_version + 1, updated_at = ${Math.trunc(at)} WHERE id = ${q(u.id)} AND is_active = 1 AND EXISTS (SELECT 1 FROM account_sanctions WHERE id = ${q(sid)} AND lifted_at IS NULL);`,
+        );
+      }
       if (u.google_id) {
         plan.googleIdentities++;
         plan.statements.push(

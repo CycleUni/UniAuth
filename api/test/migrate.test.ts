@@ -52,7 +52,7 @@ describe('UniBooks import', () => {
       passkeyOwners: ['ub-2'],
       pending: 1,
       productDisabled: ['ub-4'],
-      productBanned: ['ub-6'],
+      bannedConverted: ['ub-6'],
       skipped: [{ id: 'ub-7', reason: 'retired by an account merge' }],
       errors: [],
     });
@@ -65,10 +65,11 @@ describe('UniBooks import', () => {
       ok: true,
       data: { user: { id: 'ub-4' } },
     });
+    // A local ban is now a platform ban sanction: the account is switched off.
     expect(
       await env.UNIAUTH_DB.prepare('SELECT is_active FROM users WHERE id IN (?, ?) ORDER BY id').bind('ub-4', 'ub-6').all(),
     ).toMatchObject({
-      results: [{ is_active: 1 }, { is_active: 1 }],
+      results: [{ is_active: 1 }, { is_active: 0 }],
     });
     expect(
       await env.UNIAUTH_DB.prepare('SELECT is_active, email_verified_at, activated_at FROM users WHERE id = ?').bind('ub-5').first(),
@@ -102,6 +103,64 @@ describe('UniBooks import', () => {
         }>()
       )?.n,
     ).toBe(6);
+  });
+
+  it('converts a local ban into a permanent ban sanction, switches the account off, and is idempotent', async () => {
+    const hash = await hashPassword('old-password-1');
+    const SECRET = 'told a moderator her address 12 Secret Rd';
+    const rows: UniBooksUser[] = [
+      base({ id: 'bn-1', email: 'bn1@example.com', is_banned: 1, password_hash: hash, ban_reason: SECRET }),
+      base({ id: 'bn-2', email: 'bn2@example.com' }),
+      base({ id: 'bn-3', email: 'bn3@example.com', is_banned: 1, deleted_at: '2026-02-01T00:00:00.000Z' }),
+    ];
+    const plan = buildImport(rows, { now: 1_800_000_000_000 });
+    expect(plan.bannedConverted).toEqual(['bn-1']);
+    expect(plan.statements.join('\n')).not.toContain(SECRET);
+    for (const s of plan.statements) await env.UNIAUTH_DB.prepare(s).run();
+    const sanctionSql = plan.statements.filter((s) => s.includes('bn-1') && !s.startsWith('INSERT INTO user'));
+    expect(sanctionSql).toHaveLength(2);
+    const sanctions = () => env.UNIAUTH_DB.prepare("SELECT * FROM account_sanctions WHERE user_id LIKE 'bn-%'").all();
+    const user = () =>
+      env.UNIAUTH_DB.prepare('SELECT is_active, lock_reason, token_version, standing_version, updated_at FROM users WHERE id = ?');
+    const note = ((await sanctions()).results[0] as { public_note: string }).public_note;
+    expect(note).toMatch(/banned in UniBooks/);
+    expect(note).not.toContain('Secret');
+    expect((await sanctions()).results).toEqual([
+      {
+        id: 'import-ban-bn-1',
+        user_id: 'bn-1',
+        kind: 'ban',
+        reason_code: 'other',
+        public_note: note,
+        internal_note: 'imported from UniBooks local ban',
+        appeal_url: null,
+        starts_at: 1_800_000_000_000,
+        expires_at: null,
+        created_by: 'migration',
+        lifted_at: null,
+        lifted_by: null,
+        lift_reason: null,
+        created_at: 1_800_000_000_000,
+      },
+    ]);
+    const after = await user().bind('bn-1').first();
+    expect(after).toMatchObject({ is_active: 0, lock_reason: 'other', token_version: 1, standing_version: 2 });
+    expect(await user().bind('bn-2').first()).toMatchObject({ is_active: 1, lock_reason: null, token_version: 0, standing_version: 0 });
+    // the sanction is what the sign-in sees
+    expect(await books().signInWithPassword({ email: 'bn1@example.com', password: 'old-password-1', turnstileToken: 'ok' })).toMatchObject({
+      ok: false,
+    });
+    // re-running the sanction statements changes nothing and adds nothing
+    for (const s of sanctionSql) await env.UNIAUTH_DB.prepare(s).run();
+    expect((await sanctions()).results).toHaveLength(1);
+    expect(await user().bind('bn-1').first()).toEqual(after);
+    // a ban staff lifted is not re-applied by a re-run
+    await env.UNIAUTH_DB.batch([
+      env.UNIAUTH_DB.prepare("UPDATE account_sanctions SET lifted_at = 1800000001000 WHERE id = 'import-ban-bn-1'"),
+      env.UNIAUTH_DB.prepare("UPDATE users SET is_active = 1 WHERE id = 'bn-1'"),
+    ]);
+    for (const s of sanctionSql) await env.UNIAUTH_DB.prepare(s).run();
+    expect((await user().bind('bn-1').first())?.is_active).toBe(1);
   });
 
   it('reports bad rows instead of guessing, and escapes quotes', () => {

@@ -15,6 +15,7 @@ export interface ProductAdminUser {
   email: string;
   role: string;
   is_active?: number | null;
+  /** UniCou only: UniBooks dropped users.is_banned (its bans are UniAuth sanctions, see below), so its export does not select it. */
   is_banned?: number | null;
   deleted_at?: string | null;
 }
@@ -81,6 +82,11 @@ export function buildStaffImport(input: StaffImportInput): StaffImportPlan {
   /** The UniAuth account of a product account, or null after recording why not. */
   const resolve = (product: 'unibooks' | 'unicou', u: ProductAdminUser): UniAuthUserRef | null => {
     const conflict = (reason: string) => plan.conflicts.push({ product, userId: u.id, reason });
+    const usable = (t: UniAuthUserRef): UniAuthUserRef | null => {
+      if (t.is_active !== 0 && !t.deleted_at) return t;
+      plan.notes.push(`${product} ${u.id}: UniAuth account is inactive (sanction in force) or deleted: nothing granted`);
+      return null;
+    };
     if (u.deleted_at || u.is_active === 0 || u.is_banned === 1) {
       plan.notes.push(`${product} ${u.id}: ${u.role} account is deleted, inactive or banned: nothing granted`);
       return null;
@@ -91,7 +97,7 @@ export function buildStaffImport(input: StaffImportInput): StaffImportPlan {
         conflict(`id exists in UniAuth with another e-mail (${product} ${u.email})`);
         return null;
       }
-      return direct;
+      return usable(direct);
     }
     const mail = byEmail.get(key(u.email));
     if (!mail || (emailCount.get(key(u.email)) ?? 0) > 1) {
@@ -99,7 +105,7 @@ export function buildStaffImport(input: StaffImportInput): StaffImportPlan {
       return null;
     }
     plan.notes.push(`${product} ${u.id}: matched UniAuth account ${mail.id} by e-mail`);
-    return mail;
+    return usable(mail);
   };
 
   const ub = input.unibooks;

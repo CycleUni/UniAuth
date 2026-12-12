@@ -347,7 +347,8 @@ CREATE TABLE platform_settings (
 | --- | --- | --- |
 | UniBooks `users` | `users` | 保留 `id`；`email_verified_at`：已綁 Google 者填 `created_at`；其餘（密碼註冊）填 NULL，下次登入以信件補驗。補驗前不影響登入，但不得用該 Email 做自動帳號連結；`avatar_url` 原樣；ISO→毫秒；`passkey_2fa` 見 §2.3 |
 | UniBooks `users.google_id` | `user_identities` | `provider='google'` |
-| UniBooks `users.is_banned／ban_reason／role／notify_*／site_*` | **留在 UniBooks**，不進 UniAuth | — |
+| UniBooks `users.is_banned`（0016 刪除）／`ban_reason` | **轉成 UniAuth `account_sanctions` 的 `ban`**（`is_banned=1` 的人；`ban_reason` 文字不複製），之後 UniBooks 欄位刪除 | 匯入（03、決定 C7） |
+| UniBooks `users.role／notify_*／site_*` | **留在 UniBooks**，不進 UniAuth | — |
 | UniBooks `passkeys` | 不匯入 | RP ID 不同；使用者需重新註冊 |
 | UniBooks `refresh_tokens` | 不匯入 | 產品本地 session 照舊 |
 | UniBooks `one_time_tokens` | 不匯入 | 到期即失效，遷移時清空 |

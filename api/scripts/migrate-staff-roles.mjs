@@ -5,7 +5,7 @@
 // <exports-dir> holds (each a JSON array, or the `wrangler d1 execute --json` wrapper; the product files are optional):
 //   uniauth-users.json (SELECT id, email, is_active, deleted_at FROM users)   uniauth-regions.json (SELECT code FROM regions)
 //   uniauth-schools.json (SELECT id FROM schools)
-//   unibooks-users.json (SELECT id, email, role, is_active, is_banned, deleted_at FROM users WHERE role != 'user')   unibooks-staff-regions.json (SELECT * FROM staff_managed_regions)
+//   unibooks-users.json (SELECT id, email, role, is_active, deleted_at FROM users WHERE role != 'user'; no is_banned: UniBooks drops it, a banned one is a UniAuth sanction = is_active 0 in uniauth-users.json)   unibooks-staff-regions.json (SELECT * FROM staff_managed_regions)
 //   unicou-users.json (SELECT id, email, role, admin_scope, school_id, is_active, is_banned FROM users WHERE role = 'admin')
 // <out-dir> gets: staff-import.sql  staff-report.json
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

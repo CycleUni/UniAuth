@@ -23,7 +23,7 @@ console.log(
       googleIdentities: plan.googleIdentities,
       pending: plan.pending,
       productDisabled: plan.productDisabled,
-      productBanned: plan.productBanned,
+      bannedConverted: plan.bannedConverted,
       skipped: plan.skipped,
       passkeyOwners: plan.passkeyOwners.length,
       errors: plan.errors,

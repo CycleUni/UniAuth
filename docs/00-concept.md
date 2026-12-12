@@ -47,7 +47,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 ### 3.3 帳號狀態如何傳到各產品
 
 - 各產品在 **refresh token 輪替時**呼叫 `AUTH.checkSession(userId, sessionVersion)`，取得 `is_active／deleted／token_version`。
-- **平台層制裁**（安全鎖定、停權 ban、期限停權 suspension）存在 UniAuth（`account_sanctions`，決定 C0），登入當下就拒絕，並以 `account.locked`／`sanction.*`／`account.unlocked` 事件加上 `getStanding` 快照通知各產品；**產品內的停權**（只在某產品生效的 `is_banned`）仍留在各產品，不經 UniAuth。刪除、改密碼最多延遲一個 access token TTL 生效，**不需要 UniAuth 反向呼叫產品**。
+- **平台層制裁**（安全鎖定、停權 ban、期限停權 suspension）存在 UniAuth（`account_sanctions`，決定 C0），登入當下就拒絕，並以 `account.locked`／`sanction.*`／`account.unlocked` 事件加上 `getStanding` 快照通知各產品；**產品內的停權**（只在某產品生效的停權，例如 UniCou 的 `is_banned`）仍留在各產品，不經 UniAuth；UniBooks 的 `is_banned` 已決定刪除（08 B5／C7），匯入時轉成 UniAuth 的 `ban` 處分。刪除、改密碼最多延遲一個 access token TTL 生效，**不需要 UniAuth 反向呼叫產品**。
 - 產品用 `getStanding` 一次取得帳號狀態、員工角色、學校狀態、同意狀態與 `standing_version`（詳見 [11](11-standing-sync.md)）。
 - 需要立即生效的操作（高風險）再另外呼叫 RPC。
 
@@ -80,7 +80,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 | Passkey | `passkeys`、`passkey_2fa` | `user_passkeys`、`session_second_factors` | **UniAuth** | 合併兩張表欄位（`device_type`、`backed_up`、`aaguid`）|
 | Session | `refresh_tokens` | `refresh_tokens`、`token_version` | **產品各自一份** + UniAuth 的 `token_version` | 產品發本地 session |
 | 一次性 token | `one_time_tokens` | `one_time_tokens` | **UniAuth** | 重設密碼、改 Email、驗證 |
-| 停用／封鎖 | `is_banned`、`ban_reason`、`is_active` | `is_banned`、`is_active` | **平台層在 UniAuth，產品內停權留在產品（決定 C0）** | UniAuth 的 `account_sanctions` 存跨產品的安全鎖定／停權／期限停權（`is_active=0` 是「沒有任何制裁在生效」的具體化旗標）；只在單一產品生效的 `is_banned` 仍由該產品自己存 |
+| 停用／封鎖 | `is_banned`、`ban_reason`、`is_active` | `is_banned`、`is_active` | **平台層在 UniAuth，產品內停權留在產品（決定 C0）；UniBooks 的 `is_banned` 轉成 UniAuth `ban` 處分後刪欄（C7）** | UniAuth 的 `account_sanctions` 存跨產品的安全鎖定／停權／期限停權（`is_active=0` 是「沒有任何制裁在生效」的具體化旗標）；只在單一產品生效的停權（UniCou `is_banned`）仍由該產品自己存 |
 | 刪除 | `deleted_at`（匿名化）| `deleted_at` | **UniAuth** 為主，產品收到事件後匿名化自己的資料 | |
 | 最後登入 | `last_login_at` | 無 | **UniAuth** | |
 | 使用者名稱 | 無 | `username`（`@handle`）| **UniAuth（已決定，全域唯一）** | 規則沿用 UniCou：3–20 字元、`a–z 0–9 _ .`、小寫、部分唯一索引、保留字清單（`RESERVED_USERNAMES` 加入 `account`、`cycleuni` 等）。見 §5.1 |

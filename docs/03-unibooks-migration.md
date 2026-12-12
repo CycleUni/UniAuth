@@ -13,7 +13,7 @@ UniBooks 的帳號搬到 UniAuth，**保留使用者 id**（各表外鍵不動�
 | `google_id` | `user_identities(provider='google', subject=google_id)` |
 | `passkey_2fa=1` | `passkey_required=0`（passkey 不搬，RP ID 不同）；使用者清單輸出到 `*.passkey-owners.json`，通知他們重新新增後再開啟 |
 | `is_active=0` | **一律匯入為 `is_active=1`**（UniBooks 的 0 是「待啟用的註冊」「產品管理員停用」「刪除中」，不是平台鎖定；產品層停權留在產品，見 [08](08-account-boundary.md) §C）。分三種：**待啟用註冊**（`is_active=0`、未停權、無密碼、無 Google、從未登入）→ `email_verified_at`／`activated_at` 為 NULL（UniAuth 視為未確認的自助註冊，14 天沒完成會被清掉），報告 `pending`；**產品停用**（其他 `is_active=0`）→ 匯入為啟用，id 列入報告 `productDisabled`，UniBooks 本地 `is_active=0` 繼續擋；**合併後退役列**（email 為 `merged+<id>@invalid.unibooks`）→ 不匯入，列入報告 `skipped` |
-| `is_banned=1` | 匯入為啟用；id 列入報告 `productBanned`，UniBooks 本地繼續擋 |
+| `is_banned=1`（未刪除） | **轉成 UniAuth 的永久 `ban` 處分**（決定 C7：UniBooks migration `0016` 會刪掉 `is_banned` 欄，所以**匯入必須在 `0016` 之前跑**）。匯入 SQL 在 `users` 列之後加兩句，與 `createSanction` 的寫入一致：`INSERT OR IGNORE INTO account_sanctions`（決定性 id `import-ban-<userId>`、`kind='ban'`、`reason_code='other'`、固定的通用 `public_note`、`internal_note='imported from UniBooks local ban'`、無到期、`created_by='migration'`）與 `UPDATE users SET is_active=0, lock_reason='other', token_version=token_version+1`（只在 `is_active=1` 且該處分仍未解除時執行）。**舊的 `ban_reason` 自由文字完全不讀、不複製**（可能含個資）。插入處分會讓 `standing_version` 加 1，`is_active` 變動再加 1（共 2，與 `createSanction` 相同）。可重跑：不會產生第二筆處分，也不會把已被員工解除的 ban 重新套上。不寫稽核列、不發事件（匯入時沒有人登入、產品尚未接事件）。id 列入報告 `bannedConverted`（只有 id，沒有信箱或原因）。已刪除的列不轉（刪帳本來就結束處分） |
 | `role`、通知與地區設定 | **不搬**，留在 UniBooks |
 | `deleted_at` | 匿名化後以刪除狀態匯入（保留 id，釋出 email）|
 | 條款同意 | 不搬；下次登入時依分層條款重新同意 |
@@ -29,7 +29,7 @@ username 不回填（UniBooks 沒有）。
 # 1. 凍結前先演練：匯出 users
 wrangler d1 execute <unibooks-db> --remote --json --command "SELECT * FROM users" > users.json
 
-# 2. 產生 SQL 與報告（不寫任何資料庫；有錯誤時結束碼為 1，修正來源資料後重跑）
+# 2. 產生 SQL 與報告（不寫任何資料庫；有錯誤時結束碼為 1，修正來源資料後重跑）。匯出與匯入都必須在 UniBooks migration 0016（刪 is_banned）之前，否則被停權者的 is_banned 已不存在、會被匯入為啟用
 node api/scripts/migrate-unibooks.mjs users.json import.sql
 
 # 3. 先套到本機或預備環境的 UniAuth 驗證登入
@@ -122,14 +122,14 @@ done
 | UniCou `admin`＋`admin_scope='school'` | `unicou_school_admin`(school ＝ `users.school_id`)；沒有學校或不在 UniAuth → 衝突 |
 
 - **不升級**：不會有人變成 `platform_admin`；報告的 `platformAdminCandidates` 列出產品管理員，由人決定。不會自動授予 `verification_manager`、`terms_editor` 等。
-- 人的對應：id **且**信箱吻合優先；id 不存在才用信箱（必須唯一）。id 對得上但信箱不同、信箱對到多個帳號、找不到、地區不在 UniAuth → **衝突**，不猜。已停用／停權／刪除的帳號不授予（備註）。
+- 人的對應：id **且**信箱吻合優先；id 不存在才用信箱（必須唯一）。id 對得上但信箱不同、信箱對到多個帳號、找不到、地區不在 UniAuth → **衝突**，不猜。已停用／停權／刪除的帳號不授予（備註）：產品端的 `is_active=0`／`deleted_at`（UniCou 還有 `is_banned`），以及 UniAuth 端 `is_active=0`（含上面由 UniBooks 本地 ban 轉成的 `ban` 處分）或已刪除。
 - `INSERT OR IGNORE`、決定性 id（`mig-<role>-<scope>-<userId>`）、`granted_by='migration'`，可重跑。
 
 ### 步驟
 
 ```bash
 # UniBooks（只要有角色的人）
-wrangler d1 execute <unibooks-db> --remote --json --command "SELECT id, email, role, is_active, is_banned, deleted_at FROM users WHERE role != 'user'" > exports/unibooks-users.json
+wrangler d1 execute <unibooks-db> --remote --json --command "SELECT id, email, role, is_active, deleted_at FROM users WHERE role != 'user'"（不選 is_banned：UniBooks 刪掉了它；被停權的人在 UniAuth 是 ban 處分＝`is_active=0`，由 uniauth-users.json 的 `is_active` 排除，所以員工匯入要在使用者匯入之後跑） > exports/unibooks-users.json
 wrangler d1 execute <unibooks-db> --remote --json --command "SELECT user_id, region_code FROM staff_managed_regions" > exports/unibooks-staff-regions.json
 # UniCou（可省略；沒有檔案就跳過）
 wrangler d1 execute <unicou-db> --remote --json --command "SELECT id, email, role, admin_scope, school_id, is_active, is_banned FROM users WHERE role = 'admin'" > exports/unicou-users.json

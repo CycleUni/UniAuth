@@ -13,7 +13,7 @@ beforeAll(async () => {
     ['st-sch', 'st-sch@example.com'],
     ['st-ban', 'st-ban@example.com'],
   ] as const)
-    await seedUser({ id, email: mail });
+    await seedUser({ id, email: mail, active: id !== 'st-ban' }); // st-ban: imported UniBooks ban = UniAuth is_active 0
   await seedUser({ id: 'st-new-cou', email: 'cou-only@example.com' });
 });
 
@@ -23,7 +23,7 @@ const base = (): StaffImportInput => ({
     { id: 'st-staff', email: 'st-staff@example.com' },
     { id: 'st-new-cou', email: 'cou-only@example.com' },
     { id: 'st-sch', email: 'st-sch@example.com' },
-    { id: 'st-ban', email: 'st-ban@example.com' },
+    { id: 'st-ban', email: 'st-ban@example.com', is_active: 0 },
   ],
   uniauthRegions: ['TW', 'HK'],
   uniauthSchoolIds: ['TW-MSTF'],
@@ -31,7 +31,7 @@ const base = (): StaffImportInput => ({
     users: [
       { id: 'st-admin', email: 'ST-ADMIN@example.com', role: 'admin' },
       { id: 'st-staff', email: 'st-staff@example.com', role: 'staff' },
-      { id: 'st-ban', email: 'st-ban@example.com', role: 'staff', is_banned: 1 },
+      { id: 'st-ban', email: 'st-ban@example.com', role: 'staff' },
     ],
     managedRegions: [
       { user_id: 'st-staff', region_code: 'tw' },
@@ -72,7 +72,9 @@ describe('staff role migration', () => {
     expect(pa?.n).toBe(0);
     expect(plan.platformAdminCandidates.map((c) => `${c.product}:${c.userId}`).sort()).toEqual(['unibooks:st-admin', 'unicou:st-new-cou']);
     expect(plan.notes.join('\n')).toContain('matched UniAuth account st-new-cou by e-mail');
-    expect(plan.notes.join('\n')).toContain('st-ban');
+    // a UniBooks-banned staff member is a UniAuth sanction (is_active 0): nothing granted, noted
+    expect(plan.notes.join('\n')).toContain('unibooks st-ban: UniAuth account is inactive');
+    expect(rows.results.some((r) => r.user_id === 'st-ban')).toBe(false);
     // the products read exactly what was imported
     expect(await books().getStaffScopes({ userId: 'st-staff' })).toMatchObject({
       ok: true,
@@ -96,7 +98,7 @@ describe('staff role migration', () => {
     input.unicou?.users.push(
       { id: 'cou-3', email: 'st-admin@example.com', role: 'admin', admin_scope: 'school', school_id: null },
       { id: 'cou-4', email: 'st-staff@example.com', role: 'admin', admin_scope: 'school', school_id: 'JP-NOPE' },
-      { id: 'cou-5', email: 'st-ban@example.com', role: 'admin', admin_scope: 'weird' },
+      { id: 'cou-5', email: 'st-admin@example.com', role: 'admin', admin_scope: 'weird' },
     );
     const plan = buildStaffImport(input);
     const reasons = plan.conflicts.map((c) => `${c.product}:${c.userId}:${c.reason}`).join('\n');
