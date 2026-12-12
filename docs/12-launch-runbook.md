@@ -10,7 +10,7 @@
 - [ ] Cloudflare：執行者能對 `cycleuni.com` zone 與同帳號部署 Worker、建立 D1／KV／R2／Queues、`wrangler secret put`。驗證：`wrangler whoami` 顯示正確帳號；`wrangler d1 list` 看得到（或能建立）`uniauth`。
 - [ ] 能操作 UniAuth 管理 API 的人持有 **`clients.write`**（`PATCH /admin/clients/:id` 需要它；`GET /admin/clients` 需要 `clients.read`），且**已註冊 passkey**（production 沒有 passkey 的 session 進不了 `/account/admin`，04 §5.2）。第一位平台管理員用 04 §5.2 的 SQL 設定。
 - [ ] Mailjet：帳號與 API key 已有；`account@cycleuni.com` 已在 Mailjet 驗證為寄件者；`cycleuni.com` 的 SPF／DKIM／DMARC DNS 已由網域管理者設好（04 §3）。
-- [ ] Cloudflare Turnstile：**一個共用 widget**，hostname 含 `cycleuni.com`、`unibooks.app`、UniCou 網域（04 §5.3）；site key 與 secret 備好。
+- [ ] Cloudflare Turnstile：**一個共用 widget**，hostname 含 `cycleuni.com`、`unibooks.app`、`unicou.app`（04 §5.3）；site key 與 secret 備好。
 - [ ] Google Cloud client ID（Web：UniAuth 託管頁、UniBooks、UniCou；UniCou iOS／Android）與 Apple Services ID／bundle ID 備好，且「已授權的 JavaScript 來源」含 `cycleuni.com`（04 §4）。
 - [ ] 法務（見 §7）：上線前至少收到對制裁保留 2 年的書面意見，否則該功能的隱私文字不得發布。
 - [ ] 三個 repo（UniAuth、UniBooks、UniCou）都在**乾淨的、已通過各自 `npm run check`／測試**的 commit 上；UniBooks、UniCou 依專案規則，上線用分支，不在 main 直接改。記下三個 commit hash。
@@ -85,7 +85,7 @@
 - [ ] 在 **Safari 18+**（macOS／iOS）、**Chrome 128+**、**實體安全金鑰**（YubiKey 之類，跨平台）各做：在產品網站（非 `cycleuni.com` origin）用 passkey 登入一位 `passkey_required` 帳號。預期：成功；`PublicKeyCredential.getClientCapabilities()` 的 `relatedOrigins` 為 true。
 - [ ] **Firefox**（不支援 ROR）：同一帳號從產品網站登入。預期：產品登入頁顯示「用 CycleUni 登入」，導向 `https://<站>/api/v1/auth/uniauth/start?...&require=passkey` → UniAuth `/account/authorize` 頁做 passkey → 回到產品且帶 `role`。若未顯示或登入失敗 → 員工無法在 Firefox 登入（Flutter App 沒有這條路，見 §7）。
 - [ ] 帳號層規則：授予員工角色給**沒有 passkey** 的帳號，預期「休眠」（快照 roles 為空，`staff.dormant`）；註冊第一把 passkey 後生效且 `passkey_required=1`、舊 session 被撤銷；嘗試刪最後一把 passkey 被拒（`auth.errStaffPasskeyRequired`）。
-- [ ] `.well-known` 歸屬（04 §10）：`curl -I https://cycleuni.com/.well-known/assetlinks.json` → 200、`content-type: application/json`、`cache-control: public, max-age=3600`，內容含 `https://cycleuni.com` 與 `https://unibooks.app`；`curl -I https://cycleuni.com/.well-known/change-password` → 302、`location: /account`；`curl -I https://cycleuni.com/.well-known/nonexistent` 不是 UniAuth 的回應（官方網站上線後由它回；上線前為網域原本的回應）。確認 About／官方網站與其他專案**沒有**提供這三個路徑，且沒有宣告 `/.well-known/*`。`curl -I https://unibooks.app/.well-known/assetlinks.json` 列出 `https://cycleuni.com`（UniCou 網域決定後同樣檢查）。可選：Chrome 的 `chrome://password-manager/settings` 或在 unibooks.app 登入頁看是否出現 cycleuni.com 的已存憑證。
+- [ ] `.well-known` 歸屬（04 §10）：`curl -I https://cycleuni.com/.well-known/assetlinks.json` → 200、`content-type: application/json`、`cache-control: public, max-age=3600`，內容含 `https://cycleuni.com` 與 `https://unibooks.app`；`curl -I https://cycleuni.com/.well-known/change-password` → 302、`location: /account`；`curl -I https://cycleuni.com/.well-known/nonexistent` 不是 UniAuth 的回應（官方網站上線後由它回；上線前為網域原本的回應）。確認 About／官方網站與其他專案**沒有**提供這三個路徑，且沒有宣告 `/.well-known/*`。`curl -I https://unibooks.app/.well-known/assetlinks.json` 列出 `https://cycleuni.com`；`curl -I https://unicou.app/.well-known/assetlinks.json` 同樣檢查（UniCou 專案提供，內容相同，04 §10）。可選：Chrome 的 `chrome://password-manager/settings` 或在 unibooks.app 登入頁看是否出現 cycleuni.com 的已存憑證。
 - [ ] 1Password 等密碼管理器：記錄結果即可（可能不支援 related origins，04 §5.1），不阻擋。
 
 ### 3.4 信件、佇列、限流、Turnstile
@@ -94,7 +94,7 @@
 - [ ] 郵件佇列退避與 DLQ：**破壞性，只在 §8 關卡之前**：用測試帳號、暫時移除 `MAILJET_API_KEY`，寄一封 → 訊息重試（退避至多 1 小時、共 5 次）後進 `uniauth-mail-dlq`（等待太久時改看 `wrangler queues` 的 backlog／retry 計數，不必等滿）；補回密鑰後重試即寄出（04 §3）。
 - [ ] 三個佇列各確認一次有訊息被消費：mail（上一項）、events-unibooks、events-unicou（§3.2）。三個 DLQ 的深度在驗證結束時為 0（`uniauth-mail-dlq`、`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq`）。
 - [ ] 限流 sanity：對一個用 `UNIAUTH_LIMIT_10_PER_MIN` 的端點（例如 `services/limits.ts` 的郵件頻率）一分鐘內連打 > 10 次。預期：超額回 **429 `common.errThrottled`**，下一分鐘恢復。用 `UNIAUTH_LOGIN_IP_LIMIT`（6000/分）不需壓測，只確認校園 NAT 場景下單 IP 登入不會誤擋（以文件數字為準）。
-- [ ] Turnstile 真 widget（production 用的就是真的）：在託管頁（`cycleuni.com/account`）**與**產品網域（`unibooks.app`、UniCou 的 production 網址）各做一次註冊或登入，widget 為真實挑戰。預期：三邊都成功；若產品側回 `auth.errTurnstileFailed` ＝ widget 沒有共用同一組 key/secret，或 widget 的 hostname 清單少了某個網域（04 §5.3）。
+- [ ] Turnstile 真 widget（production 用的就是真的）：在託管頁（`cycleuni.com/account`）**與**產品網域（`unibooks.app`、`unicou.app`）各做一次註冊或登入，widget 為真實挑戰。預期：三邊都成功；若產品側回 `auth.errTurnstileFailed` ＝ widget 沒有共用同一組 key/secret，或 widget 的 hostname 清單少了某個網域（04 §5.3）。
 
 ### 3.5 自動檢查與效能
 
@@ -157,7 +157,7 @@
 - [ ] `GET https://cycleuni.com/account/api/admin/clients`，把 `unibooks`、`unicou` 現有的 `redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences` 抄進紀錄。需要 `clients.write` 的人操作。
 - [ ] **`redirectUris` 是整個陣列取代**（UniCou 06 §13.3：沒送的欄位才保留原值）。送出時一定要包含**現有的全部項目**再加新的：
   - `PATCH /admin/clients/unibooks`，`{"redirectUris":[…現有…, "https://<UniBooks 網站 origin>/api/v1/auth/uniauth/callback"]}`（路徑依 UniBooks `docs/uniauth-staff.md` 〈Passkey and the hosted page〉）
-  - `PATCH /admin/clients/unicou`，`{"redirectUris":[…現有…, "https://<UniCou 網站 origin>/api/v1/auth/uniauth/callback"]}`
+  - `PATCH /admin/clients/unicou`，`{"redirectUris":[…現有…, "https://unicou.app/api/v1/auth/uniauth/callback"],"allowedOrigins":[…現有…, "https://unicou.app"]}`
   - 每條須 https（localhost／127.0.0.1 才可 http）、不含 `#`、一個 client 最多 20 條。只登記 production 的 callback；測試用的 localhost 項目公開前移除（§8）。
 - [ ] 同時設 `allowedOrigins`、`googleAudiences`、`appleAudiences`（04 §4、§5.1）。
 - [ ] 再 `GET /admin/clients`，與抄錄對照：原有項目全在、新項目已加。`curl https://cycleuni.com/.well-known/webauthn` 現在含產品 origin。
@@ -243,7 +243,7 @@
 | M2 | 申訴的聯絡方式 | 08 C2：只提供聯絡方式 | **部分是** | 見上方 §7 該項：只有制裁的選填 `appealUrl`，沒有預設聯絡方式 |
 | M3 | 「email 雜湊擋重新註冊」要不要做 | 法務同意才做 | **是（沒做）** | `banned_email_hashes`、`SANCTION_HASH_KEY` 不存在（11 §15）；隱私權文字不得提雜湊保留（[13](13-privacy-text-gaps.md)） |
 | M4 | 法務：處分保留 2 年、`internal_note`、刪帳後仍保留處分 | — | **是（已實作 2 年）** | `services/sanctions.ts` 的 `SANCTION_RETENTION`（2 × 365 天）與每日 cron `purgeEndedSanctions`（`index.ts`）；書面意見未取得前，隱私文字不得發布該功能 |
-| M5 | 預發佈方案的前提：UniBooks／UniCou 在 production 沒有需要保護的真人使用者；UniCou 的 production 網址 | — | **是（前提）** | 沒有 staging（使用者決定，04 §9）；預發佈驗證把產品的 `AUTH_BACKEND` 設成 `uniauth`，若 `unibooks.app` 實際已有真人在用就不成立。UniCou `SITE_ORIGIN` 目前是空字串，尚無網域 |
+| M5 | 預發佈方案的前提：UniBooks／UniCou 在 production 沒有需要保護的真人使用者；UniCou 的 production 網址（`https://unicou.app`，已決定） | — | **是（前提）** | 沒有 staging（使用者決定，04 §9）；預發佈驗證把產品的 `AUTH_BACKEND` 設成 `uniauth`，若 `unibooks.app` 實際已有真人在用就不成立。UniCou 的 `SITE_ORIGIN` 與 Custom Domain 為 `unicou.app` |
 | M6 | 測試帳號命名方案（`uatest-`）與審計列清理策略 | — | **是（佔位）** | 04 §9.3、§9.7 是我提出的方案：email 含 `uatest-`、顯示名稱 `[TEST]`、關卡前刪 `at < 關卡時間` 的全部審計列。請確認或改掉 |
 
 另外 [05](05-web-design.md) §17 還有幾項設計待決（zh-HK 條款頁、主題切換等），與上線順序無關，這裡不重複。

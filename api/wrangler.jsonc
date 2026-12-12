@@ -44,10 +44,10 @@
     "APPLE_CLIENT_IDS": "",
     "APPLE_SERVICES_ID": "",
     // Where each document is published (VitePress About sites; Chinese at the root, English under en/). The hosted consent
-    // step shows <base>terms and <base>privacy inside a frame (?embed), like the apps do. UniCou has no domain yet.
+    // step shows <base>terms and <base>privacy inside a frame (?embed), like the apps do.
     "ABOUT_CYCLEUNI": "https://cycleuni.com/about/",
     "ABOUT_UNIBOOKS": "https://unibooks.app/about/",
-    "ABOUT_UNICOU": "https://unicou.tw/about/",
+    "ABOUT_UNICOU": "https://unicou.app/about/",
     // Every account mail goes out from this address (Mailjet; SPF/DKIM/DMARC for cycleuni.com must cover it).
     "MAIL_FROM": "account@cycleuni.com",
     "MAIL_FROM_NAME": "CycleUni",

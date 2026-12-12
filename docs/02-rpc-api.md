@@ -155,7 +155,7 @@ Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unib
 **`GET https://cycleuni.com/.well-known/webauthn`**（Worker 直接回應，不在 `/account` 底下；`wrangler.jsonc` 有獨立路由，並列入 `assets.run_worker_first`）：
 
 ```json
-{ "origins": ["https://unibooks.app", "https://unicou.tw"] }
+{ "origins": ["https://unibooks.app", "https://unicou.app"] }
 ```
 
 內容動態取自所有**啟用中**產品的 `allowed_origins` 聯集：只收 https、去重、排除 `SITE_ORIGIN`、必須是純來源（無路徑／查詢）。規格限制最多 5 個不同的可註冊網域標籤（`unibooks.app` 的標籤是 `unibooks`），超過的來源會略過並在日誌留下警告。`Cache-Control: public, max-age=300`，不設 cookie。登記或修改來源：`PATCH /admin/clients/{id}`（`allowedOrigins`），最長 5 分鐘生效（瀏覽器另有自己的快取）。

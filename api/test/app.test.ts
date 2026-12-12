@@ -23,7 +23,7 @@ describe('app', () => {
     expect(body.about).toEqual({
       cycleuni: 'https://cycleuni.com/about/',
       unibooks: 'https://unibooks.app/about/',
-      unicou: 'https://unicou.tw/about/',
+      unicou: 'https://unicou.app/about/',
     });
     expect(JSON.stringify(body)).not.toContain('SECRET');
   });

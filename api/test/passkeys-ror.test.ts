@@ -49,20 +49,20 @@ afterEach(() => vi.restoreAllMocks());
 describe('/.well-known/webauthn', () => {
   it('lists the https origins of active clients, once each, without SITE_ORIGIN', async () => {
     await setClient('unibooks', [ORIGIN, 'https://cycleuni.com', 'http://insecure.example', 'https://www.unibooks.app']);
-    await setClient('unicou', [ORIGIN, 'https://unicou.tw', 'not a url', 'https://unicou.tw/path']);
+    await setClient('unicou', [ORIGIN, 'https://unicou.app', 'not a url', 'https://unicou.app/path']);
     const res = await wellKnown();
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('application/json');
     expect(res.headers.get('cache-control')).toBe('public, max-age=300');
     expect(res.headers.get('set-cookie')).toBeNull();
     expect((await res.json<{ origins: string[] }>()).origins.sort()).toEqual(
-      [ORIGIN, 'https://unicou.tw', 'https://www.unibooks.app'].sort(),
+      [ORIGIN, 'https://unicou.app', 'https://www.unibooks.app'].sort(),
     );
   });
 
   it('leaves out inactive clients', async () => {
     await setClient('unibooks', [ORIGIN]);
-    await setClient('unicou', ['https://unicou.tw'], 0);
+    await setClient('unicou', ['https://unicou.app'], 0);
     expect(await (await wellKnown()).json()).toEqual({ origins: [ORIGIN] });
   });
 
@@ -80,14 +80,14 @@ describe('passkeys over RPC: the origin gate', () => {
   beforeEach(async () => {
     stubTurnstile();
     await setClient('unibooks', [ORIGIN]);
-    await setClient('unicou', ['https://unicou.tw']);
+    await setClient('unicou', ['https://unicou.app']);
   });
 
   it('accepts SITE_ORIGIN and the client own origins, nothing else', async () => {
     expect(await books().passkeyLoginOptions({})).toMatchObject({ ok: true });
     expect(await books().passkeyLoginOptions({ origin: ORIGIN })).toMatchObject({ ok: true });
     expect(await books().passkeyLoginOptions({ origin: 'https://cycleuni.com' })).toMatchObject({ ok: true });
-    expect(await books().passkeyLoginOptions({ origin: 'https://unicou.tw' })).toMatchObject({
+    expect(await books().passkeyLoginOptions({ origin: 'https://unicou.app' })).toMatchObject({
       ok: false,
       code: 'common.errForbiddenOrigin',
     });
@@ -95,7 +95,7 @@ describe('passkeys over RPC: the origin gate', () => {
       ok: false,
       code: 'common.errForbiddenOrigin',
     });
-    expect(await cou().passkeyLoginOptions({ origin: 'https://unicou.tw' })).toMatchObject({ ok: true });
+    expect(await cou().passkeyLoginOptions({ origin: 'https://unicou.app' })).toMatchObject({ ok: true });
   });
 
   it('options use the shared RP ID and require user verification', async () => {

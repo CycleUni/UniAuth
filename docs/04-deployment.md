@@ -73,7 +73,7 @@
 | UniCou iOS、Android App | iOS、Android（需 bundle ID 與簽章指紋） | `unicou` 的 `googleAudiences` |
 
 - 一個產品的清單可以放多個 ID（上限 10 個）；不同產品也可以共用同一個 Web ID，不需要每個產品分開。
-- 每個 Web ID 要在「已授權的 JavaScript 來源」加上實際使用它的網域（`cycleuni.com`、`unibooks.app`、UniCou 網域，本機測試再加 `http://localhost:8787`）。
+- 每個 Web ID 要在「已授權的 JavaScript 來源」加上實際使用它的網域（`cycleuni.com`、`unibooks.app`、`unicou.app`，本機測試再加 `http://localhost:8787`）。
 - **同一個人會被認成同一個帳號，與用哪個 client ID 無關**：UniAuth 以 Google 的 `sub`（帳號識別碼，不隨 client ID 改變）為準，找不到才用已驗證的 Email 比對。
 - 同一個 Google Cloud 專案只有一個同意畫面（應用程式名稱與隱私權連結）。要讓各產品顯示不同名稱得各開專案；跨專案時 `sub` 是否一致我沒有驗證過，建議先確認再決定。
 - 同意畫面的隱私權聲明連結請指向 CycleUni 的 `https://cycleuni.com/about/privacy`（UniBooks、UniCou 各自的聲明另列）。
@@ -84,6 +84,9 @@
 
 用管理 API 為每個產品設定，欄位：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive`。
 
+- **UniCou（`unicou.app`）的 client 資料是執行期資料，不在程式碼或 migration 裡**：`0001_init.sql` 只建立 `unicou` 這一列（名稱與同意文件，`allowed_origins`、`redirect_uris` 為空）。production 是否已有資料不能從 repo 得知，一律先 `GET /account/api/admin/clients` 再寫入（`redirectUris`、`allowedOrigins` 都是整個陣列取代）。要加上 unicou.app：
+  - `PATCH /account/api/admin/clients/unicou`，body `{"allowedOrigins":[…現有…,"https://unicou.app"],"redirectUris":[…現有…,"https://unicou.app/api/v1/auth/uniauth/callback"]}`（空的 client 就只有這兩項；callback 路徑見 UniCou `docs/06-standing-mirror.md` §13.3）。
+  - 之後 `curl https://cycleuni.com/.well-known/webauthn` 應含 `https://unicou.app`（最長 5 分鐘）；`web/site-affiliations.json` 已有它（§10）。
 - `redirectUris` 只給「授權碼流程」（`/account/authorize`）用，須與請求逐字相同；UniBooks 目前走 RPC 直接驗證，登入頁不跳轉，這欄不影響它。
 - `allowedOrigins` 要列出產品**頁面的瀏覽器來源**（含 `https://`、不含路徑與結尾斜線），例如 `PATCH /account/api/admin/clients/unibooks` body `{"allowedOrigins":["https://unibooks.app"]}`。它同時決定兩件事：產品 RPC 的 passkey 方法接受哪些 `origin`，以及 `https://cycleuni.com/.well-known/webauthn` 公布哪些來源（只收啟用中產品的 https 來源，最多 5 個不同網域，CDN 快取最長 5 分鐘）。部署後用 `curl https://cycleuni.com/.well-known/webauthn` 確認。
 - Passkey 跨來源（Related Origin Requests）的瀏覽器支援：Chrome／Edge 128+、Safari 18+；Firefox 不支援；1Password 等密碼管理器可能不支援 related origins。產品必須用 `PublicKeyCredential.getClientCapabilities()` 檢查 `relatedOrigins`，不支援時隱藏 passkey 或導向 `/account` 託管頁，並保留密碼／Google／Apple 的路徑（見 `02-rpc-api.md` §3.5）。
@@ -120,7 +123,7 @@ UniBooks 與 UniCou 在 `AUTH_BACKEND=uniauth` 時**不自己驗證** Turnstile�
 
 所以只能擇一：
 
-- **共用一個 Turnstile widget**：在 Turnstile 後台為這個 widget 加入 `cycleuni.com`、`unibooks.app`、UniCou 網域，三邊的 site key 都用它，UniAuth 的 `TURNSTILE_SECRET` 設為它的 secret。（建議）
+- **共用一個 Turnstile widget**：在 Turnstile 後台為這個 widget 加入 `cycleuni.com`、`unibooks.app`、`unicou.app`，三邊的 site key 都用它，UniAuth 的 `TURNSTILE_SECRET` 設為它的 secret。（建議）
 - 或維持各自的 widget，但 UniAuth 只認得其中一個 secret，其他產品的 token 會被判失敗——目前程式不支援多個 secret。
 
 沒對上時的症狀：產品的登入、註冊、忘記密碼全部回 `auth.errTurnstileFailed`。
@@ -200,7 +203,7 @@ cd ../../UniBooks/server
 | --- | --- | --- |
 | UniAuth | `https://cycleuni.com/account`（`RP_ID=cycleuni.com`） | `uniauth` Worker、D1 `uniauth`、R2 `uniauth-student-ids`、三個 queue 與各自的 DLQ（§2） |
 | UniBooks | `https://unibooks.app` | `server/wrangler.jsonc` 原有的資源，原有的 `AUTH` service binding（指向 `uniauth`） |
-| UniCou | 實際部署的 production 網址（`api/wrangler.jsonc` 的 `SITE_ORIGIN` 目前是空字串，**尚無網域**，以實際部署的網址為準；若是 `workers.dev`，見 §9.5 最後一項） | `api/wrangler.jsonc` 原有的資源，原有的 `UNICOU_AUTH` service binding |
+| UniCou | `https://unicou.app`（網站與 API 同一個 origin；UniCou `api/wrangler.jsonc` 的 `SITE_ORIGIN` 與 `routes` 的 Custom Domain） | `api/wrangler.jsonc` 原有的資源，原有的 `UNICOU_AUTH` service binding |
 
 這些資源**是真的**：D1、R2、密鑰、佇列、Analytics 都是將來公開後要繼續用的那一份，沒有「測完整個丟掉」的副本。這是下面兩張表的出發點。
 
@@ -287,7 +290,7 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 - **`legacy` 模式的 mismatch 觀察**需要真實請求量（`UA_STANDING_SAMPLE` 約 1% 取樣），測試帳號的流量不足以代表。
 - **不同瀏覽器與裝置的長尾**（Safari 18+、Chrome 128+、Firefox、實體金鑰能測；密碼管理器長尾測不完）。
 - **`wrangler rollback`** 與 **Time Travel 還原**：預發佈期間可以演練（§9.2），但對「有真人資料」的庫的還原行為仍是未驗證。
-- **UniCou 若只有 `workers.dev`**：`workers.dev` 在 related origins 的標籤計算上的行為**未驗證**（UniCou 的員工登入走託管頁重新導向，不靠 ROR，所以不影響登入）。
+- **UniCou 的 `workers.dev` 位址**：不要登記進 `allowedOrigins`（`workers.dev` 在 related origins 的標籤計算上的行為**未驗證**，且同帳號的 `*.workers.dev` 是同 site，見 UniCou SDD R-20）；正式來源是 `https://unicou.app`。UniCou 的員工登入走託管頁重新導向，不靠 ROR。
 - UniCou 的 Flutter Web 建置只讀 production 的 `vars`（`app/tool/defines.dart`），沒有其他環境可建；UniBooks 的前端建置 `client/scripts/set-env.js` 只有 production 一種設定。
 
 ### 9.6 指令

@@ -30,7 +30,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 
 ### 3.1 網頁（跨網域，不能共用 cookie）
 
-`unibooks.app` 與 UniCou 網域是不同 site，所以不靠共用 cookie 做 SSO。
+`unibooks.app` 與 `unicou.app` 是不同 site，所以不靠共用 cookie 做 SSO。
 
 1. 產品把使用者導向 `cycleuni.com/account/authorize?client_id=…&redirect_uri=…&code_challenge=…`（authorization code + **PKCE**）。
 2. UniAuth 在自己的網域顯示登入頁（所有登入方式只在這裡實作一份），成功後帶 `code` 導回產品。

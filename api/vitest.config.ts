@@ -16,7 +16,7 @@ export default defineConfig({
           TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
           ABOUT_CYCLEUNI: 'https://cycleuni.com/about/',
           ABOUT_UNIBOOKS: 'https://unibooks.app/about/',
-          ABOUT_UNICOU: 'https://unicou.tw/about/',
+          ABOUT_UNICOU: 'https://unicou.app/about/',
           TURNSTILE_SECRET: 'test-turnstile-secret',
           TEST_MIGRATIONS: migrations,
         },
