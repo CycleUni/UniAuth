@@ -1,8 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { importSchools } from '../src/services/schools';
-import { books, cou, login, post, seedUser, stubTurnstile } from './helpers';
+import { getSchool, importSchools, listSchools } from '../src/services/schools';
+import { books, call, captureEvents, cou, login, post, seedUser, stubTurnstile } from './helpers';
 import { afterEach, beforeEach, vi } from 'vitest';
 
 const ntu = {
@@ -138,5 +138,78 @@ describe('admin school import over HTTP', () => {
       admin,
     );
     expect(bad.status).toBe(422);
+  });
+});
+
+describe('single-school edit over HTTP', () => {
+  beforeEach(stubTurnstile);
+  afterEach(() => vi.restoreAllMocks());
+
+  const one = { name: 'One University', email_domain: 'one.edu.tw', region: 'TW', code: 'ONE', city: 'TPE' };
+  const two = { name: 'Two University', email_domain: 'two.edu.tw', region: 'TW', code: 'TWO' };
+  let seeded = false;
+  const adminCookie = async () => {
+    if (!seeded) {
+      const id = await seedUser({ email: 'one@example.com', password: 'right-password' });
+      await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+      seeded = true;
+    }
+    return login('one@example.com', 'right-password');
+  };
+  const audits = async (action: string) =>
+    (
+      await env.UNIAUTH_DB.prepare('SELECT target_id, detail_json FROM audit_events WHERE action = ?')
+        .bind(action)
+        .all<{ target_id: string; detail_json: string }>()
+    ).results;
+
+  it('creates, edits and closes one school, bumping the version, publishing the event and writing an audit row each time', async () => {
+    const admin = await adminCookie();
+    const events = captureEvents();
+    const created = await post('/admin/schools', one, admin);
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ school: { id: 'TW-ONE', isActive: true } });
+    const v1 = (await listSchools(env, {})).version;
+
+    const edited = await call('PUT', '/admin/schools/TW-ONE', { name: 'One renamed', google_domains: ['one.edu.tw'] }, admin);
+    expect(edited.status).toBe(200);
+    expect(await edited.json()).toMatchObject({
+      school: { name: 'One renamed', emailDomain: 'one.edu.tw' },
+      changes: ['name', 'googleDomains'],
+    });
+    expect((await listSchools(env, {})).version).toBe(v1 + 1);
+
+    const closed = await call('PUT', '/admin/schools/TW-ONE', { is_active: false }, admin);
+    expect(await closed.json()).toMatchObject({ school: { isActive: false }, changes: ['isActive'] });
+    const changed = await listSchools(env, { since: v1 });
+    expect(changed.schools.map((s) => [s.id, s.isActive])).toEqual([['TW-ONE', false]]);
+    expect(events.books.filter((e) => e.type === 'school.changed')).toHaveLength(3);
+
+    // nothing changed: no version bump, no audit row
+    const before = (await listSchools(env, {})).version;
+    expect((await call('PUT', '/admin/schools/TW-ONE', { is_active: false }, admin)).status).toBe(200);
+    expect((await listSchools(env, {})).version).toBe(before);
+    expect(await audits('admin.school_create')).toMatchObject([{ target_id: 'TW-ONE' }]);
+    expect((await audits('admin.school_edit')).map((a) => a.target_id)).toEqual(['TW-ONE', 'TW-ONE']);
+  });
+
+  it('refuses what the import refuses, and what makes the id', async () => {
+    const admin = await adminCookie();
+    await post('/admin/schools', one, admin);
+    await post('/admin/schools', two, admin);
+    expect((await post('/admin/schools', { ...one, code: 'ONE2' }, admin)).status).toBe(422); // main domain already a school
+    expect((await post('/admin/schools', { name: 'x', email_domain: 'q.edu.tw', region: 'ZZ' }, admin)).status).toBe(422);
+    expect((await call('PUT', '/admin/schools/TW-ONE', { email_domains: ['two.edu.tw'] }, admin)).status).toBe(422); // domain of another school
+    expect((await call('PUT', '/admin/schools/TW-ONE', { region: 'HK' }, admin)).status).toBe(400);
+    expect((await call('PUT', '/admin/schools/TW-NOPE', { name: 'x' }, admin)).status).toBe(404);
+    expect((await getSchool(env, 'TW-ONE'))?.emailDomains).toEqual([]);
+  });
+
+  it('needs schools.write', async () => {
+    await seedUser({ email: 'plain2@example.com', password: 'right-password' });
+    const plain = await login('plain2@example.com', 'right-password');
+    expect((await post('/admin/schools', one, plain)).status).toBe(403);
+    expect((await call('PUT', '/admin/schools/TW-ONE', { name: 'x' }, plain)).status).toBe(403);
+    expect((await post('/admin/schools', one)).status).toBe(401);
   });
 });

@@ -5,7 +5,7 @@ import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
 
 // Shapes: api/src/services/schools.ts (SchoolRecord, importItem, ImportReport), api/src/services/sso.ts (SsoConfig, ssoInput).
-// The API has no single-school PATCH: add and edit go through POST /admin/schools/import (matching key email_domain) with one item.
+// Add is POST /admin/schools, edit is PUT /admin/schools/:id (region, short code and main domain are fixed); the bulk import stays for many at once.
 interface School {
   id: string;
   regionCode: string;
@@ -210,23 +210,20 @@ function editForm(s: School | undefined): HTMLElement {
     field(t("schoolGoogleDomains"), area("s-google", (s?.googleDomains ?? []).join("\n")), t("schoolOnePerLine")),
     checkbox("s-active", t("schoolOpen"), s?.isActive ?? true),
   );
-  const out = el("div");
   const err = el("p", undefined, "msg");
   err.setAttribute("role", "alert");
   const actions = el("div", undefined, "actions");
-  const preview = el("button", t("schoolPreview"));
-  actions.append(preview, button(t("cancel"), () => (s ? renderDrawer() : panel.close()), "secondary"));
-  form.append(err, out, actions);
+  const save = el("button", t("save"));
+  actions.append(save, button(t("cancel"), () => (s ? renderDrawer() : panel.close()), "secondary"));
+  form.append(err, actions);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    show(err, "");
     const v = (id: string) => ($(`#${id}`, form) as HTMLInputElement).value.trim();
     const translations: Record<string, Record<string, string>> = JSON.parse(JSON.stringify(s?.translations ?? {}));
     for (const l of LANGS) if (v(`s-n-${l}`)) translations[l] = { ...translations[l], name: v(`s-n-${l}`) };
-    const item = {
+    const common = {
       name: v("s-name"),
-      email_domain: v("s-domain"),
-      region: v("s-region"),
-      ...(v("s-code") ? { code: v("s-code") } : {}),
       city: v("s-city") || null,
       translations,
       email_domains: lines(v("s-domains")),
@@ -234,44 +231,36 @@ function editForm(s: School | undefined): HTMLElement {
       google_domains: lines(v("s-google")),
       is_active: ($("#s-active", form) as HTMLInputElement).checked,
     };
-    await runImport([item], err, out, async () => {
+    save.disabled = true;
+    try {
+      const saved = s
+        ? await api<{ school: School }>("PUT", `/admin/schools/${encodeURIComponent(s.id)}`, common)
+        : await api<{ school: School }>("POST", "/admin/schools", {
+            ...common,
+            email_domain: v("s-domain"),
+            region: v("s-region"),
+            ...(v("s-code") ? { code: v("s-code") } : {}),
+          });
       await load();
-      const hit = schools.find((x) => x.emailDomain === item.email_domain);
-      openId = hit?.id ?? openId;
+      openId = saved.school.id;
       renderDrawer();
       show(msg, t("schoolSaved"), "ok");
-    });
+    } catch (e) {
+      show(err, saveError(e), "error");
+    } finally {
+      save.disabled = false;
+    }
   });
   return form;
 }
 
-/** Preview, show what would change (or why not), and offer Apply; nothing is written before the person applies. */
-async function runImport(items: unknown[], err: HTMLElement, out: HTMLElement, done: () => Promise<void>): Promise<void> {
-  out.replaceChildren();
-  show(err, "");
-  let report: Report;
-  try {
-    report = await post(items, "preview");
-  } catch (e) {
-    return void show(err, errorText(e), "error");
+/** A 422 carries the planner's per-item errors (unknown region or city, a domain another school owns…). */
+function saveError(e: unknown): string {
+  if (e instanceof ApiError && e.status === 422) {
+    const errors = (e.body as unknown as { errors?: Report["errors"] }).errors ?? [];
+    if (errors.length) return errors.map((x) => x.error).join("; ");
   }
-  out.append(reportView(report));
-  if (report.errors.length || (!report.created.length && !report.modified.length)) return;
-  const apply = el("button", t("schoolApply"));
-  apply.type = "button";
-  apply.addEventListener("click", async () => {
-    apply.disabled = true;
-    try {
-      const r = await post(items, "apply");
-      if (r.errors.length) return void out.replaceChildren(reportView(r));
-      await done();
-    } catch (e) {
-      show(err, errorText(e), "error");
-    } finally {
-      apply.disabled = false;
-    }
-  });
-  out.append(apply);
+  return errorText(e);
 }
 
 async function post(items: unknown[], action: "preview" | "apply"): Promise<Report> {

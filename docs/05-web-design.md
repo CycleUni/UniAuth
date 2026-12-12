@@ -414,7 +414,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 儀表板 | 任一員工 | `GET /admin/me`、`GET /admin/student-id-requests?limit=1`（待審數）、`GET /admin/audit?limit=8` |
 | 使用者 | `users.read`；鎖定需 `users.lock` | `GET /admin/users?q=`（至少 2 字，沒有「全部列出」）、`GET /admin/users/{id}`、`POST …/lock｜unlock` |
 | 員工角色 | `staff.read`；授予／撤銷需 `staff.manage` | `GET /admin/staff?role=&user=`、`GET /admin/staff/roles`、`POST /admin/staff`、`DELETE /admin/staff/{id}` |
-| 學校主檔 | `schools.read`；編輯／新增／匯入需 `schools.write`；SSO 需 `schools.sso` | `GET /admin/schools`、`POST /admin/schools/import`（預覽→套用，單筆編輯也走這條）、`GET／PUT／DELETE /admin/schools/{id}/sso` |
+| 學校主檔 | `schools.read`；編輯／新增／匯入需 `schools.write`；SSO 需 `schools.sso` | `GET /admin/schools`、`POST /admin/schools`／`PUT /admin/schools/{id}`（單筆新增／編輯，直接儲存）、`POST /admin/schools/import`（批次，預覽→套用）、`GET／PUT／DELETE /admin/schools/{id}/sso` |
 | 學生證審核 | `student_id.review`（依地區） | `GET /admin/student-id-requests`、`…/{id}`、`…/{id}/image`（blob）、`POST …/approve｜reject` |
 | 學校驗證 | `school_verification.read`；撤銷需 `.revoke`（依地區） | `GET /admin/school-verifications`、`POST …/{id}/revoke` |
 | 產品登記 | `clients.read`；改需 `clients.write` | `GET /admin/clients`、`PATCH /admin/clients/{id}`（危險變更先確認：停用產品、拿掉 redirect URI） |

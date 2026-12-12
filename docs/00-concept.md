@@ -121,6 +121,7 @@ UniAuth 持有**唯一的學校主檔**，取代 UniBooks `schools` 與 UniCou `
 - **ID（已決定）**：主檔用穩定的 TEXT id，格式 `<region>-<code>`，如 `TW-NTU`、`HK-HKU`，匯入後不可改（`code` 在同地區內本來就唯一，與 UniBooks 現有限制一致）。UniBooks 現有整數 `schools.id` 已被 `user_schools`、訂單等外鍵使用，**保留為本地別名**：UniBooks 擴充表多一欄 `auth_school_id`，內部外鍵暫不改寫，待穩定後再評估換成主檔 id。UniCou 尚未上線，直接採用主檔 id。
 - **讀取方式**：產品以 `AUTH.listSchools({region})`／`getSchool(id)`／`matchByEmail(email)` 取用，結果放各產品 KV 快取（學校異動頻率低，TTL 長，主檔更新時以版本號 `?v=` 失效，沿用 UniBooks 的 `lib/cache.ts` 模式）。
 - **管理**：新增／改學校、匯入 SchoolList、啟停用，都在 UniAuth 管理後台；產品後台只管自己的擴充欄位。UniBooks 現有的學校匯入與編輯頁改為只編輯擴充欄位。
+- **單筆編輯（B3 修訂）**：原決定「主檔只能批次匯入」改為**批次匯入與單筆編輯並存**。單筆（`POST /admin/schools`、`PUT /admin/schools/{id}`，`schools.write`）與匯入共用同一個寫入器，所以 `schools.version`、`school.changed` 事件、`school_domains` 的維護完全一致，產品鏡像不會漏；每次異動另寫一筆稽核。`region`、`code`、主網域一經建立不可改（它們組成 id），學校**不刪除**，只以 `is_active` 停用。
 - **UniBooks 遷移**：以 `region_code + code` 比對，把現有學校匯入主檔並寫入 `auth_school_id`；`email_domain` 是全域唯一，匯入時檢查衝突。`cities` 同理放主檔（地區與縣市），`regions／currencies／languages` 仍屬 UniBooks 的交易設定，不搬。
 - **風險**：學校主檔成為兩個產品的共同依賴，`AUTH` RPC 失敗時要能用 KV 快取撐住；schema 變動須向下相容（只增欄位、不改語意）。
 

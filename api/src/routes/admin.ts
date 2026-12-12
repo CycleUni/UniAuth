@@ -20,7 +20,7 @@ import {
   searchUsers,
   unlockUser,
 } from '../services/admin';
-import { importSchools, listSchools } from '../services/schools';
+import { importSchools, listSchools, saveSchool, schoolEdit } from '../services/schools';
 import {
   approveStudentIdRequest,
   getStudentIdRequest,
@@ -225,6 +225,33 @@ export const adminRoutes = new Hono<AppEnv>()
   .delete('/admin/staff/:id', need('staff.manage'), async (c) => {
     await revokeGrant(c.env, c.get('session').userId, decodeURIComponent(c.req.param('id')));
     return c.body(null, 204);
+  })
+  // One school at a time (docs/00 §5.3): same planner and writer as the import, plus one audit row per edit. Never a delete: close it with is_active false.
+  .post('/admin/schools', need('schools.write'), async (c) => {
+    const r = await saveSchool(c.env, { create: await c.req.json() });
+    if (r.report.errors.length > 0 || !r.school) return c.json(r.report, 422);
+    await audit(c.env, {
+      actorId: c.get('session').userId,
+      actorKind: 'admin',
+      action: 'admin.school_create',
+      targetId: r.school.id,
+      detail: { active: r.school.isActive },
+    });
+    return c.json({ school: r.school }, 201);
+  })
+  .put('/admin/schools/:id', need('schools.write'), async (c) => {
+    const r = await saveSchool(c.env, { id: c.req.param('id'), edit: parse(schoolEdit, await c.req.json()) });
+    if (r.report.errors.length > 0 || !r.school) return c.json(r.report, 422);
+    if (r.changes.length > 0) {
+      await audit(c.env, {
+        actorId: c.get('session').userId,
+        actorKind: 'admin',
+        action: 'admin.school_edit',
+        targetId: r.school.id,
+        detail: { changes: r.changes },
+      });
+    }
+    return c.json({ school: r.school, changes: r.changes });
   })
   // Same shape as the old SchoolList bulk import; `preview` plans without writing, `apply` writes only when nothing in the batch is invalid.
   .post('/admin/schools/import', need('schools.write'), async (c) => {

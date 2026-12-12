@@ -84,7 +84,7 @@ CREATE TABLE staff_roles (
 | `GET /admin/terms`、`POST /admin/terms/{document}`                                 | `terms.read`／`terms.publish`         | —                                       |
 | `GET /admin/settings`、`PUT /admin/settings/{key}`                                 | `settings.read`／`settings.write`     | —                                       |
 | `GET /admin/schools`                                                               | `schools.read`                        | —                                       |
-| `POST /admin/schools/import`                                                       | `schools.write`                       | —                                       |
+| `POST /admin/schools`、`PUT /admin/schools/{id}`、`POST /admin/schools/import`      | `schools.write`                       | —                                       |
 | `GET／PUT／DELETE /admin/schools/{id}/sso`                                         | `schools.sso`                         | —                                       |
 | `GET /admin/student-id-requests`、`/{id}`、`/{id}/image`、`POST …/approve｜reject` | `student_id.review`                   | **依地區**（下）                        |
 | `GET /admin/school-verifications`、`POST …/{id}/revoke`                            | `school_verification.read`／`.revoke` | **依地區**（下）                        |

@@ -354,6 +354,50 @@ export async function importSchools(env: Env, rawItems: unknown[], apply: boolea
   return report;
 }
 
+// ── one school (create or edit): the same planner and writer as the bulk import, so the version, the `school.changed` event and the
+// school_domains rows behave identically and the products' mirrors stay correct. A school is never deleted: it is closed (is_active false).
+
+/** Edit one school by id. Region, short code and main domain are fixed (they make the id); every other key left out keeps what is stored. */
+export const schoolEdit = importItem.omit({ email_domain: true, region: true, code: true }).partial().strict();
+export type SchoolEdit = z.infer<typeof schoolEdit>;
+
+export interface SchoolSaveResult {
+  report: ImportReport;
+  school: SchoolRecord | null;
+  changes: string[];
+}
+
+/** `id` absent: create (the main domain must not belong to a school yet, or it would silently edit that one). */
+export async function saveSchool(env: Env, input: { id: string; edit: SchoolEdit } | { create: unknown }): Promise<SchoolSaveResult> {
+  let item: unknown;
+  if ('create' in input) {
+    item = input.create;
+    const d = (item as { email_domain?: unknown } | null)?.email_domain;
+    if (typeof d === 'string') {
+      const hit = await env.UNIAUTH_DB.prepare('SELECT id FROM schools WHERE email_domain = ?').bind(d.trim().toLowerCase()).first();
+      if (hit) {
+        const report: ImportReport = { applied: false, created: [], modified: [], unchanged: [], errors: [] };
+        report.errors.push({ index: 0, email_domain: d, error: 'a school with this main domain already exists' });
+        return { report, school: null, changes: [] };
+      }
+    }
+  } else {
+    const current = await getSchool(env, input.id);
+    if (!current) throw new AppError('common.errNotFound');
+    item = {
+      ...input.edit,
+      name: input.edit.name ?? current.name,
+      email_domain: current.emailDomain,
+      region: current.regionCode,
+      code: current.code,
+    };
+  }
+  const report = await importSchools(env, [item], true);
+  const id = report.created[0] ?? report.modified[0]?.id ?? report.unchanged[0] ?? ('id' in input ? input.id : undefined);
+  const school = report.errors.length > 0 || !id ? null : await getSchool(env, id);
+  return { report, school, changes: report.modified[0]?.changes ?? [] };
+}
+
 export function requireSchool(school: SchoolRecord | null): SchoolRecord {
   if (!school) throw new AppError('common.errNotFound');
   return school;
