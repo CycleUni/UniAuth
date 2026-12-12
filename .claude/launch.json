@@ -6,7 +6,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "(cd web && { [ -d dist ] || npm run build; }) && cd api && npm run dev -- --port 8787"
+        "{ [ -f web/dist/account/admin/index.html ] || npm run build; } && cd api && npm run dev -- --port 8787"
       ],
       "port": 8787
     },
@@ -15,7 +15,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "U=/Users/kenchou2006/Documents/GitHub/UniAuth; B=$U/../UniBooks/server; W=$U/api/node_modules/.bin/wrangler; [ -f $U/api/.dev.vars ] || cp $U/api/.dev.vars.example $U/api/.dev.vars; (cd $U/web && { [ -d dist ] || npm run build; }) && cd $B && $W d1 migrations apply unibooks --local -c wrangler.jsonc >/dev/null && $W d1 migrations apply UNIAUTH_DB --local -c $U/api/wrangler.jsonc --persist-to $B/.wrangler/state >/dev/null && exec $W dev -c wrangler.jsonc -c $U/api/wrangler.jsonc --port 8788 --var AUTH_BACKEND:uniauth SITE_ORIGIN:http://localhost:8788 MAILJET_API_KEY: MAILJET_SECRET_KEY:"
+        "U=/Users/kenchou2006/Documents/GitHub/UniAuth; B=$U/../UniBooks/server; W=$U/api/node_modules/.bin/wrangler; [ -f $U/api/.dev.vars ] || cp $U/api/.dev.vars.example $U/api/.dev.vars; (cd $U && { [ -f web/dist/account/admin/index.html ] || npm run build; }) && cd $B && $W d1 migrations apply unibooks --local -c wrangler.jsonc >/dev/null && $W d1 migrations apply UNIAUTH_DB --local -c $U/api/wrangler.jsonc --persist-to $B/.wrangler/state >/dev/null && exec $W dev -c wrangler.jsonc -c $U/api/wrangler.jsonc --port 8788 --var AUTH_BACKEND:uniauth SITE_ORIGIN:http://localhost:8788 MAILJET_API_KEY: MAILJET_SECRET_KEY:"
       ],
       "port": 8788
     }
