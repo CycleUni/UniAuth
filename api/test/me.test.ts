@@ -259,7 +259,7 @@ describe('account center', () => {
     // free text gone, the rest kept, the open ban closed by the deletion
     const san = await env.UNIAUTH_DB.prepare(
       "SELECT kind, reason_code, public_note, internal_note, appeal_url, starts_at, lifted_at, lift_reason FROM account_sanctions WHERE id = 'san-del-1'",
-    ).first<Record<string, unknown>>();
+    ).first();
     expect(san).toMatchObject({
       kind: 'ban',
       reason_code: 'abuse',
