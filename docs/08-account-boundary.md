@@ -14,7 +14,7 @@
 
 | # | 決定 | 一行理由 |
 | --- | --- | --- |
-| **A1** | 授予角色給沒有 passkey 的人：**允許授予，但權力休眠**（`staff.dormant`，快照裡 roles 為空）直到註冊第一把 passkey。非 production（本機／staging）**不休眠**。持有員工角色且有 passkey 的帳號強制 `passkey_required=1`、不可關閉、不可刪最後一把 | 授角色不被擋、不會「授了卻登入不了」；規則只在 UniAuth 登入端與 standing 推導各執行一次，請求路徑零成本 |
+| **A1** | 授予角色給沒有 passkey 的人：**允許授予，但權力休眠**（`staff.dormant`，快照裡 roles 為空）直到註冊第一把 passkey。非 production（本機開發與測試）**不休眠**。持有員工角色且有 passkey 的帳號強制 `passkey_required=1`、不可關閉、不可刪最後一把 | 授角色不被擋、不會「授了卻登入不了」；規則只在 UniAuth 登入端與 standing 推導各執行一次，請求路徑零成本 |
 | **A2** | **只做帳號層級**（選項 4）。**不做**每個 session 的 `amr`／`signInRef`（選項 1、1b）、**不做**近期 passkey step-up 當敏感動作保護（選項 2）；既有的 `requireRecentSignIn`（產品）與 UniAuth 帳號中心的 10 分鐘窗口維持 | 不需要產品 token 多帶 claim、不需要 `product_signins` 表與每請求驗證 |
 | **A3** | 「`checkSession` 合併後快取無權限 60 秒」**被取代**：鏡像在產品的 `users` 列，撤銷延遲＝事件遞送（數秒、所有 isolate 同時）；事件遺失時上限一個 access token 壽命（15 分鐘） | 見 [11](11-standing-sync.md) §2–§7 |
 | **A4** | **支援 Firefox 員工**：UniBooks 補「託管頁登入」fallback（`/account/authorize?require=passkey`），設計見 §D.1 | 這條路也修好 `passkey_required` 帳號在不支援 ROR 的瀏覽器登入不了的洞；成本是一次導向，不是每請求 |
@@ -147,7 +147,7 @@ checkSession({ userId, ref?, wantStaff?: boolean }) → {
 
 ### A.6 待決問題（A）
 
-- **A1**：員工沒有 passkey 時被授予角色：拒絕授予、授予但休眠（建議）、還是允許（只在後台入口擋）？非 production（本機／staging）是否豁免？
+- **A1**：員工沒有 passkey 時被授予角色：拒絕授予、授予但休眠（建議）、還是允許（只在後台入口擋）？非 production（本機開發與測試）是否豁免？
 - **A2**：要「帳號層級」（選項 4，簡單）還是需要「session／近期層級」（選項 1b／2，較重）？哪些動作算敏感、需近期 passkey（改角色、批次下架、檢視學生證、停權）？近期窗口多久（5／10／30 分鐘）？
 - **A3**：`checkSession` 合併後快取「無權限」60 秒（授予最多延遲 60 秒）可以嗎？停權的可接受延遲是 60 秒、15 秒，還是一定要事件（事件會清快取，但跨 isolate 仍有窗口）？
 - **A4**：Firefox 員工要不要支援？（不支援＝明講請用 Chrome／Safari，成本最低；支援＝先做託管頁流程。）

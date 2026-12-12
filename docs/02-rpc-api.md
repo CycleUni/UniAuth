@@ -218,7 +218,7 @@ interface SchoolBrief {                         // 批次、給別人看的徽�
 
 | 方法 | 輸入 → 輸出 |
 | --- | --- |
-| `getStaffScopes` | `{userId}` → `{dormant:boolean, roles:[{role, scopeType:'global'\|'region'\|'school', scopeValue}], permissions:{[permission]: {global:boolean, regions:string[], schools:string[]}}}`。帳號鎖定／停用／刪除或沒有角色 → 空的 `roles`／`permissions`。**休眠角色**：正式環境中，持有該產品角色但還沒有 passkey 的帳號 → 空的 `roles`／`permissions` 且 `dormant:true`（staging／本機不適用；只看該產品的角色，不洩漏別的產品）|
+| `getStaffScopes` | `{userId}` → `{dormant:boolean, roles:[{role, scopeType:'global'\|'region'\|'school', scopeValue}], permissions:{[permission]: {global:boolean, regions:string[], schools:string[]}}}`。帳號鎖定／停用／刪除或沒有角色 → 空的 `roles`／`permissions`。**休眠角色**：正式環境中，持有該產品角色但還沒有 passkey 的帳號 → 空的 `roles`／`permissions` 且 `dormant:true`（本機開發與測試不適用；只看該產品的角色，不洩漏別的產品）|
 | `checkStaff` | `{userId, permission, regionCode?, schoolId?}` → `{allowed:boolean, scope: {global,regions,schools} \| null}`。`permission` 須是自己產品的（`unibooks.admin`／`unibooks.staff`；`unicou.admin`／`unicou.school_admin`），否則 `common.errForbidden`。給 `regionCode`／`schoolId` 時檢查是否在範圍內（`global` 一律通過）|
 
 產品每個管理請求直接問最簡單；要快取就只快取「允許」、TTL ≤ 60 秒，收到 `staff.changed` 就清（07 §6）。

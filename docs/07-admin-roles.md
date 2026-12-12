@@ -154,7 +154,7 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 
 ## 7.1 休眠角色與 passkey（決定 A1）
 
-正式環境（`ENVIRONMENT=production`；staging／本機不適用）中：
+正式環境（`ENVIRONMENT=production`；本機開發與測試不適用）中：
 
 - **持有任何員工角色（含 `platform_admin`）的帳號必須有 passkey**。授予角色時若對方已有 passkey，同一個 batch 把 `passkey_required=1` 並 `token_version+1`；第一把 passkey 註冊時同樣處理。
 - **休眠**：持有產品角色但還沒有 passkey → `getStaffScopes`／`getStanding` 回空的 `roles`／`permissions` 與 `dormant:true`（只看該產品的角色）；註冊 passkey 後 `standing_version` 增加並發 `standing.changed{reason:'passkey'}`，角色即時生效。

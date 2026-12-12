@@ -1,6 +1,6 @@
 # 部署與設定清單
 
-上線前逐項核對。每一項註明**設定在哪裡**、**填什麼**、**沒設會怎樣**。指令中的路徑以各專案根目錄為準。實際切換的逐步檢核（備份、staging 驗證、資料對帳、切換順序、停止條件、監控）見 [12-launch-runbook.md](12-launch-runbook.md)。
+上線前逐項核對。每一項註明**設定在哪裡**、**填什麼**、**沒設會怎樣**。指令中的路徑以各專案根目錄為準。實際切換的逐步檢核（備份、預發佈驗證、資料對帳、切換順序、公開關卡、停止條件、監控）見 [12-launch-runbook.md](12-launch-runbook.md)。
 
 ## 1. 順序
 
@@ -9,7 +9,7 @@
 3. 套用 UniAuth 的 D1 migration，填好 §3、§4、§5 的設定。
 4. 匯入 UniBooks 使用者（[03-unibooks-migration.md](03-unibooks-migration.md)）。
 5. 部署兩個產品（它們的 service binding 指向已存在的 `uniauth`），**此時 `AUTH_BACKEND` 仍是 `local`**。
-6. 在預備環境驗證後，把產品的 `AUTH_BACKEND` 改成 `uniauth`。
+6. 在 production 用測試帳號驗證後（§9），把產品的 `AUTH_BACKEND` 改成 `uniauth`。
 
 `uniauth` Worker 必須比產品早部署：產品的 `wrangler.jsonc` 有指向它的 service binding，它不存在時產品部署會失敗。
 
@@ -50,7 +50,7 @@
 | `APPLE_SERVICES_ID`、`APPLE_CLIENT_IDS` | var | 見 §4 | 託管頁沒有 Apple 按鈕 |
 | `ABOUT_CYCLEUNI`、`ABOUT_UNIBOOKS`、`ABOUT_UNICOU` | var | 各 About 站網址（結尾有 `/`；`ABOUT_CYCLEUNI` 也用在信件頁尾的條款連結，必須是 https）；同意畫面在框架內讀取條款（`?embed`）；CSP 的 `frame-src` 要列出這三個網域（`web/public/_headers`） | 條款對話框空白 |
 | 頁面用的公開設定（建置期內嵌） | build | `web/` 建置時從 `api/wrangler.jsonc` 的 `vars` 讀 `TURNSTILE_SITE_KEY`、`GOOGLE_CLIENT_IDS`、`APPLE_CLIENT_IDS`、`APPLE_SERVICES_ID`、`ABOUT_*`，內嵌進頁面腳本，頁面載入不再呼叫 `GET /config`（只有同意步驟為了條款版本仍會呼叫）。改了這些 vars 要重新 `npm run build` 再 `wrangler deploy`；建置環境若以其他方式提供這些值，可用同名環境變數覆蓋（`scripts/public-config.mjs`）。讀不到時頁面退回 `/config`。 | 頁面用到舊的金鑰／連結 |
-| `MAILJET_SANDBOX` | var | `1`＝Mailjet 只驗證請求、不實際寄出（`mail/queue.ts`；佇列照常視為已寄）。本機 `.dev.vars.example` 預設 `1`；**staging 預設 `1`**，見 §9.3。production 不設 | 設成 `1` 的環境收不到任何信 |
+| `MAILJET_SANDBOX` | var | `1`＝Mailjet 只驗證請求、不實際寄出（`mail/queue.ts`；佇列照常視為已寄）。本機 `.dev.vars.example` 預設 `1`。production 不設（預發佈期間也一樣，信是真的寄，§9.4） | 設成 `1` 的環境收不到任何信 |
 
 ## 4. Google 與 Apple 的 client ID
 
@@ -101,7 +101,7 @@ wrangler d1 execute uniauth --remote --command "UPDATE users SET is_platform_adm
 
 部署時 migration `0010`（`staff_roles`）要跟程式一起套用（`npm run deploy` 會先套）；它只新增一張表，既有的 `is_platform_admin` 不動。
 
-**Migration 0011–0013（standing 鏡像）：** 依序 `0011_standing_version`（`users.standing_version` 與 15 個觸發器中的 13 個）、`0012_account_sanctions`（表、回填 `is_active=0` 的帳號為 `security_lock`、其餘觸發器）、`0013_audit_index`（刪 `ix_audit_action`）。**先在 staging 的 D1 套用並跑 `SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_standing%'`（應有 15 個）再上正式**：觸發器在本機 miniflare 與 `wrangler d1 migrations apply --local` 都驗證過，但遠端 D1 沒有驗證。若觸發器在遠端行為異常，新增 migration `DROP TRIGGER`，改用 docs/11 §3.1 的 `bumpStanding` 後備。
+**Migration 0011–0013（standing 鏡像）：** 依序 `0011_standing_version`（`users.standing_version` 與 15 個觸發器中的 13 個）、`0012_account_sanctions`（表、回填 `is_active=0` 的帳號為 `security_lock`、其餘觸發器）、`0013_audit_index`（刪 `ix_audit_action`）。**先在 production D1 的副本套用（§9.2 副本演練），並跑 `SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_standing%'`（應有 15 個），再對 production 套用（先匯出＋Time Travel 書籤）**：觸發器在本機 miniflare 與 `wrangler d1 migrations apply --local` 都驗證過，但遠端 D1 沒有驗證。若觸發器在遠端行為異常，新增 migration `DROP TRIGGER`，改用 docs/11 §3.1 的 `bumpStanding` 後備。
 
 **正式環境 passkey 補強（一次性 SQL，migration 不知道環境）：** 已有 passkey 的員工要開啟 `passkey_required`（沒有 passkey 的員工角色會休眠，直到註冊第一把）：
 
@@ -186,101 +186,183 @@ cd ../../UniBooks/server
 5. 確認 `SELECT COUNT(*) FROM school_sso WHERE client_secret_sealed IS NOT NULL AND client_secret_sealed NOT LIKE 'v2.<新代號>.%'` 為 0 之後，才刪除 `SECRET_KEY_PREVIOUS`（`wrangler secret delete SECRET_KEY_PREVIOUS`）與 `SECRET_KEY_PREVIOUS_ID`。
 6. 注意：稽核紀錄的 IP 雜湊以 `SECRET_KEY` 為鹽（含日期），輪替後同一個 IP 的雜湊會變，無法與輪替前的紀錄比對；這是預期的。若金鑰遺失而沒有上一把，既有的 SSO client secret 無法復原，需由管理員重新輸入。
 
-## 9. Staging 環境
+## 9. 預發佈（尚未公開）：直接在 production 驗證
 
-> 狀態：`api/wrangler.jsonc` 的 `env.staging`、UniBooks `server/wrangler.jsonc` 與 UniCou `api/wrangler.jsonc` 的 `env.staging` 已寫好，**三個的 `wrangler deploy --dry-run --env staging` 都實測通過**（見 §9.4）。**其餘每一個遠端指令（建資源、設密鑰、部署、migration）都沒有實跑過**，下表以「已驗證／未驗證」標明。主機名稱是**佔位**，由使用者確認。
+> **決定（使用者）：沒有 staging 環境。** 產品公開之前，部署與驗證都直接在 production 的網址與資源上進行，用測試帳號。三個 `wrangler.jsonc` 都**沒有** `env` 區塊（UniCou 的 launch 測試檢查這一點），`wrangler deploy` 不需要 `--env`。
+>
+> 狀態：三個專案的 `wrangler deploy --dry-run` 都實測通過（2026-12-12，§9.6）。**其餘每一個遠端指令（建資源、設密鑰、部署、migration、export／import）都沒有實跑過**，§9.6 以「已驗證／未驗證」標明。
+>
+> **前提（請使用者確認）：** UniBooks（`unibooks.app`）與 UniCou 在 production **目前沒有需要保護的真人使用者**，所以把產品的 `AUTH_BACKEND` 設成 `uniauth` 來做預發佈驗證不會影響任何人。若 `unibooks.app` 實際已有真人在用，這個方案不成立：要回到 [12](12-launch-runbook.md) §5 步驟 5 的順序（先 `local` 部署、再切換），預發佈驗證改在不影響他們的範圍內做。
 
-### 9.1 主機名稱方案（決定）與限制
+### 9.1 網址與資源
 
-| 角色 | Worker | 主機名稱（佔位，確認後改） | 說明 |
-| --- | --- | --- | --- |
-| UniAuth | `uniauth-staging` | `https://staging.cycleuni.com` | 路由 `staging.cycleuni.com/account/*` 與 `/.well-known/webauthn`，在既有的 `cycleuni.com` zone；**要先在該 zone 加一筆 proxied（橘雲）的 DNS 記錄**，路由才會生效（常見做法是假的 `AAAA 100::`，**未驗證**）。`RP_ID=staging.cycleuni.com`、`SITE_ORIGIN=https://staging.cycleuni.com` |
-| UniBooks | `unibooks-staging` | `https://staging.unibooks.app`（Custom Domain） | 要在 `unibooks.app` zone 下可建立；與 production 的 `unibooks.app` Custom Domain 互不影響 |
-| UniCou | `unicou-staging` | `https://unicou-staging.<帳號子網域>.workers.dev` | UniCou 沒有網域，用 workers.dev（`SITE_ORIGIN` 內的 `REPLACE_WITH_WORKERS_SUBDOMAIN` 要換掉） |
-
-為什麼不能用 localhost 或 workers.dev 給 UniAuth：passkey 的 RP ID 必須是頁面主機的可註冊網域後綴，而 Related Origin Requests（ROR）要求 RP 的 `/.well-known/webauthn` 在該 RP ID 的真實 HTTPS 主機上。所以 UniAuth 的 staging 一定要在你擁有的網域下。**選子網域 `staging.cycleuni.com`（不是 `cycleuni.com`）的後果**：staging 的 passkey 與 production 的**完全分開**（RP ID 不同；這是想要的，staging 不會污染 production 的憑證），但也代表 **production 的 `RP_ID=cycleuni.com` 本身在 staging 驗不到**：第一次在 production 註冊 passkey 時才是它的首次實測（runbook §5 步驟 2 的平台管理員登入）。
-
-**Staging 不能證明的事**（要在 production 用測試帳號、或另備真實設定來做）：
-- **真的 Turnstile widget**：staging 用 Cloudflare 公開的測試金鑰（見 §9.3），永遠通過，驗不到「兩個產品與 UniAuth 共用同一個 widget」（§5.3）。要驗它，要為 staging 主機另建一個真的 widget（hostname 含 `staging.cycleuni.com`、`staging.unibooks.app`、UniCou staging 網域），並把三邊的 site key／secret 換掉；否則留到 production 步驟做。
-- **`RP_ID=cycleuni.com`**（見上）與 production 的 `/.well-known/webauthn` 內容。
-- **Google／Apple 登入**：要有 staging 專用的 OAuth client（授權來源含 staging 主機），`GOOGLE_CLIENT_IDS`／`APPLE_*` 在 staging 預設空＝關閉；沒設就只能測密碼與 passkey。Apple 的 Services ID 還要 Return URL 與網域驗證，**未驗證**。
-- **ROR 對 workers.dev 的 UniCou**：UniCou 的員工登入走託管頁重新導向，不靠 ROR（UniCou docs/06 §13），所以不影響；但 `workers.dev` 在 ROR 的標籤計算上的行為**未驗證**。
-- **真實流量下的效能、DNS 與 SPF／DKIM 在 staging 主機上的行為**（寄件者仍是 `account@cycleuni.com`，所以 SPF／DKIM／DMARC 的檢查**可以**在 staging 做，但要把 `MAILJET_SANDBOX` 暫時改 `0`，§9.3）。
-- UniCou 的 Flutter Web 建置只讀 production 的 `vars`（`app/tool/defines.dart`），**staging 站台的公開值（Turnstile site key 等）仍是 production 的**，沒有改動；UniBooks 的前端建置已有 `--staging`（`client/scripts/set-env.js`）。
-
-### 9.2 資源名稱
-
-wrangler **不會**把 bindings 與 vars 繼承到 environment，所以 `env.staging` 把每一個都重寫一次，名稱一律加 `-staging`（`scripts/verify-assets.mjs` 與 UniCou `test/security/launch.test.ts` 會檢查「沒有任何 staging 資源與 production 同名」、ratelimit 的 `namespace_id` 不重複）。
-
-| 資源 | UniAuth | UniBooks | UniCou |
-| --- | --- | --- | --- |
-| Worker | `uniauth-staging` | `unibooks-staging` | `unicou-staging` |
-| D1 | `uniauth-staging` | `unibooks-staging`、`unibooks-ads-staging` | `unicou-staging` |
-| R2 | `uniauth-student-ids-staging` | `unibooks-assets-staging`、`unibooks-private-staging` | `unicou-files-staging`、`unicou-exports-staging` |
-| KV、Durable Object | 隨首次部署依名稱建立（Worker 名稱不同，所以是獨立的） | 同左 | 同左 |
-| Queue（要先建 DLQ） | `uniauth-mail-staging` ＋ `uniauth-mail-dlq-staging`；`uniauth-events-unibooks-staging`、`uniauth-events-unicou-staging`、`uniauth-events-unibooks-dlq-staging`、`uniauth-events-unicou-dlq-staging` | `unibooks-email-staging`、`unibooks-push-staging`（消費 UniAuth 的 `uniauth-events-unibooks-staging`） | `unicou-push-staging`、`unicou-export-staging`、`unicou-push-dlq-staging`、`unicou-export-dlq-staging`（消費 `uniauth-events-unicou-staging`） |
-| Service binding | — | `AUTH` → `uniauth-staging`（`UniBooksClient`） | `UNICOU_AUTH` → `uniauth-staging`（`UniCouClient`） |
-| Rate limit `namespace_id` | 3101–3106 | 1101–1109 | 2101–2109 |
-| Analytics Engine | — | `unibooks_ad_events_staging`、`unibooks_activity_staging` | `unicou_api_staging`、`unicou_live_staging`、`unicou_activity_staging` |
-
-`isbnnet-resolver`（UniBooks 的 ISBN 解析 Worker）是無狀態的，staging 與 production 共用。
-
-### 9.3 變數與密鑰政策
-
-| 項目 | staging 的值 | 說明 |
+| 角色 | 網址 | 資源 |
 | --- | --- | --- |
-| `ENVIRONMENT` | `staging` | **會強制員工 passkey 規則，與 production 相同**：沒有 passkey 的員工休眠、`/account/admin` 需要 passkey session、不能刪最後一把 passkey、授予角色時自動 `passkey_required`。實作在 `api/src/lib/environment.ts` 的 `staffPasskeyEnforced()`（`production` 與 `staging` 為真；`development`、`test` 為假），所有檢查都經過它，不會有人在某處寫成 `=== 'production'` 而讓 staging 悄悄放寬。測試：`test/staff-passkey.test.ts`、`test/admin.test.ts`。其他用到 `ENVIRONMENT` 的地方（信件缺金鑰時只在 `development` 印日誌）staging 與 production 一致 |
-| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET` | `1x00000000000000000000AA` / `1x0000000000000000000000000000000AA` | Cloudflare **公開文件的測試金鑰**（永遠通過、不出現真挑戰），可以放進 repo；不是機密。兩個產品 staging 用同一組，所以 token 轉交 UniAuth 驗證的流程可以測，但**測不到真 widget**。Secret 仍要用 `wrangler secret put … --env staging` 設，不寫進任何檔案 |
-| `MAILJET_SANDBOX` | `1`（預設） | **只要這個資料庫裡有真實使用者（例如 production 的副本）或任何不是你自己的信箱，就必須保持 `1`**，否則忘記密碼、驗證信會寄給真人。程式本來就支援（`mail/queue.ts` 對 Mailjet 送 `SandboxMode`），**沒有另外加「收件人白名單」功能**。要做信件冒煙測試（runbook §3.4）：只用你自己的測試帳號，把 var 改 `0` 重新部署，測完改回 `1` 再部署 |
-| `MAIL_FROM_NAME` | `CycleUni (staging)` | 收到的信一眼看得出是 staging；寄件地址仍是 `account@cycleuni.com`（已在 Mailjet 驗證） |
-| `MAIL_SUPPORT` | 空 | 同 production |
-| `GOOGLE_CLIENT_IDS`、`APPLE_*` | 空（關閉） | 要測再填 staging 專用的 client id（§9.1） |
-| `ABOUT_*` | production 的 About 網址 | 條款／隱私頁只是在 frame 裡顯示；託管頁 CSP 的 `frame-src` 允許這些網址 |
-| `UA_STANDING` | UniAuth `mirror`；兩個產品 `legacy` | 與 runbook §3.2 一致：先在 legacy 看 mismatch，再切 mirror |
-| `AUTH_BACKEND` | 兩個產品 `uniauth` | staging 的目的就是驗證這個後端 |
+| UniAuth | `https://cycleuni.com/account`（`RP_ID=cycleuni.com`） | `uniauth` Worker、D1 `uniauth`、R2 `uniauth-student-ids`、三個 queue 與各自的 DLQ（§2） |
+| UniBooks | `https://unibooks.app` | `server/wrangler.jsonc` 原有的資源，原有的 `AUTH` service binding（指向 `uniauth`） |
+| UniCou | 實際部署的 production 網址（`api/wrangler.jsonc` 的 `SITE_ORIGIN` 目前是空字串，**尚無網域**，以實際部署的網址為準；若是 `workers.dev`，見 §9.5 最後一項） | `api/wrangler.jsonc` 原有的資源，原有的 `UNICOU_AUTH` service binding |
 
-### 9.4 指令
+這些資源**是真的**：D1、R2、密鑰、佇列、Analytics 都是將來公開後要繼續用的那一份，沒有「測完整個丟掉」的副本。這是下面兩張表的出發點。
 
-**已驗證**（2026-12-12 實際跑過；輸出摘要見 [12](12-launch-runbook.md) §2）：
+### 9.2 尚未公開才成立的自由，與仍然要保護的東西
+
+**因為沒有人在用，下列事可以直接在 production 做（僅限公開關卡之前，見 [12](12-launch-runbook.md) §8）：**
+
+| 可以做 | 條件 |
+| --- | --- |
+| 用測試帳號走註冊、登入、改密碼、passkey、合併、制裁、學生證審核、刪帳 | 只用 §9.3 的測試帳號；信箱必須是你自己控制的 |
+| 破壞性演練：暫時移除 `MAILJET_API_KEY` 看郵件重試與 DLQ、讓某個 events queue 沒有 consumer 看 `event_outbox`、`SECRET_KEY` 輪替演練、`wrangler rollback`、一次性 passkey SQL 的實跑 | 做完立即恢復（補回密鑰、恢復 consumer、刪除 `SECRET_KEY_PREVIOUS`），並記進切換紀錄；先做 §9.4 的備份 |
+| 改 `UA_STANDING`、`AUTH_BACKEND`、`ENVIRONMENT` 相關行為並重新部署，反覆切換 | 回滾旗標每次都實際試一遍 |
+| 在 UniAuth 後台建立與改動 clients、制裁、員工角色 | 公開前要清理（§9.7） |
+| 對 production 打壓測（k6 等） | 只在關卡之前；會消耗真的 rate-limit 與用量，先看帳單與配額；**未驗證** |
+
+**即使還沒公開，這些仍是真的，必須照常保護：**
+
+| 一定要做 | 做法 | 為什麼 |
+| --- | --- | --- |
+| **每次對遠端 D1 套 migration 之前**：匯出＋Time Travel 書籤 | `wrangler d1 export uniauth --remote --output backup-<UTC 時間>.sql`；`wrangler d1 time-travel info uniauth`（書籤抄進紀錄）。UniBooks、UniCou 的 D1 套自己的 migration 時同樣做。**未驗證**，第一次先照 runbook §1 試 | migration 沒有反向；觸發器在遠端 D1 沒有驗證過（§5.2）；D1 是將來的正式資料庫 |
+| **UniBooks 真實資料匯入的演練在 D1 副本上做，不在 live 資料庫上** | 見下方「副本演練」 | 匯入會寫入大量真實個資，並做合併與匿名化，寫錯的回復成本很高；live 資料庫只做最後一次正式匯入 |
+| 密鑰只用 `wrangler secret put` 互動貼入，不進 repo、不進指令列參數、不貼進聊天 | 同 §3 | production 密鑰就是將來的密鑰 |
+| 學生證 R2 bucket 維持私有 | §2：不綁網域、不開 r2.dev | 即使只有測試照片，bucket 設定公開之後不會自己變回私有 |
+| 測試用的信件是**真的會寄出去** | 測試帳號的信箱必須是你自己的；不要拿別人的地址「試試看」 | production 不設 `MAILJET_SANDBOX`（§9.4） |
+| `RP_ID=cycleuni.com` 一旦有真人註冊 passkey 就不能改 | 預發佈期間測試帳號的 passkey 可以丟棄；**公開之後不行**，所以 `RP_ID` 在關卡前就要定案且不再改 | 改了所有 passkey 失效 |
+
+**副本演練（UniBooks 資料匯入與 migration 演練）：** 把 production 的 UniAuth D1 匯出匯入到一個**沒有任何 Worker 綁定**的新 D1，所有演練只在副本上跑。副本沒有綁 Worker，所以不會寄信、不會發事件，只有 `wrangler d1 execute` 能碰它。
 
 ```
-cd api && npx wrangler deploy --dry-run --env staging      # UniAuth：列出 -staging 的所有 binding，2 條 route，無錯誤
-cd api && npx wrangler deploy --dry-run                    # production：binding 與先前完全相同（只多一則「未指定環境」警告，見下）
-cd UniBooks/server && npx wrangler deploy --dry-run --env staging
-cd UniCou/api && npx wrangler deploy --dry-run --env staging
-npm run build:staging   # repo 根：用 env.staging 的 vars 建置託管頁（UNIAUTH_BUILD_ENV=staging + UNIAUTH_PRODUCTION_BUILD=1），Turnstile 測試金鑰被內嵌、verify:assets 通過
+# 全部 未驗證（標準 wrangler 指令；第一次逐步確認輸出）
+wrangler d1 export uniauth --remote --output prod-copy.sql
+wrangler d1 create uniauth-copy
+wrangler d1 execute uniauth-copy --remote --file prod-copy.sql
+wrangler d1 migrations apply uniauth-copy --remote      # 若要演練新 migration；--remote 一定要指名副本，不是 uniauth
+wrangler d1 execute uniauth-copy --remote --file import.sql   # UniBooks 匯入（runbook §4）
+# 讀取 UniBooks 來源資料只用 SELECT：wrangler d1 execute <unibooks-db> --remote --json --command "SELECT * FROM users" > users.json
+# 演練完：
+wrangler d1 delete uniauth-copy
+rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就刪
 ```
 
-加了 `env` 之後，沒有 `--env` 的 `wrangler deploy`（production）會多印一則警告「Multiple environments are defined…」，**不影響部署內容**；想消除可用 `wrangler deploy --env=""`（空字串＝最上層設定）。`npm run deploy`／`deploy:first` 沒改。
+注意：匯出檔與副本含**真實個資**（若 production 此時只有測試資料就只有測試資料；第一次匯入真實 UniBooks 使用者時才有）；副本與匯出檔存在受控位置，用完刪除。`wrangler d1 export` 在 D1 含 FTS 或虛擬表時有限制，本專案沒有；**未驗證**。
+
+### 9.3 測試帳號的命名與清理標記
+
+**目標：任何一列資料是不是測試資料，一眼看得出、一個查詢找得到。** 方案（**佔位，請使用者確認或改掉；確認後這一節就是準則**）：
+
+- **電子郵件**：`<你自己信箱的本名>+uatest-<序號>@<你的網域>`（plus 定址，進你自己的信箱），例如把序號 `01`、`02`… 依序用。**一律含 `uatest-`**。UniAuth 只存小寫，且 `ux_users_email` 唯一，序號不要重複使用。信箱服務若不支援 plus 定址，改用你自己網域下的別名 `uatest-<序號>@<你的網域>`。
+- **顯示名稱**：以 `[TEST]` 開頭（`display_name` 1–50 字）。
+- **用戶名（若設）**：以 `uatest` 開頭。
+- **員工角色**：只授予測試帳號，或授予你**本人真實帳號**（真實帳號不帶標記，也不會被清掉，§9.7 不動它）。測試員工帳號授予的角色隨該使用者一起刪。
+- **測試用的 client 設定**：`redirectUris`、`allowedOrigins` 若為了測試加了 `localhost`、`127.0.0.1`、`workers.dev` 之類的項目，記進切換紀錄，公開前移除（§9.7）。
+- **R2 物件**：測試用的學生證照片只能由測試帳號上傳；清理時以 `student_id_requests.image_key` 列出。
+- **產品端**：UniBooks／UniCou 的測試帳號會以 UniAuth 的使用者 id 出現在各自的資料庫；清理清單的 id 由 UniAuth 這邊的查詢產生（§9.7 第 1 步），再到產品端依 id 刪除。
+- **紀錄**：切換紀錄開一欄「測試資料清單」：用過的序號範圍、建立過的 client 變更、上傳過照片的帳號、做過的破壞性演練與是否已恢復。
+
+### 9.4 production 的設定（預發佈期間與公開後相同）
+
+| 項目 | 值 | 說明 |
+| --- | --- | --- |
+| `ENVIRONMENT` | `production` | 員工 passkey 規則照 production 強制：沒有 passkey 的員工休眠、`/account/admin` 需要 passkey session、不能刪最後一把 passkey、授予角色時自動 `passkey_required`。實作在 `api/src/lib/environment.ts` 的 `staffPasskeyEnforced()`（只有 `production` 為真；`development`、`test` 為假），所有檢查都經過它；測試：`api/test/staff-passkey.test.ts`。**本機與測試無法驗證這些規則的真實行為，預發佈驗證因為跑在 production 上，所以驗得到** |
+| `RP_ID` / `SITE_ORIGIN` | `cycleuni.com` / `https://cycleuni.com` | 預發佈期間第一次在 production 註冊 passkey 就是 `RP_ID=cycleuni.com` 的首次實測 |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET` | **真的 widget** 的金鑰（§5.3） | 三邊（UniAuth、UniBooks、UniCou）共用同一組；`npm run build:production` 在 site key 是 `TODO` 或空時會失敗。**不使用** Cloudflare 的測試金鑰 |
+| `MAILJET_SANDBOX` | **不設** | 信件是真的。預發佈期間一樣：只對你自己控制的信箱註冊與重設密碼 |
+| `GOOGLE_CLIENT_IDS`、`APPLE_*` | 真的 client ID（§4） | 用真的 Google／Apple 帳號驗證；這些是你自己的測試帳號，同樣在清理清單上 |
+| `MAIL_SUPPORT` | 依 runbook §7 的決定（空值已妥善處理） | |
+| `UA_STANDING` | UniAuth `mirror`；兩個產品 `legacy`，通過 runbook §5 步驟 6–8 才切 `mirror` | |
+| `AUTH_BACKEND` | 兩個產品 `uniauth`（預發佈，前提見本節開頭） | |
+
+### 9.5 現在驗得到的，與仍然驗不到的
+
+**因為用的是真的網址與真的金鑰，下列都可以在預發佈期間用測試帳號驗證**（各項步驟在 runbook §3）：
+
+- `RP_ID=cycleuni.com` 的 passkey 註冊與登入、production 的 `/.well-known/webauthn` 內容、從 `unibooks.app` 的 related origin 登入（ROR）。
+- **真的 Turnstile widget**，以及「三邊共用同一個 widget」（§5.3）：在託管頁與產品網域各做一次。
+- **真的 Google／Apple 登入**（Apple 的 Services ID、Return URL 與網域驗證仍要事先在 Apple 後台設好，**未驗證**）。
+- **真的郵件**：連結是 `https://cycleuni.com/...`，`spf=pass`、`dkim=pass`、`dmarc=pass`，寄到 Gmail、Outlook、校園信箱。
+- 員工 passkey 規則、`/account/admin` 的兩份 CSP、託管頁、service binding、佇列與 cron，全在真的環境上。
+
+**仍然驗不到（要在公開後觀察，或不能靠測試帳號證明）：**
+
+- **真實流量下的效能**與 `getStanding` 呼叫量（09、11 §12 的節省數字是估算）。
+- **真實 UniBooks 資料的匯入結果**：演練在 D1 副本上（§9.2），正式匯入只有一次，沒有第二次預演機會；差異靠 runbook §4 的筆數對帳抓。
+- **`legacy` 模式的 mismatch 觀察**需要真實請求量（`UA_STANDING_SAMPLE` 約 1% 取樣），測試帳號的流量不足以代表。
+- **不同瀏覽器與裝置的長尾**（Safari 18+、Chrome 128+、Firefox、實體金鑰能測；密碼管理器長尾測不完）。
+- **`wrangler rollback`** 與 **Time Travel 還原**：預發佈期間可以演練（§9.2），但對「有真人資料」的庫的還原行為仍是未驗證。
+- **UniCou 若只有 `workers.dev`**：`workers.dev` 在 related origins 的標籤計算上的行為**未驗證**（UniCou 的員工登入走託管頁重新導向，不靠 ROR，所以不影響登入）。
+- UniCou 的 Flutter Web 建置只讀 production 的 `vars`（`app/tool/defines.dart`），沒有其他環境可建；UniBooks 的前端建置 `client/scripts/set-env.js` 只有 production 一種設定。
+
+### 9.6 指令
+
+**已驗證**（2026-12-12 實際跑過，輸出沒有錯誤）：
+
+```
+cd api && npx wrangler deploy --dry-run                    # UniAuth：列出 production 的全部 binding 與 vars，無 env 區塊
+cd UniBooks/server && npx wrangler deploy --dry-run
+cd UniCou/api && npx wrangler deploy --dry-run
+```
+
+三個專案的 `wrangler.jsonc` 沒有 `env` 區塊，輸出裡只有 production 的 binding。
 
 **未驗證**（標準 wrangler 指令，沒有實跑；第一次執行請逐步確認輸出）：
 
 ```
-# 1. DNS（Dashboard）：cycleuni.com zone 加 proxied 記錄 staging（佔位，見 §9.1）
-# 2. 先建 DLQ 與佇列（每個一次）
-wrangler queues create uniauth-mail-dlq-staging
-wrangler queues create uniauth-events-unibooks-dlq-staging
-wrangler queues create uniauth-events-unicou-dlq-staging
-wrangler queues create unicou-push-dlq-staging
-wrangler queues create unicou-export-dlq-staging
+# 1. 先建 DLQ（每個帳號一次；§2）
+wrangler queues create uniauth-mail-dlq
+wrangler queues create uniauth-events-unibooks-dlq
+wrangler queues create uniauth-events-unicou-dlq
+wrangler queues create unicou-push-dlq
+wrangler queues create unicou-export-dlq
 # （主佇列隨首次部署建立；若部署時抱怨找不到，再 wrangler queues create <名稱>）
-# 3. R2（UniAuth 的學生證 bucket 必須私有：不綁網域、不開 r2.dev，runbook §2）
-wrangler r2 bucket create uniauth-student-ids-staging
-# 4. UniAuth（repo 根先 build:staging，再）
-cd api && npm run deploy:first:staging      # = wrangler deploy --env staging && wrangler d1 migrations apply UNIAUTH_DB --remote --env staging
-# 之後：  npm run deploy:staging            # 先 migrate 再 deploy
-# 5. 密鑰（逐個貼入；不要用參數帶值）
-wrangler secret put SECRET_KEY --env staging
-wrangler secret put TURNSTILE_SECRET --env staging          # 貼測試 secret
-wrangler secret put MAILJET_API_KEY --env staging
-wrangler secret put MAILJET_SECRET_KEY --env staging
-# 6. UniBooks（UniAuth staging 要先存在）
-cd UniBooks/server && npm run deploy:first:staging          # 內含 client 的 build:staging（--staging）；GA 另設 NG_APP_GA_MEASUREMENT_ID=（空值）以免送進 production 的 GA（未驗證）
-wrangler secret put SECRET_KEY --env staging                # 及該產品其他需要的密鑰（UniBooks／UniCou 各自的清單）
-# 7. UniCou
-cd UniCou/api && npm run deploy:first:staging
+# 2. R2（學生證 bucket 必須私有，runbook §2）
+wrangler r2 bucket create uniauth-student-ids
+# 3. UniAuth（repo 根先 build:production，再）
+cd api && npm run deploy:first      # = wrangler deploy && wrangler d1 migrations apply UNIAUTH_DB --remote；之後：npm run deploy（先 migrate 再 deploy）
+# 4. 密鑰（逐個貼入；不要用參數帶值）
+wrangler secret put SECRET_KEY
+wrangler secret put TURNSTILE_SECRET
+wrangler secret put MAILJET_API_KEY
+wrangler secret put MAILJET_SECRET_KEY
+# 5. 產品（UniAuth 要先存在）：各自的 deploy（各產品文件），以及它們各自需要的密鑰
 ```
 
-`d1 migrations apply` 以 binding 名稱（`UNIAUTH_DB`）加 `--env staging` 找到 `uniauth-staging` 這個資料庫；D1／KV／R2 沿用 production 的做法，不寫 id、由 wrangler 首次部署時依名稱建立。若你的 wrangler 版本不會自動建立，先 `wrangler d1 create uniauth-staging` 等，再把 id 填進 `env.staging`（用明顯的佔位如 `REPLACE_WITH_STAGING_D1_ID` 標記尚未填的欄位，填入後才提交）。
+`d1 migrations apply` 以 binding 名稱（`UNIAUTH_DB`）找到 `uniauth` 資料庫；D1／KV／R2 不寫 id，由 wrangler 首次部署時依名稱建立。登記 production 的產品 client：照 §5.1 與 runbook §2，`allowedOrigins` 與 `redirectUris` 用 production 網址，測試用的額外項目（localhost 等）要記進清單並在公開前移除。
 
-登記 staging 的產品 client：staging 的 D1 是空的，`clients` 要照 §5.1 與 runbook §2 登記，`allowedOrigins` 與 `redirectUris` 用 §9.1 的 **staging 主機**（`https://staging.unibooks.app`、UniCou 的 workers.dev），**不要抄 production 的**；`/.well-known/webauthn` 才會列出 staging 的產品來源。
+### 9.7 公開前的測試資料清理（reset）
+
+**時機：** runbook §8 公開關卡的一部分，在**匯入真實資料之前**做（此時庫裡只有測試資料與你自己的真實管理員帳號，清理最單純）。**先做 §9.2 的匯出＋書籤。先在 §9.2 的 D1 副本上整套跑過一次**（下面的 SQL 與刪除順序都**未驗證**：外鍵在 D1 是強制的，順序錯會失敗；0011／0012 的觸發器在刪除時會動 `standing_version`，通常無害）。
+
+**第 1 步：產生清單，人工逐筆看過。**
+
+```
+SELECT id, email, display_name, is_platform_admin FROM users WHERE email LIKE '%uatest-%' OR display_name LIKE '[TEST]%';
+```
+
+預期：只有測試帳號；**`is_platform_admin = 1` 的列要特別看**，那是你自己的真實管理員帳號就不該在清單中（若管理員帳號本身是測試帳號，要先建立真實的，確認能登入，才清）。清單的 id 記下，產品端要用。
+
+**第 2 步：先列出要刪的 R2 物件，再刪 D1 列。**
+
+```
+SELECT image_key FROM student_id_requests WHERE image_key IS NOT NULL AND user_id IN (SELECT id FROM users WHERE email LIKE '%uatest-%');
+-- 逐個：wrangler r2 object delete uniauth-student-ids/<key> --remote   （未驗證；也可到 Dashboard 刪）
+```
+
+**第 3 步：依序刪（子表在前，`users` 最後；同一批 id 條件 `user_id IN (SELECT id FROM users WHERE email LIKE '%uatest-%')`，下面以 `<T>` 代表）：**
+
+`account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`（皆 `WHERE user_id IN <T>`）；`merge_requests`（`from_user_id IN <T> OR to_user_id IN <T>`）；`audit_events`（`actor_id IN <T> OR target_id IN <T>`）；最後 `users`。
+
+其他不屬於特定使用者、但帶著預發佈痕跡的資料：
+
+| 資料 | 動作 |
+| --- | --- |
+| `audit_events` 的其他列（匿名的失敗登入、系統事件） | 預發佈期間沒有真人，這些列全是測試產生：**預設**刪 `at < <關卡時間（epoch 毫秒）>` 的全部；若想保留正式員工的設定紀錄，改只刪 `actor_id`／`target_id` 屬於測試帳號者，並接受殘留匿名列。**待使用者決定**。稽核保留 365 天的規則是對真人資料而言，預發佈期間的測試列不適用 |
+| `mail_sent`（只有信件編號，7 天內自行清除） | `DELETE FROM mail_sent`（無使用者資料；刪掉只影響去重） |
+| `event_outbox` | 先確認 `SELECT COUNT(*) FROM event_outbox` 在 cron 之後為 0，再 `DELETE`（不應有東西）；三個 DLQ 深度為 0（沒有就清空測試訊息） |
+| `clients` 的 `redirect_uris`／`allowed_origins` | 先 `GET /admin/clients`，只保留 production 的正式項目（沒有 localhost、127.0.0.1、`workers.dev` 測試項目、測試用的 https 網址），整個陣列 `PATCH` 回去（整個陣列取代，runbook §5 步驟 4） |
+| KV（`UNIAUTH_KV`）與 Durable Object `CodeStore` | 都是短效資料（計數、單次授權碼與挑戰），自行過期，不用清 |
+| 你的測試裝置上的 passkey | 資料庫刪了之後，手機、瀏覽器、安全金鑰上的這些 passkey 變成無效，手動移除，免得公開後登入畫面出現無用選項 |
+| 產品端（UniBooks、UniCou） | 以第 1 步的 id 清單，刪測試使用者與其相關資料（刊登、訊息、檔案、R2 物件）、測試用的 `ua_standing` 鏡像列、產品佇列的殘留訊息。**依各產品文件逐表確認，未驗證；產品的 R2 與 D1 沒有「測試」標記，只有 id** |
+
+**第 4 步：驗證。** `SELECT COUNT(*) FROM users WHERE email LIKE '%uatest-%'` 為 0；`SELECT COUNT(*) FROM users`、`staff_roles`、`user_products` 的筆數等於預期（只剩真實的管理員）；沒有孤兒：`SELECT COUNT(*) FROM passkeys WHERE user_id NOT IN (SELECT id FROM users)` 等同類查詢為 0；`wrangler d1 time-travel info uniauth` 的新書籤抄進紀錄。
+
+### 9.8 公開關卡
+
+預發佈的自由到哪裡結束、由什麼條件決定，定義在 [12](12-launch-runbook.md) §8「公開上線關卡」。一句話：關卡之後 production 有真人資料，不再有破壞性演練、不再用測試標記區分資料。

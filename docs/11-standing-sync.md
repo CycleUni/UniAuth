@@ -105,7 +105,7 @@ BEGIN UPDATE users SET standing_version = standing_version + 1
 ```
 
 - **為什麼用 trigger 而不是在每個程式位置手動 `+1`**：要遞增的寫入點散在 `admin.ts`（lock／unlock）、`staff.ts`（grant／revoke／purge）、`school-verification.ts`（宣告、驗證、解除綁定、`stampPrompted`）、`school-review.ts`（批准、撤銷、`schoolPurgeStatements`）、`merge.ts`（搬 `user_schools`、複製同意）、`profile.ts`（刪除）、`passkeys.ts`、`consents.ts`，漏一個就是「看不到更新」。trigger 與寫入同一個語句、同一個交易，**不可能忘記**，也不改任何既有寫入程式。代價：一個 batch 內多次寫入會遞增多次（版本跳號，無妨：只要求單調）、每次多 1 列 `users` 寫入（發生在稀有動作上；`getStanding` 這類讀取不受影響）。
-- **未驗證**：D1 對 `CREATE TRIGGER`（含 `AFTER UPDATE OF … WHEN`、trigger 內更新同一張表）的支援與遞迴行為。miniflare 跑真實 SQLite 所以測試會過，但**正式 D1 必須在 staging 先套用並跑 §10 的測試**。若 D1 不接受，退路是在上述各寫入點的 batch 內加入一個共用的 `bumpStanding(env, userId)` 語句（`services/standing.ts` 匯出）並用 §10 的「寫入點盤點測試」鎖住。
+- **未驗證**：D1 對 `CREATE TRIGGER`（含 `AFTER UPDATE OF … WHEN`、trigger 內更新同一張表）的支援與遞迴行為。miniflare 跑真實 SQLite 所以測試會過，但**正式 D1 必須先在 production D1 的副本（04 §9.2）套用並跑 §10 的測試，再對 production 套用**。若 D1 不接受，退路是在上述各寫入點的 batch 內加入一個共用的 `bumpStanding(env, userId)` 語句（`services/standing.ts` 匯出）並用 §10 的「寫入點盤點測試」鎖住。
 - **`token_version`** 不觸發遞增：密碼變更、全部登出、鎖定都會改它（`profile.ts:207,254,412`、`users.ts:106`、`admin.ts:83,101`、刪除與合併），但 `tokenVersion` 隨快照一起送、以 `MAX` 套用；密碼變更沒有事件，產品在下一次 refresh 的 `getStanding` 看到。
 - 回填：新欄位預設 0，所有人從 0 開始，不需資料遷移。`0012_account_sanctions` 的 trigger 見 [08](08-account-boundary.md)：`AFTER INSERT` 與 `AFTER UPDATE OF lifted_at, expires_at ON account_sanctions` 同樣遞增 `NEW.user_id`。
 
@@ -512,7 +512,7 @@ C1→C2、C3。UniCou 的 `AUTH_BACKEND=uniauth` 切換任務（[09](09-performa
 | 讀取批次與寫入批次並行時版本與內容一致 | 本機單寫入者 SQLite 未見不一致（80 讀／40 寫）；**不能證明遠端 D1 的隔離**，未驗證 |
 | Queue 單則 128 KB 上限 | **本機無法驗證**（200 KB 也被接受）；以最大合理 payload（每個地區都有角色、學校與驗證）量測，遠小於上限 |
 | 重建表會丟觸發器；欄位換新（0008 手法）不丟 | **已驗證**，並有測試守住 15 個觸發器存在 |
-| 遠端（正式）D1 的觸發器行為 | **未驗證**：先在 staging 套用（04 §5.2） |
+| 遠端（正式）D1 的觸發器行為 | **未驗證**：先在 production D1 的副本套用（04 §9.2、§5.2） |
 
 ## 14. 沒有驗證的與風險
 

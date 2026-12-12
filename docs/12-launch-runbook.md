@@ -20,7 +20,7 @@
 
 **每次對遠端 D1 套 migration 之前**都做這兩件事（§5 會逐步引用）：
 
-- [ ] 匯出：`wrangler d1 export uniauth --remote --output backup-<UTC 時間>.sql`。預期：檔案產生且大小合理；`grep -c "CREATE TABLE" backup-*.sql` 不為 0。備份含個資，存在受控位置，不進 git。**（未驗證：repo 文件沒有寫過 `d1 export`／`time-travel` 指令，這是 wrangler 的標準功能，上線前先在 staging 的 D1 試一次。）**
+- [ ] 匯出：`wrangler d1 export uniauth --remote --output backup-<UTC 時間>.sql`。預期：檔案產生且大小合理；`grep -c "CREATE TABLE" backup-*.sql` 不為 0。備份含個資，存在受控位置，不進 git。**（未驗證：repo 文件沒有寫過 `d1 export`／`time-travel` 指令，這是 wrangler 的標準功能。第一次在 production 的 D1 試，唯讀，沒有風險；匯出檔含個資。）**
 - [ ] Time Travel 書籤：`wrangler d1 time-travel info uniauth`。預期：印出目前 bookmark／時間戳；**抄進切換紀錄**。還原指令是 `wrangler d1 time-travel restore uniauth --bookmark=<bookmark>`，但它是**整個資料庫回到那個時間點**，之後的所有寫入（含新註冊、密碼變更）都會消失；只在資料毀損時用，指揮官核可。
 
 各步驟的回滾方式：
@@ -40,45 +40,48 @@
 
 - [ ] 指揮官確認：以上「不可逆」項目都已知悉。
 
-## 2. Staging 建置
+## 2. 預發佈部署（直接用 production 資源，尚未公開）
 
-> staging 環境定義在 `api/wrangler.jsonc`、UniBooks `server/wrangler.jsonc`、UniCou `api/wrangler.jsonc` 的 `env.staging`；方案、主機名稱（**佔位**：`staging.cycleuni.com`、`staging.unibooks.app`、UniCou 的 workers.dev）、資源名稱與「staging 不能證明的事」寫在 [04](04-deployment.md) §9。**先確認主機名稱方案**（要在 `cycleuni.com` zone 加 proxied DNS 記錄）再往下。以下指令中的資源名稱都是 `-staging` 版；標 **（未驗證）** 的遠端指令沒有實跑過，只有各專案的 `wrangler deploy --dry-run --env staging` 實測通過。`ENVIRONMENT=staging` 與 production 一樣強制員工 passkey 規則（`staffPasskeyEnforced`），所以 §3.3 的員工 passkey 項目在 staging 是真的在驗。
+> **沒有 staging 環境**（使用者決定）。產品公開之前，部署與驗證都在 production 的網址與資源上用測試帳號做；方案、什麼可以做、什麼仍要保護、測試帳號命名與清理，寫在 [04](04-deployment.md) §9。這一節的資源都是**真的**（將來公開後繼續用的那一份），所以每一次對遠端 D1 套 migration 前都先做 §1 的匯出＋Time Travel 書籤。標 **（未驗證）** 的遠端指令沒有實跑過，只有三個專案的 `wrangler deploy --dry-run` 實測通過（2026-12-12）。三個專案的 `wrangler.jsonc` 都沒有 `env` 區塊。**前提（待使用者確認，§7 M5）：** UniBooks、UniCou 在 production 沒有需要保護的真人使用者，否則 `AUTH_BACKEND=uniauth` 的預發佈驗證不成立。
 
 - [ ] 子模組：`git submodule update --init`（`vendor/cycleuni-logo`；沒有它 `sync:brand` 會失敗）。預期：`git submodule status` 的 hash 前面沒有 `-`。
 - [ ] 依賴：`cd web && npm ci`；`cd ../admin && npm ci`；`cd ../api && npm ci`。
-- [ ] 檢查 `api/wrangler.jsonc` 的 `env.staging.vars`（**不是**頂層的 production `vars`）：`ENVIRONMENT=staging`、`SITE_ORIGIN`／`RP_ID` 與你確認的 staging 主機一致、`TURNSTILE_SITE_KEY`＝Cloudflare 公開測試金鑰 `1x00000000000000000000AA`（secret 用測試 secret；**測不到真 widget**，見 04 §9.1／§9.3 與 §3.4）、`GOOGLE_CLIENT_IDS`／`APPLE_*` 要測才填 staging 專用 client id（空＝關閉）、`MAILJET_SANDBOX=1`（資料庫有真實使用者或副本時**必須**維持 1；信件冒煙測試才暫時改 0，用完改回，§3.4）、`MAIL_SUPPORT` 無真信箱就留空（§7）。UniBooks／UniCou 的 `env.staging` 同理（placeholder：UniCou `SITE_ORIGIN` 的 `REPLACE_WITH_WORKERS_SUBDOMAIN`）。
-- [ ] staging 型建置：在 repo 根 `npm run build:staging`（= `UNIAUTH_PRODUCTION_BUILD=1` ＋ `UNIAUTH_BUILD_ENV=staging`，讀 `env.staging.vars`）。預期：成功，`verify:assets` 通過，且 `web/dist` 內嵌的是測試 site key（`grep -rl 1x00000000000000000000AA web/dist`）。守門驗證：把 `env.staging.vars.TURNSTILE_SITE_KEY` 暫時改成 `TODO_x` 再建，預期失敗，驗完改回（`npm run build:production` 仍讀頂層 production vars，上線當天才用）。
-- [ ] 建 R2（**未驗證**）：`wrangler r2 bucket create uniauth-student-ids-staging`。預期：成功。**私有檢查**：Dashboard → R2 → 該 bucket → Settings：沒有 Custom Domain、**Public Development URL（r2.dev）為 Disabled**。
-- [ ] 建 Queues（**未驗證**；**DLQ 必須先建**，否則綁了 `dead_letter_queue` 的 Worker 部署會失敗；主佇列可等首次部署自動建）：`wrangler queues create` 各一次：`uniauth-mail-staging`、`uniauth-mail-dlq-staging`、`uniauth-events-unibooks-staging`、`uniauth-events-unibooks-dlq-staging`、`uniauth-events-unicou-staging`、`uniauth-events-unicou-dlq-staging`，以及 UniCou 自己的 `unicou-push-dlq-staging`、`unicou-export-dlq-staging`。`wrangler queues list` 應看到它們。
-- [ ] 確認三個 DLQ 的 consumer 綁定（staging 版）：UniBooks `server/wrangler.jsonc` 的 `env.staging` 的 `uniauth-events-unibooks-staging` consumer 有 `"max_retries": 5` 與 `"dead_letter_queue": "uniauth-events-unibooks-dlq-staging"`，UniCou `api/wrangler.jsonc` 的 `env.staging` 的 `uniauth-events-unicou-staging` 有 `uniauth-events-unicou-dlq-staging`，UniAuth 的 mail consumer 有 `uniauth-mail-dlq-staging`；部署後在 Dashboard → Queues → 各佇列的 Consumers 看到 Dead letter queue 欄位。
+- [ ] 檢查 `api/wrangler.jsonc` 頂層 `vars`：`ENVIRONMENT=production`、`SITE_ORIGIN=https://cycleuni.com`、`RP_ID=cycleuni.com`（**公開後不能改**）、`TURNSTILE_SITE_KEY`＝**真的 widget** 的 site key（不是 Cloudflare 的測試金鑰）、`GOOGLE_CLIENT_IDS`／`APPLE_*`（04 §4）、`MAILJET_SANDBOX` **不設**（信是真的寄出，預發佈期間也是）、`MAIL_SUPPORT` 依 §7 的決定。UniBooks `server/wrangler.jsonc`、UniCou `api/wrangler.jsonc` 同理。
+- [ ] 建置：在 repo 根 `npm run build:production`。預期：成功，`verify:assets` 通過。守門驗證（一次）：把 `TURNSTILE_SITE_KEY` 暫時改成 `TODO_x` 再建，預期失敗，驗完改回。
+- [ ] 建 R2（**未驗證**）：`wrangler r2 bucket create uniauth-student-ids`。預期：成功。**私有檢查**：Dashboard → R2 → 該 bucket → Settings：沒有 Custom Domain、**Public Development URL（r2.dev）為 Disabled**。
+- [ ] 建 Queues（**未驗證**；**DLQ 必須先建**，否則綁了 `dead_letter_queue` 的 Worker 部署會失敗；主佇列可等首次部署自動建）：`wrangler queues create` 各一次：`uniauth-mail-dlq`、`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq`，以及 UniCou 自己的 `unicou-push-dlq`、`unicou-export-dlq`。`wrangler queues list` 應看到它們。
+- [ ] 確認三個 DLQ 的 consumer 綁定：UniBooks `server/wrangler.jsonc` 的 `uniauth-events-unibooks` consumer 有 `"max_retries": 5` 與 `"dead_letter_queue": "uniauth-events-unibooks-dlq"`，UniCou `api/wrangler.jsonc` 的 `uniauth-events-unicou` 有 `uniauth-events-unicou-dlq`，UniAuth 的 mail consumer 有 `uniauth-mail-dlq`；部署後在 Dashboard → Queues → 各佇列的 Consumers 看到 Dead letter queue 欄位。
 - [ ] KV 與 Durable Object 隨首次 `wrangler deploy` 依名稱建立（`UNIAUTH_KV`；`CodeStore` migration tag `v1`）。部署後 `wrangler kv namespace list` 看得到。
-- [ ] 部署前 dry run（**已實測通過**，2026-12-12）：`cd api && wrangler deploy --dry-run --env staging`。預期：列出 `-staging` 的 bindings（D1 `uniauth-staging`、KV、R2 `uniauth-student-ids-staging`、DO、3 個 queue producer、6 個 ratelimit）與 vars（`ENVIRONMENT="staging"`、`RP_ID="staging.cycleuni.com"`、`MAILJET_SANDBOX="1"`），2 條 `staging.cycleuni.com` route，無錯誤。UniBooks（`server/`）、UniCou（`api/`）同樣 `--dry-run --env staging`（UniCou 的 assets 目錄 `build/site` 沒建置時顯示 0 個檔案，不影響 dry run）。production 的 `wrangler deploy --dry-run` 內容與先前相同，只多一則「Multiple environments…」警告（`--env=""` 可消除）。
-- [ ] 密鑰（**未驗證**；逐個貼入，**不要用指令列參數帶值**）：`wrangler secret put SECRET_KEY --env staging`（≥32 字元隨機字串；`openssl rand -base64 48` 可產生，輸出不要留在終端紀錄）、`TURNSTILE_SECRET`（貼 Cloudflare 公開的測試 secret，見 04 §9.3）、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`，每個都加 `--env staging`。預期：`wrangler secret list --env staging` 列出這四個名稱。
-- [ ] `SECRET_KEY` 輪替演練（一次即可）：照 04 §8 在 staging 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。
-- [ ] 部署（**未驗證**）：`cd api && npm run deploy:first:staging`（= `wrangler deploy --env staging` 後 `wrangler d1 migrations apply UNIAUTH_DB --remote --env staging`）。**首次部署的順序與之後不同**；之後用 `npm run deploy:staging`（先 migrate 再 deploy）。預期：migration 0001–0013 全部 applied。再部署兩個產品（UniAuth staging 要先存在）：`cd UniBooks/server && npm run deploy:first:staging`、`cd UniCou/api && npm run deploy:first:staging`（細節與限制見 04 §9.4）。
-- [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `allowedOrigins`（含 `https://`、無結尾斜線；**用 staging 主機**：`https://staging.unibooks.app`、UniCou 的 workers.dev 來源，不是 production 的）、`googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 3 的規則。
+- [ ] 部署前 dry run（**已實測通過**，2026-12-12）：`cd api && wrangler deploy --dry-run`。預期：列出 production 的 bindings（D1 `uniauth`、KV、R2 `uniauth-student-ids`、DO、3 個 queue producer、6 個 ratelimit）與 vars（`ENVIRONMENT="production"`、`RP_ID="cycleuni.com"`），2 條 `cycleuni.com` route，無錯誤，沒有 `MAILJET_SANDBOX`。UniBooks（`server/`）、UniCou（`api/`）同樣 `--dry-run`（UniCou 的 assets 目錄 `build/site` 沒建置時顯示 0 個檔案，不影響 dry run）。
+- [ ] 密鑰（**未驗證**；逐個貼入，**不要用指令列參數帶值**）：`wrangler secret put SECRET_KEY`（≥32 字元隨機字串；`openssl rand -base64 48` 可產生，輸出不要留在終端紀錄）、`TURNSTILE_SECRET`（真 widget 的 secret）、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`。預期：`wrangler secret list` 列出這四個名稱。
+- [ ] 部署（**未驗證**）：`cd api && npm run deploy:first`（= `wrangler deploy` 後 `wrangler d1 migrations apply UNIAUTH_DB --remote`）。**首次部署的順序與之後不同**，且首次沒有舊資料所以沒有東西可備份；之後每次用 `npm run deploy`（先 migrate 再 deploy），**每次有新 migration 前先做 §1**。預期：migration 0001–0013 全部 applied。再部署兩個產品（UniAuth 要先存在；各產品的部署指令見各自文件）。
+- [ ] `SECRET_KEY` 輪替演練（**破壞性演練，只在 §8 公開關卡之前**；一次即可）：照 04 §8 在 production 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。演練完刪掉 `SECRET_KEY_PREVIOUS`，把結果寫進紀錄。
+- [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不帶測試標記，公開前不清）；其他測試帳號依 04 §9.3 命名（`uatest-`）並寫進切換紀錄的「測試資料清單」。
+- [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `allowedOrigins`（含 `https://`、無結尾斜線；**用 production 的產品網址**）、`googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 4 的規則。為測試加的額外項目（localhost 等）記進測試資料清單，§8 要移除。
 
-## 3. Staging 驗證
+## 3. 預發佈驗證（production，測試帳號）
+
+> 全部用 04 §9.3 的測試帳號，信箱只用你自己控制的。標 **破壞性** 的項目只能在 §8 公開關卡之前做，做完**當場恢復**並記進紀錄。這些驗證原本要在另一個環境做，現在直接在 production 做，所以 **RP_ID=cycleuni.com、真的 Turnstile widget、真的 Google／Apple、真的郵件**都在驗證範圍內（04 §9.5）。
 
 ### 3.1 資料庫與觸發器
 
-- [ ] 在 **D1 副本**上演練 migration：先把 production 匯出匯入一個新的 D1（`wrangler d1 export uniauth --remote --output prod-copy.sql`、`wrangler d1 create uniauth-copy`、`wrangler d1 execute uniauth-copy --remote --file prod-copy.sql`，**（未驗證）**），再 `wrangler d1 migrations apply <副本> --remote`。第一次部署（production 還沒有庫）則直接在 staging 全量套用。預期：0008–0013 全部成功、無錯誤。
-- [ ] 觸發器數量：`wrangler d1 execute <staging-db> --remote --command "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_standing%'"`。預期 **n = 15**。（04 §5.2：本機驗證過，遠端 D1 沒有驗證過，所以這項是**阻擋項**。）
+- [ ] 在 **D1 副本**上演練 migration：先把 production 匯出匯入一個新的 D1（`wrangler d1 export uniauth --remote --output prod-copy.sql`、`wrangler d1 create uniauth-copy`、`wrangler d1 execute uniauth-copy --remote --file prod-copy.sql`，**（未驗證）**），再 `wrangler d1 migrations apply <副本> --remote`。第一次部署（production 還沒有庫）則直接在 production 全量套用（空庫，§2 的部署）。預期：0008–0013 全部成功、無錯誤。
+- [ ] 觸發器數量：`wrangler d1 execute uniauth --remote --command "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_standing%'"`。預期 **n = 15**。（04 §5.2：本機驗證過，遠端 D1 沒有驗證過，所以這項是**阻擋項**。）
 - [ ] 寫入測試：挑一位測試使用者，`SELECT id, standing_version FROM users WHERE id='<測試 id>'` 記下 v；在管理後台對他做一次 `school_prompted_at` 或授予一個角色（例如 `POST /admin/staff`）；再查一次。預期：`standing_version` 增加（> v）。再對同一欄位做 no-op 更新，預期**不增加**。任一不符＝觸發器在遠端行為異常 → **停止**，走 §1 的 DROP TRIGGER 路線。
 
 ### 3.2 RPC 與事件
 
-- [ ] 部署 staging 版的 UniBooks、UniCou（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`，service binding 指向 staging 的 `uniauth`）。
+- [ ] 部署 production 版的 UniBooks、UniCou（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`，service binding 指向 `uniauth`；前提見 §2 開頭與 04 §9）。
 - [ ] Service-binding RPC 冒煙：從產品走註冊、密碼登入、Google 登入（真 token）、忘記密碼、改密碼；`/account/api` 的 `audit_events` 出現 `auth.login`。預期：全部成功、產品拿到 `standing`。
 - [ ] **5 MiB 學生證圖片**：用產品的學生證上傳（`submitStudentIdVerification`）送一張**剛好 ≤ 5 MiB**的 JPEG（例如 5,242,000 位元組）。預期：成功，`status:'pending'`，R2 有物件。再送 5 MiB + 1 位元組，預期 `school.errImageTooLarge`。再送副檔名與內容不符的檔案，預期 `school.errImageType`。**這一步要經過真的 service binding**（本機測試只驗了邏輯；跨 Worker 傳輸大 `Uint8Array` 的實際行為 **未驗證**）。
 - [ ] 審核端點讀圖：後台 `/admin/student-id-requests/{id}/image` 回得到圖；審核決定後 R2 物件消失、`SELECT COUNT(*) FROM student_id_requests WHERE image_key IS NOT NULL AND status != 'pending'` 為 0。
 - [ ] 事件端到端：對一位已在兩產品登入過的測試帳號，在 UniAuth 後台 (a) 授予／撤銷 `unibooks_admin` → UniBooks 收到 `staff.changed`（consumer log），鏡像的 `ua_staff` 更新；(b) 建立 `suspension` 制裁 → 產品鏡像 `ua_status='locked'`，產品請求回 403 `auth.errAccountDisabled` 且帶 `restriction`；(c) 解除 → 恢復。每一步都在秒級內反映（11 §2）。
 - [ ] 去重與重送：對同一事件重送兩次（或 `wrangler queues` 重新投遞），產品鏡像版本不倒退、不重複副作用。
-- [ ] `event_outbox` 重送：暫時讓某 events queue 的 consumer 不存在或拒收（**只在 staging**），觸發事件 → `SELECT COUNT(*) FROM event_outbox` 增加；恢復後 ≤ 10 分鐘（cron `*/10`）降回 0。
+- [ ] `event_outbox` 重送：暫時讓某 events queue 的 consumer 不存在或拒收（**破壞性，只在 §8 關卡之前**；做完恢復 consumer），觸發事件 → `SELECT COUNT(*) FROM event_outbox` 增加；恢復後 ≤ 10 分鐘（cron `*/10`）降回 0。
 
 ### 3.3 Passkey 與 Related Origins
 
-- [ ] `curl -s https://<staging 網域>/.well-known/webauthn`。預期：JSON `origins` 只含啟用中產品的 https 來源（≤ 5 個不同網域）、**不含** staging 自己；CDN 最長快取 5 分鐘，改了 `allowedOrigins` 要等。
+- [ ] `curl -s https://cycleuni.com/.well-known/webauthn`。預期：JSON `origins` 只含啟用中產品的 https 來源（≤ 5 個不同網域）、**不含** `cycleuni.com` 自己；CDN 最長快取 5 分鐘，改了 `allowedOrigins` 要等。
 - [ ] 在 **Safari 18+**（macOS／iOS）、**Chrome 128+**、**實體安全金鑰**（YubiKey 之類，跨平台）各做：在產品網站（非 `cycleuni.com` origin）用 passkey 登入一位 `passkey_required` 帳號。預期：成功；`PublicKeyCredential.getClientCapabilities()` 的 `relatedOrigins` 為 true。
 - [ ] **Firefox**（不支援 ROR）：同一帳號從產品網站登入。預期：產品登入頁顯示「用 CycleUni 登入」，導向 `https://<站>/api/v1/auth/uniauth/start?...&require=passkey` → UniAuth `/account/authorize` 頁做 passkey → 回到產品且帶 `role`。若未顯示或登入失敗 → 員工無法在 Firefox 登入（Flutter App 沒有這條路，見 §7）。
 - [ ] 帳號層規則：授予員工角色給**沒有 passkey** 的帳號，預期「休眠」（快照 roles 為空，`staff.dormant`）；註冊第一把 passkey 後生效且 `passkey_required=1`、舊 session 被撤銷；嘗試刪最後一把 passkey 被拒（`auth.errStaffPasskeyRequired`）。
@@ -86,11 +89,11 @@
 
 ### 3.4 信件、佇列、限流、Turnstile
 
-- [ ] 信件冒煙：**先把 `env.staging.vars.MAILJET_SANDBOX` 暫時改 `0` 並重新部署（只用你自己的測試帳號與信箱；資料庫若含 production 副本，絕對不要）**，測完改回 `1` 再部署。用真信箱走註冊（驗證信）與忘記密碼（重設信），分別寄到 Gmail、Outlook、校園信箱。預期：收件匣（非垃圾信）、連結為 `https://staging.cycleuni.com/...`（staging 的 `SITE_ORIGIN`；**production 的連結 `https://cycleuni.com/...` 要到步驟 5 才能看到**）、寄件者 `account@cycleuni.com`、顯示名稱 `CycleUni (staging)`。在收到的信「顯示原始郵件」確認 `spf=pass`、`dkim=pass`、`dmarc=pass`。
-- [ ] 郵件佇列退避與 DLQ：**只在 staging** 暫時移除 `MAILJET_API_KEY`，寄一封 → 訊息重試（退避至多 1 小時、共 5 次）後進 `uniauth-mail-dlq`（等待太久時改看 `wrangler queues` 的 backlog／retry 計數，不必等滿）；補回密鑰後重試即寄出（04 §3）。
+- [ ] 信件冒煙（**信是真的寄出**，production 沒有 sandbox；只用你自己的測試帳號與信箱）：用真信箱走註冊（驗證信）與忘記密碼（重設信），分別寄到 Gmail、Outlook、校園信箱。預期：收件匣（非垃圾信）、連結為 `https://cycleuni.com/...`、寄件者 `account@cycleuni.com`、顯示名稱 `CycleUni`。在收到的信「顯示原始郵件」確認 `spf=pass`、`dkim=pass`、`dmarc=pass`。
+- [ ] 郵件佇列退避與 DLQ：**破壞性，只在 §8 關卡之前**：用測試帳號、暫時移除 `MAILJET_API_KEY`，寄一封 → 訊息重試（退避至多 1 小時、共 5 次）後進 `uniauth-mail-dlq`（等待太久時改看 `wrangler queues` 的 backlog／retry 計數，不必等滿）；補回密鑰後重試即寄出（04 §3）。
 - [ ] 三個佇列各確認一次有訊息被消費：mail（上一項）、events-unibooks、events-unicou（§3.2）。三個 DLQ 的深度在驗證結束時為 0（`uniauth-mail-dlq`、`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq`）。
 - [ ] 限流 sanity：對一個用 `UNIAUTH_LIMIT_10_PER_MIN` 的端點（例如 `services/limits.ts` 的郵件頻率）一分鐘內連打 > 10 次。預期：超額回 **429 `common.errThrottled`**，下一分鐘恢復。用 `UNIAUTH_LOGIN_IP_LIMIT`（6000/分）不需壓測，只確認校園 NAT 場景下單 IP 登入不會誤擋（以文件數字為準）。
-- [ ] Turnstile 真 widget：**staging 用 Cloudflare 的測試金鑰（永遠通過），這一項在 staging 預設驗不到**。要在 staging 驗：為 staging 主機另建一個真 widget（hostname 含 `staging.cycleuni.com`、`staging.unibooks.app`、UniCou staging 網域），把 UniAuth、UniBooks、UniCou 的 staging site key／secret 都換成它，再做以下；否則本項改到 production 步驟 5 用測試帳號做，並在紀錄標「staging 未驗」。在託管頁**與**產品網域各做一次註冊或登入，widget 為真實挑戰。預期：兩邊都成功；若產品側回 `auth.errTurnstileFailed` ＝ widget 沒有共用同一組 key/secret（04 §5.3）。
+- [ ] Turnstile 真 widget（production 用的就是真的）：在託管頁（`cycleuni.com/account`）**與**產品網域（`unibooks.app`、UniCou 的 production 網址）各做一次註冊或登入，widget 為真實挑戰。預期：三邊都成功；若產品側回 `auth.errTurnstileFailed` ＝ widget 沒有共用同一組 key/secret，或 widget 的 hostname 清單少了某個網域（04 §5.3）。
 
 ### 3.5 自動檢查與效能
 
@@ -102,7 +105,7 @@
 
 - [ ] 匯出 UniBooks users（03 步驟 1）：`wrangler d1 execute <unibooks-db> --remote --json --command "SELECT * FROM users" > users.json`。
 - [ ] 產生 SQL 與報告：`node api/scripts/migrate-unibooks.mjs users.json import.sql`。預期：結束碼 0（有錯誤為 1，修來源資料重跑）；報告的 `pending`、`productDisabled`、`productBanned`、`skipped`、`passkey-owners` 都有數字。
-- [ ] 套到 D1 **副本／staging**：`wrangler d1 execute <副本> --remote --file import.sql`。預期：成功。
+- [ ] 套到 D1 **副本**（04 §9.2 的 `uniauth-copy`，沒有 Worker 綁定；不是 live 的 `uniauth`）：`wrangler d1 execute <副本> --remote --file import.sql`。預期：成功。
 - [ ] **筆數對帳**（每項寫進紀錄，差異必須能被報告解釋）：UniBooks `SELECT COUNT(*) FROM users` ＝ UniAuth `users` 新增數 ＋ 報告 `skipped`（合併後退役列、重複／格式錯誤 email）＋ 已刪除但匿名化匯入者（確認口徑，03 規則表）。另對：`user_identities`（provider='google'）數 ＝ UniBooks 有 `google_id` 者；`user_products`（unibooks）＝ 匯入使用者數。
 - [ ] **`is_active` 修正檢查（08 §C.4 第 4 點）**：匯入工具已修正（`is_active=0` 一律匯入為 1），但**如果 production 的 UniAuth 曾用舊邏輯匯入過**（**未驗證是否發生**），就有人被錯誤鎖定，而 **migration 0012 會把所有 `is_active=0`、未刪除的帳號回填成 `security_lock`**（`0012_account_sanctions.sql` 的 `INSERT … WHERE is_active = 0`），之後這些人就是「有處分的人」而不是單純資料錯誤。因此**在套 0012 之前**：
   - [ ] 查 UniAuth：`SELECT id, email FROM users WHERE is_active = 0 AND deleted_at IS NULL`。預期：空，或每一筆都能說出是**真的**平台鎖定（有 `admin.user_locked` 稽核列：`SELECT 1 FROM audit_events WHERE action='admin.user_locked' AND target_id=<id>`）。
@@ -118,6 +121,8 @@
 
 ## 5. Production 切換（依序；每步一個停止條件）
 
+**步驟 3（匯入真實資料）以後只能在 §8 公開關卡通過之後做**；步驟 0–2 在預發佈期間已做過或可重做。
+
 通用規則：每步開始前確認上一步的 **Go** 條件；任何 **Stop** 條件成立，先回滾**本步**再通知指揮官，不要硬往下走。每次 D1 migration 前都先做 §1 的匯出＋書籤。
 
 **步驟 0：凍結與基準**
@@ -128,12 +133,14 @@
 **步驟 1：UniAuth migration（0008–0013）**
 - [ ] §1 的匯出＋Time Travel 書籤（抄進紀錄）。
 - [ ] 若 production 的 UniAuth 已有資料：確認 §4 的 `is_active` 修正已完成（0012 的回填不可事後撤銷成「沒發生過」）。
+- 預發佈已做過：production 的 UniAuth 在 §2 就已 migrate 並部署。此步只處理**自那之後新增的 migration**（照上一項先備份）與重新驗證；沒有新 migration 就只做觸發器檢查。
 - [ ] 若是第一次建庫：`cd api && npm run migrate:remote`（首次建庫也一樣；順序見 §2「部署」）。預期：列出 applied 的 migration，無錯誤。
 - [ ] 觸發器：同 §3.1 的 `SELECT COUNT(*)…` 在 **production** 重跑。預期 15；再用測試帳號做一次寫入測試（`standing_version` 增加）。
 - Go：15 個觸發器、寫入測試通過。Stop：數量不符或不 bump → 走 `DROP TRIGGER` migration 與 `bumpStanding` 後備（需要程式改動），**不要繼續**。
 
 **步驟 2：部署 UniAuth**
 - [ ] repo 根 `npm run build:production`，然後 `cd api && wrangler deploy`（`npm run deploy` 會先 migrate 再 deploy，步驟 1 已做就等同）。預期：route 兩條生效。
+- 預發佈已部署過：此步只在程式有變時重新 `build:production` 與 `wrangler deploy`，其餘照下一項重驗。
 - [ ] 驗證：`curl -I https://cycleuni.com/account` 200；`/account/admin` 回應有**兩份** CSP（04 §5.6）；`curl https://cycleuni.com/.well-known/webauthn` 有輸出（可能還是空 origins，client 登記後才有）；用平台管理員的 passkey 登入 `/account/admin` 成功。
 - [ ] 密鑰與變數：`wrangler secret list` 有 `SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`；`vars` 的 `SECRET_KEY_ID`、`ENVIRONMENT=production`、`UA_STANDING`（見下）。
 - [ ] UniAuth 的 `UA_STANDING`：這是加法，舊產品對快照與新事件型別無感（11 §11 步驟 1），可直接 `mirror`；若想最保守先用 `legacy`，之後再切。
@@ -150,7 +157,7 @@
 - [ ] **`redirectUris` 是整個陣列取代**（UniCou 06 §13.3：沒送的欄位才保留原值）。送出時一定要包含**現有的全部項目**再加新的：
   - `PATCH /admin/clients/unibooks`，`{"redirectUris":[…現有…, "https://<UniBooks 網站 origin>/api/v1/auth/uniauth/callback"]}`（路徑依 UniBooks `docs/uniauth-staff.md` 〈Passkey and the hosted page〉）
   - `PATCH /admin/clients/unicou`，`{"redirectUris":[…現有…, "https://<UniCou 網站 origin>/api/v1/auth/uniauth/callback"]}`
-  - 每條須 https（localhost／127.0.0.1 才可 http）、不含 `#`、一個 client 最多 20 條。每個環境（production、staging）各一條。
+  - 每條須 https（localhost／127.0.0.1 才可 http）、不含 `#`、一個 client 最多 20 條。只登記 production 的 callback；測試用的 localhost 項目公開前移除（§8）。
 - [ ] 同時設 `allowedOrigins`、`googleAudiences`、`appleAudiences`（04 §4、§5.1）。
 - [ ] 再 `GET /admin/clients`，與抄錄對照：原有項目全在、新項目已加。`curl https://cycleuni.com/.well-known/webauthn` 現在含產品 origin。
 - Go：GET 對照無遺漏。Stop：少了舊項目 → 立刻用抄錄的值 PATCH 回去。
@@ -158,6 +165,7 @@
 **步驟 5：部署產品（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`）**
 - [ ] 先確認產品的 consumer 已綁 `uniauth-events-unibooks`／`uniauth-events-unicou`（含 §2 的 DLQ 綁定）。
 - [ ] 先**用 `AUTH_BACKEND=local` 部署**產品新版本（UniBooks uniauth-staff 〈Cutover order〉3；套產品自己的鏡像 migration：UniBooks `0015_ua_standing`、UniCou `0003_ua_standing`，**產品也要先做 D1 備份與書籤**）。確認一切如舊。
+- 若 §3.2 已把產品設為 `AUTH_BACKEND=uniauth`（預發佈，沒有真人使用者的前提），這裡不再先 `local` 部署；改為確認設定、確認匯入（步驟 3）之後產品能以匯入的使用者登入。
 - [ ] 再把 `AUTH_BACKEND` 改成 `uniauth`、`UA_STANDING` 維持 `legacy`，重新部署。UniBooks 退出維護模式。UniCou：`GET /api/v1/config` 的 `uniauth_hosted` 為 `true`。
 - [ ] 寄通知給 `passkey-owners` 清單（原本開啟 UniBooks passkey 二次驗證的人需重新新增 passkey）。
 - Go：一般使用者可密碼／Google 登入；`audit_events` 有 `auth.login`。Stop：`auth.login_failed` 異常飆升、5xx → 產品 `AUTH_BACKEND` 改回 `local`（資料與本地列未動）。
@@ -207,7 +215,7 @@
 - [ ] **`MAIL_SUPPORT`（待使用者決定）**：現在是空字串。**程式已能處理空值**：信件頁尾整行省略（空、空白、未設行為相同，`api/test/mail.test.ts` 驗證三種語言都沒有殘留的「有查詢？」或 `mailto:`），不會編造地址。要決定的是：上線時有沒有一個真的客服信箱？有 → 設 `MAIL_SUPPORT` 並重新部署；沒有 → 維持空，並知道以下三處**沒有任何聯絡管道**：(1) 所有帳號信件頁尾；(2) 制裁訊息：`web/src/i18n/*` 的 `restrictedLock` 寫「請聯絡客服」，但沒有給地址；(3) 申訴：見下一項。（docs/05 §17 第 4 點同一個問題。）**不要編造地址。**
 - [ ] **申訴的聯絡方式（現況與文件不符，待使用者決定）**：08 C2 決定「申訴只提供聯絡方式」。**程式裡只有每筆制裁可選填的 `appeal_url`（https，`account_sanctions.appeal_url`，`services/sanctions.ts` 的 `appealUrl`）**，託管頁在有值時顯示申訴連結（`web/src/lib/restriction.ts`）；**沒有**「`appeal_url` 空時用 client 的預設 email」這回事（`clients` 沒有這個欄位，舊版本這一項寫的是推測）。所以沒有 `appealUrl` 的制裁，被處分的人看不到任何聯絡方式。需要決定：(a) 每次建立制裁都由員工填 `appealUrl`（例如客服表單網址）；(b) 或上線前加一個預設申訴連結／信箱的設定（要改程式）；(c) 搭配 `MAIL_SUPPORT` 的決定。
 - [ ] **Flutter App 的員工託管登入沒做**（UniCou 06 §13.6）：員工在 production 只能用 Web 後台；App 內 admin 功能暫不可用。須告知相關人員。
-- [ ] **管理後台的制裁畫面與託管頁的限制文字、`require=passkey` 步驟**：[11](11-standing-sync.md) §15 與近期 commit（`79c0034`、`cc5f5fc`）已記為完成。上線前仍要在實際 staging 環境逐項點過一遍（建立／解除制裁、被處分帳號登入看到的文字與申訴連結、員工走 `require=passkey`）；缺漏的以 API（`POST /admin/users/{id}/sanctions` 等，需 `users.ban`／`users.lock`）代替並限定操作人。
+- [ ] **管理後台的制裁畫面與託管頁的限制文字、`require=passkey` 步驟**：[11](11-standing-sync.md) §15 與近期 commit（`79c0034`、`cc5f5fc`）已記為完成。上線前仍要在 production 用測試帳號逐項點過一遍（§3，公開關卡之前）（建立／解除制裁、被處分帳號登入看到的文字與申訴連結、員工走 `require=passkey`）；缺漏的以 API（`POST /admin/users/{id}/sanctions` 等，需 `users.ban`／`users.lock`）代替並限定操作人。
 - [ ] 登記後續追蹤（不阻擋上線）：
   - 密碼雜湊目前是 PBKDF2-SHA256 10 萬次（01 §0 約定：格式帶 `iter`，可據以判斷何時 rehash）；評估 Argon2 或提高迭代數。
   - 全域限流器：目前限流是 Cloudflare ratelimit binding（每 colo、近似），沒有全域精確限流。
@@ -234,9 +242,34 @@
 | M2 | 申訴的聯絡方式 | 08 C2：只提供聯絡方式 | **部分是** | 見上方 §7 該項：只有制裁的選填 `appealUrl`，沒有預設聯絡方式 |
 | M3 | 「email 雜湊擋重新註冊」要不要做 | 法務同意才做 | **是（沒做）** | `banned_email_hashes`、`SANCTION_HASH_KEY` 不存在（11 §15）；隱私權文字不得提雜湊保留（[13](13-privacy-text-gaps.md)） |
 | M4 | 法務：處分保留 2 年、`internal_note`、刪帳後仍保留處分 | — | **是（已實作 2 年）** | `services/sanctions.ts` 的 `SANCTION_RETENTION`（2 × 365 天）與每日 cron `purgeEndedSanctions`（`index.ts`）；書面意見未取得前，隱私文字不得發布該功能 |
-| M5 | staging 的主機名稱方案 | — | **是（佔位）** | 04 §9.1 的 `staging.cycleuni.com`／`staging.unibooks.app`／workers.dev 是我提出的佔位，`env.staging` 已照此寫 |
-| M6 | 是否為 staging 另建真的 Turnstile widget | — | **否** | 不建則 §3.4 的真 widget 項目改在 production 驗（04 §9.1） |
+| M5 | 預發佈方案的前提：UniBooks／UniCou 在 production 沒有需要保護的真人使用者；UniCou 的 production 網址 | — | **是（前提）** | 沒有 staging（使用者決定，04 §9）；預發佈驗證把產品的 `AUTH_BACKEND` 設成 `uniauth`，若 `unibooks.app` 實際已有真人在用就不成立。UniCou `SITE_ORIGIN` 目前是空字串，尚無網域 |
+| M6 | 測試帳號命名方案（`uatest-`）與審計列清理策略 | — | **是（佔位）** | 04 §9.3、§9.7 是我提出的方案：email 含 `uatest-`、顯示名稱 `[TEST]`、關卡前刪 `at < 關卡時間` 的全部審計列。請確認或改掉 |
 
 另外 [05](05-web-design.md) §17 還有幾項設計待決（zh-HK 條款頁、主題切換等），與上線順序無關，這裡不重複。
 
 - [ ] 上線後第 1、7、30 天各做一次回顧：DLQ、`event_outbox`、`auth.login_failed`、`[cron] … failed`、mismatch，並把結果寫進切換紀錄。
+
+## 8. 公開上線關卡（預發佈自由的終點）
+
+沒有 staging，所以預發佈期間 production 就是試驗場，這是合理的**只因為**還沒有真人資料。**關卡**是那個界線：通過之後 production 上會有真人的資料（§5 步驟 3 匯入真實使用者）與公開流量，預發佈的自由全部結束。**關卡時間**＝開始執行下面第 4 項的時間（epoch 毫秒，記進切換紀錄；04 §9.7 的審計列清理用它當分界）。全部勾完且切換指揮簽核＝**通過**；任一項 Stop＝**不通過**，不得進 §5 步驟 3。
+
+- [ ] **1. 破壞性演練已完成且全部恢復。** 切換紀錄的「測試資料清單」逐項有「已恢復」：郵件重試與 DLQ（§3.4）、`event_outbox` 重送（§3.2）、`SECRET_KEY` 輪替（§2）、`wrangler rollback` 演練（若做了）。驗證：`wrangler secret list` 有 `SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`，**沒有** `SECRET_KEY_PREVIOUS`；三個 DLQ 的 consumer 綁定都在（§2）。Go：全部恢復。Stop：任一項沒恢復或沒記錄。
+- [ ] **2. 設定定案。** `ENVIRONMENT=production`、`RP_ID=cycleuni.com`（此後**不能改**，改了所有 passkey 失效）、`MAILJET_SANDBOX` 未設、`TURNSTILE_SITE_KEY` 是真 widget 且 `npm run build:production` 通過。`/.well-known/webauthn` 的 origins 只有正式產品網域。Go：全部符合。Stop：任何一項不是正式值。
+- [ ] **3. 備份與書籤。** 清理之前做 §1 的匯出＋Time Travel 書籤，檔名與書籤抄進紀錄。Go：檔案存在、書籤有。Stop：做不出備份。
+- [ ] **4. 測試資料已清理（04 §9.7）。** 先在 D1 副本整套跑過，再對 production 執行：測試帳號與其 `account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`、`merge_requests`、審計列、`mail_sent`、`event_outbox`、測試 R2 物件、測試 client 的 `redirectUris`／`allowedOrigins` 項目，以及產品端的測試使用者與資料。Go：`SELECT COUNT(*) FROM users WHERE email LIKE '%uatest-%'` 為 0；`users`、`staff_roles`、`user_products` 的筆數等於預期（只剩真實管理員）；`GET /admin/clients` 只剩正式項目；`student_id_requests WHERE image_key IS NOT NULL` 與 R2 物件逐一對得上（沒有孤兒）。Stop：有殘留或筆數無法解釋。
+- [ ] **5. 佇列乾淨。** 三個 DLQ 深度為 0、`SELECT COUNT(*) FROM event_outbox` 為 0（cron 之後再看一次）。Go／Stop：同上。
+- [ ] **6. 資料匯入演練通過。** §4 在 D1 副本上完成，筆數對帳每項有數字且差異可解釋、員工角色對帳無遺漏；副本與匯出檔已刪（04 §9.2）。Go：全部吻合。Stop：差異無法解釋。
+- [ ] **7. 警報與值班。** §6 的「Worker 錯誤率」「Queues 積壓」通知規則已設且有收件人（規則名稱記進紀錄），值班表已建（切換日與其後 7 天）。Go：規則名稱在紀錄中且試發過一次通知。Stop：沒有任何警報（目前 repo 沒有警報設定，§6）。
+- [ ] **8. 法務與文字（§7）完成。** 對制裁保留 2 年的書面意見已收到；About 的隱私權聲明依 [13](13-privacy-text-gaps.md) 補齊並發布；`MAIL_SUPPORT` 與申訴聯絡方式（M1、M2）已決定，或明確記錄「接受目前沒有聯絡管道」。Go：書面意見在手、文字已發布。Stop：書面意見未取得 → 隱私文字不得發布該功能，且**不得對真人使用制裁功能**；其餘項目可決定是否繼續。
+- [ ] **9. 程式與版本凍結。** UniAuth、UniBooks、UniCou 都在乾淨的 commit 上且各自檢查／測試通過（§0），三個 commit hash 記下，實際部署的就是這三個。Go：hash 對得上。Stop：部署的與記錄的不同。
+- [ ] **10. 簽核。** 切換指揮在紀錄寫下「關卡通過」與關卡時間。
+
+**關卡之後不再允許：**
+
+| 終止的事 | 之後怎麼做 |
+| --- | --- |
+| 破壞性演練（移除密鑰、讓 consumer 消失、輪替演練、壓測、`wrangler rollback` 演練） | 想驗就回到副本（04 §9.2）；production 只做 §5 與 §6 列出的步驟，每步有 Go／Stop |
+| 新增測試帳號、用測試標記區分資料 | 冒煙測試只用你自己的真實帳號；真的必須另建測試帳號時，當日用完立刻刪除並記進紀錄 |
+| 直接對 production D1 試驗性寫入 | 一律先在副本上跑，再對 production 套用，並先匯出＋書籤（§1） |
+| 在 production 暫時改設定（`MAILJET_SANDBOX`、關閉檢查）試試看 | 沒有這種選項：信是真的，改設定要有書面理由與回復步驟 |
+| 用 `uatest-` 之外的方式猜測哪些列是測試資料 | 沒有了：關卡後 production 裡的每一列都視為真人資料 |
