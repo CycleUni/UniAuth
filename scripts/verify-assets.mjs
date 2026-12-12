@@ -15,25 +15,6 @@ if (first !== JSON.stringify(['/account/api/*', '/.well-known/webauthn'])) probl
 if (wrangler.minify !== true) problems.push('wrangler.jsonc: minify must be true');
 if (wrangler.assets?.not_found_handling !== '404-page') problems.push('assets.not_found_handling must stay "404-page" (served without the Worker; "single-page-application" would too, but changes the 404 contract)');
 
-// The staging environment (api/wrangler.jsonc env.staging) must serve the same way and must never share a resource with production:
-// wrangler does not inherit bindings into an environment, so a name copied without its "-staging" suffix would point staging at production data.
-const staging = wrangler.env?.staging;
-if (staging) {
-  if (JSON.stringify(staging.assets?.run_worker_first) !== JSON.stringify(wrangler.assets?.run_worker_first)) problems.push('env.staging.assets.run_worker_first must equal the production one');
-  if (staging.assets?.not_found_handling !== '404-page') problems.push('env.staging.assets.not_found_handling must be "404-page"');
-  if (staging.vars?.ENVIRONMENT !== 'staging') problems.push('env.staging.vars.ENVIRONMENT must be "staging"');
-  const names = [
-    ...(staging.d1_databases ?? []).map((d) => d.database_name),
-    ...(staging.r2_buckets ?? []).map((b) => b.bucket_name),
-    ...(staging.queues?.producers ?? []).map((q) => q.queue),
-    ...(staging.queues?.consumers ?? []).flatMap((q) => [q.queue, q.dead_letter_queue].filter(Boolean)),
-  ];
-  for (const n of names) if (!String(n).endsWith('-staging')) problems.push(`env.staging resource "${n}" must end in "-staging" (never share a resource with production)`);
-  const prodIds = new Set((wrangler.ratelimits ?? []).map((r) => r.namespace_id));
-  for (const r of staging.ratelimits ?? []) if (prodIds.has(r.namespace_id)) problems.push(`env.staging ratelimit ${r.name} reuses production namespace_id ${r.namespace_id}`);
-  if (staging.name !== `${wrangler.name}-staging`) problems.push(`env.staging.name must be "${wrangler.name}-staging"`);
-}
-
 if (!existsSync(new URL('web/dist/404.html', root))) problems.push('web/dist/404.html is missing: "404-page" would answer unknown /account/* URLs with an empty 404');
 
 let headers = existsSync(new URL('web/dist/_headers', root)) ? readFileSync(new URL('web/dist/_headers', root), 'utf8') : '';

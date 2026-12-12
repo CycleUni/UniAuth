@@ -6,7 +6,7 @@ import type { Grant, Permission, Scope } from './services/staff';
 
 /** Worker environment. Binding names: UNIAUTH_* (see wrangler.jsonc). */
 export interface Env {
-  ENVIRONMENT: 'production' | 'staging' | 'development' | 'test';
+  ENVIRONMENT: 'production' | 'development' | 'test';
   SITE_ORIGIN: string;
   /**
    * Rollout switch for docs/11-standing-sync.md. 'mirror' (default): events carry the standing snapshot and the new event types are sent.

@@ -3,7 +3,7 @@
  * Workers pool provides (workerd's D1 simulator on real SQLite). It uses scratch tables so it does not depend on the real
  * triggers (those have their own tests in standing-version.test.ts).
  *
- * What this can NOT show: production D1 (a remote service). The same statements must be applied to a staging D1 once; see docs/04.
+ * What this can NOT show: production D1 (a remote service). The same statements must be applied once to a copy of the production D1 (export/import, never the live database); see docs/04 section 9.
  */
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';

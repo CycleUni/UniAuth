@@ -153,7 +153,5 @@ describe('administration', () => {
     const res = await app.request(`${API}/admin/clients`, { headers: { Cookie: cookie } }, prod);
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: { code: 'auth.errSecondFactorRequired' } });
-    const staging = await app.request(`${API}/admin/clients`, { headers: { Cookie: cookie } }, { ...env, ENVIRONMENT: 'staging' });
-    expect(staging.status).toBe(403);
   });
 });

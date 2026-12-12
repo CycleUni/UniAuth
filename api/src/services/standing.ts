@@ -82,7 +82,7 @@ export interface ClientTerms {
 export interface StandingRaw {
   at: number;
   userId: string;
-  /** Whether dormancy applies (production and staging, lib/environment.ts; docs/08 A1). */
+  /** Whether dormancy applies (production only, lib/environment.ts; docs/08 A1). */
   production: boolean;
   user: UserRow | null;
   roles: RoleRow[];

@@ -91,25 +91,27 @@ describe('authorize(require=passkey)', () => {
   });
 });
 
-describe('staging enforces the staff passkey rules like production (lib/environment.ts)', () => {
-  const staging = () => ({ ...env, ENVIRONMENT: 'staging' as const }) as typeof env;
+describe('staffPasskeyEnforced (lib/environment.ts): one switch for every staff passkey rule', () => {
+  const prod = () => ({ ...env, ENVIRONMENT: 'production' as const }) as typeof env;
 
-  it('only development and test are exempt', () => {
-    expect((['production', 'staging', 'development', 'test'] as const).map((ENVIRONMENT) => staffPasskeyEnforced({ ENVIRONMENT }))).toEqual(
-      [true, true, false, false],
-    );
+  it('only production enforces; development and test are exempt', () => {
+    expect((['production', 'development', 'test'] as const).map((ENVIRONMENT) => staffPasskeyEnforced({ ENVIRONMENT }))).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 
   it('keeps the last passkey and the requirement of a staff member, and makes a passkey-less one dormant', async () => {
-    const stg = staging();
+    const p = prod();
     const s = await person();
     await putRole(s, 'unibooks_staff', 'region', 'TW');
     const k = await putPasskey(s);
-    await expect(deletePasskeyFor(stg, s, k)).rejects.toMatchObject({ code: 'auth.errStaffPasskeyRequired' });
-    await expect(setPasskeyRequired(stg, sess(s), false)).rejects.toMatchObject({ code: 'auth.errStaffPasskeyRequired' });
+    await expect(deletePasskeyFor(p, s, k)).rejects.toMatchObject({ code: 'auth.errStaffPasskeyRequired' });
+    await expect(setPasskeyRequired(p, sess(s), false)).rejects.toMatchObject({ code: 'auth.errStaffPasskeyRequired' });
 
     const d = await person();
     await putRole(d, 'unibooks_staff', 'region', 'TW');
-    expect(data(await booksIn(stg).getStaffScopes({ userId: d }))).toMatchObject({ roles: [], dormant: true });
+    expect(data(await booksIn(p).getStaffScopes({ userId: d }))).toMatchObject({ roles: [], dormant: true });
   });
 });

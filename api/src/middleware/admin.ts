@@ -7,7 +7,7 @@ import { requireSession } from './session';
 
 /**
  * Every /admin/* request: a session, then the person's grants read from D1 NOW (no cache: a revoked role stops working at once),
- * at least one UniAuth admin permission, and in production and staging a passkey in the session for ALL staff, not only platform admins.
+ * at least one UniAuth admin permission, and in production a passkey in the session for ALL staff, not only platform admins.
  * Not being staff is answered before the passkey question so an ordinary account learns nothing.
  */
 export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
