@@ -9,7 +9,7 @@
 這些會影響文案能不能這樣寫，請在法務看稿前先決定：
 
 1. **「email 雜湊擋重新註冊」沒有做。** `banned_email_hashes`、`SANCTION_HASH_KEY` 都不存在（[11](11-standing-sync.md) §15）。08 §D.4 的建議文案裡「保留電子郵件雜湊最長 1 年」那一句**目前是不實的**，**不得**寫進隱私權聲明。若日後要做，才加（見 §6）。
-2. **「處分結束後保留 2 年」只涵蓋已結束的處分。** 每日 cron 只刪 `lifted_at IS NOT NULL AND lifted_at < 現在 − 2 年` 的列（`services/sanctions.ts` `purgeEndedSanctions`，`SANCTION_RETENTION = 2 × 365 天`）。**沒有結束日的 `ban`（永久停權）永遠不會被刪**，包含使用者之後刪除帳號的情況（帳號是軟刪除，處分列仍指向該列，`services/profile.ts` `deleteAccount` 沒有碰 `account_sanctions`）。到期的 `suspension` 會被結算成 `lifted_at = expires_at`，之後 2 年刪除。文案必須如實寫，或由使用者決定要不要改程式（例如永久停權也設上限）。
+2. **「處分結束後保留 2 年」只涵蓋已結束的處分。** 每日 cron 只刪 `lifted_at IS NOT NULL AND lifted_at < 現在 − 2 年` 的列（`services/sanctions.ts` `purgeEndedSanctions`，`SANCTION_RETENTION = 2 × 365 天`）。**沒有結束日的 `ban`（永久停權）永遠不會被刪**，包含使用者之後刪除帳號的情況（帳號是軟刪除，處分列仍指向該列；`services/profile.ts` `deleteAccount` **有意**不碰 `account_sanctions`，決定見 [08](08-account-boundary.md) P2）。到期的 `suspension` 會被結算成 `lifted_at = expires_at`，之後 2 年刪除。文案必須如實寫，或由使用者決定要不要改程式（例如永久停權也設上限）。
 3. **內部備註的可見範圍比 08 §D.4 寫的更窄。** 08 寫「`users.read` 以上員工可見」；程式實際是：能呼叫 `GET /admin/users/:id/sanctions` 的 `users.read` 持有者，**只有同時持有 `users.ban` 或 `users.lock` 才看得到 `internalNote`**，其餘為 `null`（`routes/admin.ts`）。文案以程式為準（更嚴格）。`users.lock_reason` 曾把內部備註前 200 字複製出來、讓 `users.read` 持有者在 `GET /admin/users/:id` 看到（已修正）：該欄現在只存原因代碼（列舉值），遷移 `0014` 清除舊資料，備註只存在 `account_sanctions.internal_note`；刪帳時 `lock_reason` 也清為 NULL。
 
 ## 1. 處分（停權／暫停／安全鎖定）
@@ -66,7 +66,8 @@
 - 申請**列**（`student_id_requests`）：`rejected`／`cancelled` 且圖已刪的列，在最後更新後 **365 天**刪除（`DECIDED_ROW_RETENTION`，**含已拒絕與已取消**）。
 - 已核准的申請列與驗證列（`school_verifications`）：保留到帳號刪除。但驗證**失效**（解除綁定、被撤銷、過期未續）滿 **90 天**（`INACTIVE_PII_RETENTION`）後，校園信箱、學號與撤銷原因被清空；已核准申請的學號在驗證不再持有同一學號時改為 `cleared:<id>`（`clearInactivePii`）。
 - 刪除帳號時：校園信箱、學號、驗證與申請一併清除、照片物件刪除（`schoolPurgeStatements`、`deleteStudentIdObjects`）。
-- 校園信箱與學號**不會**出現在給產品的批次或事件裡（[11](11-standing-sync.md) §14 的已做決定）；產品只拿到驗證狀態與學校。
+- 校園信箱與學號**不會**出現在給產品的批次或事件裡（[11](11-standing-sync.md) §14 的已做決定）；產品只拿到驗證狀態與學校。**用學校帳號（SSO）登入時，學校回傳的學號不保存、不傳給產品**：授權碼的 `ctx.schoolClaims` 只剩身分別（`affiliation`），`auth_sessions` 不存學號（[08](08-account-boundary.md) P1，migration `0015` 清掉舊值），所以學號「立即刪除」的說法對這條路徑成立（它從來不被保留）。
+- 本人在產品操作時，產品可呼叫 `getSchoolStatus` 取得自己的校園信箱與學號（UniBooks 存進 `region_verifications` 與 `drive_claims`）。UniAuth 在 90 天清除後會發 `school.pii_cleared`（無個資）通知 UniBooks 刪除副本（[08](08-account-boundary.md) P3）；**UniBooks 的消費者尚未實作，實作前文案不得宣稱產品端的副本會一併清除**。UniBooks 的 `drive_claims.student_number` 不受此事件影響（[14](14-data-ownership.md) §5 第 8 點，未處理）。
 - 員工審核時可看到照片、學號與校園信箱，檢視與審核決定寫入稽核。
 
 **隱私文字必須另外說的**：照片何時刪、審核中最長多久、已拒絕／已取消的申請紀錄多久後刪（365 天）、已核准後資料保留多久及失效後的清除（90 天）、刪帳時一併清除、不會提供給產品、員工可查看。
@@ -82,7 +83,7 @@
 
 - `audit_events`：登入、登入失敗、帳號與密碼變更、passkey、同意條款、站務操作等；欄位含操作者、對象、時間、事件類型、**IP 的雜湊**與少量 detail。IP 雜湊是「以 `SECRET_KEY` 與日期為鹽的 SHA-256 前 32 碼」，**每天不同**，只能比對同一天的事件、不能還原 IP（`services/audit.ts` `ipHash`）。保留 **365 天**（`services/invites.ts` `AUDIT_RETENTION`，每日 cron）。
 - 信件寄送編號 `mail_sent`：**7 天**；被處理完的帳號合併請求：30 天；未確認且從未登入的註冊：**14 天**後刪除（`services/invites.ts` `cleanup`；刪除時連帶刪其處分列）；事件重送佇列 `event_outbox` 最久 7 天（`services/events.ts`）。
-- 登入連線（`auth_sessions`）：閒置 7 天、最長 30 天（`services/sessions.ts`）。
+- 登入連線（`auth_sessions`）：閒置 7 天、最長 30 天（`services/sessions.ts`）；到期後 1 天由每日 cron 刪除。內容有 IP 雜湊、user agent、（校園 SSO 登入時）學校與身分別；**不含學號**。刪除帳號時整列刪除（不只是登出）。
 
 **隱私文字必須另外說的**：稽核紀錄的內容類別與 365 天、IP 只以每日變動的雜湊形式保存、其他短期資料的期限。
 
@@ -92,6 +93,20 @@
 > **安全與稽核紀錄。** 為了保護帳號安全與處理爭議，我們記錄帳號的重要事件（例如登入與登入失敗、密碼與 passkey 的變更、同意條款、站務人員的操作），內容包含時間、事件類型與相關帳號識別碼。你的 IP 位址不以原文保存，而是轉成每天都會改變的不可還原雜湊值，只能用來比對同一天內的事件。這些紀錄保留 365 天後刪除。未完成電子郵件確認、且從未登入的註冊資料在 14 天後刪除；其他暫存資料（例如信件寄送編號）保留不超過 30 天。
 
 （「不超過 30 天」是把 7 天與 30 天的暫存資料概括；若要列出細項請改成逐項。）
+
+## 4.1 刪除帳號時，實際刪什麼、留什麼（[08](08-account-boundary.md) P2、P4；[14](14-data-ownership.md) §4）
+
+**程式事實**（`services/profile.ts` `deleteAccount`，單一 D1 batch；`account.deleted` 仍發給用過的產品）
+
+- **刪除**：登入方式（Google／Apple／SSO 綁定、passkey）、待處理的驗證信 token、**登入連線 `auth_sessions`（整列刪除）**、**條款同意紀錄 `user_consents`**、**用過哪些產品 `user_products`**、站務角色、學校宣告／驗證／學生證申請與照片。
+- **改寫**：帳號列變成匿名占位（電子郵件改 `deleted-<id>@deleted.invalid`、名稱 `Deleted user`，密碼、使用者名稱、頭像、名與姓清空）。列上仍有語言偏好、建立時間、最後登入時間（不識別個人）。
+- **有意保留**：**處分紀錄 `account_sanctions`**（類型、原因代碼、說明、起訖與申訴連結，另有員工內部備註；用於安全與防止規避，保留期限見 §0 第 2 點，永久停權不會到期）；**稽核紀錄 `audit_events`**（只有帳號識別碼、事件類型、時間與每日變動的 IP 雜湊，365 天後由既有排程刪除，沒有為刪帳另設期限）。
+- 稽核與處分紀錄上的帳號識別碼，仍指向那個已匿名的帳號列：**不可寫「刪除後稽核紀錄不再與你有關」**，只能寫「其中的個人資料（電子郵件、名稱等）已刪除，剩下的是識別碼與事件類型」。
+
+**草稿**
+
+> 【草稿，待法務確認】
+> **刪除帳號。** 你刪除帳號時，我們會立即刪除你的電子郵件地址、名稱、頭像、登入方式與 passkey、登入連線紀錄、你同意過的條款紀錄、你使用過哪些產品的紀錄，以及學校驗證資料與學生證照片。基於安全與防止規避，我們會保留：仍在保留期限內的處分紀錄（見上），以及稽核紀錄（只含帳號識別碼、事件類型與時間，365 天後刪除）；這些紀錄不再附有你的電子郵件或名稱。UniBooks、UniCou 收到刪除通知後，依其隱私聲明處理各自的資料。
 
 ## 5. 與上列相關、但文案寫不寫由法務決定的事
 
@@ -111,5 +126,7 @@
 - [ ] 每個保留期限的數字與本文一致：處分 2 年（結束後）、稽核 365 天、已拒絕／已取消申請 365 天、審核中 30 天、失效驗證 90 天、未確認註冊 14 天、信件編號 7 天。
 - [ ] 永久停權與刪帳後的處分保留（§0 第 2 點）已決定並寫對。
 - [ ] 沒有任何地方宣稱有 email 雜湊保留。
+- [ ] 刪帳的說明與 §4.1 一致：登入連線、同意紀錄、用過的產品**已刪**；處分與稽核**保留**；不寫稽核「不再與你有關」。
+- [ ] 學號：SSO 登入的學號不保存、不傳給產品；產品端副本的清除要等 UniBooks 實作 `school.pii_cleared` 消費者後才能寫。
 - [ ] 申訴管道的寫法與 [12](12-launch-runbook.md) §7 的決定一致。
 - [ ] 英文版與 zh-HK 版同步（About 站有 `en/`；zh-HK 沒有獨立頁，見 05 §17 第 5 點）。

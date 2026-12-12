@@ -222,7 +222,7 @@ CREATE TABLE clients (
 | `link_tokens` | `rebind`／`merge` 的 token、新舊 `sub`、綁定的 user | KV | 10 分鐘 |
 | `sso_flows` | `state_hash`、`school_id`、`nonce`、`code_verifier`、`binding_hash` | KV | 10 分鐘 |
 
-`auth_sessions` 另存 `device_label`、`ip_hash`、`user_agent`（截斷），供帳號中心「登入裝置」列表與撤銷。
+`auth_sessions` 另存 `device_label`、`ip_hash`、`user_agent`（截斷），供帳號中心「登入裝置」列表與撤銷。`student_no` 欄位已不使用（恆為 NULL；0015 清除舊值，08 P1）。刪帳時整列刪除（08 P2）。
 
 ## 4. 學校主檔
 

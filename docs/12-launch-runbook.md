@@ -30,6 +30,7 @@
 | 產品 `UA_STANDING=mirror` | 改回 `legacy` 並重新部署（欄位只加不刪，舊程式保留，11 §11） | 無 |
 | UniAuth `UA_STANDING=mirror` | 改成 `legacy`（舊形狀事件、不送新事件型別，04 §5.2）。產品端不需動 | 已送出的快照事件收回不了（消費端以版本去重，無害） |
 | 產品 `AUTH_BACKEND=uniauth` | 改回 `local`。本地 `users.role`、`staff_managed_regions` 原樣保留（UniBooks uniauth-staff 〈Cutover order〉5） | 切換後在 UniAuth 改的角色、新註冊、改的密碼**不會回到本地**，要手動補 |
+| migration 0014、0015 | 只做 UPDATE 的資料清理（`lock_reason`、`auth_sessions.student_no`），無法還原被清掉的值（本來就是要清的）；程式回滾不需要還原 | 無 |
 | migration 0010、0011–0013 | 無反向 migration。觸發器異常：新增一支 `DROP TRIGGER trg_standing_…` 的 migration（15 個名稱見 `0011`／`0012` 檔），並改用 11 §3.1 的 `bumpStanding` 後備（需要程式改動，不是旗標） | 0012 把 `is_active=0` 的帳號回填成 `security_lock`（見 §4 步驟 3，**必須先修資料再套**）；0013 刪了 `ix_audit_action` |
 | UniBooks 使用者匯入 | 刪除這批 id 的 `user_products`、`user_identities`、`users` 列重跑（03 〈步驟〉回復） | 匯入後新增的帳號要排除再刪 |
 | 學校驗證匯入 | 刪 `school_verifications`（`id LIKE 'ub-rv-%'`）、清單內的 `student_id_requests`、`user_schools` 與 R2 搬入物件（03） | — |
@@ -54,7 +55,7 @@
 - [ ] KV 與 Durable Object 隨首次 `wrangler deploy` 依名稱建立（`UNIAUTH_KV`；`CodeStore` migration tag `v1`）。部署後 `wrangler kv namespace list` 看得到。
 - [ ] 部署前 dry run（**已實測通過**，2026-12-12）：`cd api && wrangler deploy --dry-run`。預期：列出 production 的 bindings（D1 `uniauth`、KV、R2 `uniauth-student-ids`、DO、3 個 queue producer、6 個 ratelimit）與 vars（`ENVIRONMENT="production"`、`RP_ID="cycleuni.com"`），2 條 `cycleuni.com` route，無錯誤，沒有 `MAILJET_SANDBOX`。UniBooks（`server/`）、UniCou（`api/`）同樣 `--dry-run`（UniCou 的 assets 目錄 `build/site` 沒建置時顯示 0 個檔案，不影響 dry run）。
 - [ ] 密鑰（**未驗證**；逐個貼入，**不要用指令列參數帶值**）：`wrangler secret put SECRET_KEY`（≥32 字元隨機字串；`openssl rand -base64 48` 可產生，輸出不要留在終端紀錄）、`TURNSTILE_SECRET`（真 widget 的 secret）、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`。預期：`wrangler secret list` 列出這四個名稱。
-- [ ] 部署（**未驗證**）：`cd api && npm run deploy:first`（= `wrangler deploy` 後 `wrangler d1 migrations apply UNIAUTH_DB --remote`）。**首次部署的順序與之後不同**，且首次沒有舊資料所以沒有東西可備份；之後每次用 `npm run deploy`（先 migrate 再 deploy），**每次有新 migration 前先做 §1**。預期：migration 0001–0013 全部 applied。再部署兩個產品（UniAuth 要先存在；各產品的部署指令見各自文件）。
+- [ ] 部署（**未驗證**）：`cd api && npm run deploy:first`（= `wrangler deploy` 後 `wrangler d1 migrations apply UNIAUTH_DB --remote`）。**首次部署的順序與之後不同**，且首次沒有舊資料所以沒有東西可備份；之後每次用 `npm run deploy`（先 migrate 再 deploy），**每次有新 migration 前先做 §1**。預期：migration 0001–0015 全部 applied。再部署兩個產品（UniAuth 要先存在；各產品的部署指令見各自文件）。
 - [ ] `SECRET_KEY` 輪替演練（**破壞性演練，只在 §8 公開關卡之前**；一次即可）：照 04 §8 在 production 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。演練完刪掉 `SECRET_KEY_PREVIOUS`，把結果寫進紀錄。
 - [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不帶測試標記，公開前不清）；其他測試帳號依 04 §9.3 命名（`uatest-`）並寫進切換紀錄的「測試資料清單」。
 - [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `allowedOrigins`（含 `https://`、無結尾斜線；**用 production 的產品網址**）、`googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 4 的規則。為測試加的額外項目（localhost 等）記進測試資料清單，§8 要移除。
@@ -65,7 +66,7 @@
 
 ### 3.1 資料庫與觸發器
 
-- [ ] 在 **D1 副本**上演練 migration：先把 production 匯出匯入一個新的 D1（`wrangler d1 export uniauth --remote --output prod-copy.sql`、`wrangler d1 create uniauth-copy`、`wrangler d1 execute uniauth-copy --remote --file prod-copy.sql`，**（未驗證）**），再 `wrangler d1 migrations apply <副本> --remote`。第一次部署（production 還沒有庫）則直接在 production 全量套用（空庫，§2 的部署）。預期：0008–0013 全部成功、無錯誤。
+- [ ] 在 **D1 副本**上演練 migration：先把 production 匯出匯入一個新的 D1（`wrangler d1 export uniauth --remote --output prod-copy.sql`、`wrangler d1 create uniauth-copy`、`wrangler d1 execute uniauth-copy --remote --file prod-copy.sql`，**（未驗證）**），再 `wrangler d1 migrations apply <副本> --remote`。第一次部署（production 還沒有庫）則直接在 production 全量套用（空庫，§2 的部署）。預期：0008–0015 全部成功、無錯誤（0014 清 `users.lock_reason`；0015 清 `auth_sessions.student_no`，兩者都是只做 UPDATE 的資料清理）。
 - [ ] 觸發器數量：`wrangler d1 execute uniauth --remote --command "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_standing%'"`。預期 **n = 15**。（04 §5.2：本機驗證過，遠端 D1 沒有驗證過，所以這項是**阻擋項**。）
 - [ ] 寫入測試：挑一位測試使用者，`SELECT id, standing_version FROM users WHERE id='<測試 id>'` 記下 v；在管理後台對他做一次 `school_prompted_at` 或授予一個角色（例如 `POST /admin/staff`）；再查一次。預期：`standing_version` 增加（> v）。再對同一欄位做 no-op 更新，預期**不增加**。任一不符＝觸發器在遠端行為異常 → **停止**，走 §1 的 DROP TRIGGER 路線。
 
@@ -76,6 +77,7 @@
 - [ ] **5 MiB 學生證圖片**：用產品的學生證上傳（`submitStudentIdVerification`）送一張**剛好 ≤ 5 MiB**的 JPEG（例如 5,242,000 位元組）。預期：成功，`status:'pending'`，R2 有物件。再送 5 MiB + 1 位元組，預期 `school.errImageTooLarge`。再送副檔名與內容不符的檔案，預期 `school.errImageType`。**這一步要經過真的 service binding**（本機測試只驗了邏輯；跨 Worker 傳輸大 `Uint8Array` 的實際行為 **未驗證**）。
 - [ ] 審核端點讀圖：後台 `/admin/student-id-requests/{id}/image` 回得到圖；審核決定後 R2 物件消失、`SELECT COUNT(*) FROM student_id_requests WHERE image_key IS NOT NULL AND status != 'pending'` 為 0。
 - [ ] 事件端到端：對一位已在兩產品登入過的測試帳號，在 UniAuth 後台 (a) 授予／撤銷 `unibooks_admin` → UniBooks 收到 `staff.changed`（consumer log），鏡像的 `ua_staff` 更新；(b) 建立 `suspension` 制裁 → 產品鏡像 `ua_status='locked'`，產品請求回 403 `auth.errAccountDisabled` 且帶 `restriction`；(c) 解除 → 恢復。每一步都在秒級內反映（11 §2）。
+- [ ] **隱私修正檢查（docs/14、08 P1–P3）**：(a) 先部署新程式再套 migration `0015`（`npm run deploy` 是先 migrate 後 deploy，所以套完後再跑一次 `UPDATE auth_sessions SET student_no = NULL WHERE student_no IS NOT NULL`，或等 31 天自然過期）；`SELECT COUNT(*) FROM auth_sessions WHERE student_no IS NOT NULL` 預期 0。(b) 用測試帳號刪帳：`SELECT COUNT(*) FROM auth_sessions／user_consents／user_products WHERE user_id = '<id>'` 預期各 0，`account_sanctions` 與 `audit_events` 仍在，兩個產品都收到 `account.deleted`。(c) **UniBooks 消費者（待辦，UniBooks repo）**：在 `queues/uniauthEvents.ts` 的事件型別加 `{ type: 'school.pii_cleared'; userId: string; clearedAt: number }`，收到時把該人 `region_verifications.edu_email`、`student_number` 設 NULL（冪等；未知人忽略）；加進去後 `node scripts/check-contract.mjs` 會要求從 `PENDING_EVENTS` 刪除該項。在這之前，UniBooks 的學號／信箱副本不會隨 90 天清除同步，隱私文字不得宣稱會。
 - [ ] 去重與重送：對同一事件重送兩次（或 `wrangler queues` 重新投遞），產品鏡像版本不倒退、不重複副作用。
 - [ ] `event_outbox` 重送：暫時讓某 events queue 的 consumer 不存在或拒收（**破壞性，只在 §8 關卡之前**；做完恢復 consumer），觸發事件 → `SELECT COUNT(*) FROM event_outbox` 增加；恢復後 ≤ 10 分鐘（cron `*/10`）降回 0。
 
@@ -131,7 +133,7 @@
 - [ ] 記錄基準：`SELECT COUNT(*) FROM users`（UniAuth）、`SELECT COUNT(*) FROM event_outbox`、三個 DLQ 深度。
 - Go：基準記下；Stop：無法進維護模式。
 
-**步驟 1：UniAuth migration（0008–0013）**
+**步驟 1：UniAuth migration（0008–0015）**
 - [ ] §1 的匯出＋Time Travel 書籤（抄進紀錄）。
 - [ ] 若 production 的 UniAuth 已有資料：確認 §4 的 `is_active` 修正已完成（0012 的回填不可事後撤銷成「沒發生過」）。
 - 預發佈已做過：production 的 UniAuth 在 §2 就已 migrate 並部署。此步只處理**自那之後新增的 migration**（照上一項先備份）與重新驗證；沒有新 migration 就只做觸發器檢查。

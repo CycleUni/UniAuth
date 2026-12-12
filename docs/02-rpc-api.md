@@ -75,7 +75,7 @@ interface AuthUser {                       // 產品本地快取（鏡像）的�
 interface AuthContext {                     // 本次登入的證據
   authTime: number;                         // 毫秒
   amr: ('pwd'|'google'|'apple'|'sso'|'passkey')[]; schoolId?: string;
-  schoolClaims?: { studentNo?: string; affiliation?: string };
+  schoolClaims?: { affiliation?: string };   // 不含學號（08 P1）；要學號只能由本人操作時呼叫 getSchoolStatus
   nonce?: string;                           // 僅 exchangeCode：/authorize 帶入的 nonce
 }
 interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boolean; consentsRequired: ('cycleuni'|'unibooks'|'unicou')[] }
@@ -294,10 +294,13 @@ type AuthEvent =
  | { type: 'school.verified'; userId; regionCode; schoolId; method: 'email'|'google'|'staff'|'student_id'; verifiedAt: number; expiresAt: number | null }
  | { type: 'school.verification_revoked'; userId; regionCode; schoolId; reason: 'unbound' | 'admin' }
  | { type: 'school.declared'; userId; regionCode; schoolId: string | null }
- | { type: 'school.student_id_decided'; userId; regionCode; requestId; status: 'approved' | 'rejected'; rejectReason?: string };
+ | { type: 'school.student_id_decided'; userId; regionCode; requestId; status: 'approved' | 'rejected'; rejectReason?: string }
+ // 90 天清除（06 §5.1）後：保有校園信箱／學號副本的產品（目前只有 UniBooks）刪掉該人的副本。無個資、無快照、不是 standing 變動（08 P3）
+ | { type: 'school.pii_cleared'; userId: string; clearedAt: number };
 type AuthEventMessage = AuthEvent & { eventId: string; at: number };             // at 為毫秒
 ```
 
+- **`school.pii_cleared`**：只送給 `PII_MIRROR_PRODUCTS`（UniBooks）中、該使用者有 `user_products` 紀錄者；每人一則，用 `sendBatch`（每批 ≤ 100 則）；不經 `publishEvent`、不帶 `standing`；消費端冪等（清掉該人的 `edu_email`／`student_number`，再收一次無影響）；未知型別的舊消費端會略過。
 - **收件者**：`account.deleted`／`account.locked` 與四個 `school.*` 使用者事件只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品；`staff.changed` 只送給事件內 `product` 指定的那個產品（不看 `user_products`）。
 - **快照事件（`UA_STANDING=mirror`，預設）**：所有「關於某位使用者」的事件（`account.deleted`、`account.locked`、新的 `account.unlocked`、`sanction.created`、`sanction.lifted`、`standing.changed`、`staff.changed`、`school.verified`／`verification_revoked`／`declared`／`student_id_decided`）都帶 `standing: Standing`（該產品過濾後的快照，含 `version`）。消費端規則：**`standing.version` 大於本地才套用**（嚴格大於；相同＝重複，不做事），`tokenVersion` 另以 MAX 套用。事件型別由狀態轉換決定：未受限→受限＝`account.locked`；已受限再加＝`sanction.created`；仍受限但解除其中一筆＝`sanction.lifted`；最後一筆解除＝`account.unlocked`；員工 passkey 變動＝`standing.changed{reason:'passkey'}`；帳號合併後＝`standing.changed{reason:'resync'}`。**制裁到期不發事件**。`consent.changed` 多了 `publishedAt`（排序鍵）。內部備註、校園信箱、學號、`lock_reason` 不會出現在任何事件。`UA_STANDING=legacy`：舊形狀（無 `standing`）、不送新事件型別，供部署期間回退。
 - **去重與重送**：每則帶 `eventId`，消費端必須**冪等**。Queue 拒收的訊息不會讓原動作失敗，而是存進 `event_outbox`，由 **每 10 分鐘的 cron**（`*/10 * * * *`）以**同一個 `eventId`** 重送，每次最多 100 筆，超過 7 天的丟棄。事件是快路徑而非唯一路徑：產品也在 refresh 時用 `checkSession` 對帳。
@@ -419,7 +422,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 ### 6.5 刪除帳號的跨產品阻擋
 
-`DELETE /me`（需最近登入）目前的實作：**軟刪除**——釋放 Email、使用者名稱、名稱、頭像與所有登入方式，保留資料列讓產品的外鍵仍有指向，`token_version +1`、撤銷 session，發 `account.deleted`。UniAuth **不詢問**各產品（`AUTH.beforeDelete` 並未實作，反向詢問會引入兩階段刪除的複雜度）；產品消費事件時，若遇到無法匿名化的情況（如主授教師）**改為保留課程並標示已刪除使用者**，不阻擋。代價是產品要把「不可阻擋的刪除」納入設計；使用者應先在各產品完成必要動作（如 UniCou 的課程移交）。
+`DELETE /me`（需最近登入）目前的實作：**軟刪除**——釋放 Email、使用者名稱、名稱、頭像與所有登入方式，保留資料列讓產品的外鍵仍有指向，`token_version +1`，**刪除**（不只撤銷）該人的 `auth_sessions`、`user_consents`、`user_products`（`account_sanctions` 與 `audit_events` 保留，見 08 P2），發 `account.deleted`。UniAuth **不詢問**各產品（`AUTH.beforeDelete` 並未實作，反向詢問會引入兩階段刪除的複雜度）；產品消費事件時，若遇到無法匿名化的情況（如主授教師）**改為保留課程並標示已刪除使用者**，不阻擋。代價是產品要把「不可阻擋的刪除」納入設計；使用者應先在各產品完成必要動作（如 UniCou 的課程移交）。
 
 ## 7. 限流與防濫用
 
@@ -523,7 +526,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 | Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
 
-| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校、學號、身分別經 session → code → `ctx.schoolId／schoolClaims`；要 passkey 的帳號導回登入頁）| — | `/sso/*`、`/admin/schools/{id}/sso` |
+| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號導回登入頁）| — | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時；提交為單一 D1 batch，原子；passkey 保護的帳號不可被併入 `errPasskeyNeeded`）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
 | 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences、啟用狀態；只有列表與修改）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |

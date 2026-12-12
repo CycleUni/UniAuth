@@ -172,6 +172,8 @@ Google ID token 的 email 必須 `email_verified`、網域在該校 `google_doma
 
 每日 cron（`17 3 * * *`）執行；清除是單一 D1 batch、可重複執行。「失效」＝`is_active=0`，或 `is_active=1` 但 `expires_at` 已過且沒有續期。到期未續期的列清掉信箱後，無法再「續期已綁地址」（`school.errNoEmailToRenew`），需重新驗證一個地址。實作：`api/src/services/school-review.ts` 的 `clearInactivePii`（`INACTIVE_PII_RETENTION` ＝ 90 天）。
 
+清除後，同一次執行對每位被清除的人發一則 `school.pii_cleared`（無個資；只送給保有副本且該人用過的產品，目前只有 UniBooks；`sendBatch` 每批 ≤ 100 則；見 02 §5、08 P3），產品據以刪掉自己的校園信箱／學號副本。UniAuth 的 SSO 登入**不保存也不傳**學號（08 P1）。
+
 另：同一人**以同一學號用學生證續期**時，核准會讓該人先前的已核准申請放棄這個學號（`cleared:<id>`），新的核准持有它（先前這個情況會被 `school.errStudentNumberTaken` 擋下）；別的帳號仍然不能拿。
 
 ## 6. 寄信
