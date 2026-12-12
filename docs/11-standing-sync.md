@@ -359,7 +359,7 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 1. 讀本地列（現行就有）。
 2. `getStanding({userId})`（**1 RPC＝UniAuth 1 次 D1 往返**）。成功：`applyStanding(…, 'rpc')` 併入「新 refresh row＋舊 row 退役」那個既有 `db.batch`（0 額外往返）；`status!=='ok'` 或 `tokenRaised` → 撤銷 family，403。
 3. 失敗（例外、`!r.ok`、binding 缺）：用鏡像判斷。鎖定中→拒絕；否則照常輪替（一般使用者功能不受影響），**不更新 `ua_checked_at`**；超過 6 小時後員工權限自然歸零（§7.2）。
-4. 同時順手更新顯示資料：`StandingResult.user.profileVersion` 與鏡像不同時，更新 `name`／`avatar_url`／`email`／`locale`（B1：顯示名稱與頭像全域，產品不再改它們）。
+4. 同時順手更新顯示資料：`StandingResult.user.profileVersion` 與鏡像不同時，更新 `name`／`avatar_url`／`email`／`locale`（B1：顯示名稱與頭像全域，產品不再改它們）。語言是例外：產品用 RPC `setLocale` 寫回 UniAuth（`users.locale`＋`updated_at`，不發事件、不動 `standing_version`），另一個產品靠這一步的 `profileVersion` 比對看到新語言。
 
 ### 7.4 登入時
 

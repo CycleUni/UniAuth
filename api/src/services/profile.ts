@@ -121,6 +121,21 @@ export async function updateProfile(env: Env, userId: string, patch: z.infer<typ
   return toAuthUser((await findById(env, userId)) as UserRow);
 }
 
+/**
+ * A product saves the person's language (RPC `setLocale`). One statement; `updated_at` is the `profileVersion` the other product's
+ * mirror compares at its next `getStanding` / `checkSession` (docs/11 §7 step 4). No event and no `standing_version` bump: the locale is
+ * not part of the standing. A deleted account is "not found".
+ */
+export async function setLocaleForProduct(env: Env, clientId: string, userId: string, locale: (typeof MAIL_LANGS)[number]): Promise<{ locale: string; profileVersion: number }> {
+  const at = now();
+  const res = await env.UNIAUTH_DB.prepare('UPDATE users SET locale = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
+    .bind(locale, at, userId)
+    .run();
+  if (res.meta.changes === 0) throw new AppError('common.errNotFound');
+  await audit(env, { actorId: userId, actorKind: 'client', clientId, action: 'account.locale_changed', detail: { locale } });
+  return { locale, profileVersion: at };
+}
+
 const usernameShape = /^[a-z0-9_]{3,20}$/;
 
 export async function setUsername(env: Env, userId: string, raw: string | null): Promise<AuthUser> {

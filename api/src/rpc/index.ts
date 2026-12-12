@@ -45,14 +45,15 @@ import {
 import { checkProductStaff, productStaff } from '../services/staff';
 import { readStanding, readStandingRaw, standingResultFor } from '../services/standing';
 import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
+import { MAIL_LANGS } from '../mail/types';
 import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
 import type { UserRow } from '../services/users';
 import type { Amr } from './types';
 import { checkSession } from '../services/sessions';
-import { changePasswordForProduct } from '../services/profile';
+import { changePasswordForProduct, setLocaleForProduct } from '../services/profile';
 import { toAuthUser } from '../services/users';
-import type { AuthUser, ClientId, SessionCheck, Standing, StandingResult } from './types';
+import type { AuthUser, ClientId, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
 
 const passwordInput = z.object({
   email: z.string().min(3).max(254),
@@ -93,6 +94,7 @@ const changePasswordInput = z.object({
   newPassword: passwordSchema,
   locale: z.string().max(16).optional(),
 });
+const setLocaleInput = z.object({ userId: z.string().min(1).max(64), locale: z.enum(MAIL_LANGS) });
 const originField = z.string().min(1).max(256);
 const passkeyOptionsInput = z.object({ origin: originField.optional(), clientIp: z.string().max(64).optional() });
 const passkeySignInInput = z.object({
@@ -449,6 +451,18 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
         locale: i.locale,
       });
       return { status: 'changed' as const };
+    });
+  }
+
+  /**
+   * The person picked a language inside the product: stored on the account (`zh-TW`, `zh-HK` or `en`) so the other product and the
+   * hosted pages and mails use it. Answers the new `profileVersion` (users.updated_at); the other product sees the locale at its next
+   * `getStanding` / `checkSession` (`user.locale`). No event. Unknown or deleted user: `common.errNotFound`; other locale: `common.errValidation`.
+   */
+  setLocale(input: unknown): Promise<Result<SetLocaleResult>> {
+    return this.run(async () => {
+      const i = parse(setLocaleInput, input);
+      return (await setLocaleForProduct(this.env, this.clientId, i.userId, i.locale)) as SetLocaleResult;
     });
   }
 

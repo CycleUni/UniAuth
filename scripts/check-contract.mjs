@@ -31,6 +31,13 @@ const PENDING_EVENTS = {
   UniCou: { 'school.pii_cleared': 'never sent to UniCou: it holds no school data copy' },
 };
 
+// Types UniAuth exports that a product has not copied yet, per product, with the reason. Same rules as PENDING_EVENTS: a notice, and a
+// stale entry (the product has the copy now, or UniAuth dropped the type) is reported as drift.
+const PENDING_TYPES = {
+  UniBooks: { SetLocaleResult: 'RPC setLocale (docs/02 §3.2): the product copies the type when it starts calling it' },
+  UniCou: { SetLocaleResult: 'RPC setLocale (docs/02 §3.2): the product copies the type when it starts calling it' },
+};
+
 const PRODUCTS = [
   {
     name: 'UniBooks',
@@ -127,6 +134,12 @@ for (const product of PRODUCTS) {
   for (const [name] of authTypes) {
     if (NOT_MIRRORED.has(name)) continue;
     const mirror = [`UniAuth${name}`, name, ...(ALIASES[name] ?? [])].find((n) => theirs.has(n));
+    const pending = PENDING_TYPES[product.name]?.[name];
+    if (pending && mirror) p(`${name} is listed in PENDING_TYPES but the product has it now (${mirror}): remove the entry`);
+    if (pending && !mirror) {
+      console.log(`check-contract: ${product.name} does not copy type '${name}' yet: ${pending}`);
+      continue;
+    }
     if (!mirror) {
       p(`no copy of ${name} (looked for UniAuth${name}${(ALIASES[name] ?? []).map((a) => `, ${a}`).join('')}); UniAuth exports it`);
       continue;
