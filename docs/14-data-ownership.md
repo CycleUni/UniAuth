@@ -115,6 +115,8 @@
 | UniCou 產品資料 | 同自刪：個資、好友、課表、裝置刪；課程紀錄匿名保留；**擁有課程者只停用並登出** | — | 該情況下 email／姓名保留在列上，隱私文字未涵蓋 |
 | UniBooks `region_verifications.edu_email/student_number` 鏡像 | 隨帳號刪 | UniAuth 的 90 天清除**不會傳到產品**：清除不 bump `standing_version`（0011 刻意不 bump），mirror 模式下快照不帶這兩欄，「欄位維持原值」（`schoolData.ts:75`）→ 副本可能比 UniAuth 久留；legacy 模式要等下次 `getSchoolStatus` 覆寫 | 隱私文字說的是 UniAuth 的保存期，產品側**未涵蓋** |
 
+附：`cycleuni.com/.well-known` 的路徑歸屬（UniAuth 只擁有三條，其餘屬於官方網站或其他擁有者）見 [04](04-deployment.md) §10。
+
 ## 5. 已知邊界缺口（只列有驗證的）
 
 1. **UniBooks 仍讀 `is_banned` 39 處**（`middleware/auth.ts`、`jobs/index.ts`、`queues/*`、`routes/accounts.ts`、`messaging/people.ts` 等），而該欄位**沒有任何寫入者**（只有建列寫 0，`accountDisabled()` 等仍檢查它）。平台處分走 `ua_*`，兩條並存；是否刪欄位是 [08](08-account-boundary.md) 待決 B5。UniCou 的 `is_banned` 有寫入者（`admin/users.ts:139`），程式內共 28 處引用（含寫入）。

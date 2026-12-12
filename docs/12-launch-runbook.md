@@ -85,6 +85,7 @@
 - [ ] 在 **Safari 18+**（macOS／iOS）、**Chrome 128+**、**實體安全金鑰**（YubiKey 之類，跨平台）各做：在產品網站（非 `cycleuni.com` origin）用 passkey 登入一位 `passkey_required` 帳號。預期：成功；`PublicKeyCredential.getClientCapabilities()` 的 `relatedOrigins` 為 true。
 - [ ] **Firefox**（不支援 ROR）：同一帳號從產品網站登入。預期：產品登入頁顯示「用 CycleUni 登入」，導向 `https://<站>/api/v1/auth/uniauth/start?...&require=passkey` → UniAuth `/account/authorize` 頁做 passkey → 回到產品且帶 `role`。若未顯示或登入失敗 → 員工無法在 Firefox 登入（Flutter App 沒有這條路，見 §7）。
 - [ ] 帳號層規則：授予員工角色給**沒有 passkey** 的帳號，預期「休眠」（快照 roles 為空，`staff.dormant`）；註冊第一把 passkey 後生效且 `passkey_required=1`、舊 session 被撤銷；嘗試刪最後一把 passkey 被拒（`auth.errStaffPasskeyRequired`）。
+- [ ] `.well-known` 歸屬（04 §10）：`curl -I https://cycleuni.com/.well-known/assetlinks.json` → 200、`content-type: application/json`、`cache-control: public, max-age=3600`，內容含 `https://cycleuni.com` 與 `https://unibooks.app`；`curl -I https://cycleuni.com/.well-known/change-password` → 302、`location: /account`；`curl -I https://cycleuni.com/.well-known/nonexistent` 不是 UniAuth 的回應（官方網站上線後由它回；上線前為網域原本的回應）。確認 About／官方網站與其他專案**沒有**提供這三個路徑，且沒有宣告 `/.well-known/*`。`curl -I https://unibooks.app/.well-known/assetlinks.json` 列出 `https://cycleuni.com`（UniCou 網域決定後同樣檢查）。可選：Chrome 的 `chrome://password-manager/settings` 或在 unibooks.app 登入頁看是否出現 cycleuni.com 的已存憑證。
 - [ ] 1Password 等密碼管理器：記錄結果即可（可能不支援 related origins，04 §5.1），不阻擋。
 
 ### 3.4 信件、佇列、限流、Turnstile

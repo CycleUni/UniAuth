@@ -366,3 +366,48 @@ SELECT image_key FROM student_id_requests WHERE image_key IS NOT NULL AND user_i
 ### 9.8 公開關卡
 
 預發佈的自由到哪裡結束、由什麼條件決定，定義在 [12](12-launch-runbook.md) §8「公開上線關卡」。一句話：關卡之後 production 有真人資料，不再有破壞性演練、不再用測試標記區分資料。
+
+## 10. `cycleuni.com/.well-known` 的歸屬（共用網域）
+
+`cycleuni.com` 根網域不是 UniAuth 獨佔：之後會有另一個專案（官方網站）擁有網域其餘部分。所以 UniAuth 的 Worker **不宣告 `/.well-known/*` 萬用字元**，只用明確路由（`api/wrangler.jsonc` 的 `routes`，`scripts/verify-assets.mjs` 會檢查「恰好這三條、沒有萬用字元」）。Cloudflare 的路由比對是最長（最具體）pattern 優先，所以這三條明確路由永遠勝過官方網站那邊可能宣告的 `cycleuni.com/*`；反過來，官方網站**不得**宣告 `/.well-known/*` 或下表之外的 UniAuth 路徑覆蓋，也不得自己提供這三個檔案。
+
+| 路徑 | 類型 | 內容與來源 | 負責 |
+| --- | --- | --- | --- |
+| `/.well-known/webauthn` | 動態（Worker，`run_worker_first`） | Related Origin Requests；來自 D1 `clients.allowed_origins`（`services/wellknown.ts`），CDN 快取 5 分鐘 | UniAuth |
+| `/.well-known/assetlinks.json` | 靜態（Static Assets，**不**經 Worker） | Chrome「seamless credential sharing」：`web/site-affiliations.json` 的 `sites` 於建置時由 `web/scripts/well-known.mjs` 寫成 `dist/.well-known/assetlinks.json`；`Content-Type: application/json`、`Cache-Control: public, max-age=3600`（`web/public/_headers`） | UniAuth |
+| `/.well-known/change-password` | 靜態重新導向（`web/public/_redirects`） | `302` → `/account`（帳號設定頁，內含密碼區）。只轉址、沒有表單 | UniAuth |
+
+其他 well-known 檔案（`acme-challenge`、`pki-validation`、`security.txt`、`apple-app-site-association` 等）屬於誰就由誰提供，由那一方加**自己的明確路由**，不得改成萬用字元；規則是「明確路由勝過萬用字元」。**注意：** Chrome 的 `assetlinks.json` 與 Android App Links 用的是同一個檔案路徑；日後若加 Android App，必須把兩種 statement 合併進**同一個**陣列（歸 UniAuth 的這個檔案，改 `site-affiliations.json` 與 `well-known.mjs`），不能由官方網站另提供一份。
+
+### 10.1 兩邊都要宣告
+
+Credential sharing 要雙向：`cycleuni.com` 列出產品網域，**每個產品網域也要在自己的 `/.well-known/assetlinks.json` 列出 `cycleuni.com`**（本 repo 不改其他專案，以下是它們該提供的內容）。
+
+- **unibooks.app**（UniBooks 專案提供，`/.well-known/assetlinks.json`，`Content-Type: application/json`）：
+
+```json
+[
+  {
+    "relation": ["delegate_permission/common.get_login_creds"],
+    "target": { "namespace": "web", "site": "https://cycleuni.com" }
+  }
+]
+```
+
+- **unicou.app**（UniCou 專案提供，`/.well-known/assetlinks.json`，`Content-Type: application/json`；內容與上面完全相同）：
+
+```json
+[
+  {
+    "relation": ["delegate_permission/common.get_login_creds"],
+    "target": { "namespace": "web", "site": "https://cycleuni.com" }
+  }
+]
+```
+
+  `https://unicou.app` 已列在 `web/site-affiliations.json`；它同時必須在 UniCou client 的 `allowed_origins`，否則 `/.well-known/webauthn` 不會列出。
+- 清單不能自動跟 D1 的 `allowed_origins` 同步（靜態檔，建置時產生）；`web/test/well-known.test.ts` 只檢查 wrangler 的 About 網域都在清單內。新增產品網域時兩處都要改。
+
+### 10.2 本機與路由驗證
+
+`wrangler dev` 與 `wrangler deploy --dry-run` 確認過：`.well-known`（點開頭的目錄）會被當作靜態資產上傳與提供（dry-run 的資產清單多了 `.well-known/assetlinks.json`，並列出三條明確路由「Will match assets」）。本機只模擬路由；真正的網域比對要在 production 驗證（docs/12 §3.3）。
