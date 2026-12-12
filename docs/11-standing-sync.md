@@ -500,7 +500,7 @@ C1→C2、C3。UniCou 的 `AUTH_BACKEND=uniauth` 切換任務（[09](09-performa
 
 ## 15. UniAuth 端實作結果與假設驗證（2026-12-11）
 
-**實作：** U1 `0011_standing_version.sql`、`services/standing.ts`、`getStanding`、登入與 write-through 的 `standing`；U2 `services/events.ts`（快照事件、事件型別依轉換選、無到期事件、`UA_STANDING`）；U3 休眠角色、passkey 規則、`authorize(require=passkey)`；U4 `0012_account_sanctions.sql`、`services/sanctions.ts`、`/admin/users/{id}/sanctions`、`/admin/sanctions/{id}/lift`、`users.ban`、登入拒絕 `auth.errAccountRestricted`、cron 到期結算與 2 年清除；U5 `0013_audit_index.sql`、perf-budget 的 `getStanding` 預算。未做：`banned_email_hashes`（C5，需要 `SANCTION_HASH_KEY` 密鑰與法務確認）、管理後台（`admin/`）的制裁畫面、web 託管頁的 `errAccountRestricted` 文案與 `require=passkey` 的步驟（皆不在 `api/`）。
+**實作：** U1 `0011_standing_version.sql`、`services/standing.ts`、`getStanding`、登入與 write-through 的 `standing`；U2 `services/events.ts`（快照事件、事件型別依轉換選、無到期事件、`UA_STANDING`）；U3 休眠角色、passkey 規則、`authorize(require=passkey)`；U4 `0012_account_sanctions.sql`、`services/sanctions.ts`、`/admin/users/{id}/sanctions`、`/admin/sanctions/{id}/lift`、`users.ban`、登入拒絕 `auth.errAccountRestricted`、cron 到期結算與 2 年清除；U5 `0013_audit_index.sql`、perf-budget 的 `getStanding` 預算。未做：`banned_email_hashes`（C5，需要 `SANCTION_HASH_KEY` 密鑰與法務確認）。管理後台（`admin/`）的制裁畫面（使用者詳情的 Sanctions 面板，提交 79c0034）與 web 託管頁的 `errAccountRestricted` 依處分類型的文案、`errStaffPasskeyRequired` 與 `require=passkey` 的 passkey 步驟（提交 cc5f5fc）**已完成**，皆有三語測試。
 
 **假設驗證（`api/test/d1-assumptions.test.ts`、`migration-copy.test.ts`，本機 vitest Workers／D1）：**
 

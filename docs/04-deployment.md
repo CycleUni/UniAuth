@@ -24,8 +24,9 @@
 | KV | `UNIAUTH_KV` | 登入失敗計數、合併權杖、換綁權杖、信件頻率 |
 | Durable Object | `CodeStore` | 授權碼、WebAuthn 挑戰、SSO state（單次使用） |
 | R2 | `uniauth-student-ids`（binding `UNIAUTH_STUDENT_IDS`）| 學生證照片（個資）。**私有**：不要綁自訂網域、不要開 r2.dev；只有 Worker 的管理端點讀得到（`/admin/student-id-requests/{id}/image`）。照片在審核決定或取消當下刪除，審核中最久 30 天，每日 cron 另掃孤兒物件（[06](06-school-verification.md) §5）。**首次部署前先建立**：`wrangler r2 bucket create uniauth-student-ids`（其他資源會依名稱自動建立，R2 也會，但私有設定請在建立時確認）；建議在 bucket 設定開啟加密預設（R2 預設即加密）並限制只有這個 Worker 的 API token 可存取 |
-| Queue | `uniauth-mail` ＋ `uniauth-mail-dlq` | 寄信，失敗退避重試，最後進 DLQ |
-| Queue | `uniauth-events-unibooks`、`uniauth-events-unicou` | 事件給產品；**消費端在產品的 Worker**（各自的 `wrangler.jsonc` 已列為 consumer，並各有 DLQ） |
+| Queue | `uniauth-mail` ＋ `uniauth-mail-dlq` | 寄信，失敗退避重試，最後進 DLQ。DLQ 先建：`wrangler queues create uniauth-mail-dlq` |
+| Queue | `uniauth-events-unibooks`、`uniauth-events-unicou` | 事件給產品；**消費端在產品的 Worker**（各自的 `wrangler.jsonc` 已列為 consumer，重試 5 次後進各自的 DLQ：`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq`） |
+| Queue | `uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq` | 上述兩個事件佇列的 DLQ；**必須先建立**，否則綁了 `dead_letter_queue` 的產品 Worker 部署會失敗：`wrangler queues create uniauth-events-unibooks-dlq`、`wrangler queues create uniauth-events-unicou-dlq`（每個帳號一次） |
 | Cron | `17 3 * * *`、`*/10 * * * *` | 每日清理（含學校資料維護：失效驗證滿 90 天清除信箱與學號，06 §5.1）；每 10 分鐘重送被佇列拒收的事件 |
 
 ## 3. UniAuth 的變數與密鑰

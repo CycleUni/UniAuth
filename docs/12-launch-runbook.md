@@ -49,8 +49,8 @@
 - [ ] 把 `api/wrangler.jsonc` 的 `vars` 填成 staging 值：`TURNSTILE_SITE_KEY`＝**真的 site key**（不可含 `TODO`）、`GOOGLE_CLIENT_IDS`、`APPLE_CLIENT_IDS`、`APPLE_SERVICES_ID`、`SECRET_KEY_ID`（`k1`）、`ABOUT_*`、`MAIL_FROM`、`MAIL_SUPPORT`（無真信箱就留空，§7）。`ENVIRONMENT` 保持 `production`，這樣才會測到員工 passkey 規則；本機開發才用 `development`。
 - [ ] 正式型建置：在 repo 根 `npm run build:production`。預期：成功，最後 `verify:assets` 通過；**把 `TURNSTILE_SITE_KEY` 改回 `TODO_…` 再跑一次，預期失敗**（驗證守門有效，驗完改回）。
 - [ ] 建 R2：`wrangler r2 bucket create uniauth-student-ids`。預期：成功。**私有檢查**：Dashboard → R2 → 該 bucket → Settings：沒有 Custom Domain、**Public Development URL（r2.dev）為 Disabled**；`curl -I https://pub-….r2.dev/` 之類的公開網址不存在。
-- [ ] 建 Queues（若不想等首次部署自動建）：`uniauth-mail`、`uniauth-mail-dlq`、`uniauth-events-unibooks`、`uniauth-events-unicou`。`wrangler queues list` 應看到全部。
-- [ ] **DLQ 缺口（需決定）**：`uniauth-events-unicou` 在 UniCou 的 `wrangler.jsonc` 有 `dead_letter_queue: uniauth-events-unicou-dlq`；**UniBooks 的 `uniauth-events-unibooks` consumer 目前沒有設 DLQ**（`UniBooks/server/wrangler.jsonc`），與 04 §2「各有 DLQ」不符。選一：補上 `"dead_letter_queue": "uniauth-events-unibooks-dlq"`（並先建該佇列），或接受「重試 5 次後丟棄，由 refresh 時的 `getStanding` 對帳」（02 §事件：事件是快路徑非唯一路徑）。結果寫入切換紀錄。
+- [ ] 建 Queues（**DLQ 必須先建**，否則綁了 `dead_letter_queue` 的 Worker 部署會失敗；主佇列可等首次部署自動建）：`wrangler queues create uniauth-mail`、`uniauth-mail-dlq`、`uniauth-events-unibooks`、`uniauth-events-unibooks-dlq`、`uniauth-events-unicou`、`uniauth-events-unicou-dlq`（各一次 `wrangler queues create <名稱>`）。`wrangler queues list` 應看到全部六個。
+- [ ] 確認三個 DLQ 的 consumer 綁定：`UniBooks/server/wrangler.jsonc` 的 `uniauth-events-unibooks` consumer 有 `"max_retries": 5` 與 `"dead_letter_queue": "uniauth-events-unibooks-dlq"`，`UniCou/api/wrangler.jsonc` 的 `uniauth-events-unicou` 有 `uniauth-events-unicou-dlq`，UniAuth 的 mail consumer 有 `uniauth-mail-dlq`；部署後在 Dashboard → Queues → 各佇列的 Consumers 看到 Dead letter queue 欄位。
 - [ ] KV 與 Durable Object 隨首次 `wrangler deploy` 依名稱建立（`UNIAUTH_KV`；`CodeStore` migration tag `v1`）。部署後 `wrangler kv namespace list` 看得到。
 - [ ] 部署前 dry run：`cd api && wrangler deploy --dry-run`。預期：列出所有 bindings（D1、KV、R2、DO、3 個 queue producer、6 個 ratelimit）、2 條 route、2 個 cron，無錯誤。
 - [ ] 密鑰（逐個貼入，**不要用指令列參數帶值**）：`wrangler secret put SECRET_KEY`（≥32 字元隨機字串；`openssl rand -base64 48` 可產生，輸出不要留在終端紀錄）、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`。預期：`wrangler secret list` 列出這四個名稱。
@@ -88,7 +88,7 @@
 
 - [ ] 信件冒煙：用真信箱走註冊（驗證信）與忘記密碼（重設信），分別寄到 Gmail、Outlook、校園信箱。預期：收件匣（非垃圾信）、連結為 `https://cycleuni.com/...`、寄件者 `account@cycleuni.com`。在收到的信「顯示原始郵件」確認 `spf=pass`、`dkim=pass`、`dmarc=pass`。
 - [ ] 郵件佇列退避與 DLQ：**只在 staging** 暫時移除 `MAILJET_API_KEY`，寄一封 → 訊息重試（退避至多 1 小時、共 5 次）後進 `uniauth-mail-dlq`（等待太久時改看 `wrangler queues` 的 backlog／retry 計數，不必等滿）；補回密鑰後重試即寄出（04 §3）。
-- [ ] 三個佇列各確認一次有訊息被消費：mail（上一項）、events-unibooks、events-unicou（§3.2）。三個 DLQ 的深度在驗證結束時為 0（`uniauth-mail-dlq`、`uniauth-events-unicou-dlq`，以及 §2 決定後的 UniBooks DLQ）。
+- [ ] 三個佇列各確認一次有訊息被消費：mail（上一項）、events-unibooks、events-unicou（§3.2）。三個 DLQ 的深度在驗證結束時為 0（`uniauth-mail-dlq`、`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq`）。
 - [ ] 限流 sanity：對一個用 `UNIAUTH_LIMIT_10_PER_MIN` 的端點（例如 `services/limits.ts` 的郵件頻率）一分鐘內連打 > 10 次。預期：超額回 **429 `common.errThrottled`**，下一分鐘恢復。用 `UNIAUTH_LOGIN_IP_LIMIT`（6000/分）不需壓測，只確認校園 NAT 場景下單 IP 登入不會誤擋（以文件數字為準）。
 - [ ] Turnstile 真 widget：在 `cycleuni.com`（託管頁）**與**產品網域（unibooks.app、UniCou 網域）各做一次註冊或登入，widget 為真實挑戰（不是開發模式略過）。預期：兩邊都成功；若產品側回 `auth.errTurnstileFailed` ＝ widget 沒有共用同一組 key/secret（04 §5.3）。
 
@@ -156,7 +156,7 @@
 - Go：GET 對照無遺漏。Stop：少了舊項目 → 立刻用抄錄的值 PATCH 回去。
 
 **步驟 5：部署產品（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`）**
-- [ ] 先確認產品的 consumer 已綁 `uniauth-events-unibooks`／`uniauth-events-unicou`（UniBooks 見 §2 的 DLQ 決定）。
+- [ ] 先確認產品的 consumer 已綁 `uniauth-events-unibooks`／`uniauth-events-unicou`（含 §2 的 DLQ 綁定）。
 - [ ] 先**用 `AUTH_BACKEND=local` 部署**產品新版本（UniBooks uniauth-staff 〈Cutover order〉3；套產品自己的鏡像 migration：UniBooks `0015_ua_standing`、UniCou `0003_ua_standing`，**產品也要先做 D1 備份與書籤**）。確認一切如舊。
 - [ ] 再把 `AUTH_BACKEND` 改成 `uniauth`、`UA_STANDING` 維持 `legacy`，重新部署。UniBooks 退出維護模式。UniCou：`GET /api/v1/config` 的 `uniauth_hosted` 為 `true`。
 - [ ] 寄通知給 `passkey-owners` 清單（原本開啟 UniBooks passkey 二次驗證的人需重新新增 passkey）。
@@ -189,7 +189,7 @@
 
 | 項目 | 看哪裡／怎麼查 | 門檻（建議，非文件規定） | 現況 |
 | --- | --- | --- | --- |
-| 三個 DLQ 深度：`uniauth-mail-dlq`、`uniauth-events-unicou-dlq`、（UniBooks DLQ，§2 決定後） | Dashboard → Queues，或 `wrangler queues list` | > 0 即查 | **手動** |
+| 三個 DLQ 深度：`uniauth-mail-dlq`、`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq` | Dashboard → Queues，或 `wrangler queues list` | > 0 即查 | **手動** |
 | `event_outbox` 累積 | `SELECT COUNT(*) FROM event_outbox`（04 §7） | 持續 > 100 或 10 分鐘 cron 後不降 | **手動**；cron 每 10 分鐘重送，超過 7 天丟棄 |
 | 5xx 比例 | Workers 的 Metrics／Logs（`uniauth` 與兩個產品） | 明顯高於基準 | **手動** |
 | `auth.login_failed` 激增 | `SELECT COUNT(*) FROM audit_events WHERE action='auth.login_failed' AND at > <epoch-ms>`（`at` 為毫秒時間戳，欄位見 `0001_init.sql`） | 與 `auth.login` 的比例明顯上升 | **手動** |
