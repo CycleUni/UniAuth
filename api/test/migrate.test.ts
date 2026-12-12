@@ -131,6 +131,7 @@ describe('UniBooks import', () => {
         user_id: 'bn-1',
         kind: 'ban',
         reason_code: 'other',
+        reviewed_at: null,
         public_note: note,
         internal_note: 'imported from UniBooks local ban',
         appeal_url: null,

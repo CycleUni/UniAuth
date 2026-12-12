@@ -2,7 +2,17 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Standing } from '../src/rpc/types';
-import { createSanction, listSanctions, purgeEndedSanctions, settleExpired } from '../src/services/sanctions';
+import {
+  BAN_REVIEW_INTERVAL,
+  createSanction,
+  DELETED_ACCOUNT_SANCTION_RETENTION,
+  liftSanction,
+  listBansDueForReview,
+  listSanctions,
+  purgeEndedSanctions,
+  SANCTION_RETENTION,
+  settleExpired,
+} from '../src/services/sanctions';
 import { books, call, captureEvents, data, login, post, putRole, seedUser, stubTurnstile, versionOf } from './helpers';
 
 const PW = 'right-password';
@@ -306,6 +316,152 @@ describe('expiry', () => {
     expect(await purgeEndedSanctions(env)).toBeGreaterThanOrEqual(1);
     const left = (await listSanctions(env, u.id)).map((s) => s.id).sort();
     expect(left).toEqual([recent, open].sort());
+  });
+});
+
+describe("retention of a deleted account's sanctions (1 year after the later of deletion and end) and permanent-ban review", () => {
+  const d = 86_400_000;
+  const db = env.UNIAUTH_DB;
+  const mkBan = async (userId: string) =>
+    (await createSanction(env, admin.id, userId, { kind: 'ban', reasonCode: 'harassment', publicNote: 'x', internalNote: INTERNAL })).id;
+  let reviewer: { id: string; cookie: string }; // its own 60-a-minute budget: the shared administrator spends it elsewhere
+  beforeAll(async () => {
+    stubTurnstile();
+    const r = await person('reviewer');
+    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(r.id).run();
+    reviewer = { id: r.id, cookie: await login(r.email, PW) };
+  });
+  const rowsOf = async (id: string) =>
+    (await db.prepare('SELECT id FROM account_sanctions WHERE user_id = ?').bind(id).all<{ id: string }>()).results.map((r) => r.id).sort();
+
+  it('named constants: 2 years for an account that exists, 1 year once it is deleted', () => {
+    expect(SANCTION_RETENTION).toBe(730 * d);
+    expect(DELETED_ACCOUNT_SANCTION_RETENTION).toBe(365 * d);
+    expect(BAN_REVIEW_INTERVAL).toBe(730 * d);
+  });
+
+  it("a deleted account's sanctions go 1 year after the LATER of deletion and end; accounts that exist keep 2 years", async () => {
+    const gone = await person();
+    const a = await mkBan(gone.id); // ended long before the deletion
+    const b = await mkBan(gone.id); // still in force at deletion: deleteAccount ends it (account_deleted)
+    await liftSanction(env, admin.id, a, 'test');
+    const exists = await person();
+    const e = await mkBan(exists.id);
+    await liftSanction(env, admin.id, e, 'test');
+    const now = Date.now();
+    await db
+      .prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
+      .bind(now - 800 * d, a)
+      .run();
+    // Deleted 300 days ago: A ended 800 days ago (the later is the deletion: 300 days, kept), B ended with the deletion (kept).
+    await db
+      .prepare('UPDATE users SET deleted_at = ?, is_active = 0 WHERE id = ?')
+      .bind(now - 300 * d, gone.id)
+      .run();
+    await db
+      .prepare("UPDATE account_sanctions SET lifted_at = ?, lift_reason = 'account_deleted' WHERE id = ?")
+      .bind(now - 300 * d, b)
+      .run();
+    await db
+      .prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
+      .bind(now - 400 * d, e)
+      .run(); // exists: 400 < 730, kept
+    await purgeEndedSanctions(env);
+    expect(await rowsOf(gone.id)).toEqual([a, b].sort());
+    expect(await rowsOf(exists.id)).toEqual([e]);
+    // Deleted 366 days ago: both gone, whatever the end date was.
+    await db
+      .prepare('UPDATE users SET deleted_at = ? WHERE id = ?')
+      .bind(now - 366 * d, gone.id)
+      .run();
+    await db
+      .prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
+      .bind(now - 366 * d, b)
+      .run();
+    await purgeEndedSanctions(env);
+    expect(await rowsOf(gone.id)).toEqual([]);
+    expect(await rowsOf(exists.id)).toEqual([e]); // still there: 1 year does not apply to an account that exists
+    await db
+      .prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
+      .bind(now - 731 * d, e)
+      .run();
+    await purgeEndedSanctions(env);
+    expect(await rowsOf(exists.id)).toEqual([]);
+  });
+
+  it('a deletion less than a year ago keeps the rows even when the sanction ended more than a year before it', async () => {
+    const gone = await person();
+    const a = await mkBan(gone.id);
+    await liftSanction(env, admin.id, a, 'test');
+    const now = Date.now();
+    await db
+      .prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
+      .bind(now - 500 * d, a)
+      .run();
+    await db
+      .prepare('UPDATE users SET deleted_at = ?, is_active = 0 WHERE id = ?')
+      .bind(now - 10 * d, gone.id)
+      .run();
+    await purgeEndedSanctions(env);
+    expect(await rowsOf(gone.id)).toEqual([a]);
+  });
+
+  it('a permanent ban is due for review 2 years after it started or was last reviewed; reviewing it records reviewed_at and an audit row', async () => {
+    const u = await person();
+    const id = await mkBan(u.id);
+    const now = Date.now();
+    const due = async () => (await listBansDueForReview(env)).map((x) => x.id);
+    expect(await due()).not.toContain(id);
+    await db
+      .prepare('UPDATE account_sanctions SET starts_at = ? WHERE id = ?')
+      .bind(now - 731 * d, id)
+      .run();
+    expect(await due()).toContain(id);
+    const listed = await (
+      await call('GET', '/admin/sanctions/review-due', undefined, reviewer.cookie)
+    ).json<{
+      bans: { id: string; email: string; reviewedAt: number | null }[];
+    }>();
+    expect(listed.bans.find((x) => x.id === id)).toMatchObject({ email: u.email, reviewedAt: null });
+    const v = await versionOf(u.id);
+    events.all.length = 0;
+    expect((await call('POST', `/admin/sanctions/${id}/review`, undefined, reviewer.cookie)).status).toBe(204);
+    expect(await due()).not.toContain(id);
+    expect(await versionOf(u.id)).toBe(v); // not a standing change
+    expect(events.all).toEqual([]);
+    expect((await listSanctions(env, u.id))[0]?.reviewedAt).toBeGreaterThan(now - 5000);
+    const audit = JSON.stringify(
+      await (await call('GET', `/admin/audit?target=${u.id}&action=admin.sanction_reviewed`, undefined, reviewer.cookie)).json(),
+    );
+    expect(audit).toContain('admin.sanction_reviewed');
+    expect(audit).not.toContain(INTERNAL);
+    // 731 days after the review it is due again.
+    await db
+      .prepare('UPDATE account_sanctions SET reviewed_at = ? WHERE id = ?')
+      .bind(now - 731 * d, id)
+      .run();
+    expect(await due()).toContain(id);
+  });
+
+  it('only bans in force are reviewable; the list needs users.ban; suspensions, lifted bans and deleted accounts never appear', async () => {
+    const u = await person();
+    const s = (
+      await createSanction(env, admin.id, u.id, {
+        kind: 'suspension',
+        reasonCode: 'spam',
+        publicNote: 'x',
+        expiresAt: Date.now() + 86_400_000,
+      })
+    ).id;
+    expect((await call('POST', `/admin/sanctions/${s}/review`, undefined, reviewer.cookie)).status).toBe(409);
+    const w = await person();
+    const b = await mkBan(w.id);
+    await liftSanction(env, admin.id, b, 'test');
+    expect((await call('POST', `/admin/sanctions/${b}/review`, undefined, reviewer.cookie)).status).toBe(409);
+    expect((await call('POST', '/admin/sanctions/nope/review', undefined, reviewer.cookie)).status).toBe(404);
+    expect((await call('GET', '/admin/sanctions/review-due', undefined, auditor.cookie)).status).toBe(403);
+    expect((await call('POST', `/admin/sanctions/${b}/review`, undefined, auditor.cookie)).status).toBe(403);
+    expect((await call('GET', '/admin/sanctions/review-due', undefined, support.cookie)).status).toBe(200);
   });
 });
 

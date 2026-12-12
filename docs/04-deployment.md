@@ -115,7 +115,7 @@ WHERE passkey_required = 0
   AND id IN (SELECT user_id FROM passkeys);
 ```
 
-**變數與 cron：** `UA_STANDING`（`mirror` 預設／`legacy`：舊形狀事件、不送新事件型別，部署期間回退用）；`*/10 * * * *` 另外結算到期的 suspension，每日 cron 另外刪除結束滿 2 年的制裁列。
+**變數與 cron：** `UA_STANDING`（`mirror` 預設／`legacy`：舊形狀事件、不送新事件型別，部署期間回退用）；`*/10 * * * *` 另外結算到期的 suspension，每日 cron 另外刪除結束滿 2 年的制裁列（帳號已刪除者：刪帳與結束較晚者之後 1 年）。
 
 ### 5.3 Turnstile 必須共用同一組
 

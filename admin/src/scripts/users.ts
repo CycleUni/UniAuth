@@ -40,6 +40,7 @@ interface Sanction {
   liftedAt: number | null;
   liftedBy: string | null;
   liftReason: string | null;
+  reviewedAt: number | null;
   inForce: boolean;
 }
 // A suspension never lasts longer than this; the server refuses more (api/src/services/sanctions.ts MAX_SUSPENSION).
@@ -91,9 +92,51 @@ async function search(): Promise<void> {
   if (q.length < 2) return show(msg, t("usersTooShort"), "error");
   try {
     loadedQuery = q;
+    due = undefined;
     rows = (await api<{ users: Row[] }>("GET", `/admin/users?q=${encodeURIComponent(q)}`)).users;
     show(msg, "");
     renderList();
+  } catch (e) {
+    show(msg, errorText(e), "error");
+  }
+}
+
+interface DueBan {
+  id: string;
+  userId: string;
+  email: string;
+  reasonCode: string;
+  startsAt: number;
+  reviewedAt: number | null;
+}
+let due: DueBan[] | undefined;
+
+/** Permanent bans not reviewed for two years (api/src/services/sanctions.ts BAN_REVIEW_INTERVAL). */
+function renderDue(): void {
+  if (!due) return;
+  items.replaceChildren();
+  if (!due.length) return void items.append(el("p", t("banDueEmpty"), "muted"));
+  items.append(
+    table<DueBan>(
+      [
+        { key: "colUser", cell: (r) => el("span", r.email) },
+        { key: "colReason", nowrap: true, cell: (r) => el("span", reasonText(r.reasonCode)) },
+        { key: "colSince", nowrap: true, cell: (r) => fmtTime(r.startsAt) },
+        { key: "sanctionReviewedAt", nowrap: true, cell: (r) => (r.reviewedAt ? fmtTime(r.reviewedAt) : t("sanctionNeverReviewed")) },
+      ],
+      due,
+      (r) => void openDetail(r.userId),
+    ),
+  );
+}
+
+async function loadDue(): Promise<void> {
+  try {
+    due = (await api<{ bans: DueBan[] }>("GET", "/admin/sanctions/review-due")).bans;
+    rows = undefined;
+    loadedQuery = "";
+    show(msg, "");
+    renderDue();
   } catch (e) {
     show(msg, errorText(e), "error");
   }
@@ -173,9 +216,19 @@ function sanctionCard(x: Sanction, u: Record<string, string | number | null>): H
   fact(facts, t("sanctionEnds"), x.expiresAt ? fmtTime(x.expiresAt) : t("sanctionNoEnd"));
   if (x.createdBy) fact(facts, t("sanctionBy"), code(x.createdBy));
   if (x.liftedAt !== null) fact(facts, t("sanctionLiftedAt"), [fmtTime(x.liftedAt), x.liftReason && x.liftReason !== "expired" ? x.liftReason : ""].filter(Boolean).join(", "));
+  if (x.kind === "ban" && x.liftedAt === null) fact(facts, t("sanctionReviewedAt"), x.reviewedAt ? fmtTime(x.reviewedAt) : t("sanctionNeverReviewed"));
   card.append(facts);
   if (x.liftedAt === null && x.inForce && mayImpose(x.kind) && u.id !== me.user.id) {
     const actions = el("div", undefined, "actions");
+    if (x.kind === "ban") {
+      actions.append(
+        button(t("sanctionReview"), () => {
+          api("POST", `/admin/sanctions/${encodeURIComponent(x.id)}/review`)
+            .then(() => refresh(t("sanctionReviewedDone")))
+            .catch((e: unknown) => show(msg, errorText(e), "error"));
+        }, "small"),
+      );
+    }
     actions.append(button(t("sanctionLift"), () => { liftTarget = x; lift.open(t("sanctionLiftConfirm", { user: String(u.email), kind: kindText(x.kind) })); }, "danger small"));
     card.append(actions);
   }
@@ -336,10 +389,13 @@ async function refresh(done: string): Promise<void> {
   if (loadedQuery) {
     ($("#q") as HTMLInputElement).value = loadedQuery;
     await search();
-  }
+  } else if (due) await loadDue();
   show(msg, done, "ok");
 }
 
+const dueButton = $("#due") as HTMLButtonElement;
+dueButton.hidden = !can(me, "users.ban");
+dueButton.addEventListener("click", () => void loadDue());
 $("#filters").addEventListener("submit", (ev) => {
   ev.preventDefault();
   void search();
@@ -350,6 +406,7 @@ panel.dlg.addEventListener("close", () => {
 });
 onLangChange(() => {
   show(msg, "");
-  renderList();
+  if (due) renderDue();
+  else renderList();
   renderDetail();
 });

@@ -23,6 +23,13 @@ export type SanctionKind = Restriction['kind'];
 
 /** Ended sanctions (with their internal notes) are kept this long for appeals and repeat offences (docs/08 C5). */
 export const SANCTION_RETENTION = 2 * 365 * DAY;
+/**
+ * Once the account is deleted, a sanction row is kept this long after the LATER of the deletion and the end of the sanction
+ * (docs/08 C5, docs/13; decided by Claude on 2026-12-12, the user may override). Sanctions of accounts that still exist keep SANCTION_RETENTION.
+ */
+export const DELETED_ACCOUNT_SANCTION_RETENTION = 365 * DAY;
+/** A permanent ban (no end date) is reviewed by staff at least this often; the review is recorded in `reviewed_at` (0016, docs/08 C5). */
+export const BAN_REVIEW_INTERVAL = 2 * 365 * DAY;
 /** A suspension is never longer than this: a longer one is a ban. */
 export const MAX_SUSPENSION = 5 * 365 * DAY;
 
@@ -135,12 +142,69 @@ export async function settleExpired(env: Env, at: number = now()): Promise<numbe
   return results.length;
 }
 
-/** Cron (daily): sanctions that ended more than two years ago are deleted (docs/08 C5). */
+/**
+ * Cron (daily): ended sanctions are deleted. Account still exists: SANCTION_RETENTION after the end. Account deleted (the deletion
+ * itself ends what was in force, docs/13 §0): DELETED_ACCOUNT_SANCTION_RETENTION after the later of the deletion and the end.
+ * A sanction still in force (lifted_at IS NULL) is never deleted here. No audit row, no event, no standing change (the row is not in force).
+ */
 export async function purgeEndedSanctions(env: Env, at: number = now()): Promise<number> {
-  const res = await env.UNIAUTH_DB.prepare('DELETE FROM account_sanctions WHERE lifted_at IS NOT NULL AND lifted_at < ?')
-    .bind(at - SANCTION_RETENTION)
+  const res = await env.UNIAUTH_DB.prepare(
+    `DELETE FROM account_sanctions WHERE lifted_at IS NOT NULL AND id IN (
+       SELECT s.id FROM account_sanctions s JOIN users u ON u.id = s.user_id
+       WHERE s.lifted_at IS NOT NULL
+         AND (u.deleted_at IS NULL AND s.lifted_at < ?1
+              OR u.deleted_at IS NOT NULL AND MAX(s.lifted_at, u.deleted_at) < ?2))`,
+  )
+    .bind(at - SANCTION_RETENTION, at - DELETED_ACCOUNT_SANCTION_RETENTION)
     .run();
   return res.meta.changes;
+}
+
+/** Permanent bans in force whose last review (or start, when never reviewed) is older than BAN_REVIEW_INTERVAL. Staff only. */
+export async function listBansDueForReview(env: Env, at: number = now()) {
+  const { results } = await env.UNIAUTH_DB.prepare(
+    `SELECT s.id, s.user_id, u.email, s.reason_code, s.starts_at, s.reviewed_at
+     FROM account_sanctions s JOIN users u ON u.id = s.user_id
+     WHERE s.kind = 'ban' AND s.lifted_at IS NULL AND u.deleted_at IS NULL AND COALESCE(s.reviewed_at, s.starts_at) < ?
+     ORDER BY COALESCE(s.reviewed_at, s.starts_at), s.id LIMIT 200`,
+  )
+    .bind(at - BAN_REVIEW_INTERVAL)
+    .all<{ id: string; user_id: string; email: string; reason_code: string; starts_at: number; reviewed_at: number | null }>();
+  return results.map((r) => ({
+    id: r.id,
+    userId: r.user_id,
+    email: r.email,
+    reasonCode: r.reason_code,
+    startsAt: r.starts_at,
+    reviewedAt: r.reviewed_at,
+  }));
+}
+
+/**
+ * Record that staff reviewed a permanent ban in force and decided to keep it. One batch: `reviewed_at` and an audit row
+ * (`admin.sanction_reviewed`, detail: sanctionId only). Not a standing change: no version bump, no event.
+ */
+export async function reviewSanction(env: Env, actorId: string, sanctionId: string): Promise<void> {
+  const at = now();
+  const row = await env.UNIAUTH_DB.prepare('SELECT user_id, kind, lifted_at FROM account_sanctions WHERE id = ?')
+    .bind(sanctionId)
+    .first<{ user_id: string; kind: SanctionKind; lifted_at: number | null }>();
+  if (!row) throw new AppError('common.errNotFound');
+  if (row.kind !== 'ban' || row.lifted_at !== null) throw new AppError('common.errConflict', { sanction: 'not_a_ban_in_force' });
+  const results = await env.UNIAUTH_DB.batch([
+    env.UNIAUTH_DB.prepare("UPDATE account_sanctions SET reviewed_at = ? WHERE id = ? AND kind = 'ban' AND lifted_at IS NULL").bind(
+      at,
+      sanctionId,
+    ),
+    await auditStatement(env, {
+      actorId,
+      actorKind: 'admin',
+      action: 'admin.sanction_reviewed',
+      targetId: row.user_id,
+      detail: { sanctionId, kind: row.kind },
+    }),
+  ]);
+  if ((results[0]?.meta.changes ?? 0) === 0) throw new AppError('common.errConflict', { sanction: 'not_a_ban_in_force' });
 }
 
 // ── staff actions ──
@@ -314,7 +378,7 @@ export async function lockUser(env: Env, adminId: string, userId: string, reason
 export async function listSanctions(env: Env, userId: string) {
   const at = now();
   const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, expires_at, created_by, lifted_at, lifted_by, lift_reason, created_at
+    `SELECT id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, expires_at, created_by, lifted_at, lifted_by, lift_reason, created_at, reviewed_at
      FROM account_sanctions WHERE user_id = ? ORDER BY created_at DESC, id DESC`,
   )
     .bind(userId)
@@ -332,6 +396,7 @@ export async function listSanctions(env: Env, userId: string) {
       lifted_by: string | null;
       lift_reason: string | null;
       created_at: number;
+      reviewed_at: number | null;
     }>();
   return results.map((r) => ({
     id: r.id,
@@ -347,6 +412,7 @@ export async function listSanctions(env: Env, userId: string) {
     liftedBy: r.lifted_by,
     liftReason: r.lift_reason,
     createdAt: r.created_at,
+    reviewedAt: r.reviewed_at,
     inForce: r.lifted_at === null && r.starts_at <= at && (r.expires_at === null || r.expires_at > at),
   }));
 }

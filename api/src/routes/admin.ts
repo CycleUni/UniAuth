@@ -31,7 +31,16 @@ import {
   revokeSchoolVerification,
 } from '../services/school-review';
 import { deleteSso, getSso, putSso, ssoInput } from '../services/sso';
-import { createSanction, liftSanction, listSanctions, sanctionInput, sanctionKindOf, type SanctionKind } from '../services/sanctions';
+import {
+  createSanction,
+  liftSanction,
+  listBansDueForReview,
+  listSanctions,
+  reviewSanction,
+  sanctionInput,
+  sanctionKindOf,
+  type SanctionKind,
+} from '../services/sanctions';
 import { adminMe, grantRole, holdsStaffRole, listStaff, regionsOf, revokeGrant, roleCatalogue } from '../services/staff';
 import { AppError } from '../lib/errors';
 
@@ -96,6 +105,14 @@ export const adminRoutes = new Hono<AppEnv>()
     mayImpose(c, target.kind);
     await onlyAdminsMayTouchStaff(c, target.userId);
     await liftSanction(c.env, c.get('session').userId, c.req.param('id'), reason);
+    return c.body(null, 204);
+  })
+  // Permanent bans are reviewed at least every two years (docs/08 C5): the list of the ones that are due, and the action that records a review.
+  .get('/admin/sanctions/review-due', need('users.ban'), async (c) => c.json({ bans: await listBansDueForReview(c.env) }))
+  .post('/admin/sanctions/:id/review', need('users.ban'), async (c) => {
+    const target = await sanctionKindOf(c.env, c.req.param('id'));
+    await onlyAdminsMayTouchStaff(c, target.userId);
+    await reviewSanction(c.env, c.get('session').userId, c.req.param('id'));
     return c.body(null, 204);
   })
   .get('/admin/clients', need('clients.read'), async (c) => c.json({ clients: await listClients(c.env) }))

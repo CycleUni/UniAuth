@@ -79,6 +79,7 @@ CREATE TABLE staff_roles (
 | `POST /admin/users/{id}/lock｜unlock`                                              | `users.lock`                          | —                                       |
 | `GET /admin/users/{id}/sanctions`                                                  | `users.read`                          | —                                       |
 | `POST /admin/users/{id}/sanctions`、`POST /admin/sanctions/{id}/lift`              | `security_lock`：`users.lock`；`ban`／`suspension`：`users.ban` | 對員工帳號另需 `staff.manage`；對自己 409 |
+| `GET /admin/sanctions/review-due`、`POST /admin/sanctions/{id}/review`             | `users.ban`                           | 永久停權複審：列出逾 2 年未複審者／記錄一次複審（稽核 `admin.sanction_reviewed`）；只限生效中的 `ban`；對員工帳號另需 `staff.manage` |
 | `GET /admin/clients`、`PATCH /admin/clients/{id}`                                  | `clients.read`／`clients.write`       | —                                       |
 | `GET /admin/audit`                                                                 | `audit.read`                          | —                                       |
 | `GET /admin/terms`、`POST /admin/terms/{document}`                                 | `terms.read`／`terms.publish`         | —                                       |

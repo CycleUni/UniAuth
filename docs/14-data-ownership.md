@@ -53,7 +53,7 @@
 | `school_verifications.edu_email`、`student_number`；`student_id_requests.student_number`、`reject_reason` | UniAuth | UniBooks `region_verifications.edu_email/student_number` 也存一份（`syncSchoolMirror`）；UniBooks `drive_claims.student_number` | **只有本人操作路徑**：`getSchoolStatus`。快照、事件、批次 `getSchoolStatuses`、授權碼 `ctx` 都不帶。`reject_reason` 會隨 `school.student_id_decided`（rejected）事件出去 | 見 §4；90 天清除後發 `school.pii_cleared`（08 P3） | 見 §3、§5 |
 | `student_id_requests.image_key` ＋ R2 `uniauth-student-ids` | UniAuth | 無（UniBooks 舊表／私有 R2 是遷移前資料） | **否**：R2 只在 `school-review.ts:187`（後台圖片端點）讀 | 決定或取消即刪圖；審核中最久 30 天；刪帳刪 | |
 | `staff_roles` | UniAuth | UniBooks／UniCou `ua_staff`（JSON；每產品只存自己的角色） | **是**，只給該產品自己的角色與範圍（`dormant` 時為空） | 刪帳全刪（並發 `staff.changed`） | UniBooks 的 `users.role`、`staff_managed_regions` 在 uniauth 模式不讀 |
-| `account_sanctions`：`kind`、`reason_code`、`public_note`、`appeal_url`、起訖 | UniAuth | `ua_restriction`、`ua_restricted_until`、`ua_status` | **是**：`restriction`（`security_lock` 的 `publicNote` 恆為 null） | 解除後 2 年刪（`purgeEndedSanctions`）；**帳號存在時，未解除的永久 `ban` 永不刪**；刪帳不刪列（有意保留，08 P2），但刪帳時 `internal_note`、`public_note` 清為 NULL，仍生效的處分被結束（`lifted_at`＝刪帳時間、`lift_reason='account_deleted'`），所以刪帳後 2 年也會被 `purgeEndedSanctions` 刪 | |
+| `account_sanctions`：`kind`、`reason_code`、`public_note`、`appeal_url`、起訖 | UniAuth | `ua_restriction`、`ua_restricted_until`、`ua_status` | **是**：`restriction`（`security_lock` 的 `publicNote` 恆為 null） | 帳號存在：解除後 2 年刪（`purgeEndedSanctions`，`SANCTION_RETENTION`）；**未解除的永久 `ban` 不自動刪，改為站務至少每 2 年複審**（`reviewed_at`，0016；`BAN_REVIEW_INTERVAL`）；刪帳不刪列（有意保留，08 P2），但刪帳時 `internal_note`、`public_note` 清為 NULL，仍生效的處分被結束（`lifted_at`＝刪帳時間、`lift_reason='account_deleted'`），**刪帳後改為「刪帳與處分結束較晚者」之後 1 年**刪（`DELETED_ACCOUNT_SANCTION_RETENTION`；Claude 2026-12-12 決定，使用者可推翻） | |
 | `account_sanctions.internal_note` | UniAuth | 無 | **否**（`standing.ts` 不 SELECT；測試守住）。`users.lock_reason` 只存原因代碼（已修，遷移 `0014` 清舊資料）| 同上；刪帳時清為 NULL | `GET /admin/users/:id/sanctions` 只對有 `users.ban`／`users.lock` 者回傳 |
 | `audit_events` | UniAuth | 產品有各自的 `audit_events`（UniBooks／UniCou） | 否 | 365 天（`cleanup`）；`ip_hash` 每天換鹽；**刪帳不刪**（只有識別碼，08 P4） | `actor_id` 刪帳後仍指向匿名列 |
 | `mail_sent` | UniAuth | 無 | 否 | 7 天 | |
@@ -109,7 +109,7 @@
 | 學校資料（`user_schools`、`school_verifications`、`student_id_requests`）＋R2 圖 | 全刪；圖先讀 key、列刪後刪物件，失敗由孤兒掃描補 | 失效驗證滿 90 天清信箱／學號／撤銷原因；已拒絕／已取消申請 365 天整列刪；審核中 30 天自動取消；孤兒圖每日掃 | 一致 |
 | `auth_sessions` | **整列刪除**（已修正，08 P2） | 正常到期 ＋1 天後刪（最長 31 天） | 一致：學號不再寫入 `auth_sessions`（08 P1），刪帳也不留 IP 雜湊、user agent、學校 |
 | `user_consents`、`user_products` | **刪除**（已修正，08 P2） | 未確認註冊清除時也刪 | 一致；`users` 列只剩 `locale`、`created_at`、`last_login_at`、`activated_at`（不識別個人，後兩者是 `cleanup` 的判斷依據） |
-| `account_sanctions` | **不刪列**（有意，08 P2）；說明文字清為 NULL，生效中的處分以 `account_deleted` 結束 | 解除後 2 年（刪帳結束的也一樣）；**帳號存在時，永久 `ban`（`lifted_at IS NULL`）永不刪**；未確認註冊清除時一併刪 | 與 13 §0.2 一致；About 隱私頁**沒有處分的段落** |
+| `account_sanctions` | **不刪列**（有意，08 P2）；說明文字清為 NULL，生效中的處分以 `account_deleted` 結束 | 帳號存在：解除後 2 年；**刪帳後：刪帳與處分結束較晚者之後 1 年**（`DELETED_ACCOUNT_SANCTION_RETENTION`）；**永久 `ban`（`lifted_at IS NULL`）不自動刪，站務至少每 2 年複審（`reviewed_at`）**；未確認註冊清除時一併刪 | 與 13 §0.2 一致；About 隱私頁**沒有處分的段落** |
 | `audit_events` | 不刪（有意，08 P4），新增 `account.deleted` | 365 天（既有每日 cron，未新增排程） | About §七「稽核…不再顯示可辨識你的資料」**不實**：`actor_id` 仍是同一 id，只是對應列已匿名 |
 | `event_outbox`、`mail_sent`、`merge_requests` | — | 7 天、7 天、完成後 30 天 | 一致 |
 | `banned_email_hashes`（重註冊防護） | **不存在** | — | 08 §D.4 寫了，程式沒有（三個 repo 皆無）；13 §0.1 已標明，文案不得提 |
