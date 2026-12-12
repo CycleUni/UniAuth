@@ -1,6 +1,6 @@
 # UniAuth Schema 設計
 
-> 狀態：設計稿（D1 / SQLite）。範圍與決定見 [00-concept.md](00-concept.md)。這裡只定義資料表，API／RPC 介面另文。
+> 狀態：設計稿（D1 / SQLite）。範圍與決定見 [00-concept.md](00-concept.md)。這裡只定義資料表，API／RPC 介面另文。哪些資料放 UniAuth、哪些放產品，以及哪些不得離開 UniAuth，見 [14-data-ownership.md](14-data-ownership.md)。
 
 ## 0. 約定
 
