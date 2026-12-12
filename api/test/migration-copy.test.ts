@@ -1,5 +1,5 @@
 /**
- * Migrations 0011-0013 applied to a COPY of existing data (a second D1 database): the first ten migrations first (including 0008,
+ * Migrations 0011-0014 applied to a COPY of existing data (a second D1 database): the first ten migrations first (including 0008,
  * which rebuilt `users`), realistic rows, then the new ones. Nothing is lost, the old locks get a sanction row, versions start at 0.
  */
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test';
@@ -17,7 +17,7 @@ const one = async <T>(sql: string, ...binds: unknown[]) =>
     .bind(...binds)
     .first<T>();
 
-describe('0011-0013 on existing data', () => {
+describe('0011-0014 on existing data', () => {
   it('keeps every row, backfills old locks as security locks, starts versions at 0 and keeps the triggers', async () => {
     expect(migrations.map((m) => m.name.slice(0, 4))).toEqual([
       '0001',
@@ -33,6 +33,7 @@ describe('0011-0013 on existing data', () => {
       '0011',
       '0012',
       '0013',
+      '0014',
     ]);
     await applyD1Migrations(db, upto(10));
 
@@ -107,6 +108,52 @@ describe('0011-0013 on existing data', () => {
       .run();
     expect(await one("SELECT standing_version AS v FROM users WHERE id = 'adm'")).toEqual({ v: 1 });
     expect(await one("SELECT standing_version AS v FROM users WHERE id = 'ok'")).toEqual({ v: 0 });
+  });
+
+  it('0014 scrubs users.lock_reason: reason code when a sanction is in force, NULL otherwise, and standing_version does not move', async () => {
+    await db.batch([
+      db.prepare(
+        "INSERT INTO users (id, email, display_name, is_active, lock_reason, created_at, updated_at) VALUES ('banned', 'banned@x.test', 'B', 0, 'INTERNAL: chat logs show grooming', 1, 1)",
+      ),
+      db.prepare(
+        "INSERT INTO account_sanctions (id, user_id, kind, reason_code, internal_note, starts_at, created_at) VALUES ('s-old', 'banned', 'ban', 'spam', 'old', 1, 1), ('s-new', 'banned', 'ban', 'harassment', 'INTERNAL: chat logs show grooming', 2, 2)",
+      ),
+      db.prepare(
+        "INSERT INTO users (id, email, display_name, is_active, lock_reason, created_at, updated_at) VALUES ('lifted', 'lifted@x.test', 'L', 1, 'stale note text', 1, 1)",
+      ),
+      db.prepare(
+        "INSERT INTO users (id, email, display_name, is_active, lock_reason, created_at, updated_at, deleted_at) VALUES ('deleted-leak', 'dl@x.test', 'D', 0, 'note on a deleted account', 1, 1, 9)",
+      ),
+      db.prepare(
+        "INSERT INTO users (id, email, display_name, is_active, lock_reason, created_at, updated_at) VALUES ('already-code', 'ac@x.test', 'A', 0, 'spam', 1, 1)",
+      ),
+      db.prepare(
+        "INSERT INTO account_sanctions (id, user_id, kind, reason_code, starts_at, created_at) VALUES ('s-ac', 'already-code', 'ban', 'spam', 1, 1)",
+      ),
+    ]);
+    const versions = async () =>
+      (await db.prepare('SELECT id, standing_version AS v FROM users ORDER BY id').all<{ id: string; v: number }>()).results;
+    const before = await versions();
+
+    await applyD1Migrations(db, only(14, 14));
+
+    const reasons = (await db.prepare('SELECT id, lock_reason AS r FROM users ORDER BY id').all<{ id: string; r: string | null }>())
+      .results;
+    expect(Object.fromEntries(reasons.map((r) => [r.id, r.r]))).toEqual({
+      adm: null,
+      'already-code': 'spam',
+      banned: 'harassment', // the newest sanction in force, as a code
+      'deleted-leak': null,
+      gone: null,
+      lifted: null,
+      locked: 'security', // the 0012 backfill: the operator's text stays in account_sanctions.internal_note
+      ok: null,
+    });
+    expect(await versions()).toEqual(before);
+    expect(JSON.stringify(reasons)).not.toContain('INTERNAL');
+    expect((await db.prepare("SELECT internal_note AS n FROM account_sanctions WHERE id = 's-new'").first<{ n: string }>())?.n).toBe(
+      'INTERNAL: chat logs show grooming',
+    );
   });
 
   it('a column swap on users (the 0008 technique) keeps the triggers; a table rebuild drops them (why the migrations warn)', async () => {

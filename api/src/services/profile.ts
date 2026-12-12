@@ -450,7 +450,7 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
     // School data goes with the account: the campus address and the student number are released (docs/06-school-verification.md §5).
     ...schoolPurgeStatements(env, id),
     env.UNIAUTH_DB.prepare(
-      "UPDATE users SET school_prompted_at = NULL, email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Deleted user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, token_version = token_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?",
+      "UPDATE users SET school_prompted_at = NULL, email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Deleted user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, lock_reason = NULL, token_version = token_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?",
     ).bind(`deleted-${id}@deleted.invalid`, at, at, id),
     env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(id),

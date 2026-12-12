@@ -194,6 +194,7 @@ describe('account center', () => {
       sent.push(m);
       return Promise.resolve(undefined as never);
     });
+    await env.UNIAUTH_DB.prepare("UPDATE users SET lock_reason = 'leftover text' WHERE id = ?").bind(a.id).run();
     await age(a.id);
     expect((await call('DELETE', '/me', undefined, a.cookie)).status).toBe(401);
     await call('POST', '/me/reauth', { type: 'password', password: PW }, a.cookie);
@@ -207,6 +208,9 @@ describe('account center', () => {
     expect(row?.deleted_at).not.toBeNull();
     expect(row?.password_hash).toBeNull();
     expect(row?.email).not.toBe(a.email);
+    expect(
+      (await env.UNIAUTH_DB.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(a.id).first<{ r: string | null }>())?.r,
+    ).toBeNull();
     await seedUser({ email: a.email }); // the address is free again
   });
 });

@@ -53,7 +53,7 @@
 | `student_id_requests.image_key` ＋ R2 `uniauth-student-ids` | UniAuth | 無（UniBooks 舊表／私有 R2 是遷移前資料） | **否**：R2 只在 `school-review.ts:187`（後台圖片端點）讀 | 決定或取消即刪圖；審核中最久 30 天；刪帳刪 | |
 | `staff_roles` | UniAuth | UniBooks／UniCou `ua_staff`（JSON；每產品只存自己的角色） | **是**，只給該產品自己的角色與範圍（`dormant` 時為空） | 刪帳全刪（並發 `staff.changed`） | UniBooks 的 `users.role`、`staff_managed_regions` 在 uniauth 模式不讀 |
 | `account_sanctions`：`kind`、`reason_code`、`public_note`、`appeal_url`、起訖 | UniAuth | `ua_restriction`、`ua_restricted_until`、`ua_status` | **是**：`restriction`（`security_lock` 的 `publicNote` 恆為 null） | 解除後 2 年刪（`purgeEndedSanctions`）；**未解除的永久 `ban` 永不刪**；刪帳不刪 | |
-| `account_sanctions.internal_note` | UniAuth | 無 | **否**（`standing.ts` 不 SELECT；測試守住）。但 `users.lock_reason` 有前 200 字，見 §5 | 同上 | `GET /admin/users/:id/sanctions` 只對有 `users.ban`／`users.lock` 者回傳 |
+| `account_sanctions.internal_note` | UniAuth | 無 | **否**（`standing.ts` 不 SELECT；測試守住）。`users.lock_reason` 只存原因代碼（已修，遷移 `0014` 清舊資料）| 同上 | `GET /admin/users/:id/sanctions` 只對有 `users.ban`／`users.lock` 者回傳 |
 | `audit_events` | UniAuth | 產品有各自的 `audit_events`（UniBooks／UniCou） | 否 | 365 天（`cleanup`）；`ip_hash` 每天換鹽 | `actor_id` 刪帳後仍指向匿名列 |
 | `mail_sent` | UniAuth | 無 | 否 | 7 天 | |
 | `event_outbox` | UniAuth | 無 | 內容是**完整事件（含快照）**，只送給對應產品的 Queue | 成功即刪；最久 7 天 | 重送用同一個 `eventId`，鏡像不會倒退 |
@@ -86,7 +86,7 @@
 | passkey `public_key`／憑證 | 所有 | 不離開 | `passkeys.ts listPasskeys` 回傳欄位白名單；後台 `SELECT` 白名單 | **無測試**——缺口 |
 | `school_sso.client_secret_sealed`、`SECRET_KEY` 等 | 所有 | 不離開 | 密封（`seal.test.ts` 測密封本身） | 沒有「輸出不含」的測試；後台輸出**未驗證** |
 | `internal_note` | 快照、事件、outbox、audit detail、登入拒絕 | 不離開 | `standing.ts` 的 SELECT 清單；稽核只記 `kind/reasonCode/expiresAt` | `sanctions.test.ts:314`（`privacy`）。**但該測試用 regex 先刪掉 `"lock_reason":"…"` 才斷言**，見 §5 |
-| `users.lock_reason` | 快照、事件、RPC | 不離開；**員工後台會顯示** | 同上 | 測試故意排除，等於未守 |
+| `users.lock_reason` | 快照、事件、RPC | 不離開；員工後台顯示（僅原因代碼，不含備註） | 同上 | `sanctions.test.ts` 對 `GET /admin/users/:id` 原始回應字串斷言不含備註（三種員工角色）；`me.test.ts` 斷言刪帳後為 NULL |
 | `edu_email`、`student_number` | 快照、事件、outbox、批次 `getSchoolStatuses` | 不離開 | `standing.ts`（SELECT 不含）；`getSchoolStatuses` 只取 `method/expires_at` | `standing.test.ts:155`、`events-standing.test.ts:216`（含 outbox） |
 | 同上 | 本人操作：`getSchoolStatus` | **會離開**（回給呼叫的那個產品，僅該人本人） | `rpc/index.ts getSchoolStatus` | `standing.test.ts:158` 斷言本人視圖含有 |
 | `student_no`、`affiliation`（校園 SSO 取得） | 授權碼 `exchangeCode` 的 `ctx.schoolClaims` | **會離開**：產品收到；兩產品程式都不使用 | `authorize.ts:158-163` | `sso.test.ts` 有 `studentNo` 但未斷言 `ctx` 不外送；**是設計決定還是缺口，需使用者定**（[13](13-privacy-text-gaps.md) 沒提；About 隱私頁 §四 有寫「使用學校登入時…學號」） |
@@ -101,7 +101,7 @@
 
 | 項目 | 刪帳（UniAuth `deleteAccount`） | 其他清除 | 與 [13](13-privacy-text-gaps.md)／About 隱私頁的差異 |
 | --- | --- | --- | --- |
-| `users` 列 | 軟刪除：`email` 改占位、名稱 `Deleted user`、`password_hash`／`username`／頭像／名姓 NULL、`is_active=0`、`token_version+1` | 從未確認的註冊／過期邀請 14 天後整列刪（`cleanup`） | `locale`、`last_login_at`、`created_at`、`lock_reason` 仍在 |
+| `users` 列 | 軟刪除：`email` 改占位、名稱 `Deleted user`、`password_hash`／`username`／頭像／名姓 NULL、`is_active=0`、`lock_reason=NULL`、`token_version+1` | 從未確認的註冊／過期邀請 14 天後整列刪（`cleanup`） | `locale`、`last_login_at`、`created_at` 仍在 |
 | `user_identities`、`passkeys`、`one_time_tokens` | 全刪 | 到期 token：到期後 1 天 | 一致 |
 | `staff_roles` | 全刪＋`staff.changed` | — | 一致 |
 | 學校資料（`user_schools`、`school_verifications`、`student_id_requests`）＋R2 圖 | 全刪；圖先讀 key、列刪後刪物件，失敗由孤兒掃描補 | 失效驗證滿 90 天清信箱／學號／撤銷原因；已拒絕／已取消申請 365 天整列刪；審核中 30 天自動取消；孤兒圖每日掃 | 一致 |
@@ -120,7 +120,7 @@
 ## 5. 已知邊界缺口（只列有驗證的）
 
 1. **UniBooks 仍讀 `is_banned` 39 處**（`middleware/auth.ts`、`jobs/index.ts`、`queues/*`、`routes/accounts.ts`、`messaging/people.ts` 等），而該欄位**沒有任何寫入者**（只有建列寫 0，`accountDisabled()` 等仍檢查它）。平台處分走 `ua_*`，兩條並存；是否刪欄位是 [08](08-account-boundary.md) 待決 B5。UniCou 的 `is_banned` 有寫入者（`admin/users.ts:139`），程式內共 28 處引用（含寫入）。
-2. **`users.lock_reason` 洩漏內部備註**：每次建立處分都把 `internal_note`（沒有就用 `reason_code`）前 200 字寫進 `users.lock_reason`（`sanctions.ts:206`），`GET /admin/users/:id`（只需 `users.read`）原樣回傳，後台 `admin/src/scripts/users.ts:112` 顯示；`sanctions.test.ts` 的隱私測試先用 regex 刪掉這欄才斷言。→ 13 §0.3「只有 `users.ban`／`users.lock` 看得到」**不成立**（唯讀稽核員可看到前 200 字）。刪帳與永久停權也不會清它。
+2. **（已修正）`users.lock_reason` 洩漏內部備註**：修正後 `createSanction` 只寫 `reason_code`，遷移 `0014` 把舊列改為生效中處分的原因代碼（無則 NULL），`deleteAccount` 清為 NULL；以下為修正前的描述。每次建立處分都把 `internal_note`（沒有就用 `reason_code`）前 200 字寫進 `users.lock_reason`（`sanctions.ts:206`），`GET /admin/users/:id`（只需 `users.read`）原樣回傳，後台 `admin/src/scripts/users.ts:112` 顯示；`sanctions.test.ts` 的隱私測試先用 regex 刪掉這欄才斷言。→ 13 §0.3「只有 `users.ban`／`users.lock` 看得到」**不成立**（唯讀稽核員可看到前 200 字）。刪帳與永久停權也不會清它。
 3. **學號走兩條旁路到產品**：`getSchoolStatus`（本人操作；UniBooks 還存進 `region_verifications` 與 `drive_claims`）與授權碼 `ctx.schoolClaims.studentNo`（兩產品都不用）。後者可直接停止傳送；前者的副本沒有隨 UniAuth 的 90 天清除同步（§4）。
 4. **UniCou locale**：`mirrorRow` 每次登入把 UniAuth 的 `locale` 覆寫進本地列，`zh-HK` 折成 `zh-TW`；UniCou `PATCH` profile 仍可改本地 `locale`（`profile.ts:48`），下次登入就被蓋回，也不寫回 UniAuth。UniCou 的 `locale` CHECK 只有 `zh-TW`／`en`。
 5. **UniBooks 鏡像只部分更新**：`mirrorRow` 只覆寫 `email`、`name`；`avatar_url`、`first_name`、`last_name` 建列後不再更新（[08](08-account-boundary.md) B.2 已列）。
@@ -134,7 +134,7 @@
 
 - 01 §3、§6：`sso_flows` 寫 KV，程式是 DO（`sso.ts:203`）；`auth_requests` 無對應實作。01 §1 總表沒有 `merge_requests`、`terms_versions`、`event_outbox`，也沒有 `users.standing_version`（0011）。
 - `standing.ts` 檔頭引用不存在的 `test/standing-privacy.test.ts`。
-- 13 §0.3（internalNote 可見範圍）受 `lock_reason` 影響，見 §5.2。
+- 13 §0.3（internalNote 可見範圍）曾受 `lock_reason` 影響，已由 `0014` 與寫入端修正（見 §5.2）。
 - About 隱私頁 §七（稽核「不再顯示可辨識你的資料」、學號「立即刪除」）與 §4 的程式行為不符；§二 沒有處分、`user_consents`／`user_products` 刪帳後保留的說明（13 已列處分）。
 - 08 §B.3 UniCou 表中「不呼叫 `checkSession`」等描述來自 standing 實作前，現況以 `uniauthStanding`／`standing.ts` 為準，08 B 節整體偏舊。
 - 需求描述中的「UniCou favourites／reviews」：UniCou schema 沒有 favourites 表，只有 `peer_reviews`（互評）。

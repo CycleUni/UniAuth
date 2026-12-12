@@ -10,7 +10,7 @@
 
 1. **「email 雜湊擋重新註冊」沒有做。** `banned_email_hashes`、`SANCTION_HASH_KEY` 都不存在（[11](11-standing-sync.md) §15）。08 §D.4 的建議文案裡「保留電子郵件雜湊最長 1 年」那一句**目前是不實的**，**不得**寫進隱私權聲明。若日後要做，才加（見 §6）。
 2. **「處分結束後保留 2 年」只涵蓋已結束的處分。** 每日 cron 只刪 `lifted_at IS NOT NULL AND lifted_at < 現在 − 2 年` 的列（`services/sanctions.ts` `purgeEndedSanctions`，`SANCTION_RETENTION = 2 × 365 天`）。**沒有結束日的 `ban`（永久停權）永遠不會被刪**，包含使用者之後刪除帳號的情況（帳號是軟刪除，處分列仍指向該列，`services/profile.ts` `deleteAccount` 沒有碰 `account_sanctions`）。到期的 `suspension` 會被結算成 `lifted_at = expires_at`，之後 2 年刪除。文案必須如實寫，或由使用者決定要不要改程式（例如永久停權也設上限）。
-3. **內部備註的可見範圍比 08 §D.4 寫的更窄。** 08 寫「`users.read` 以上員工可見」；程式實際是：能呼叫 `GET /admin/users/:id/sanctions` 的 `users.read` 持有者，**只有同時持有 `users.ban` 或 `users.lock` 才看得到 `internalNote`**，其餘為 `null`（`routes/admin.ts`）。文案以程式為準（更嚴格）。
+3. **內部備註的可見範圍比 08 §D.4 寫的更窄。** 08 寫「`users.read` 以上員工可見」；程式實際是：能呼叫 `GET /admin/users/:id/sanctions` 的 `users.read` 持有者，**只有同時持有 `users.ban` 或 `users.lock` 才看得到 `internalNote`**，其餘為 `null`（`routes/admin.ts`）。文案以程式為準（更嚴格）。`users.lock_reason` 曾把內部備註前 200 字複製出來、讓 `users.read` 持有者在 `GET /admin/users/:id` 看到（已修正）：該欄現在只存原因代碼（列舉值），遷移 `0014` 清除舊資料，備註只存在 `account_sanctions.internal_note`；刪帳時 `lock_reason` 也清為 NULL。
 
 ## 1. 處分（停權／暫停／安全鎖定）
 
@@ -21,7 +21,7 @@
 - `internal_note` 只存在 `account_sanctions`，**不進** RPC／事件／稽核 detail（`services/standing.ts` 只 SELECT 本人可見欄位；`test/sanctions.test.ts`）。稽核只記 `kind`、`reasonCode`、`expiresAt`（08 §C）。`security_lock` 對本人顯示固定的通用文字，不顯示 `public_note`（`services/standing.ts`）。
 - 處分會以快照（類型、原因代碼、`publicNote`、結束時間、申訴連結）傳給各產品並存進產品自己的資料庫（`ua_restriction`；`rpc/types.ts` `Restriction`），用來擋登入與隱藏刊登。
 - **申訴**：只有選填的 `appeal_url`；沒有申訴流程，也沒有預設聯絡方式（見 [12](12-launch-runbook.md) §7）。
-- 保留：見 §0 第 2 點。遷移 `0012` 把原本 `is_active=0` 的帳號回填成 `security_lock`，原 `lock_reason` 進 `internal_note`。
+- 保留：見 §0 第 2 點。遷移 `0012` 把原本 `is_active=0` 的帳號回填成 `security_lock`，原 `lock_reason` 進 `internal_note`；`0014` 之後 `users.lock_reason` 只留原因代碼。
 
 **隱私文字必須另外說的**
 

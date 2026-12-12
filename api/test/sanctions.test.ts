@@ -321,12 +321,14 @@ describe('privacy', () => {
       JSON.stringify(await (await post('/auth/login', { email: u.email, password: PW, turnstile: 'ok' })).json()),
       JSON.stringify(await books().signInWithPassword({ email: u.email, password: PW, turnstileToken: 'ok' })),
       JSON.stringify(await (await call('GET', `/admin/audit?target=${u.id}`, undefined, admin.cookie)).json()),
-      JSON.stringify(await (await call('GET', `/admin/users/${u.id}`, undefined, admin.cookie)).json()).replace(
-        /"lock_reason":"[^"]*"/,
-        '',
-      ),
     ];
     for (const o of outputs) expect(o).not.toContain(INTERNAL);
+    // The user detail, as the raw response text: neither the note nor free text in lock_reason, for any staff member.
+    for (const who of [admin, support, auditor]) {
+      const raw = await (await call('GET', `/admin/users/${u.id}`, undefined, who.cookie)).text();
+      expect(raw).not.toContain(INTERNAL);
+      expect(raw).not.toContain('INTERNAL-NOTE');
+    }
     const staffView = await (
       await call('GET', `/admin/users/${u.id}/sanctions`, undefined, admin.cookie)
     ).json<{ sanctions: { internalNote: string | null }[] }>();
@@ -337,6 +339,30 @@ describe('privacy', () => {
     ).json<{ sanctions: { internalNote: string | null }[] }>();
     expect(readOnly.sanctions.length).toBeGreaterThan(0);
     expect(JSON.stringify(readOnly)).not.toContain(INTERNAL);
+  });
+});
+
+describe('users.lock_reason', () => {
+  it('holds only the reason code after a sanction with an internal note, and is cleared when the sanction is lifted', async () => {
+    const u = await person();
+    const id = await idOf(await ban(u.id));
+    const reason = async () =>
+      (await env.UNIAUTH_DB.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(u.id).first<{ r: string | null }>())?.r;
+    expect(await reason()).toBe('harassment');
+    const raw = await (await call('GET', `/admin/users/${u.id}`, undefined, auditor.cookie)).text();
+    expect(raw).not.toContain(INTERNAL);
+    expect(await (await call('GET', `/admin/users/${u.id}`, undefined, auditor.cookie)).json()).toMatchObject({
+      user: { lock_reason: 'harassment' },
+    });
+    expect((await lift(id)).status).toBe(204);
+    expect(await reason()).toBeNull();
+    // The old lock shortcut puts the operator's text in the internal note, never in lock_reason.
+    const v = await person();
+    await call('POST', `/admin/users/${v.id}/lock`, { reason: INTERNAL }, admin.cookie);
+    expect((await env.UNIAUTH_DB.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(v.id).first<{ r: string }>())?.r).toBe(
+      'security',
+    );
+    expect(await (await call('GET', `/admin/users/${v.id}`, undefined, auditor.cookie)).text()).not.toContain(INTERNAL);
   });
 });
 

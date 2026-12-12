@@ -203,8 +203,9 @@ export async function createSanction(env: Env, actorId: string, userId: string, 
       at,
     ),
     env.UNIAUTH_DB.prepare(
+      // lock_reason holds the enumerated reason code only; the internal note lives in account_sanctions (users.ban / users.lock see it).
       'UPDATE users SET is_active = 0, lock_reason = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?',
-    ).bind((input.internalNote ?? input.reasonCode).slice(0, 200), at, userId),
+    ).bind(input.reasonCode, at, userId),
     env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, userId),
     // Neither note is written: the row has them.
     await auditStatement(env, {

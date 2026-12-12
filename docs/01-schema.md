@@ -56,7 +56,7 @@ CREATE TABLE users (
   avatar_url        TEXT,                       -- 只收 https，且主機須在允許清單（過渡期沿用 UniBooks 的 assets.unibooks.app）
   locale            TEXT NOT NULL DEFAULT 'zh-TW' CHECK (locale IN ('zh-TW','zh-HK','en')),  -- 0001 只有 zh-TW／en；0008 加入 zh-HK（見下）
   is_active         INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),   -- 0 = 有制裁在生效（account_sanctions）或舊式鎖定；見 §2.1.1
-  lock_reason       TEXT,
+  lock_reason       TEXT,   -- 只存生效中處分的原因代碼（列舉值），不含任何員工文字；0014 清除舊資料；刪帳時 NULL；內部備註在 account_sanctions.internal_note
   passkey_required  INTEGER NOT NULL DEFAULT 0 CHECK (passkey_required IN (0,1)),  -- 1 = 密碼／Google／Apple／SSO 登入後還須通過 passkey
   is_platform_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_platform_admin IN (0,1)),
   token_version     INTEGER NOT NULL DEFAULT 0 CHECK (token_version >= 0),  -- 改密碼／登出所有裝置 +1
