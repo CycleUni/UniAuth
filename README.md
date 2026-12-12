@@ -4,7 +4,7 @@ CycleUni 帳號：UniBooks 與 UniCou 共用的登入與身分平台。
 
 | 目錄 | 內容 |
 | --- | --- |
-| [`docs/`](docs) | 設計：[概念與決定](docs/00-concept.md)、[Schema](docs/01-schema.md)、[RPC 與 API](docs/02-rpc-api.md)、[UniBooks 遷移](docs/03-unibooks-migration.md)、[部署設定清單](docs/04-deployment.md)、[上線與切換手冊](docs/12-launch-runbook.md)、[帳號邊界（討論稿）](docs/08-account-boundary.md)、[低負載最佳化（審計與計畫）](docs/09-performance.md)、[Standing 鏡像同步（產品請求路徑零 RPC；UniAuth 端已實作，見 §15）](docs/11-standing-sync.md)、[效能變更紀錄](docs/10-perf-changes.md) |
+| [`docs/`](docs) | 設計：[概念與決定](docs/00-concept.md)、[Schema](docs/01-schema.md)、[RPC 與 API](docs/02-rpc-api.md)、[UniBooks 遷移](docs/03-unibooks-migration.md)、[部署設定清單](docs/04-deployment.md)、[上線與切換手冊](docs/12-launch-runbook.md)、[隱私權文字缺口（草稿）](docs/13-privacy-text-gaps.md)、[帳號邊界（討論稿）](docs/08-account-boundary.md)、[低負載最佳化（審計與計畫）](docs/09-performance.md)、[Standing 鏡像同步（產品請求路徑零 RPC；UniAuth 端已實作，見 §15）](docs/11-standing-sync.md)、[效能變更紀錄](docs/10-perf-changes.md) |
 | [`api/`](api) | Cloudflare Worker（Hono）：HTTP API `cycleuni.com/account/api/*`，以及給產品綁定的 RPC entrypoint |
 | [`web/`](web) | 託管登入頁與帳號中心（Astro 靜態輸出，由 Worker 的 Static Assets 提供 `/account/*`）|
 | [`admin/`](admin) | 員工管理後台（獨立的 Astro 專案，`base: '/account/admin'`；建置時併進 `web/dist/account/admin`，同一個 Static Assets 目錄）|
