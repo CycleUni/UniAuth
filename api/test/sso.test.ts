@@ -160,8 +160,20 @@ describe('school sign-in', () => {
     const ex = await books().exchangeCode({ code, codeVerifier: verifier, redirectUri: REDIRECT });
     expect(ex).toMatchObject({
       ok: true,
-      data: { ctx: { amr: ['sso'], schoolId: SCHOOL, schoolClaims: { studentNo: 'B123', affiliation: 'student' } } },
+      data: { ctx: { amr: ['sso'], schoolId: SCHOOL, schoolClaims: { affiliation: 'student' } } },
     });
+    // The student number never reaches the product (docs/14 §3) ...
+    expect(JSON.stringify(ex)).not.toContain('B123');
+    expect((ex as { data: { ctx: { schoolClaims: object } } }).data.ctx.schoolClaims).toEqual({ affiliation: 'student' });
+    // ... and UniAuth does not keep it in the session row either.
+    const stored = await env.UNIAUTH_DB.prepare('SELECT school_id, student_no, affiliation FROM auth_sessions WHERE school_id = ?')
+      .bind(SCHOOL)
+      .all<{ school_id: string; student_no: string | null; affiliation: string | null }>();
+    expect(stored.results.length).toBeGreaterThan(0);
+    for (const r of stored.results) {
+      expect(r.student_no).toBeNull();
+      expect(r.affiliation).toBe('student');
+    }
   });
 
   it('signs the same person into the same account next time, whatever e-mail the school now reports', async () => {

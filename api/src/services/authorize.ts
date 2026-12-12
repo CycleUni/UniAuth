@@ -158,7 +158,6 @@ export async function exchangeCode(
         ? {
             schoolId: grant.school.schoolId,
             schoolClaims: {
-              ...(grant.school.studentNo ? { studentNo: grant.school.studentNo } : {}),
               ...(grant.school.affiliation ? { affiliation: grant.school.affiliation } : {}),
             },
           }

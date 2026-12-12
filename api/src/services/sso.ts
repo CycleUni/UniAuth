@@ -27,6 +27,7 @@ export const claimMap = z.object({
   subject: z.string().min(1).max(60).default('sub'),
   email: z.string().min(1).max(60).default('email'),
   name: z.string().min(1).max(60).default('name'),
+  /** Accepted so a saved configuration still parses; UniAuth no longer reads the student number from the school (docs/14 §3). */
   student_no: z.string().min(1).max(60).optional(),
   affiliation: z.string().min(1).max(60).optional(),
 });
@@ -327,7 +328,6 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
     linkByEmail: config.emailDomains.includes(email.slice(email.lastIndexOf('@') + 1)),
     school: {
       schoolId: config.schoolId,
-      studentNo: claims.student_no ? (asText(claimAt(person, claims.student_no))?.slice(0, 32) ?? undefined) : undefined,
       affiliation: claims.affiliation ? (asText(claimAt(person, claims.affiliation))?.slice(0, 40) ?? undefined) : undefined,
     },
   };

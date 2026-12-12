@@ -13,7 +13,6 @@ export const COOKIE_NAME = '__Secure-ua_sid';
 
 export interface SchoolClaims {
   schoolId: string;
-  studentNo?: string | undefined;
   affiliation?: string | undefined;
 }
 
@@ -38,7 +37,7 @@ export async function sessionStatement(
   const sid = randomToken();
   const at = now();
   const statement = env.UNIAUTH_DB.prepare(
-    'INSERT INTO auth_sessions (sid_hash, user_id, auth_time, amr, ip_hash, user_agent, created_at, last_seen_at, expires_at, school_id, student_no, affiliation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO auth_sessions (sid_hash, user_id, auth_time, amr, ip_hash, user_agent, created_at, last_seen_at, expires_at, school_id, affiliation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).bind(
     await sha256Hex(sid),
     userId,
@@ -50,7 +49,6 @@ export async function sessionStatement(
     at,
     at + SESSION_TTL,
     meta.school?.schoolId ?? null,
-    meta.school?.studentNo ?? null,
     meta.school?.affiliation ?? null,
   );
   return { sid, statement };
@@ -66,7 +64,7 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
   if (!sid) return null;
   const at = now();
   const row = await env.UNIAUTH_DB.prepare(
-    'SELECT s.user_id, s.auth_time, s.amr, s.last_seen_at, s.school_id, s.student_no, s.affiliation FROM auth_sessions s JOIN users u ON u.id = s.user_id WHERE s.sid_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.is_active = 1 AND u.deleted_at IS NULL',
+    'SELECT s.user_id, s.auth_time, s.amr, s.last_seen_at, s.school_id, s.affiliation FROM auth_sessions s JOIN users u ON u.id = s.user_id WHERE s.sid_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.is_active = 1 AND u.deleted_at IS NULL',
   )
     .bind(await sha256Hex(sid), at)
     .first<{
@@ -75,7 +73,6 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
       amr: string;
       last_seen_at: number;
       school_id: string | null;
-      student_no: string | null;
       affiliation: string | null;
     }>();
   if (!row || at - row.last_seen_at > SESSION_IDLE) return null;
@@ -90,9 +87,7 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
     sidHash: await sha256Hex(sid),
     authTime: row.auth_time,
     amr: JSON.parse(row.amr) as Amr[],
-    ...(row.school_id
-      ? { school: { schoolId: row.school_id, studentNo: row.student_no ?? undefined, affiliation: row.affiliation ?? undefined } }
-      : {}),
+    ...(row.school_id ? { school: { schoolId: row.school_id, affiliation: row.affiliation ?? undefined } } : {}),
   };
 }
 

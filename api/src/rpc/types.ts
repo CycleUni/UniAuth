@@ -25,7 +25,8 @@ export interface AuthContext {
   /** The nonce given at /authorize, echoed by exchangeCode so the product can bind it to its own request. */
   nonce?: string;
   schoolId?: string;
-  schoolClaims?: { studentNo?: string; affiliation?: string };
+  /** Never the student number: it stays in UniAuth (docs/14 §3). Products that need it ask `getSchoolStatus` for the signed-in person. */
+  schoolClaims?: { affiliation?: string };
 }
 
 export type SessionStatus = 'ok' | 'locked' | 'deleted' | 'not_found';

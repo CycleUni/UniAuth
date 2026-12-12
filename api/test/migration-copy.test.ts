@@ -34,6 +34,7 @@ describe('0011-0014 on existing data', () => {
       '0012',
       '0013',
       '0014',
+      '0015',
     ]);
     await applyD1Migrations(db, upto(10));
 
