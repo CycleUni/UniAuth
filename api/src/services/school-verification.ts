@@ -462,7 +462,8 @@ export async function startSchoolEmailVerification(env: Env, clientId: string, i
     to: email,
     name: user.display_name,
     lang,
-    path: `/account/verify-school-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
+    // `from` only picks the "back to product" link on the page; it carries no authority (the page allowlists it).
+    path: `/account/verify-school-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}&from=${encodeURIComponent(clientId)}`,
   });
   await audit(env, {
     actorId: user.id,

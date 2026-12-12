@@ -122,6 +122,7 @@ describe('school e-mail verification', () => {
     expect(mails[0]).toMatchObject({ type: 'account_link', kind: 'schoolEmail', to: edu.toLowerCase(), lang: 'zh-TW' });
     const path = (mails[0] as { path: string }).path;
     expect(path.startsWith('/account/verify-school-email?id=')).toBe(true);
+    expect(new URL(path, 'https://x').searchParams.get('from')).toBe('unibooks'); // the page's "back to product" link
 
     const confirmed = data(await cou().confirmSchoolEmail(linkParams(mails[0])));
     expect(confirmed).toMatchObject({ status: 'verified', userId: u.id, regionCode: 'TW', schoolId: 'TW-NTU' });

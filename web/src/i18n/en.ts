@@ -150,7 +150,7 @@ export const en: Record<Key, string> = {
   schoolEmailVerified: "School email verified: {school} ({region}).",
   schoolEmailVerifiedUntil: "School email verified: {school} ({region}), valid until {expires}.",
   schoolEmailAlready: "This school email is already verified: {school} ({region}).",
-  returnToUniBooks: "You can return to UniBooks.",
+  returnToProduct: "Back to {product}",
   statusPending: "Pending",
   statusApproved: "Approved",
   statusRejected: "Rejected",

@@ -152,7 +152,7 @@ export const zhTW = {
   schoolEmailVerified: "學校信箱驗證完成：{school}（{region}）。",
   schoolEmailVerifiedUntil: "學校信箱驗證完成：{school}（{region}），有效至 {expires}。",
   schoolEmailAlready: "這個學校信箱已經驗證過了：{school}（{region}）。",
-  returnToUniBooks: "你可以回到 UniBooks 繼續使用。",
+  returnToProduct: "回到 {product}",
   statusPending: "待審核",
   statusApproved: "已核准",
   statusRejected: "已拒絕",

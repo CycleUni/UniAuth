@@ -154,7 +154,7 @@ export const zhHK: Record<Key, string> = {
   schoolEmailVerified: "學校電郵驗證完成：{school}（{region}）。",
   schoolEmailVerifiedUntil: "學校電郵驗證完成：{school}（{region}），有效至 {expires}。",
   schoolEmailAlready: "這個學校電郵已經驗證過了：{school}（{region}）。",
-  returnToUniBooks: "你可以回到 UniBooks 繼續使用。",
+  returnToProduct: "返回 {product}",
   statusPending: "待審核",
   statusApproved: "已核准",
   statusRejected: "已拒絕",
