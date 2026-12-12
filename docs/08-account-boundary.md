@@ -412,7 +412,7 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
 | C4 | 隱藏刊登 | 平台處分是否隱藏 UniBooks 刊登 | **已決定**：三種 kind 都軟隱藏，由鏡像狀態過濾，解除自動恢復 |
 | C5 | 保留 | 處分與重註冊防護的保留期限 | **已決定**：處分列結束後 2 年；僅有生效 ban 者刪帳後保留加鹽 email 雜湊 1 年（§D.4）|
 | C6 | 通知 | 處分／到期是否寄信 | **Claude 的提案，待使用者確認（2026-12-12）**：只對 `ban`、`suspension` 寄一封處分通知（類型、對本人的說明、結束日、申訴方式）；`security_lock` 不寄（原因可能是信箱疑似被盜，寄信等於通知攻擊者）；到期不寄。約 100–130 行加測試，無 migration、無 RPC。申訴方式用 `appealUrl`，沒有就用該產品的 `support@`（M1/M2）；寄的是處分原因，文字要請法務看過 |
-| C7 | 舊 ban 資料 | 是否顯示歷史 | **待使用者決定（2026-12-12，B5 的前置條件）**：討論代理發現，目前遷移把 `is_banned=1` 的人以啟用帳號匯入，只靠本地欄位擋；欄位刪除後這些人等於被解封，UniCou 與 CycleUni 帳號中心也擋不住。建議：B5 套用前，把 `productBanned` 名單轉成 UniAuth 的 `ban` 處分並設 `is_active=0`（擴充 `migrate/unibooks.ts` 約 30–50 行；`public_note` 用固定通用句，不照搬舊自由文字）。這**推翻**先前代為決定的「匯入皆啟用」（§C.4）|
+| C7 | 舊 ban 資料 | 是否顯示歷史 | **已決定（使用者，2026-12-12）：B5 套用前，把 UniBooks 被停權的人轉成 UniAuth 的 `ban` 處分並設 `is_active=0`（實作中）**。討論過程：討論代理發現，目前遷移把 `is_banned=1` 的人以啟用帳號匯入，只靠本地欄位擋；欄位刪除後這些人等於被解封，UniCou 與 CycleUni 帳號中心也擋不住。建議：B5 套用前，把 `productBanned` 名單轉成 UniAuth 的 `ban` 處分並設 `is_active=0`（擴充 `migrate/unibooks.ts` 約 30–50 行；`public_note` 用固定通用句，不照搬舊自由文字）。這**推翻**先前代為決定的「匯入皆啟用」（§C.4）|
 | C8 | 鎖定自助解除 | 本人能否自助解 `security_lock` | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）：不做自助解除，只由員工解除**。`security_lock` 一律由員工或帳號合併造成；經信箱解除的流程正好對「信箱疑似被盜」失效。隱私文字不得提自助解除（13 §6）。0 行碼 |
 
 ### 建議的實作順序（若全部採用建議）
