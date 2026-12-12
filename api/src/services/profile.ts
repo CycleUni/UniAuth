@@ -15,6 +15,7 @@ import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, recordFailure } from './limits';
 import type { AuthSession } from './sessions';
 import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from './school-review';
+import { isProduct } from './standing';
 import { productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { findById, findLiveByEmail, invalidateAllSessions, requireLiveUser, toAuthUser, type UserRow } from './users';
@@ -436,6 +437,11 @@ export async function listConsents(env: Env, userId: string) {
 /**
  * Soft delete (docs/01-schema.md): the row stays so products' foreign keys still point somewhere, but the address, username,
  * name, avatar and every sign-in method are released. Products learn through `account.deleted` and anonymise their side.
+ *
+ * Gone with the account (docs/14 §4): sessions (deleted, not just revoked: they hold the IP hash, user agent and the school),
+ * the consents and the list of products used. Kept on purpose: `account_sanctions` (safety and anti-evasion; ids and reason codes,
+ * no free text reaches products) and `audit_events` (ids only, deleted by the 365-day cleanup). The `users` row keeps `locale`,
+ * `created_at`, `last_login_at` and `activated_at`: none identifies anyone, and the stale-account cleanup keys on the last two.
  */
 export async function deleteAccount(env: Env, session: AuthSession): Promise<void> {
   requireRecent(session);
@@ -444,6 +450,12 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
   const id = user.id;
   const photoKeys = await studentIdKeysOf(env, id);
   const staffProducts = await productsWithRoles(env, id);
+  // Read before the batch removes the rows: they decide who hears `account.deleted`.
+  const used = (
+    await env.UNIAUTH_DB.prepare('SELECT client_id FROM user_products WHERE user_id = ?').bind(id).all<{ client_id: string }>()
+  ).results
+    .map((r) => r.client_id)
+    .filter(isProduct);
   await env.UNIAUTH_DB.batch([
     // Staff roles never outlive the account (docs/07-admin-roles.md).
     ...staffPurgeStatements(env, id),
@@ -455,10 +467,12 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
     env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(id),
     env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(id),
-    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, id),
+    env.UNIAUTH_DB.prepare('DELETE FROM auth_sessions WHERE user_id = ?').bind(id),
+    env.UNIAUTH_DB.prepare('DELETE FROM user_consents WHERE user_id = ?').bind(id),
+    env.UNIAUTH_DB.prepare('DELETE FROM user_products WHERE user_id = ?').bind(id),
   ]);
   await deleteStudentIdObjects(env, id, photoKeys);
   await audit(env, { actorId: id, actorKind: 'user', action: 'account.deleted' });
-  await publishEvent(env, { type: 'account.deleted', userId: id });
+  await publishEvent(env, { type: 'account.deleted', userId: id }, { recipients: used });
   for (const product of staffProducts) await publishEvent(env, { type: 'staff.changed', userId: id, product });
 }

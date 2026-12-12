@@ -78,20 +78,28 @@ function recipientsOf(event: AuthEventDraft, raw: StandingRaw | null, merged: st
 /** The documents a product needs accepted come from its `clients` row (today the product's id); default to its id if the row is missing. */
 const documentOf = (raw: StandingRaw, product: Product) => raw.clients.find((c) => c.id === product)?.consent_document ?? product;
 
+export interface PublishOptions {
+  /**
+   * Who to tell instead of reading `user_products`: for an event sent after the caller deleted that table's rows
+   * (`account.deleted` removes them, so the caller reads the list first).
+   */
+  recipients?: readonly Product[];
+}
+
 /**
  * Tell the products. Never throws and never fails the caller: whatever cannot be sent is logged (and kept in the outbox when the
  * queue refused it).
  */
-export async function publishEvent(env: Env, event: AuthEventDraft): Promise<string[]> {
+export async function publishEvent(env: Env, event: AuthEventDraft, opts: PublishOptions = {}): Promise<string[]> {
   try {
-    return await publish(env, event);
+    return await publish(env, event, opts);
   } catch (e) {
     console.error(`event ${event.type} not published`, e instanceof Error ? e.message : 'unknown');
     return [];
   }
 }
 
-async function publish(env: Env, event: AuthEventDraft): Promise<string[]> {
+async function publish(env: Env, event: AuthEventDraft, opts: PublishOptions): Promise<string[]> {
   const legacy = env.UA_STANDING === 'legacy';
   if (legacy && STANDING_ONLY.has(event.type)) return [];
   const at = now();
@@ -119,7 +127,7 @@ async function publish(env: Env, event: AuthEventDraft): Promise<string[]> {
 
   // One batch: the snapshot, the version it belongs to, every product's terms document, and who to tell.
   const raw = await readStandingRaw(env, event.userId, { allClients: true, recipients: true });
-  for (const product of recipientsOf(event, raw, [])) {
+  for (const product of opts.recipients ?? recipientsOf(event, raw, [])) {
     if (legacy) {
       await send(product, { ...event, eventId, at } as AuthEventMessage);
       continue;
