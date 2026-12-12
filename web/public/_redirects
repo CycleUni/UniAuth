@@ -2,3 +2,6 @@
 /account/admin-terms /account/admin/terms 301
 /account/admin-school-ids /account/admin/student-ids 301
 /account/admin-school-verifications /account/admin/verifications 301
+# Password managers (Chrome, iOS, 1Password) open this to find "change password". Redirect only, no form. UniAuth owns exactly this path
+# (and assetlinks.json, webauthn) under cycleuni.com/.well-known; docs/04 section 10.
+/.well-known/change-password /account 302

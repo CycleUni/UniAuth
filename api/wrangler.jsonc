@@ -16,6 +16,9 @@
   "routes": [
     { "pattern": "cycleuni.com/account/*", "zone_name": "cycleuni.com" },
     { "pattern": "cycleuni.com/.well-known/webauthn", "zone_name": "cycleuni.com" },
+    // Static files (Static Assets, no Worker call). cycleuni.com is shared with the future official website: NO /.well-known/* wildcard; docs/04 section 10.
+    { "pattern": "cycleuni.com/.well-known/assetlinks.json", "zone_name": "cycleuni.com" },
+    { "pattern": "cycleuni.com/.well-known/change-password", "zone_name": "cycleuni.com" },
   ],
   "dev": { "port": 8787, "host": "localhost:8787" },
   // The staff app (../admin, built later) is served from the SAME directory: the repository root `npm run build` builds web/, then merges

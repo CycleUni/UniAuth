@@ -23,3 +23,9 @@
 /account/brand/*
   ! Cache-Control
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+# Static, served by Static Assets without the Worker. An hour is short enough to change the site list, long enough to spare checks.
+/.well-known/assetlinks.json
+  Content-Type: application/json
+  Cache-Control: public, max-age=3600
+  X-Content-Type-Options: nosniff

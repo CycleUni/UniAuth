@@ -12,6 +12,27 @@ const wrangler = parseJsonc(readFileSync(new URL('api/wrangler.jsonc', root), 'u
 // Only the API and the WebAuthn related-origins document reach the Worker code; pages, bundles, /account/admin/* are served by Static Assets.
 const first = JSON.stringify(wrangler.assets?.run_worker_first);
 if (first !== JSON.stringify(['/account/api/*', '/.well-known/webauthn'])) problems.push(`assets.run_worker_first must be exactly ["/account/api/*","/.well-known/webauthn"], is ${first}`);
+// cycleuni.com is shared with the future official website: UniAuth owns exactly three /.well-known paths, never a wildcard (docs/04 section 10).
+// assetlinks.json and change-password are static (not in run_worker_first); webauthn is the dynamic one.
+const wellKnownRoutes = (wrangler.routes ?? []).map((r) => r.pattern).filter((p) => p.includes('/.well-known'));
+const wantRoutes = ['cycleuni.com/.well-known/assetlinks.json', 'cycleuni.com/.well-known/change-password', 'cycleuni.com/.well-known/webauthn'];
+if (JSON.stringify([...wellKnownRoutes].sort()) !== JSON.stringify(wantRoutes)) problems.push(`wrangler routes under /.well-known must be exactly ${wantRoutes.join(', ')} (no wildcard), are ${wellKnownRoutes.join(', ')}`);
+if ((wrangler.routes ?? []).some((r) => r.pattern.includes('*') && r.pattern !== 'cycleuni.com/account/*')) problems.push('the only wildcard route allowed is cycleuni.com/account/*');
+const assetlinksFile = new URL('web/dist/.well-known/assetlinks.json', root);
+if (!existsSync(assetlinksFile)) problems.push('web/dist/.well-known/assetlinks.json is missing (web build writes it)');
+else {
+  try {
+    const list = JSON.parse(readFileSync(assetlinksFile, 'utf8'));
+    const sites = list.map((s) => s?.target?.site);
+    if (!Array.isArray(list) || sites.some((x) => typeof x !== 'string' || !x.startsWith('https://'))) problems.push('assetlinks.json: every target.site must be an https origin');
+    for (const must of ['https://cycleuni.com', 'https://unibooks.app']) if (!sites.includes(must)) problems.push(`assetlinks.json lacks ${must}`);
+    if (new Set(sites).size !== sites.length) problems.push('assetlinks.json has duplicate sites');
+  } catch (e) {
+    problems.push(`assetlinks.json is not valid JSON: ${e.message}`);
+  }
+}
+const redirects = existsSync(new URL('web/dist/_redirects', root)) ? readFileSync(new URL('web/dist/_redirects', root), 'utf8') : '';
+if (!/^\/\.well-known\/change-password\s+\/account\s+302\s*$/m.test(redirects)) problems.push('web/dist/_redirects: /.well-known/change-password must redirect to /account with 302');
 if (wrangler.minify !== true) problems.push('wrangler.jsonc: minify must be true');
 if (wrangler.assets?.not_found_handling !== '404-page') problems.push('assets.not_found_handling must stay "404-page" (served without the Worker; "single-page-application" would too, but changes the 404 contract)');
 
@@ -52,6 +73,8 @@ expect('/account/brand/cycleuni/cycleuni-icon-transparent-light.svg', 'public, m
 expect('/account/login', 'no-cache');
 expect('/account', 'no-cache');
 expect('/account/boot.js', 'no-cache');
+expect('/.well-known/assetlinks.json', 'public, max-age=3600');
+if (responseHeaders('/.well-known/assetlinks.json')['content-type'] !== 'application/json') problems.push('_headers: /.well-known/assetlinks.json must be Content-Type: application/json');
 if (adminHeaders) {
   expect('/account/admin/_astro/shell.D9fjlRQX.js', 'public, max-age=31536000, immutable');
   expect('/account/admin/brand/cycleuni/x.svg', 'public, max-age=86400, stale-while-revalidate=604800');
