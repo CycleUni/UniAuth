@@ -20,7 +20,7 @@
 - 每筆處分存：類型、原因代碼、**對本人顯示的說明**（`public_note`）、**員工內部備註**（`internal_note`，最長 1000 字）、選填的申訴連結（`appeal_url`，https）、起訖時間、建立／解除的員工 id 與解除原因（`db/migrations/0012_account_sanctions.sql`）。
 - `internal_note` 只存在 `account_sanctions`，**不進** RPC／事件／稽核 detail（`services/standing.ts` 只 SELECT 本人可見欄位；`test/sanctions.test.ts`）。稽核只記 `kind`、`reasonCode`、`expiresAt`（08 §C）。`security_lock` 對本人顯示固定的通用文字，不顯示 `public_note`（`services/standing.ts`）。
 - 處分會以快照（類型、原因代碼、`publicNote`、結束時間、申訴連結）傳給各產品並存進產品自己的資料庫（`ua_restriction`；`rpc/types.ts` `Restriction`），用來擋登入與隱藏刊登。
-- **申訴**：只有選填的 `appeal_url`；沒有申訴流程，也沒有預設聯絡方式（見 [12](12-launch-runbook.md) §7）。
+- **申訴**：選填的 `appeal_url`（https）優先；沒有時託管頁顯示登入所屬產品的支援信箱（`support@cycleuni.com`／`support@unibooks.app`／`support@unicou.app`，使用者 2026-12-12 決定，見 [12](12-launch-runbook.md) §7）。沒有申訴「流程」，只有聯絡方式。
 - 保留：見 §0 第 2 點。遷移 `0012` 把原本 `is_active=0` 的帳號回填成 `security_lock`，原 `lock_reason` 進 `internal_note`；`0014` 之後 `users.lock_reason` 只留原因代碼。
 
 **隱私文字必須另外說的**
@@ -29,7 +29,7 @@
 - 會記錄處分的類型、原因代碼、對你顯示的說明、起訖時間，以及**僅限有權限員工閱讀的內部備註**。
 - 處分資訊會傳給 UniBooks、UniCou 並存在其資料庫，用來執行處分。
 - 保留期限（含永久停權與刪除帳號後的情況）與目的（處理申訴、判斷重複違規）。
-- 如何申訴（取決於 [12](12-launch-runbook.md) §7 的決定；**沒決定前不要寫「聯絡客服」**）。
+- 如何申訴：聯絡方式已決定（按產品的支援信箱，[12](12-launch-runbook.md) §7）；文案可寫「寄信到該產品的支援信箱」，**信箱建好能收信之前不要發布**。
 
 **草稿**
 

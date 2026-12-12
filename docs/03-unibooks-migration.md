@@ -1,6 +1,6 @@
 # UniBooks 帳號遷移手冊
 
-UniBooks 的帳號搬到 UniAuth，**保留使用者 id**（各表外鍵不動），密碼雜湊格式相容（`pbkdf2_sha256$100000$…`，原樣匯入）。UniCou 沒有資料，不遷移。
+UniBooks 的帳號搬到 UniAuth，**保留使用者 id**（各表外鍵不動），密碼雜湊格式相容（`pbkdf2_sha256$100000$…`，原樣匯入）。UniCou 在原假設下沒有資料，不遷移（**沒有** UniCou 使用者匯入工具，只有員工角色）；若 UniCou production 其實有真人使用者，在有這個工具並驗證之前，UniCou 不切 `AUTH_BACKEND=uniauth`（見 [04](04-deployment.md) §9.2a）。
 
 ## 規則（`api/src/migrate/unibooks.ts`）
 

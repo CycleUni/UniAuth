@@ -43,7 +43,7 @@
 
 ## 2. 預發佈部署（直接用 production 資源，尚未公開）
 
-> **沒有 staging 環境**（使用者決定）。產品公開之前，部署與驗證都在 production 的網址與資源上用測試帳號做；方案、什麼可以做、什麼仍要保護、測試帳號命名與清理，寫在 [04](04-deployment.md) §9。這一節的資源都是**真的**（將來公開後繼續用的那一份），所以每一次對遠端 D1 套 migration 前都先做 §1 的匯出＋Time Travel 書籤。標 **（未驗證）** 的遠端指令沒有實跑過，只有三個專案的 `wrangler deploy --dry-run` 實測通過（2026-12-12）。三個專案的 `wrangler.jsonc` 都沒有 `env` 區塊。**前提（待使用者確認，§7 M5）：** UniBooks、UniCou 在 production 沒有需要保護的真人使用者，否則 `AUTH_BACKEND=uniauth` 的預發佈驗證不成立。
+> **沒有 staging 環境**（使用者決定）。產品公開之前，部署與驗證都在 production 的網址與資源上用測試帳號做；方案、什麼可以做、什麼仍要保護、測試帳號命名與清理，寫在 [04](04-deployment.md) §9。這一節的資源都是**真的**（將來公開後繼續用的那一份），所以每一次對遠端 D1 套 migration 前都先做 §1 的匯出＋Time Travel 書籤。標 **（未驗證）** 的遠端指令沒有實跑過，只有三個專案的 `wrangler deploy --dry-run` 實測通過（2026-12-12）。三個專案的 `wrangler.jsonc` 都沒有 `env` 區塊。**前提（使用者 2026-12-12 決定，§7 M5）：真人要保護。** UniBooks 有真人使用者，所以預發佈**不**把產品的 `AUTH_BACKEND` 改成 `uniauth`（它是全域旗標，改了就是所有人切換；04 §9.2a）。產品對真人維持 `AUTH_BACKEND=local`、`UA_STANDING=legacy`，直到真實資料匯入 UniAuth 並對帳通過才切換。預發佈驗證只在 UniAuth 本身與本機雙 Worker 做。
 
 - [ ] 子模組：`git submodule update --init`（`vendor/cycleuni-logo`；沒有它 `sync:brand` 會失敗）。預期：`git submodule status` 的 hash 前面沒有 `-`。
 - [ ] 依賴：`cd web && npm ci`；`cd ../admin && npm ci`；`cd ../api && npm ci`。
@@ -57,12 +57,12 @@
 - [ ] 密鑰（**未驗證**；逐個貼入，**不要用指令列參數帶值**）：`wrangler secret put SECRET_KEY`（≥32 字元隨機字串；`openssl rand -base64 48` 可產生，輸出不要留在終端紀錄）、`TURNSTILE_SECRET`（真 widget 的 secret）、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`。預期：`wrangler secret list` 列出這四個名稱。
 - [ ] 部署（**未驗證**）：`cd api && npm run deploy:first`（= `wrangler deploy` 後 `wrangler d1 migrations apply UNIAUTH_DB --remote`）。**首次部署的順序與之後不同**，且首次沒有舊資料所以沒有東西可備份；之後每次用 `npm run deploy`（先 migrate 再 deploy），**每次有新 migration 前先做 §1**。預期：migration 0001–0015 全部 applied。再部署兩個產品（UniAuth 要先存在；各產品的部署指令見各自文件）。
 - [ ] `SECRET_KEY` 輪替演練（**破壞性演練，只在 §8 公開關卡之前**；一次即可）：照 04 §8 在 production 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。演練完刪掉 `SECRET_KEY_PREVIOUS`，把結果寫進紀錄。
-- [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不帶測試標記，公開前不清）；其他測試帳號依 04 §9.3 命名（`uatest-`）並寫進切換紀錄的「測試資料清單」。
+- [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不帶測試標記，公開前不清）；其他測試帳號依 04 §9.3 的標記（信箱 `<序號>@uatest.cycleuni.com`；社群登入的測試帳號手動登記 id）建立，並把**測試帳號 id 清單**寫進切換紀錄的「測試資料清單」。
 - [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `allowedOrigins`（含 `https://`、無結尾斜線；**用 production 的產品網址**）、`googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 4 的規則。為測試加的額外項目（localhost 等）記進測試資料清單，§8 要移除。
 
 ## 3. 預發佈驗證（production，測試帳號）
 
-> 全部用 04 §9.3 的測試帳號，信箱只用你自己控制的。標 **破壞性** 的項目只能在 §8 公開關卡之前做，做完**當場恢復**並記進紀錄。這些驗證原本要在另一個環境做，現在直接在 production 做，所以 **RP_ID=cycleuni.com、真的 Turnstile widget、真的 Google／Apple、真的郵件**都在驗證範圍內（04 §9.5）。
+> 全部用 04 §9.3 的測試帳號，信箱只用你自己控制的。**驗證範圍只在 UniAuth 本身（託管頁、後台、郵件、passkey）；涉及產品旗標的項目（§3.2 的「產品」冒煙、事件端到端）不在預發佈做**，改在本機雙 Worker（04 §6）做接線驗證，production 的產品冒煙放在 §5 步驟 5 的切換窗口（有回滾）。標 **破壞性** 的項目只能在 §8 公開關卡之前做，做完**當場恢復**並記進紀錄。這些驗證原本要在另一個環境做，現在直接在 production 做，所以 **RP_ID=cycleuni.com、真的 Turnstile widget、真的 Google／Apple、真的郵件**都在驗證範圍內（04 §9.5）。
 
 ### 3.1 資料庫與觸發器
 
@@ -72,7 +72,7 @@
 
 ### 3.2 RPC 與事件
 
-- [ ] 部署 production 版的 UniBooks、UniCou（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`，service binding 指向 `uniauth`；前提見 §2 開頭與 04 §9）。
+- [ ] 部署 production 版的 UniBooks、UniCou，但**旗標維持 `AUTH_BACKEND=local`、`UA_STANDING=legacy`**（service binding 指向 `uniauth`，只是接上、不啟用；真人照舊用產品自己的登入）。**不要**在這裡把旗標改成 `uniauth`：它是全域的，會讓所有真人改走 UniAuth（04 §9.2a）。以下「從產品走…」的各項，在 production 要等 §5 步驟 5 的切換窗口才做；現在改在**本機雙 Worker**（04 §6，`--var AUTH_BACKEND:uniauth`，本機 D1，`MAILJET_*` 清空）與各產品自己的自動化測試做。
 - [ ] Service-binding RPC 冒煙：從產品走註冊、密碼登入、Google 登入（真 token）、忘記密碼、改密碼；`/account/api` 的 `audit_events` 出現 `auth.login`。預期：全部成功、產品拿到 `standing`。
 - [ ] **5 MiB 學生證圖片**：用產品的學生證上傳（`submitStudentIdVerification`）送一張**剛好 ≤ 5 MiB**的 JPEG（例如 5,242,000 位元組）。預期：成功，`status:'pending'`，R2 有物件。再送 5 MiB + 1 位元組，預期 `school.errImageTooLarge`。再送副檔名與內容不符的檔案，預期 `school.errImageType`。**這一步要經過真的 service binding**（本機測試只驗了邏輯；跨 Worker 傳輸大 `Uint8Array` 的實際行為 **未驗證**）。
 - [ ] 審核端點讀圖：後台 `/admin/student-id-requests/{id}/image` 回得到圖；審核決定後 R2 物件消失、`SELECT COUNT(*) FROM student_id_requests WHERE image_key IS NOT NULL AND status != 'pending'` 為 0。
@@ -168,7 +168,9 @@
 **步驟 5：部署產品（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`）**
 - [ ] 先確認產品的 consumer 已綁 `uniauth-events-unibooks`／`uniauth-events-unicou`（含 §2 的 DLQ 綁定）。
 - [ ] 先**用 `AUTH_BACKEND=local` 部署**產品新版本（UniBooks uniauth-staff 〈Cutover order〉3；套產品自己的鏡像 migration：UniBooks `0015_ua_standing`、UniCou `0003_ua_standing`，**產品也要先做 D1 備份與書籤**）。確認一切如舊。
-- 若 §3.2 已把產品設為 `AUTH_BACKEND=uniauth`（預發佈，沒有真人使用者的前提），這裡不再先 `local` 部署；改為確認設定、確認匯入（步驟 3）之後產品能以匯入的使用者登入。
+- 預發佈期間產品一直是 `local`（真人受保護），所以這裡就是「先 `local` 部署、確認一切如舊」的正常順序；**UniCou**：先確認 production `SELECT COUNT(*) FROM users` 只有員工與測試資料，若有真人且沒有使用者匯入工具（`docs/03` 只有員工角色；**未實作**），UniCou 不切、留在 `local`。
+- [ ] **切換前條件（缺一不可）**：真實資料已匯入 production UniAuth 且 §4 對帳通過（含增量匯入）、UniAuth 的託管頁與郵件已驗證（§3）、本機雙 Worker 接線驗證通過、已選低流量時段、回滾人與步驟已確認（`AUTH_BACKEND` 改回 `local`、`UA_STANDING` 維持 `legacy`；窗口內在 UniAuth 發生的註冊與改密碼不會回到本地，要從 `audit_events` 列出並通知，§1 表）。UniBooks 的「維護模式」程式裡**沒有**（未實作），不要假設它存在。
+- [ ] 切換後**立刻**用你自己的真實帳號與一個測試帳號做 §3.2 的產品冒煙（註冊、登入、Google 登入、忘記密碼、改密碼、`audit_events` 出現 `auth.login`），任一失敗就回滾。
 - [ ] 再把 `AUTH_BACKEND` 改成 `uniauth`、`UA_STANDING` 維持 `legacy`，重新部署。UniBooks 退出維護模式。UniCou：`GET /api/v1/config` 的 `uniauth_hosted` 為 `true`。
 - [ ] 寄通知給 `passkey-owners` 清單（原本開啟 UniBooks passkey 二次驗證的人需重新新增 passkey）。
 - Go：一般使用者可密碼／Google 登入；`audit_events` 有 `auth.login`。Stop：`auth.login_failed` 異常飆升、5xx → 產品 `AUTH_BACKEND` 改回 `local`（資料與本地列未動）。
@@ -215,8 +217,8 @@
 
 - [ ] **法務確認（未完成）**：處分列結束後保留 **2 年**、`internal_note` 內容、刪除帳號後仍保留處分資料，是否合乎適用法規（08 §D.4(4)）。**「email 雜湊擋重新註冊」功能沒有實作**（`banned_email_hashes`、`SANCTION_HASH_KEY` 都不存在，11 §15）；若法務同意再做，要新增 migration、secret 與檢查點，且隱私文案才能提 1 年雜湊。在此之前**不要**在隱私權聲明宣稱有雜湊保留。
 - [ ] **About 隱私權聲明**：發布前由法務核可 08 §D.4 的建議文案，且須同步寫明（04 §7）：學生證照片審核決定當下刪除（審核中最久 30 天）、稽核紀錄 365 天、信件編號 7 天、未確認註冊 14 天、處分紀錄結束後 2 年、已核准學校驗證保留到帳號刪除。**「批次與事件不含校園信箱與學號」**是已做的隱私決定（11 §14），文案要一致。**隱私權文字還缺哪些句子、建議草稿與程式依據，見 [13-privacy-text-gaps.md](13-privacy-text-gaps.md)（About repo 的法律文字沒有被改動）。**
-- [ ] **`MAIL_SUPPORT`（待使用者決定）**：現在是空字串。**程式已能處理空值**：信件頁尾整行省略（空、空白、未設行為相同，`api/test/mail.test.ts` 驗證三種語言都沒有殘留的「有查詢？」或 `mailto:`），不會編造地址。要決定的是：上線時有沒有一個真的客服信箱？有 → 設 `MAIL_SUPPORT` 並重新部署；沒有 → 維持空，並知道以下三處**沒有任何聯絡管道**：(1) 所有帳號信件頁尾；(2) 制裁訊息：`web/src/i18n/*` 的 `restrictedLock` 寫「請聯絡客服」，但沒有給地址；(3) 申訴：見下一項。（docs/05 §17 第 4 點同一個問題。）**不要編造地址。**
-- [ ] **申訴的聯絡方式（現況與文件不符，待使用者決定）**：08 C2 決定「申訴只提供聯絡方式」。**程式裡只有每筆制裁可選填的 `appeal_url`（https，`account_sanctions.appeal_url`，`services/sanctions.ts` 的 `appealUrl`）**，託管頁在有值時顯示申訴連結（`web/src/lib/restriction.ts`）；**沒有**「`appeal_url` 空時用 client 的預設 email」這回事（`clients` 沒有這個欄位，舊版本這一項寫的是推測）。所以沒有 `appealUrl` 的制裁，被處分的人看不到任何聯絡方式。需要決定：(a) 每次建立制裁都由員工填 `appealUrl`（例如客服表單網址）；(b) 或上線前加一個預設申訴連結／信箱的設定（要改程式）；(c) 搭配 `MAIL_SUPPORT` 的決定。
+- [ ] **支援信箱按產品區分（使用者 2026-12-12 決定 M1）**：CycleUni `support@cycleuni.com`、UniBooks `support@unibooks.app`、UniCou `support@unicou.app`。**已做**：`api/wrangler.jsonc` 的 `MAIL_SUPPORT=support@cycleuni.com`（帳號信件頁尾；測試設定一致；三種語言）。**上線前要做（程式碼之外）**：三個信箱都要真的建立並能收信（含 cycleuni.com 的 `account@` 寄件者、`unibooks.app`、`unicou.app` 的收信設定，例如 Cloudflare Email Routing）；沒建好就不要上線，否則使用者寫信會被退回。（以下是決定前的舊分析，保留作為背景。）舊現況：`MAIL_SUPPORT` 是空字串。**程式已能處理空值**：信件頁尾整行省略（空、空白、未設行為相同，`api/test/mail.test.ts` 驗證三種語言都沒有殘留的「有查詢？」或 `mailto:`），不會編造地址。要決定的是：上線時有沒有一個真的客服信箱？有 → 設 `MAIL_SUPPORT` 並重新部署；沒有 → 維持空，並知道以下三處**沒有任何聯絡管道**：(1) 所有帳號信件頁尾；(2) 制裁訊息：`web/src/i18n/*` 的 `restrictedLock` 寫「請聯絡客服」，但沒有給地址；(3) 申訴：見下一項。（docs/05 §17 第 4 點同一個問題。）**不要編造地址。**
+- [ ] **申訴的聯絡方式（使用者 2026-12-12 決定 M2：按產品區分信箱）**：制裁有 https `appealUrl` 時照舊顯示連結且優先；**沒有時，託管頁（登入頁與 authorize 頁的訊息區）顯示登入所屬產品的 mailto**：`unibooks`→`support@unibooks.app`、`unicou`→`support@unicou.app`、`cycleuni` 或未知→`support@cycleuni.com`（`web/src/lib/products.ts` 的 `supportOf`、`restriction-view.ts` 的 `contact`；產品取自 authorize 的 `client_id` 或登入頁 `return` 內的 `client_id`；`security_lock` 的文字固定、不加信箱；地址不放進 URL 查詢字串；沒有新增 API）。已有 web 測試。**以下是決定前的舊分析**（其中 (b)(c) 已由此決定取代）：08 C2 決定「申訴只提供聯絡方式」。**程式裡只有每筆制裁可選填的 `appeal_url`（https，`account_sanctions.appeal_url`，`services/sanctions.ts` 的 `appealUrl`）**，託管頁在有值時顯示申訴連結（`web/src/lib/restriction.ts`）；**沒有**「`appeal_url` 空時用 client 的預設 email」這回事（`clients` 沒有這個欄位，舊版本這一項寫的是推測）。所以沒有 `appealUrl` 的制裁，被處分的人看不到任何聯絡方式。需要決定：(a) 每次建立制裁都由員工填 `appealUrl`（例如客服表單網址）；(b) 或上線前加一個預設申訴連結／信箱的設定（要改程式）；(c) 搭配 `MAIL_SUPPORT` 的決定。
 - [x] **Flutter App 的員工託管登入：不需要**（2026-12-12 使用者確認：admin 一直只在 Web 後台，App 沒有 admin 操作；UniCou 06 §13.6 不做）。
 - [ ] **管理後台的制裁畫面與託管頁的限制文字、`require=passkey` 步驟**：[11](11-standing-sync.md) §15 與近期 commit（`79c0034`、`cc5f5fc`）已記為完成。上線前仍要在 production 用測試帳號逐項點過一遍（§3，公開關卡之前）（建立／解除制裁、被處分帳號登入看到的文字與申訴連結、員工走 `require=passkey`）；缺漏的以 API（`POST /admin/users/{id}/sanctions` 等，需 `users.ban`／`users.lock`）代替並限定操作人。
 - [ ] 登記後續追蹤（不阻擋上線）：
@@ -241,12 +243,12 @@
 | C6 | 處分／到期是否寄信 | 處分寄、到期不寄 | **是（目前不寄）** | `mail/types.ts` 只有 `account_link`、`passkey_added`、`security_notice`、`account_exists`、`school_notice`，**沒有處分信**，到期結算也不發信。決定「要寄」＝新增信件型別與觸發點 |
 | C7 | 舊 ban 資料（產品本地）是否顯示歷史 | 視 B5 | **否** | 取決於 B5；目前只顯示 UniAuth 的處分（鏡像），產品本地舊 ban 不會出現在 UniAuth |
 | C8 | 本人能否自助解除 `security_lock` | 能（忘記密碼＋信箱驗證） | **是（目前不能）** | `services/sanctions.ts` 只有員工的 `unlockUser`／lift；沒有自助路徑，也沒有相關測試。選「能」要新增流程 |
-| M1 | `MAIL_SUPPORT`：有沒有真的客服信箱 | — | **否（空值已妥善處理）** | 見上方 §7 該項 |
-| M2 | 申訴的聯絡方式 | 08 C2：只提供聯絡方式 | **部分是** | 見上方 §7 該項：只有制裁的選填 `appealUrl`，沒有預設聯絡方式 |
+| M1 | `MAIL_SUPPORT`：有沒有真的客服信箱 | — | **是（使用者 2026-12-12 決定）** | 按產品區分：`support@cycleuni.com`、`support@unibooks.app`、`support@unicou.app`；`MAIL_SUPPORT=support@cycleuni.com` 已設。信箱要先建好能收信（§7） |
+| M2 | 申訴的聯絡方式 | 08 C2：只提供聯絡方式 | **是（使用者 2026-12-12 決定）** | 同 M1，按產品的信箱；`appealUrl`（https）優先，沒有時顯示該產品信箱（§7） |
 | M3 | 「email 雜湊擋重新註冊」要不要做 | 法務同意才做 | **是（沒做）** | `banned_email_hashes`、`SANCTION_HASH_KEY` 不存在（11 §15）；隱私權文字不得提雜湊保留（[13](13-privacy-text-gaps.md)） |
 | M4 | 法務：處分保留 2 年、`internal_note`、刪帳後仍保留處分 | — | **是（已實作 2 年）** | `services/sanctions.ts` 的 `SANCTION_RETENTION`（2 × 365 天）與每日 cron `purgeEndedSanctions`（`index.ts`）；書面意見未取得前，隱私文字不得發布該功能 |
-| M5 | 預發佈方案的前提：UniBooks／UniCou 在 production 沒有需要保護的真人使用者；UniCou 的 production 網址（`https://unicou.app`，已決定） | — | **是（前提）** | 沒有 staging（使用者決定，04 §9）；預發佈驗證把產品的 `AUTH_BACKEND` 設成 `uniauth`，若 `unibooks.app` 實際已有真人在用就不成立。UniCou 的 `SITE_ORIGIN` 與 Custom Domain 為 `unicou.app` |
-| M6 | 測試帳號命名方案（`uatest-`）與審計列清理策略 | — | **是（佔位）** | 04 §9.3、§9.7 是我提出的方案：email 含 `uatest-`、顯示名稱 `[TEST]`、關卡前刪 `at < 關卡時間` 的全部審計列。請確認或改掉 |
+| M5 | 真人要不要保護；預發佈方案的前提 | — | **是（使用者 2026-12-12 決定，細節由 Claude 擬定）** | 真人要保護：產品對真人維持 `AUTH_BACKEND=local`、`UA_STANDING=legacy`，到資料遷移進 UniAuth 並驗證才切換；預發佈只用測試帳號、只在 UniAuth 本身與本機雙 Worker；旗標是全域的，所以切換是「匯入＋對帳＋窗口＋可回滾」的一次動作（04 §9.2a、§5 步驟 5）。UniCou：沒有使用者匯入工具（未實作），有真人就不切。UniCou 的 production 網址 `https://unicou.app`（已決定） |
+| M6 | 測試帳號的標記與審計列清理策略 | — | **是（使用者 2026-12-12 決定，細節由 Claude 擬定）** | 取代「`uatest-` ＋ 刪 `at < 關卡時間` 的全部審計列」（那會刪掉真人的稽核紀錄）。標記：保留網域 `@uatest.cycleuni.com`（社群登入的測試帳號手動登記 id）；清理只刪屬於這些使用者 id 的列（含 `actor_id`／`target_id` 屬於它們的審計列），不以時間刪（04 §9.3、§9.7）。不需要新程式；子網域的 Email Routing 未驗證 |
 
 另外 [05](05-web-design.md) §17 還有幾項設計待決（zh-HK 條款頁、主題切換等），與上線順序無關，這裡不重複。
 
@@ -254,12 +256,12 @@
 
 ## 8. 公開上線關卡（預發佈自由的終點）
 
-沒有 staging，所以預發佈期間 production 就是試驗場，這是合理的**只因為**還沒有真人資料。**關卡**是那個界線：通過之後 production 上會有真人的資料（§5 步驟 3 匯入真實使用者）與公開流量，預發佈的自由全部結束。**關卡時間**＝開始執行下面第 4 項的時間（epoch 毫秒，記進切換紀錄；04 §9.7 的審計列清理用它當分界）。全部勾完且切換指揮簽核＝**通過**；任一項 Stop＝**不通過**，不得進 §5 步驟 3。
+沒有 staging，所以預發佈期間 UniAuth 的 production 資源就是試驗場，這是合理的**只因為** UniAuth 還沒有真人資料；產品（UniBooks 有真人）不在試驗場內，旗標不動（M5，04 §9.2a）。**關卡**是那個界線：通過之後 production 上會有真人的資料（§5 步驟 3 匯入真實使用者）與公開流量，預發佈的自由全部結束。**關卡時間**只用來記錄（epoch 毫秒，記進切換紀錄）；**不再用它當清理審計列的分界**（M6：清理只依測試帳號 id，04 §9.7）。全部勾完且切換指揮簽核＝**通過**；任一項 Stop＝**不通過**，不得進 §5 步驟 3。
 
 - [ ] **1. 破壞性演練已完成且全部恢復。** 切換紀錄的「測試資料清單」逐項有「已恢復」：郵件重試與 DLQ（§3.4）、`event_outbox` 重送（§3.2）、`SECRET_KEY` 輪替（§2）、`wrangler rollback` 演練（若做了）。驗證：`wrangler secret list` 有 `SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`，**沒有** `SECRET_KEY_PREVIOUS`；三個 DLQ 的 consumer 綁定都在（§2）。Go：全部恢復。Stop：任一項沒恢復或沒記錄。
 - [ ] **2. 設定定案。** `ENVIRONMENT=production`、`RP_ID=cycleuni.com`（此後**不能改**，改了所有 passkey 失效）、`MAILJET_SANDBOX` 未設、`TURNSTILE_SITE_KEY` 是真 widget 且 `npm run build:production` 通過。`/.well-known/webauthn` 的 origins 只有正式產品網域。Go：全部符合。Stop：任何一項不是正式值。
 - [ ] **3. 備份與書籤。** 清理之前做 §1 的匯出＋Time Travel 書籤，檔名與書籤抄進紀錄。Go：檔案存在、書籤有。Stop：做不出備份。
-- [ ] **4. 測試資料已清理（04 §9.7）。** 先在 D1 副本整套跑過，再對 production 執行：測試帳號與其 `account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`、`merge_requests`、審計列、`mail_sent`、`event_outbox`、測試 R2 物件、測試 client 的 `redirectUris`／`allowedOrigins` 項目，以及產品端的測試使用者與資料。Go：`SELECT COUNT(*) FROM users WHERE email LIKE '%uatest-%'` 為 0；`users`、`staff_roles`、`user_products` 的筆數等於預期（只剩真實管理員）；`GET /admin/clients` 只剩正式項目；`student_id_requests WHERE image_key IS NOT NULL` 與 R2 物件逐一對得上（沒有孤兒）。Stop：有殘留或筆數無法解釋。
+- [ ] **4. 測試資料已清理（04 §9.7）。** 先在 D1 副本整套跑過，再對 production 執行（**只依測試帳號 id 清單，不依時間**）：測試帳號與其 `account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`、`merge_requests`、屬於測試帳號 id 的審計列（`actor_id`／`target_id`）、測試 R2 物件、測試 client 的 `redirectUris`／`allowedOrigins` 項目，以及產品端的測試使用者與資料。Go：`SELECT COUNT(*) FROM users WHERE id IN <T>` 與 `… WHERE email LIKE '%@uatest.cycleuni.com'` 為 0；`audit_events` 筆數只減少預期的測試列；`users`、`staff_roles`、`user_products` 的筆數等於預期（匯入的真人＋真實管理員）；`GET /admin/clients` 只剩正式項目；`student_id_requests WHERE image_key IS NOT NULL` 與 R2 物件逐一對得上（沒有孤兒）。Stop：有殘留或筆數無法解釋。
 - [ ] **5. 佇列乾淨。** 三個 DLQ 深度為 0、`SELECT COUNT(*) FROM event_outbox` 為 0（cron 之後再看一次）。Go／Stop：同上。
 - [ ] **6. 資料匯入演練通過。** §4 在 D1 副本上完成，筆數對帳每項有數字且差異可解釋、員工角色對帳無遺漏；副本與匯出檔已刪（04 §9.2）。Go：全部吻合。Stop：差異無法解釋。
 - [ ] **7. 警報與值班。** §6 的「Worker 錯誤率」「Queues 積壓」通知規則已設且有收件人（規則名稱記進紀錄），值班表已建（切換日與其後 7 天）。Go：規則名稱在紀錄中且試發過一次通知。Stop：沒有任何警報（目前 repo 沒有警報設定，§6）。
@@ -275,4 +277,4 @@
 | 新增測試帳號、用測試標記區分資料 | 冒煙測試只用你自己的真實帳號；真的必須另建測試帳號時，當日用完立刻刪除並記進紀錄 |
 | 直接對 production D1 試驗性寫入 | 一律先在副本上跑，再對 production 套用，並先匯出＋書籤（§1） |
 | 在 production 暫時改設定（`MAILJET_SANDBOX`、關閉檢查）試試看 | 沒有這種選項：信是真的，改設定要有書面理由與回復步驟 |
-| 用 `uatest-` 之外的方式猜測哪些列是測試資料 | 沒有了：關卡後 production 裡的每一列都視為真人資料 |
+| 用時間或樣式猜測哪些列是測試資料、依時間刪審計列 | 沒有了：關卡後 production 裡的每一列都視為真人資料；殘留的測試帳號只能用 04 §9.7 的 id 清單清理 |

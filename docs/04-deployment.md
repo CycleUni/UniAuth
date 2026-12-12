@@ -8,8 +8,8 @@
 2. 建立 Cloudflare 資源並部署 **UniAuth**（`uniauth` Worker）。
 3. 套用 UniAuth 的 D1 migration，填好 §3、§4、§5 的設定。
 4. 匯入 UniBooks 使用者（[03-unibooks-migration.md](03-unibooks-migration.md)）。
-5. 部署兩個產品（它們的 service binding 指向已存在的 `uniauth`），**此時 `AUTH_BACKEND` 仍是 `local`**。
-6. 在 production 用測試帳號驗證後（§9），把產品的 `AUTH_BACKEND` 改成 `uniauth`。
+5. 部署兩個產品（它們的 service binding 指向已存在的 `uniauth`），**此時 `AUTH_BACKEND` 仍是 `local`、`UA_STANDING` 仍是 `legacy`**：真人使用者繼續用產品自己的登入。
+6. 在 UniAuth 本身用測試帳號驗證（§9）、**真實使用者的資料已匯入 UniAuth 並對帳完成**（§4、[12](12-launch-runbook.md) §4）之後，才把產品的 `AUTH_BACKEND` 改成 `uniauth`（§9.2a：這是全域旗標，改了就是所有人切換，有明確的回滾）。
 
 `uniauth` Worker 必須比產品早部署：產品的 `wrangler.jsonc` 有指向它的 service binding，它不存在時產品部署會失敗。
 
@@ -45,7 +45,7 @@
 | `SECRET_KEY_PREVIOUS`、`SECRET_KEY_PREVIOUS_ID` | secret／var | 僅輪替期間：上一把金鑰與它的代號；見 §8 | — |
 | `MAILJET_API_KEY`、`MAILJET_SECRET_KEY` | secret | Mailjet 金鑰 | 沒設時：`ENVIRONMENT=development` 只把信印在日誌；其他環境佇列處理會丟錯、訊息重試（退避至多 1 小時，共 5 次）後進 `uniauth-mail-dlq`，不會被當成已寄出。**使用者收不到驗證信與重設信**，補上密鑰後重試即可寄出 |
 | `MAIL_FROM`、`MAIL_FROM_NAME` | var | `account@cycleuni.com`、`CycleUni`；`cycleuni.com` 要有 SPF／DKIM／DMARC 並在 Mailjet 驗證這個寄件者 | 信件被退回或進垃圾信 |
-| `MAIL_SUPPORT` | var | 信件頁尾「有查詢？」顯示的支援信箱；預設空字串＝不顯示（不會自己編一個地址）。空字串、只有空白、未設，三者行為相同：整行省略，沒有殘留的「有查詢？」（`test/mail.test.ts`）。有真的客服信箱再填；要不要設是待決事項，見 [12](12-launch-runbook.md) §7 | 無（頁尾少一行） |
+| `MAIL_SUPPORT` | var | 信件頁尾「有查詢？」顯示的支援信箱，設為 `support@cycleuni.com`（使用者 2026-12-12 決定：支援信箱按產品區分，帳號信件屬於 CycleUni；UniBooks 用 `support@unibooks.app`、UniCou 用 `support@unicou.app`，這兩個不是 var，見下）。空字串、只有空白、未設三者行為相同：整行省略，沒有殘留的「有查詢？」（`test/mail.test.ts`，三種語言）。**信箱本身要先存在並能收信**才上線（[12](12-launch-runbook.md) §7）。制裁沒有 `appealUrl` 時，託管頁顯示的 mailto 由登入所屬的產品決定（`web/src/lib/products.ts` 的 `SUPPORT_EMAILS`，是 `support@<各 About 網址的主機>` 的常數表，`web/test/restriction.test.ts` 會對照 `ABOUT_*` 檢查）；地址不放在任何 URL 的查詢字串 | 無（頁尾少一行） |
 | `GOOGLE_CLIENT_IDS` | var | 見 §4，以逗號分隔 | 託管頁沒有 Google 按鈕 |
 | `APPLE_SERVICES_ID`、`APPLE_CLIENT_IDS` | var | 見 §4 | 託管頁沒有 Apple 按鈕 |
 | `ABOUT_CYCLEUNI`、`ABOUT_UNIBOOKS`、`ABOUT_UNICOU` | var | 各 About 站網址（結尾有 `/`；`ABOUT_CYCLEUNI` 也用在信件頁尾的條款連結，必須是 https）；同意畫面在框架內讀取條款（`?embed`）；CSP 的 `frame-src` 要列出這三個網域（`web/public/_headers`） | 條款對話框空白 |
@@ -195,7 +195,7 @@ cd ../../UniBooks/server
 >
 > 狀態：三個專案的 `wrangler deploy --dry-run` 都實測通過（2026-12-12，§9.6）。**其餘每一個遠端指令（建資源、設密鑰、部署、migration、export／import）都沒有實跑過**，§9.6 以「已驗證／未驗證」標明。
 >
-> **前提（請使用者確認）：** UniBooks（`unibooks.app`）與 UniCou 在 production **目前沒有需要保護的真人使用者**，所以把產品的 `AUTH_BACKEND` 設成 `uniauth` 來做預發佈驗證不會影響任何人。若 `unibooks.app` 實際已有真人在用，這個方案不成立：要回到 [12](12-launch-runbook.md) §5 步驟 5 的順序（先 `local` 部署、再切換），預發佈驗證改在不影響他們的範圍內做。
+> **決定（使用者 2026-12-12，M5）：真人要保護。** UniBooks（`unibooks.app`）已經有真人使用者（UniCou 見下），所以**不能**為了預發佈驗證把產品的 `AUTH_BACKEND` 設成 `uniauth`。產品對真人維持原本的本地登入（`AUTH_BACKEND=local`、`UA_STANDING=legacy`），直到他們的資料用遷移工具匯入 UniAuth 並驗證完成，才切換（§9.2a）。預發佈驗證只用測試帳號，並且**只在 UniAuth 本身**（託管頁、後台、郵件、passkey）與本機的雙 Worker 環境做，不動產品的旗標。細節由 Claude 擬定，使用者決定了原則。UniCou：`docs/03` 的假設是「UniCou 沒有資料，不遷移」，**沒有** UniCou 使用者匯入工具（只有員工角色）。要在切換前確認 UniCou production 的 `SELECT COUNT(*) FROM users` 是不是只有員工與測試資料；若有真人使用者，UniCou 留在 `local`，直到有使用者遷移工具並驗證（**未實作**）。
 
 ### 9.1 網址與資源
 
@@ -209,13 +209,13 @@ cd ../../UniBooks/server
 
 ### 9.2 尚未公開才成立的自由，與仍然要保護的東西
 
-**因為沒有人在用，下列事可以直接在 production 做（僅限公開關卡之前，見 [12](12-launch-runbook.md) §8）：**
+**UniAuth 本身目前沒有真人（真實資料要等匯入），下列事可以直接在 UniAuth 的 production 資源上做（只限用測試帳號；一旦匯入真實使用者，破壞性項目即不再允許，見 [12](12-launch-runbook.md) §8）。這些事都不涉及產品的旗標：**
 
 | 可以做 | 條件 |
 | --- | --- |
 | 用測試帳號走註冊、登入、改密碼、passkey、合併、制裁、學生證審核、刪帳 | 只用 §9.3 的測試帳號；信箱必須是你自己控制的 |
 | 破壞性演練：暫時移除 `MAILJET_API_KEY` 看郵件重試與 DLQ、讓某個 events queue 沒有 consumer 看 `event_outbox`、`SECRET_KEY` 輪替演練、`wrangler rollback`、一次性 passkey SQL 的實跑 | 做完立即恢復（補回密鑰、恢復 consumer、刪除 `SECRET_KEY_PREVIOUS`），並記進切換紀錄；先做 §9.4 的備份 |
-| 改 `UA_STANDING`、`AUTH_BACKEND`、`ENVIRONMENT` 相關行為並重新部署，反覆切換 | 回滾旗標每次都實際試一遍 |
+| 改 UniAuth 自己的 `UA_STANDING`、`ENVIRONMENT` 相關行為並重新部署，反覆切換 | UniAuth 的回滾旗標每次都實際試一遍。**不包含產品的 `AUTH_BACKEND`／`UA_STANDING`**：那是真人在用的 Worker（§9.2a） |
 | 在 UniAuth 後台建立與改動 clients、制裁、員工角色 | 公開前要清理（§9.7） |
 | 對 production 打壓測（k6 等） | 只在關卡之前；會消耗真的 rate-limit 與用量，先看帳單與配額；**未驗證** |
 
@@ -247,18 +247,41 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 
 注意：匯出檔與副本含**真實個資**（若 production 此時只有測試資料就只有測試資料；第一次匯入真實 UniBooks 使用者時才有）；副本與匯出檔存在受控位置，用完刪除。`wrangler d1 export` 在 D1 含 FTS 或虛擬表時有限制，本專案沒有；**未驗證**。
 
-### 9.3 測試帳號的命名與清理標記
+### 9.2a 產品的旗標與真人：安全的驗證與切換方式
 
-**目標：任何一列資料是不是測試資料，一眼看得出、一個查詢找得到。** 方案（**佔位，請使用者確認或改掉；確認後這一節就是準則**）：
+**事實（讀程式，不是推測）：** `AUTH_BACKEND` 是每個產品 Worker 的**全域變數**，每個請求都讀 `env.AUTH_BACKEND === 'uniauth'`（UniBooks `server/src/services/accounts/standingMode.ts` 的 `uniauthEnabled`；`routes/accounts.ts` 的 `/login`、`/register` 等都依它分支。UniCou `api/src/services/accounts/` 與 `middleware/auth.ts` 同理）。**沒有**依使用者、依請求或「只對測試帳號」的開關（沒有實作）。設成 `uniauth` 的當下：
 
-- **電子郵件**：`<你自己信箱的本名>+uatest-<序號>@<你的網域>`（plus 定址，進你自己的信箱），例如把序號 `01`、`02`… 依序用。**一律含 `uatest-`**。UniAuth 只存小寫，且 `ux_users_email` 唯一，序號不要重複使用。信箱服務若不支援 plus 定址，改用你自己網域下的別名 `uatest-<序號>@<你的網域>`。
-- **顯示名稱**：以 `[TEST]` 開頭（`display_name` 1–50 字）。
-- **用戶名（若設）**：以 `uatest` 開頭。
-- **員工角色**：只授予測試帳號，或授予你**本人真實帳號**（真實帳號不帶標記，也不會被清掉，§9.7 不動它）。測試員工帳號授予的角色隨該使用者一起刪。
-- **測試用的 client 設定**：`redirectUris`、`allowedOrigins` 若為了測試加了 `localhost`、`127.0.0.1`、`workers.dev` 之類的項目，記進切換紀錄，公開前移除（§9.7）。
-- **R2 物件**：測試用的學生證照片只能由測試帳號上傳；清理時以 `student_id_requests.image_key` 列出。
-- **產品端**：UniBooks／UniCou 的測試帳號會以 UniAuth 的使用者 id 出現在各自的資料庫；清理清單的 id 由 UniAuth 這邊的查詢產生（§9.7 第 1 步），再到產品端依 id 刪除。
-- **紀錄**：切換紀錄開一欄「測試資料清單」：用過的序號範圍、建立過的 client 變更、上傳過照片的帳號、做過的破壞性演練與是否已恢復。
+- **每一個人**的密碼登入、註冊、忘記密碼、改密碼都改走 UniAuth。還沒在 UniAuth 的真人**登不進去**；新註冊只進 UniAuth。
+- 所以「預發佈先把旗標開給大家，再用測試帳號驗證」對有真人的產品**不成立**。
+
+**所以這樣做（最低風險）：**
+
+1. **真人留在 `local`**，旗標不動，直到下面第 4 步。
+2. **UniAuth 本身的驗證**（用 §9.3 的測試帳號，不需要產品旗標）：託管頁註冊／登入／passkey／Turnstile／真郵件／後台、員工 passkey 規則、`/.well-known/webauthn`。這覆蓋 [12](12-launch-runbook.md) §3.3、§3.4 與 §3.1 的大部分。
+3. **產品 ↔ UniAuth 的接線驗證**不碰 production：用 §6 的本機雙 Worker（`--var AUTH_BACKEND:uniauth`，本機 D1，`MAILJET_*` 清空）加各產品自己的自動化測試；匯入先在本機與 D1 副本演練（`docs/03`、[12](12-launch-runbook.md) §4），用匿名化或副本資料。產品側 RPC 的 production 冒煙（[12](12-launch-runbook.md) §3.2）**移到第 4 步的切換窗口**。
+4. **切換是一次有條件的全體切換，不是測試**：只有在 (a) 真實資料已匯入 production UniAuth 且 §4 對帳通過、(b) 第 2、3 步通過、(c) 切換前不久用最新匯出重做增量匯入（`docs/03`；UniBooks 的「維護模式」**程式裡沒有實作**，要嘗試凍結寫入只能用公告與選低流量時段，或接受短窗口的差異）之後，才切一個產品（UniBooks 為主）。切完**立刻**用你自己的真實帳號與一個測試帳號走登入、登出、忘記密碼，並看 `audit_events` 的 `auth.login`／`auth.login_failed`、產品 5xx。
+5. **明確的回滾**：任何一項異常，把該產品的 `AUTH_BACKEND` 改回 `local`（`UA_STANDING` 維持 `legacy`）並重新部署；本地的 `users`、密碼雜湊、`users.role`、`staff_managed_regions` 原樣保留。**代價：** 切換後到回滾之間，在 UniAuth 發生的註冊與改密碼不會回到產品本地（[12](12-launch-runbook.md) §1 表）；回滾後從 UniAuth 的 `audit_events`（`auth.register`、密碼變更類）列出這些人，通知他們用「忘記密碼」重設，或手動補進本地。窗口越短、流量越低，這一步越小。
+6. UniCou 另受上面「UniCou」那句限制：沒有使用者匯入工具，有真人就不切。
+
+**可選、未實作的替代：** 在產品程式加「測試帳號允許清單」，讓清單內的人走 UniAuth、其他人走本地。這要改產品兩種登入路徑並存的程式（UniBooks／UniCou 的 repo，本專案不改），而且每個請求都要分辨走哪條，風險比「資料先匯入、窗口切換、可回滾」高，**不建議**。另一種是為產品另外部署一個指向資料庫副本的預覽 Worker；這在三個 `wrangler.jsonc` 都沒有 `env` 區塊、使用者決定不設 staging 的前提下是新的基礎設施，且 `workers.dev` 位址不可登記進 `allowedOrigins`（§9.5），所以也不採用。
+
+### 9.3 測試帳號的標記與清理（M6，使用者 2026-12-12 決定，細節由 Claude 擬定）
+
+**原則：** 有真人之後，**不能**用時間或「看起來像測試」去刪資料。測試帳號由**明確標記**辨認，清理只刪**屬於這些帳號（以使用者 id）**的列，包括它們的審計列；其他人的審計紀錄一列都不動。
+
+**標記（不需要任何程式碼或 migration）：**
+
+- **電子郵件：保留網域 `uatest.cycleuni.com`**。所有測試帳號的信箱都是 `<序號>@uatest.cycleuni.com`（例如 `t01@uatest.cycleuni.com`）。這個網域是你自己的（`cycleuni.com` 的子網域），**真人使用者不可能擁有這個網域的信箱**，所以沒有「真人剛好用了這個樣式」的風險（對照：舊方案的 `+uatest-` 加號定址，任何人都可以在自己的信箱寫出來）。需要先在 DNS／Cloudflare Email Routing 為 `uatest.cycleuni.com` 設 catch-all 轉寄到你的信箱，**子網域的 Email Routing 與 Mailjet 寄到該網域的行為都未驗證**，第一次先寄一封確認收得到。UniAuth 的 `users.email` 只存小寫，且唯一，序號不重複使用。
+- **用 Google／Apple 登入的測試帳號**：信箱是你自己的真實信箱，沒辦法用保留網域。這些帳號改用**明確的 id 清單**：建立後立刻把 `users.id` 抄進切換紀錄的「測試帳號 id 清單」。
+- **測試帳號 id 清單是唯一的刪除依據**：清單＝`email LIKE '%@uatest.cycleuni.com'` 查出來的 id（人工看過）＋手動登記的社群登入測試帳號 id。刪除用**字面的 id 清單**，不在刪除當下重新用樣式查（避免樣式漂移、也避免子表刪完後查不到）。
+- **顯示名稱**：以 `[TEST]` 開頭（只是方便人眼辨認，**不作為刪除依據**）。
+- **員工角色**：只授予測試帳號，或授予你**本人真實帳號**（不帶標記，不被清掉）。測試員工帳號的角色隨帳號一起刪。
+- **測試用的 client 設定**：為了測試加的 `redirectUris`、`allowedOrigins`（`localhost`、`127.0.0.1`、`workers.dev` 等）記進切換紀錄，切換前移除（§9.7）。
+- **R2 物件**：測試用的學生證照片只能由測試帳號上傳；清理時以 `student_id_requests.image_key` 與 id 清單列出。
+- **產品端**：產品庫裡測試帳號以 UniAuth 的使用者 id 出現（需要產品旗標為 `uniauth` 才會有；真人未切換前通常沒有）；清理時用同一份 id 清單到產品端依 id 刪。
+- **紀錄**：切換紀錄開「測試資料清單」：序號範圍、**測試帳號 id 清單**、建立過的 client 變更、上傳過照片的帳號、做過的破壞性演練與是否已恢復。
+
+**需要程式碼的地方（都沒有實作，也都不是必要）：** (a) 註冊時拒絕陌生人使用 `@uatest.cycleuni.com`（不必要：陌生人收不到該網域的驗證信，無法完成驗證，未驗證的註冊本來就會在 14 天內清掉）；(b) `users` 加 `is_test` 欄位（要 migration 與註冊路徑；比保留網域多出移動零件，不採用）。
 
 ### 9.4 production 的設定（預發佈期間與公開後相同）
 
@@ -269,9 +292,9 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET` | **真的 widget** 的金鑰（§5.3） | 三邊（UniAuth、UniBooks、UniCou）共用同一組；`npm run build:production` 在 site key 是 `TODO` 或空時會失敗。**不使用** Cloudflare 的測試金鑰 |
 | `MAILJET_SANDBOX` | **不設** | 信件是真的。預發佈期間一樣：只對你自己控制的信箱註冊與重設密碼 |
 | `GOOGLE_CLIENT_IDS`、`APPLE_*` | 真的 client ID（§4） | 用真的 Google／Apple 帳號驗證；這些是你自己的測試帳號，同樣在清理清單上 |
-| `MAIL_SUPPORT` | 依 runbook §7 的決定（空值已妥善處理） | |
-| `UA_STANDING` | UniAuth `mirror`；兩個產品 `legacy`，通過 runbook §5 步驟 6–8 才切 `mirror` | |
-| `AUTH_BACKEND` | 兩個產品 `uniauth`（預發佈，前提見本節開頭） | |
+| `MAIL_SUPPORT` | `support@cycleuni.com`（測試設定 `api/vitest.config.ts` 與 `wrangler.jsonc` 一致；信箱要先能收信） | |
+| `UA_STANDING` | UniAuth `mirror`；兩個產品**維持 `legacy`**，直到 runbook §5 步驟 6–8 通過才一次一個產品切 `mirror`（切換前不改）。UniAuth 自己的值依 runbook | |
+| `AUTH_BACKEND` | 兩個產品**維持 `local`**（真人在用），直到真實資料匯入 UniAuth、對帳通過，才依 §9.2a 切換，並保留改回 `local` 的回滾 | 全域旗標，切了就是所有人 |
 
 ### 9.5 現在驗得到的，與仍然驗不到的
 
@@ -286,6 +309,7 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 **仍然驗不到（要在公開後觀察，或不能靠測試帳號證明）：**
 
 - **真實流量下的效能**與 `getStanding` 呼叫量（09、11 §12 的節省數字是估算）。
+- **產品端走 UniAuth 的 production 行為**：旗標不能只對測試帳號開（§9.2a），所以這一塊的 production 冒煙只能在切換窗口做，並以回滾兜底。
 - **真實 UniBooks 資料的匯入結果**：演練在 D1 副本上（§9.2），正式匯入只有一次，沒有第二次預演機會；差異靠 runbook §4 的筆數對帳抓。
 - **`legacy` 模式的 mismatch 觀察**需要真實請求量（`UA_STANDING_SAMPLE` 約 1% 取樣），測試帳號的流量不足以代表。
 - **不同瀏覽器與裝置的長尾**（Safari 18+、Chrome 128+、Firefox、實體金鑰能測；密碼管理器長尾測不完）。
@@ -329,46 +353,56 @@ wrangler secret put MAILJET_SECRET_KEY
 
 `d1 migrations apply` 以 binding 名稱（`UNIAUTH_DB`）找到 `uniauth` 資料庫；D1／KV／R2 不寫 id，由 wrangler 首次部署時依名稱建立。登記 production 的產品 client：照 §5.1 與 runbook §2，`allowedOrigins` 與 `redirectUris` 用 production 網址，測試用的額外項目（localhost 等）要記進清單並在公開前移除。
 
-### 9.7 公開前的測試資料清理（reset）
+### 9.7 測試資料清理（reset）：只刪測試帳號 id 的資料，不以時間刪
 
-**時機：** runbook §8 公開關卡的一部分，在**匯入真實資料之前**做（此時庫裡只有測試資料與你自己的真實管理員帳號，清理最單純）。**先做 §9.2 的匯出＋書籤。先在 §9.2 的 D1 副本上整套跑過一次**（下面的 SQL 與刪除順序都**未驗證**：外鍵在 D1 是強制的，順序錯會失敗；0011／0012 的觸發器在刪除時會動 `standing_version`，通常無害）。
+**時機：** 測試完成後、隨時（可在匯入真實使用者**之前或之後**，因為只靠 id，不會碰到真人）。**先做 §9.2 的匯出＋書籤**，並**先在 §9.2 的 D1 副本上整套跑過**（下面的 SQL 與刪除順序都**未驗證**：外鍵在 D1 是強制的，順序錯會失敗；0011／0012 的觸發器在刪除時會動 `standing_version`，通常無害）。**不使用「關卡時間」、不刪「早於某時間」的列**：真人匯入之後，那會刪掉真人的稽核紀錄（舊方案的錯誤，M6）。
 
-**第 1 步：產生清單，人工逐筆看過。**
+**第 1 步：產生測試帳號 id 清單，人工逐筆看過，存成 `test-ids.txt`（一行一個 id）。**
 
 ```
-SELECT id, email, display_name, is_platform_admin FROM users WHERE email LIKE '%uatest-%' OR display_name LIKE '[TEST]%';
+SELECT id, email, display_name, is_platform_admin FROM users WHERE email LIKE '%@uatest.cycleuni.com';
+-- 再加上切換紀錄裡手動登記的社群登入測試帳號 id
 ```
 
-預期：只有測試帳號；**`is_platform_admin = 1` 的列要特別看**，那是你自己的真實管理員帳號就不該在清單中（若管理員帳號本身是測試帳號，要先建立真實的，確認能登入，才清）。清單的 id 記下，產品端要用。
+護欄（三項都要過，否則停止）：(1) 清單**不含**任何 `is_platform_admin = 1` 的列、也不含你本人的真實帳號；(2) 清單與切換紀錄的「測試帳號 id 清單」一致；(3) 清單與真人匯入檔沒有交集：`grep -F -f test-ids.txt import.sql` 必須沒有輸出（`import.sql` 帶有被匯入的 id；匯入檔另外存在受控位置，用完刪除）。把清單轉成 SQL 的字面清單，下面以 `<T>`（例如 `('id1','id2',…)`）代表。
 
 **第 2 步：先列出要刪的 R2 物件，再刪 D1 列。**
 
 ```
-SELECT image_key FROM student_id_requests WHERE image_key IS NOT NULL AND user_id IN (SELECT id FROM users WHERE email LIKE '%uatest-%');
+SELECT image_key FROM student_id_requests WHERE image_key IS NOT NULL AND user_id IN <T>;
 -- 逐個：wrangler r2 object delete uniauth-student-ids/<key> --remote   （未驗證；也可到 Dashboard 刪）
+-- 檢查：有沒有「一方是測試、另一方是真人」的合併：
+SELECT * FROM merge_requests WHERE (from_user_id IN <T> AND to_user_id NOT IN <T>) OR (to_user_id IN <T> AND from_user_id NOT IN <T>);   -- 預期 0 列，否則人工處理，不要刪
 ```
 
-**第 3 步：依序刪（子表在前，`users` 最後；同一批 id 條件 `user_id IN (SELECT id FROM users WHERE email LIKE '%uatest-%')`，下面以 `<T>` 代表）：**
+**第 3 步：依序刪（子表在前，`users` 最後；全部用字面清單 `<T>`）：**
 
-`account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`（皆 `WHERE user_id IN <T>`）；`merge_requests`（`from_user_id IN <T> OR to_user_id IN <T>`）；`audit_events`（`actor_id IN <T> OR target_id IN <T>`）；最後 `users`。
+`account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`（皆 `DELETE FROM <表> WHERE user_id IN <T>`）；`merge_requests`（`from_user_id IN <T> OR to_user_id IN <T>`）；**審計列**：
+
+```
+DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
+```
+
+最後 `DELETE FROM users WHERE id IN <T>`。審計列的規則：**只刪行動者或對象是測試帳號的列**；真人的列、系統列、匿名的失敗登入（`actor_id IS NULL`）一律保留，即使是在測試期間產生的（它們不屬於任何測試帳號，無法安全辨認，且 365 天後會被 `cleanup` 自動清掉）。若是你（真實管理員）對測試帳號做的設定動作，`target_id` 是測試帳號，所以會被刪；你對真人做的不會。`detail_json` 內提到測試帳號 id 的其他列是殘留，可接受。
 
 其他不屬於特定使用者、但帶著預發佈痕跡的資料：
 
 | 資料 | 動作 |
 | --- | --- |
-| `audit_events` 的其他列（匿名的失敗登入、系統事件） | 預發佈期間沒有真人，這些列全是測試產生：**預設**刪 `at < <關卡時間（epoch 毫秒）>` 的全部；若想保留正式員工的設定紀錄，改只刪 `actor_id`／`target_id` 屬於測試帳號者，並接受殘留匿名列。**待使用者決定**。稽核保留 365 天的規則是對真人資料而言，預發佈期間的測試列不適用 |
-| `mail_sent`（只有信件編號，7 天內自行清除） | `DELETE FROM mail_sent`（無使用者資料；刪掉只影響去重） |
-| `event_outbox` | 先確認 `SELECT COUNT(*) FROM event_outbox` 在 cron 之後為 0，再 `DELETE`（不應有東西）；三個 DLQ 深度為 0（沒有就清空測試訊息） |
+| `mail_sent`（只有信件編號，7 天內自行清除） | **不刪**，等它自己清除（真人匯入後信件仍在去重） |
+| `event_outbox` | 不要整表刪。先確認 `SELECT COUNT(*) FROM event_outbox` 在 cron 之後為 0；不為 0 就等它排空（匯入真人之後裡面可能是真的事件）；三個 DLQ 深度為 0（DLQ 若只有測試訊息再清空） |
 | `clients` 的 `redirect_uris`／`allowed_origins` | 先 `GET /admin/clients`，只保留 production 的正式項目（沒有 localhost、127.0.0.1、`workers.dev` 測試項目、測試用的 https 網址），整個陣列 `PATCH` 回去（整個陣列取代，runbook §5 步驟 4） |
 | KV（`UNIAUTH_KV`）與 Durable Object `CodeStore` | 都是短效資料（計數、單次授權碼與挑戰），自行過期，不用清 |
 | 你的測試裝置上的 passkey | 資料庫刪了之後，手機、瀏覽器、安全金鑰上的這些 passkey 變成無效，手動移除，免得公開後登入畫面出現無用選項 |
-| 產品端（UniBooks、UniCou） | 以第 1 步的 id 清單，刪測試使用者與其相關資料（刊登、訊息、檔案、R2 物件）、測試用的 `ua_standing` 鏡像列、產品佇列的殘留訊息。**依各產品文件逐表確認，未驗證；產品的 R2 與 D1 沒有「測試」標記，只有 id** |
+| 產品端（UniBooks、UniCou） | 以第 1 步的 id 清單，刪測試使用者與其相關資料（刊登、訊息、檔案、R2 物件）、測試用的 `ua_standing` 鏡像列、產品佇列的殘留訊息。**依各產品文件逐表確認，未驗證；產品庫沒有「測試」標記，只有 id**。產品旗標在真人切換前沒有開過，通常沒有這些列 |
 
-**第 4 步：驗證。** `SELECT COUNT(*) FROM users WHERE email LIKE '%uatest-%'` 為 0；`SELECT COUNT(*) FROM users`、`staff_roles`、`user_products` 的筆數等於預期（只剩真實的管理員）；沒有孤兒：`SELECT COUNT(*) FROM passkeys WHERE user_id NOT IN (SELECT id FROM users)` 等同類查詢為 0；`wrangler d1 time-travel info uniauth` 的新書籤抄進紀錄。
+**第 4 步：驗證。** `SELECT COUNT(*) FROM users WHERE id IN <T>` 與 `SELECT COUNT(*) FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>` 為 0；`SELECT COUNT(*) FROM users WHERE email LIKE '%@uatest.cycleuni.com'` 為 0；`users`、`staff_roles`、`user_products` 的筆數等於「匯入的真人數＋你自己的管理員」（對照匯入報告）；`audit_events` 的總筆數只減少你預期的測試列數（刪除前後各記一次 `COUNT(*)`，差值＝第 3 步 `DELETE` 回報的列數）；沒有孤兒：`SELECT COUNT(*) FROM passkeys WHERE user_id NOT IN (SELECT id FROM users)` 等同類查詢為 0；`wrangler d1 time-travel info uniauth` 的新書籤抄進紀錄。
+
+**需要的程式碼：** 沒有（純 SQL 與紀錄）。若想少一點手工，可寫一支腳本把 `test-ids.txt` 轉成上面的 SQL，**未實作**，也不是必要。
 
 ### 9.8 公開關卡
 
-預發佈的自由到哪裡結束、由什麼條件決定，定義在 [12](12-launch-runbook.md) §8「公開上線關卡」。一句話：關卡之後 production 有真人資料，不再有破壞性演練、不再用測試標記區分資料。
+預發佈的自由到哪裡結束、由什麼條件決定，定義在 [12](12-launch-runbook.md) §8「公開上線關卡」。一句話：關卡之後 production 有真人資料，不再有破壞性演練、不再新增測試帳號；已存在的測試帳號只用 §9.7 的 id 清單清理，從不用時間或猜測去刪。
 
 ## 10. `cycleuni.com/.well-known` 的歸屬（共用網域）
 
