@@ -217,7 +217,7 @@
 - [ ] **About 隱私權聲明**：發布前由法務核可 08 §D.4 的建議文案，且須同步寫明（04 §7）：學生證照片審核決定當下刪除（審核中最久 30 天）、稽核紀錄 365 天、信件編號 7 天、未確認註冊 14 天、處分紀錄結束後 2 年、已核准學校驗證保留到帳號刪除。**「批次與事件不含校園信箱與學號」**是已做的隱私決定（11 §14），文案要一致。**隱私權文字還缺哪些句子、建議草稿與程式依據，見 [13-privacy-text-gaps.md](13-privacy-text-gaps.md)（About repo 的法律文字沒有被改動）。**
 - [ ] **`MAIL_SUPPORT`（待使用者決定）**：現在是空字串。**程式已能處理空值**：信件頁尾整行省略（空、空白、未設行為相同，`api/test/mail.test.ts` 驗證三種語言都沒有殘留的「有查詢？」或 `mailto:`），不會編造地址。要決定的是：上線時有沒有一個真的客服信箱？有 → 設 `MAIL_SUPPORT` 並重新部署；沒有 → 維持空，並知道以下三處**沒有任何聯絡管道**：(1) 所有帳號信件頁尾；(2) 制裁訊息：`web/src/i18n/*` 的 `restrictedLock` 寫「請聯絡客服」，但沒有給地址；(3) 申訴：見下一項。（docs/05 §17 第 4 點同一個問題。）**不要編造地址。**
 - [ ] **申訴的聯絡方式（現況與文件不符，待使用者決定）**：08 C2 決定「申訴只提供聯絡方式」。**程式裡只有每筆制裁可選填的 `appeal_url`（https，`account_sanctions.appeal_url`，`services/sanctions.ts` 的 `appealUrl`）**，託管頁在有值時顯示申訴連結（`web/src/lib/restriction.ts`）；**沒有**「`appeal_url` 空時用 client 的預設 email」這回事（`clients` 沒有這個欄位，舊版本這一項寫的是推測）。所以沒有 `appealUrl` 的制裁，被處分的人看不到任何聯絡方式。需要決定：(a) 每次建立制裁都由員工填 `appealUrl`（例如客服表單網址）；(b) 或上線前加一個預設申訴連結／信箱的設定（要改程式）；(c) 搭配 `MAIL_SUPPORT` 的決定。
-- [ ] **Flutter App 的員工託管登入沒做**（UniCou 06 §13.6）：員工在 production 只能用 Web 後台；App 內 admin 功能暫不可用。須告知相關人員。
+- [x] **Flutter App 的員工託管登入：不需要**（2026-12-12 使用者確認：admin 一直只在 Web 後台，App 沒有 admin 操作；UniCou 06 §13.6 不做）。
 - [ ] **管理後台的制裁畫面與託管頁的限制文字、`require=passkey` 步驟**：[11](11-standing-sync.md) §15 與近期 commit（`79c0034`、`cc5f5fc`）已記為完成。上線前仍要在 production 用測試帳號逐項點過一遍（§3，公開關卡之前）（建立／解除制裁、被處分帳號登入看到的文字與申訴連結、員工走 `require=passkey`）；缺漏的以 API（`POST /admin/users/{id}/sanctions` 等，需 `users.ban`／`users.lock`）代替並限定操作人。
 - [ ] 登記後續追蹤（不阻擋上線）：
   - 密碼雜湊目前是 PBKDF2-SHA256 10 萬次（01 §0 約定：格式帶 `iter`，可據以判斷何時 rehash）；評估 Argon2 或提高迭代數。
