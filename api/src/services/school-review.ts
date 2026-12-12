@@ -7,7 +7,7 @@ import { AppError } from '../lib/errors';
 import { DAY, now } from '../lib/time';
 import { resolveMailLang } from '../mail/locales';
 import { audit } from './audit';
-import { publishEvent } from './events';
+import { publishEvent, publishPiiCleared } from './events';
 import { getSchool } from './schools';
 import { deleteRequestImage, schoolDisplayName, verificationExpiry, type RequestRow } from './school-verification';
 import { regionAllowed } from './staff';
@@ -474,6 +474,8 @@ export interface HousekeepingReport {
   deletedRows: number;
   clearedVerifications: number;
   clearedStudentNumbers: number;
+  /** `school.pii_cleared` messages handed to a queue. */
+  piiEvents: number;
   orphans: number;
   reminded: number;
 }
@@ -490,6 +492,7 @@ export async function schoolHousekeeping(env: Env, at: number = now()): Promise<
     deletedRows: 0,
     clearedVerifications: 0,
     clearedStudentNumbers: 0,
+    piiEvents: 0,
     orphans: 0,
     reminded: 0,
   };
@@ -520,7 +523,11 @@ export async function schoolHousekeeping(env: Env, at: number = now()): Promise<
     .run();
   report.deletedRows = gone.meta.changes;
 
-  Object.assign(report, await clearInactivePii(env, at));
+  const cleared = await clearInactivePii(env, at);
+  report.clearedVerifications = cleared.clearedVerifications;
+  report.clearedStudentNumbers = cleared.clearedStudentNumbers;
+  // Products that keep a copy drop it (no personal data in the event, one message per person, batched).
+  report.piiEvents = await publishPiiCleared(env, cleared.userIds, at);
   report.orphans = await sweepOrphans(env, at);
   report.reminded = await remindExpiring(env, at);
   return report;
@@ -533,22 +540,33 @@ export async function schoolHousekeeping(env: Env, at: number = now()): Promise<
  * school account, for audit. An approved request keeps its student number only while a verification still holds that same number
  * (live, or inactive for less than 90 days); otherwise the number becomes `cleared:<id>`. Set-based and idempotent, in one batch.
  */
-async function clearInactivePii(env: Env, at: number): Promise<{ clearedVerifications: number; clearedStudentNumbers: number }> {
+async function clearInactivePii(
+  env: Env,
+  at: number,
+): Promise<{ clearedVerifications: number; clearedStudentNumbers: number; userIds: string[] }> {
   const cut = at - INACTIVE_PII_RETENTION;
   const [verifications, numbers] = await env.UNIAUTH_DB.batch([
     env.UNIAUTH_DB.prepare(
       `UPDATE school_verifications SET edu_email = NULL, student_number = NULL, revoked_reason = NULL
        WHERE (edu_email IS NOT NULL OR student_number IS NOT NULL OR revoked_reason IS NOT NULL)
-         AND ((is_active = 0 AND COALESCE(revoked_at, updated_at) < ?1) OR (is_active = 1 AND expires_at IS NOT NULL AND expires_at < ?1))`,
+         AND ((is_active = 0 AND COALESCE(revoked_at, updated_at) < ?1) OR (is_active = 1 AND expires_at IS NOT NULL AND expires_at < ?1))
+       RETURNING user_id`,
     ).bind(cut),
     env.UNIAUTH_DB.prepare(
       `UPDATE student_id_requests SET student_number = '${CLEARED_NUMBER_PREFIX}' || id
        WHERE status = 'approved' AND student_number NOT LIKE '${CLEARED_NUMBER_PREFIX}%' AND COALESCE(reviewed_at, updated_at) < ?1
          AND NOT EXISTS (SELECT 1 FROM school_verifications v WHERE v.user_id = student_id_requests.user_id
-           AND v.region_code = student_id_requests.region_code AND v.student_number = student_id_requests.student_number)`,
+           AND v.region_code = student_id_requests.region_code AND v.student_number = student_id_requests.student_number)
+       RETURNING user_id`,
     ).bind(cut),
   ]);
-  return { clearedVerifications: verifications?.meta.changes ?? 0, clearedStudentNumbers: numbers?.meta.changes ?? 0 };
+  const rows = [...(verifications?.results ?? []), ...(numbers?.results ?? [])] as { user_id: string }[];
+  return {
+    clearedVerifications: verifications?.results.length ?? 0,
+    clearedStudentNumbers: numbers?.results.length ?? 0,
+    // One entry per person, however many rows were cleared.
+    userIds: [...new Set(rows.map((r) => r.user_id))],
+  };
 }
 
 /** Delete the object, then clear the key; false (key kept) when R2 refuses. */

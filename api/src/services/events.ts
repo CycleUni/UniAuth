@@ -54,10 +54,19 @@ export type AuthEventDraft =
   // A person's staff roles for one product changed (granted, revoked, account gone).
   | { type: 'staff.changed'; userId: string; product: Product }
   /** `publishedAt` is the ordering key: a late older event must not put an older current version back. */
-  | { type: 'consent.changed'; document: string; version: string; publishedAt: number };
+  | { type: 'consent.changed'; document: string; version: string; publishedAt: number }
+  /**
+   * UniAuth cleared this person's campus address and student number after 90 days inactive (docs/06 §5.1): a product that keeps a
+   * copy drops it. Carries NO personal data and no snapshot (it is not a standing change); sent only to `PII_MIRROR_PRODUCTS`, in
+   * batches, by `publishPiiCleared` (never through `publishEvent`).
+   */
+  | { type: 'school.pii_cleared'; userId: string; clearedAt: number };
 
-/** Events about one person carry a snapshot (merge and the two platform-wide events do not). */
-type WithStanding = Extract<AuthEventDraft, { userId: string }>;
+/** What `publishEvent` takes: everything but the batch-only event. */
+export type PublishedDraft = Exclude<AuthEventDraft, { type: 'school.pii_cleared' }>;
+
+/** Events about one person carry a snapshot (merge, the platform-wide events and `school.pii_cleared` do not). */
+type WithStanding = Exclude<Extract<AuthEventDraft, { userId: string }>, { type: 'school.pii_cleared' }>;
 export type AuthEvent = Exclude<AuthEventDraft, WithStanding> | (WithStanding & { standing: Standing });
 export type AuthEventMessage = AuthEvent & { eventId: string; at: number };
 
@@ -90,7 +99,7 @@ export interface PublishOptions {
  * Tell the products. Never throws and never fails the caller: whatever cannot be sent is logged (and kept in the outbox when the
  * queue refused it).
  */
-export async function publishEvent(env: Env, event: AuthEventDraft, opts: PublishOptions = {}): Promise<string[]> {
+export async function publishEvent(env: Env, event: PublishedDraft, opts: PublishOptions = {}): Promise<string[]> {
   try {
     return await publish(env, event, opts);
   } catch (e) {
@@ -99,7 +108,7 @@ export async function publishEvent(env: Env, event: AuthEventDraft, opts: Publis
   }
 }
 
-async function publish(env: Env, event: AuthEventDraft, opts: PublishOptions): Promise<string[]> {
+async function publish(env: Env, event: PublishedDraft, opts: PublishOptions): Promise<string[]> {
   const legacy = env.UA_STANDING === 'legacy';
   if (legacy && STANDING_ONLY.has(event.type)) return [];
   const at = now();
@@ -133,6 +142,62 @@ async function publish(env: Env, event: AuthEventDraft, opts: PublishOptions): P
       continue;
     }
     await send(product, { ...event, standing: standingFor(raw, product, documentOf(raw, product)), eventId, at });
+  }
+  return sent;
+}
+
+/** Products that keep a copy of campus addresses or student numbers (UniBooks `region_verifications`); UniCou has no school mirror. */
+const PII_MIRROR_PRODUCTS: readonly Product[] = ['unibooks'];
+/** Queue.sendBatch takes at most 100 messages (and 256 KB); these are about 150 bytes each. */
+const QUEUE_BATCH = 100;
+/** Ids per `json_each` lookup: keeps the one bound parameter far below D1's statement size limit. */
+const LOOKUP_CHUNK = 1000;
+
+/**
+ * Tell the products that hold school-data copies that these people's data was cleared (`school.pii_cleared`): one message per person,
+ * only for people that product knows (`user_products`), sent with `sendBatch` (≤ 100 per call); whatever the queue refuses goes to the
+ * outbox in one batch. Never throws. Returns how many messages were handed to a queue.
+ */
+export async function publishPiiCleared(env: Env, userIds: readonly string[], clearedAt: number): Promise<number> {
+  let sent = 0;
+  try {
+    if (userIds.length === 0) return 0;
+    const at = now();
+    for (const product of PII_MIRROR_PRODUCTS) {
+      const chunks: string[][] = [];
+      for (let i = 0; i < userIds.length; i += LOOKUP_CHUNK) chunks.push(userIds.slice(i, i + LOOKUP_CHUNK));
+      const lookups = await env.UNIAUTH_DB.batch(
+        chunks.map((ids) =>
+          env.UNIAUTH_DB.prepare(
+            'SELECT user_id FROM user_products WHERE client_id = ?1 AND user_id IN (SELECT value FROM json_each(?2))',
+          ).bind(product, JSON.stringify(ids)),
+        ),
+      );
+      const known = lookups.flatMap((r) => (r.results as { user_id: string }[]).map((x) => x.user_id));
+      for (let i = 0; i < known.length; i += QUEUE_BATCH) {
+        const messages = known
+          .slice(i, i + QUEUE_BATCH)
+          .map((userId): AuthEventMessage => ({ type: 'school.pii_cleared', userId, clearedAt, eventId: uuidv7(at), at }));
+        try {
+          await env[QUEUES[product]].sendBatch(messages.map((body) => ({ body })));
+          sent += messages.length;
+        } catch (e) {
+          console.error(`event school.pii_cleared to ${product} failed`, e instanceof Error ? e.message : 'unknown');
+          await env.UNIAUTH_DB.batch(
+            messages.map((m) =>
+              env.UNIAUTH_DB.prepare('INSERT OR IGNORE INTO event_outbox (id, product, payload, created_at) VALUES (?, ?, ?, ?)').bind(
+                m.eventId,
+                product,
+                JSON.stringify(m),
+                at,
+              ),
+            ),
+          ).catch(() => undefined);
+        }
+      }
+    }
+  } catch (e) {
+    console.error('event school.pii_cleared not published', e instanceof Error ? e.message : 'unknown');
   }
   return sent;
 }

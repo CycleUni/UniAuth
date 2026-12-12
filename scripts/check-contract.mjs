@@ -23,6 +23,15 @@ const NOT_MIRRORED = new Set(['Amr', 'AuthContext', 'SessionStatus', 'ClientId',
 const SCHOOL_KEYS = ['school', 'promptedAt', 'declared', 'verifications', 'id', 'regionCode', 'schoolId', 'updatedAt', 'verifiedAt', 'lastReverifiedAt', 'method', 'active', 'live'];
 const SCHOOL_LITERALS = ['email', 'google', 'staff', 'student_id'];
 
+// Events UniAuth sends that a product need not list yet, per product, each with the reason. Reported as a notice, not as drift; a stale
+// entry (the product lists it now, or UniAuth stopped sending it) is reported, so an entry cannot hide a real difference later.
+//   school.pii_cleared: sent only to UniBooks (it keeps campus address / student number copies). UniBooks has not added the type yet
+//   (its consumer ignores unknown types, so nothing breaks meanwhile); UniCou has no school mirror and is never sent it.
+const PENDING_EVENTS = {
+  UniBooks: { 'school.pii_cleared': 'UniBooks consumer not written yet (docs/12 launch checklist)' },
+  UniCou: { 'school.pii_cleared': 'never sent to UniCou: it holds no school data copy' },
+};
+
 const PRODUCTS = [
   {
     name: 'UniBooks',
@@ -139,7 +148,13 @@ for (const product of PRODUCTS) {
     p(`cannot find the event type list in ${product.events.file} (the script needs updating)`);
     continue;
   }
-  for (const t of diff(authEvents, events)) p(`event '${t}' is sent by UniAuth but the product does not list it`);
+  const pending = PENDING_EVENTS[product.name] ?? {};
+  for (const [t, why] of Object.entries(pending)) {
+    if (!authEvents.has(t)) p(`PENDING_EVENTS lists '${t}' but UniAuth does not send it any more; remove the entry`);
+    else if (events.has(t) && product.name !== 'UniCou') p(`${product.name} now lists event '${t}': remove it from PENDING_EVENTS`);
+    else if (!events.has(t)) console.log(`check-contract: ${product.name} does not list event '${t}' yet: ${why}`);
+  }
+  for (const t of diff(authEvents, events).filter((x) => !(x in pending))) p(`event '${t}' is sent by UniAuth but the product does not list it`);
   for (const t of diff(events, authEvents)) p(`event '${t}' is listed by the product but UniAuth never sends it`);
 }
 
