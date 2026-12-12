@@ -1,6 +1,20 @@
 /** Product names by client id (product names are not translated). */
 export const PRODUCT_NAMES: Record<string, string> = { cycleuni: "CycleUni", unibooks: "UniBooks", unicou: "UniCou" };
 
+/**
+ * Support mailbox per product (decided 2026-12-12: appeal and support contacts are split by product). Each is support@<host of the
+ * product's About address> (api/wrangler.jsonc ABOUT_*); a constant here because the message area is synchronous and the address is
+ * public anyway. test/restriction.test.ts checks the table against wrangler.jsonc.
+ */
+export const SUPPORT_EMAILS: Record<string, string> = {
+  cycleuni: "support@cycleuni.com",
+  unibooks: "support@unibooks.app",
+  unicou: "support@unicou.app",
+};
+
+/** The support mailbox for a client id; CycleUni's own for an unknown or missing one. */
+export const supportOf = (clientId: string | undefined): string => (clientId !== undefined && Object.hasOwn(SUPPORT_EMAILS, clientId) ? SUPPORT_EMAILS[clientId] : undefined) ?? SUPPORT_EMAILS.cycleuni!;
+
 /** Products that have their own brand (a mark and an accent); CycleUni itself has none. */
 const BRANDED = new Set(["unibooks", "unicou"]);
 

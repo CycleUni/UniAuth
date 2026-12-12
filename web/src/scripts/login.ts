@@ -29,7 +29,7 @@ const run = async (fn: () => Promise<unknown>) => {
     show(msg, "");
     await fn();
   } catch (e) {
-    showError(msg, e);
+    showError(msg, e, clientOfReturn(returnTarget()));
   }
 };
 

@@ -91,12 +91,19 @@ describe('mail layout', () => {
     expect(en).toContain('a@example.com</strong>');
     expect(en).toContain('href="https://cycleuni.com/about/en/terms"');
     expect(en).toContain('href="https://cycleuni.com/about/en/privacy"');
-    expect(en).not.toContain('Questions?');
+    expect(html(link, { MAIL_SUPPORT: '' })).not.toContain('Questions?');
     const hk = html({ ...link, lang: 'zh-HK' });
     expect(hk).toContain('href="https://cycleuni.com/about/terms"');
     expect(hk).toContain('私隱聲明</a>');
     expect(html(link, { MAIL_SUPPORT: 'help@cycleuni.com' })).toContain('Questions? <a href="mailto:help@cycleuni.com"');
     expect(html(link, { ABOUT_CYCLEUNI: 'http://insecure.test/about/' })).not.toContain('insecure.test');
+  });
+
+  it('the configured support mailbox (wrangler vars: support@cycleuni.com) shows in every language', () => {
+    expect(env.MAIL_SUPPORT).toBe('support@cycleuni.com');
+    for (const lang of ['en', 'zh-TW', 'zh-HK'] as const) {
+      expect(html({ ...link, lang })).toContain('<a href="mailto:support@cycleuni.com"');
+    }
   });
 
   it('an empty, blank or missing MAIL_SUPPORT leaves no support line and no dangling "Questions?" in any language', () => {

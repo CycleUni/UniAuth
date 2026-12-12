@@ -10,6 +10,8 @@ export interface RestrictionView {
   lines: string[];
   /** Only an https URL ever becomes a link. */
   appeal: { url: string; label: string } | null;
+  /** A mailto contact, only when there is no https appeal URL (and never for a security lock, which says "contact support" in its own text). */
+  contact: { address: string; label: string } | null;
 }
 
 type Say = (key: string, vars?: Record<string, string | number>) => string;
@@ -24,14 +26,18 @@ const httpsUrl = (v: unknown): string | null => {
 };
 
 /** The text for an error body, in the language `say` speaks. Null when the body does not describe a known restriction. */
-export function restrictionView(body: Record<string, unknown>, say: Say, when: (ms: number) => string): RestrictionView | null {
+export function restrictionView(body: Record<string, unknown>, say: Say, when: (ms: number) => string, supportEmail?: string): RestrictionView | null {
   const kind = body.kind;
-  if (kind === "security_lock") return { lines: [say("restrictedLock")], appeal: null };
+  if (kind === "security_lock") return { lines: [say("restrictedLock")], appeal: null, contact: null };
   if (kind !== "ban" && kind !== "suspension") return null;
   const until = kind === "suspension" && typeof body.expiresAt === "number" ? when(body.expiresAt) : null;
   const lines = [kind === "ban" ? say("restrictedBan") : until ? say("restrictedSuspension", { until }) : say("restrictedSuspensionOpen")];
   const note = typeof body.publicNote === "string" ? body.publicNote.trim() : "";
   if (note) lines.push(say("restrictedReason", { reason: note }));
   const url = httpsUrl(body.appealUrl);
-  return { lines, appeal: url ? { url, label: say("restrictedAppeal") } : null };
+  return {
+    lines,
+    appeal: url ? { url, label: say("restrictedAppeal") } : null,
+    contact: !url && supportEmail ? { address: supportEmail, label: say("restrictedContact") } : null,
+  };
 }

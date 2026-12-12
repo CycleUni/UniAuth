@@ -36,6 +36,7 @@ export const zhHK: Record<Key, string> = {
   restrictedSuspensionOpen: "這個帳戶已被暫停，暫時無法登入。",
   restrictedReason: "原因：{reason}",
   restrictedAppeal: "申訴",
+  restrictedContact: "如要申訴，請來信：",
   authorizePasskeyIntro: "{product} 要求使用 passkey 確認你的身分。",
   authorizePasskeyContinue: "使用 passkey 繼續",
   authorizePasskeyUnsupported: "這個瀏覽器不支援 passkey，無法繼續。請改用較新版本的 Chrome、Safari、Edge 或 Firefox，或轉用另一部裝置。",

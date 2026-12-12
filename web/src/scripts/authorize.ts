@@ -77,7 +77,7 @@ async function attempt(): Promise<void> {
     if (e.code === "auth.errConsentRequired") return askConsent(e.body.documents ?? []);
     // require=passkey and the session was not proven with one: ask for it once, then continue. A second refusal is shown, not looped.
     if (e.code === "auth.errSecondFactorRequired" && body.require === "passkey" && !passkeyTried) return askPasskey();
-    showError(msg, e);
+    showError(msg, e, body.client_id);
   }
 }
 
@@ -104,7 +104,7 @@ function askPasskey(): void {
       await attempt();
     } catch (e) {
       // A cancelled or failed browser prompt is a DOMException, not an ApiError.
-      if (e instanceof ApiError) showError(msg, e);
+      if (e instanceof ApiError) showError(msg, e, body.client_id);
       else show(msg, t("errPasskeyFailed"), "error");
     } finally {
       go.disabled = false;
@@ -164,7 +164,7 @@ async function askConsent(documents: string[]): Promise<void> {
       $("#consents").classList.add("hidden");
       await attempt();
     } catch (e) {
-      showError(msg, e);
+      showError(msg, e, body.client_id);
     }
   };
 }

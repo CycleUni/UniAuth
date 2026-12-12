@@ -17,6 +17,7 @@ export default defineConfig({
           ABOUT_CYCLEUNI: 'https://cycleuni.com/about/',
           ABOUT_UNIBOOKS: 'https://unibooks.app/about/',
           ABOUT_UNICOU: 'https://unicou.app/about/',
+          MAIL_SUPPORT: 'support@cycleuni.com',
           TURNSTILE_SECRET: 'test-turnstile-secret',
           TEST_MIGRATIONS: migrations,
         },
