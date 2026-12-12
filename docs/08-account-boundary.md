@@ -396,24 +396,24 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
 | A2 | 保護層級 | 帳號層還是 session／近期層 | **已決定**：只做帳號層，不做 per-session amr／step-up |
 | A3 | 快取 | 無權限快取與停權延遲 | **已決定（取代）**：產品本地鏡像＋事件，無 TTL 快取，見 [11](11-standing-sync.md) |
 | A4 | Firefox | 是否支援員工在 Firefox 使用 UniBooks | **已決定**：支援，託管頁登入 fallback（§D.1）|
-| A5 | UniCou | 何時接 `getStaffScopes`、退役本地 passkey／角色 | **待使用者決定**（建議：與 A 同一批；其 standing 接線見 [11](11-standing-sync.md) C1–C3）|
-| A6 | 本地 passkey 2FA | `passkeyOwners` 遷移期限與方式 | **待使用者決定**（建議：站內提示重新註冊，成功後設 `passkey_required`，期滿再刪本地機制）|
+| A5 | UniCou | 何時接 `getStaffScopes`、退役本地 passkey／角色 | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）**：在真人資料遷移的同一個切換日把 UniCou 的 `UA_STANDING` 從 `legacy` 切到 `mirror`（程式已接好，0 行碼；切換前先跑 `migrate/staff-roles.ts` 並確認 `[standing] mismatch` 為 0）；本地 `role`、`admin_scope`、`passkeys.ts` 的退役併入 B7。UniCou 管理端只有 Web（使用者確認），不需要 App 託管登入 |
+| A6 | 本地 passkey 2FA | `passkeyOwners` 遷移期限與方式 | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）**：不設獨立期限、不強制重新註冊；遷移日人工寄一封通知信（名單來自 `passkey-owners.json`），窗口內保留 UniBooks 本地 2FA，B7 清理時一併刪除。一般使用者的 2FA 是選用，期限到了只是回到「只有密碼」；員工的 passkey 已由 UniAuth 強制 |
 | B1 | 顯示名稱／頭像 | 全域還是各產品可覆寫 | **已決定**：全域 |
 | B2 | 產品內「刪除」 | 離開本產品／刪整個帳號／並存 | **已決定**：「離開本產品」，說明 CycleUni 帳號仍在並附刪除連結（§D.5）|
-| B3 | 學校主檔 | 單一擁有者 | **待使用者決定**（建議：UniAuth）|
-| B4 | 語系 | `users.locale` 與介面語言是否統一 | **待使用者決定**（建議：不統一）|
-| B5 | UniBooks `is_banned` | 欄位是否可刪 | **待使用者決定**（建議：先確認無寫入者再刪）|
-| B6 | 機構／書展角色 | 是否留產品 | **待使用者決定**（建議：留）|
-| B7 | 回滾窗口 | 何時清本地憑證與欄位 | **待使用者決定**（影響 B.5 第 3 步與 [11](11-standing-sync.md) §11 第 5 步）|
+| B3 | 學校主檔 | 單一擁有者 | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）**：UniAuth。產品只留政策旗標；UniCou 的學校實體（節次、SSO、名冊）是另一個概念，不受影響。注意：UniAuth 沒有單筆新增／修改學校的路由，只有批次匯入（`/admin/schools/import`）；兩個產品都還沒消費 `school.changed`。上線前最小做法：UniBooks 在 uniauth 模式鎖住主檔欄位的編輯；同步消費可上線後。**要使用者確認**：主檔只能用批次匯入編輯是否可接受 |
+| B4 | 語系 | `users.locale` 與介面語言是否統一 | **已決定（使用者，2026-12-12）：統一，以 UniAuth 為準**。UniCou 已完成：新欄位 `ua_locale` 如實保存（含 `zh-HK`），`users.locale`（`zh-TW`／`en`）只在 UniAuth 的值改變時才被覆寫，使用者在 App 內的選擇在那之前保留。寫回：新增產品可呼叫的 `setLocale` RPC（進行中），UniBooks 與 UniCou 在使用者改語言時呼叫，兩邊才真正同步 |
+| B5 | UniBooks `is_banned` | 欄位是否可刪 | **已決定（使用者，2026-12-12）：刪，先在分支上處理**。UniBooks 分支 `feat/remove-is-banned` 已完成（讀寫全部移除、migration `0016`、797 個測試通過），未合併。**前置條件：C7**（匯入遷移會把本地被停權者變成啟用帳號，欄位一刪就解封）。套用 migration 到 production 前先查 `SELECT COUNT(*) FROM users WHERE is_banned=1` |
+| B6 | 機構／書展角色 | 是否留產品 | **已決定（使用者，2026-12-12）：留在產品** |
+| B7 | 回滾窗口 | 何時清本地憑證與欄位 | **Claude 的提案，待使用者確認（2026-12-12）**：從真人資料遷移完成日起算 30 天；第 30 天一次清本地 `password_hash`、`google_id`、舊登入分支與 `AUTH_BACKEND`／`UA_STANDING` 旗標；`users.role`、`staff_managed_regions` 等欄位再多留一個版本才 drop。窗口越長，回滾越會丟掉 UniAuth 已寫入的資料，舊雜湊也是資安負債 |
 | C0 | 改變已決定事項 | 接受新增平台處分 | **已決定**：接受 |
 | C1 | 發動權 | 誰能 ban／suspend | **已決定**：`platform_admin`＋`user_support`（權限 `users.ban`），不新增角色；員工帳號要 `staff.manage` |
 | C2 | 申訴 | 有無申訴、覆核 | **已決定**：只提供聯絡方式，無流程、無覆核 |
 | C3 | 產品請求 | 要不要 `requestPlatformSanction` | **已決定**：不做 |
 | C4 | 隱藏刊登 | 平台處分是否隱藏 UniBooks 刊登 | **已決定**：三種 kind 都軟隱藏，由鏡像狀態過濾，解除自動恢復 |
 | C5 | 保留 | 處分與重註冊防護的保留期限 | **已決定**：處分列結束後 2 年；僅有生效 ban 者刪帳後保留加鹽 email 雜湊 1 年（§D.4）|
-| C6 | 通知 | 處分／到期是否寄信 | **待使用者決定**（建議：處分寄信，到期不寄以省佇列）|
-| C7 | 舊 ban 資料 | 是否顯示歷史 | **待使用者決定**（視 B5）|
-| C8 | 鎖定自助解除 | 本人能否自助解 `security_lock` | **待使用者決定**（建議：能，經忘記密碼＋信箱驗證）|
+| C6 | 通知 | 處分／到期是否寄信 | **Claude 的提案，待使用者確認（2026-12-12）**：只對 `ban`、`suspension` 寄一封處分通知（類型、對本人的說明、結束日、申訴方式）；`security_lock` 不寄（原因可能是信箱疑似被盜，寄信等於通知攻擊者）；到期不寄。約 100–130 行加測試，無 migration、無 RPC。申訴方式用 `appealUrl`，沒有就用該產品的 `support@`（M1/M2）；寄的是處分原因，文字要請法務看過 |
+| C7 | 舊 ban 資料 | 是否顯示歷史 | **待使用者決定（2026-12-12，B5 的前置條件）**：討論代理發現，目前遷移把 `is_banned=1` 的人以啟用帳號匯入，只靠本地欄位擋；欄位刪除後這些人等於被解封，UniCou 與 CycleUni 帳號中心也擋不住。建議：B5 套用前，把 `productBanned` 名單轉成 UniAuth 的 `ban` 處分並設 `is_active=0`（擴充 `migrate/unibooks.ts` 約 30–50 行；`public_note` 用固定通用句，不照搬舊自由文字）。這**推翻**先前代為決定的「匯入皆啟用」（§C.4）|
+| C8 | 鎖定自助解除 | 本人能否自助解 `security_lock` | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）：不做自助解除，只由員工解除**。`security_lock` 一律由員工或帳號合併造成；經信箱解除的流程正好對「信箱疑似被盜」失效。隱私文字不得提自助解除（13 §6）。0 行碼 |
 
 ### 建議的實作順序（若全部採用建議）
 
