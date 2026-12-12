@@ -1,5 +1,16 @@
 import { onLangChange, t } from "../i18n/runtime";
-import { $, badge, button, drawer, el, emptyNote, fact, lines, show, table } from "../lib/dom";
+import {
+  $,
+  badge,
+  button,
+  drawer,
+  el,
+  emptyNote,
+  fact,
+  lines,
+  show,
+  table,
+} from "../lib/dom";
 import { ApiError, api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
@@ -52,14 +63,22 @@ let schools: School[] = [];
 let openId: string | undefined; // undefined: closed; "" : adding
 
 const LANGS = ["zh-TW", "zh-HK", "en"] as const;
-const input = (id: string, value = "", opts: Partial<HTMLInputElement> = {}) => {
+const input = (
+  id: string,
+  value = "",
+  opts: Partial<HTMLInputElement> = {},
+) => {
   const i = el("input");
   i.id = id;
   i.value = value;
   Object.assign(i, opts);
   return i;
 };
-function field(label: string, control: HTMLElement, hint?: string): HTMLElement {
+function field(
+  label: string,
+  control: HTMLElement,
+  hint?: string,
+): HTMLElement {
   const f = el("div", undefined, "field");
   const l = el("label", label);
   l.htmlFor = control.id;
@@ -93,7 +112,15 @@ function filtered(): School[] {
     if (region && s.regionCode !== region) return false;
     if (state && String(+s.isActive) !== state) return false;
     if (!text) return true;
-    const hay = [s.id, s.name, s.emailDomain, ...s.emailDomains, ...Object.values(s.translations).map((x) => x.name ?? "")].join(" ").toLowerCase();
+    const hay = [
+      s.id,
+      s.name,
+      s.emailDomain,
+      ...s.emailDomains,
+      ...Object.values(s.translations).map((x) => x.name ?? ""),
+    ]
+      .join(" ")
+      .toLowerCase();
     return hay.includes(text);
   });
 }
@@ -117,7 +144,10 @@ function renderList(): void {
   const box = $("#items");
   box.replaceChildren();
   const rows = filtered();
-  $("#count").textContent = t("schoolCount", { shown: rows.length, total: schools.length });
+  $("#count").textContent = t("schoolCount", {
+    shown: rows.length,
+    total: schools.length,
+  });
   if (!rows.length) return void box.append(emptyNote());
   box.append(
     table<School>(
@@ -131,8 +161,21 @@ function renderList(): void {
             return d;
           },
         },
-        { key: "schoolDomains", cell: (s) => [s.emailDomain, ...s.emailDomains].filter((d, i, a) => a.indexOf(d) === i).join(", ") },
-        { key: "colState", nowrap: true, cell: (s) => (s.isActive ? badge(t("schoolOpen"), "ok") : badge(t("schoolClosed"), "bad")) },
+        {
+          key: "schoolDomains",
+          cell: (s) =>
+            [s.emailDomain, ...s.emailDomains]
+              .filter((d, i, a) => a.indexOf(d) === i)
+              .join(", "),
+        },
+        {
+          key: "colState",
+          nowrap: true,
+          cell: (s) =>
+            s.isActive
+              ? badge(t("schoolOpen"), "ok")
+              : badge(t("schoolClosed"), "bad"),
+        },
       ],
       rows,
       (s) => open(s.id),
@@ -142,7 +185,8 @@ function renderList(): void {
 
 async function load(): Promise<void> {
   try {
-    schools = (await api<{ schools: School[] }>("GET", "/admin/schools")).schools;
+    schools = (await api<{ schools: School[] }>("GET", "/admin/schools"))
+      .schools;
     show(msg, "");
     renderFilter();
     renderList();
@@ -168,18 +212,48 @@ function renderDrawer(): void {
   if (!s) return void body.append(editForm(undefined));
   const facts = el("dl", undefined, "facts");
   fact(facts, "ID", el("code", s.id));
-  fact(facts, t("filterRegion"), `${s.regionCode}${s.cityCode ? `, ${s.cityCode}` : ""}`);
+  fact(
+    facts,
+    t("filterRegion"),
+    `${s.regionCode}${s.cityCode ? `, ${s.cityCode}` : ""}`,
+  );
   fact(facts, t("schoolShortCode"), s.code);
-  for (const l of LANGS) if (s.translations[l]?.name) fact(facts, t(`lang${l === "zh-TW" ? "ZhTW" : l === "zh-HK" ? "ZhHK" : "En"}`), s.translations[l]!.name!);
+  for (const l of LANGS)
+    if (s.translations[l]?.name)
+      fact(
+        facts,
+        t(`lang${l === "zh-TW" ? "ZhTW" : l === "zh-HK" ? "ZhHK" : "En"}`),
+        s.translations[l]!.name!,
+      );
   fact(facts, t("schoolMainDomain"), s.emailDomain);
   fact(facts, t("schoolDomains"), s.emailDomains.join(", ") || t("detailNone"));
-  fact(facts, t("schoolStudentDomain"), s.studentEmailDomain || t("detailNone"));
-  fact(facts, t("schoolGoogleDomains"), s.googleDomains.join(", ") || t("detailNone"));
-  fact(facts, t("colState"), s.isActive ? badge(t("schoolOpen"), "ok") : badge(t("schoolClosed"), "bad"));
+  fact(
+    facts,
+    t("schoolStudentDomain"),
+    s.studentEmailDomain || t("detailNone"),
+  );
+  fact(
+    facts,
+    t("schoolGoogleDomains"),
+    s.googleDomains.join(", ") || t("detailNone"),
+  );
+  fact(
+    facts,
+    t("colState"),
+    s.isActive ? badge(t("schoolOpen"), "ok") : badge(t("schoolClosed"), "bad"),
+  );
   body.append(facts);
   if (canWrite) {
     const a = el("div", undefined, "actions");
-    a.append(button(t("schoolEdit"), () => { body.replaceChildren(editForm(s)); }, "secondary"));
+    a.append(
+      button(
+        t("schoolEdit"),
+        () => {
+          body.replaceChildren(editForm(s));
+        },
+        "secondary",
+      ),
+    );
     body.append(a);
   }
   if (canSso) {
@@ -192,36 +266,88 @@ function renderDrawer(): void {
 
 function editForm(s: School | undefined): HTMLElement {
   const form = el("form", undefined, "stack");
-  const names = Object.fromEntries(LANGS.map((l) => [l, s?.translations[l]?.name ?? ""]));
+  const names = Object.fromEntries(
+    LANGS.map((l) => [l, s?.translations[l]?.name ?? ""]),
+  );
   form.append(
-    field(t("colName"), input("s-name", s?.name, { required: true, maxLength: 200 })),
-    field(t("schoolMainDomain"), input("s-domain", s?.emailDomain, { required: true, readOnly: !!s })),
-    field(t("filterRegion"), input("s-region", s?.regionCode, { required: true, maxLength: 3, readOnly: !!s }), s ? t("schoolRegionFixed") : undefined),
-    field(t("schoolShortCode"), input("s-code", s?.code, { maxLength: 24, readOnly: !!s }), s ? undefined : t("schoolCodeHint")),
-    field(t("schoolCity"), input("s-city", s?.cityCode ?? "", { maxLength: 8 })),
+    field(
+      t("colName"),
+      input("s-name", s?.name, { required: true, maxLength: 200 }),
+    ),
+    field(
+      t("schoolMainDomain"),
+      input("s-domain", s?.emailDomain, { required: true, readOnly: !!s }),
+    ),
+    field(
+      t("filterRegion"),
+      input("s-region", s?.regionCode, {
+        required: true,
+        maxLength: 3,
+        readOnly: !!s,
+      }),
+      s ? t("schoolRegionFixed") : undefined,
+    ),
+    field(
+      t("schoolShortCode"),
+      input("s-code", s?.code, { maxLength: 24, readOnly: !!s }),
+      s ? undefined : t("schoolCodeHint"),
+    ),
+    field(
+      t("schoolCity"),
+      input("s-city", s?.cityCode ?? "", { maxLength: 8 }),
+    ),
   );
   const names3 = el("fieldset");
   names3.append(el("legend", t("schoolNames")));
-  for (const l of LANGS) names3.append(field(t(`lang${l === "zh-TW" ? "ZhTW" : l === "zh-HK" ? "ZhHK" : "En"}`), input(`s-n-${l}`, names[l], { maxLength: 200 })));
+  for (const l of LANGS)
+    names3.append(
+      field(
+        t(`lang${l === "zh-TW" ? "ZhTW" : l === "zh-HK" ? "ZhHK" : "En"}`),
+        input(`s-n-${l}`, names[l], { maxLength: 200 }),
+      ),
+    );
   form.append(
     names3,
-    field(t("schoolDomains"), area("s-domains", (s?.emailDomains ?? []).join("\n")), t("schoolOnePerLine")),
-    field(t("schoolStudentDomain"), input("s-student", s?.studentEmailDomain ?? "")),
-    field(t("schoolGoogleDomains"), area("s-google", (s?.googleDomains ?? []).join("\n")), t("schoolOnePerLine")),
+    field(
+      t("schoolDomains"),
+      area("s-domains", (s?.emailDomains ?? []).join("\n")),
+      t("schoolOnePerLine"),
+    ),
+    field(
+      t("schoolStudentDomain"),
+      input("s-student", s?.studentEmailDomain ?? ""),
+    ),
+    field(
+      t("schoolGoogleDomains"),
+      area("s-google", (s?.googleDomains ?? []).join("\n")),
+      t("schoolOnePerLine"),
+    ),
     checkbox("s-active", t("schoolOpen"), s?.isActive ?? true),
   );
   const err = el("p", undefined, "msg");
   err.setAttribute("role", "alert");
   const actions = el("div", undefined, "actions");
   const save = el("button", t("save"));
-  actions.append(save, button(t("cancel"), () => (s ? renderDrawer() : panel.close()), "secondary"));
+  actions.append(
+    save,
+    button(
+      t("cancel"),
+      () => (s ? renderDrawer() : panel.close()),
+      "secondary",
+    ),
+  );
   form.append(err, actions);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     show(err, "");
-    const v = (id: string) => ($(`#${id}`, form) as HTMLInputElement).value.trim();
-    const translations: Record<string, Record<string, string>> = JSON.parse(JSON.stringify(s?.translations ?? {}));
-    for (const l of LANGS) if (v(`s-n-${l}`)) translations[l] = { ...translations[l], name: v(`s-n-${l}`) };
+    const v = (id: string) =>
+      ($(`#${id}`, form) as HTMLInputElement).value.trim();
+    const translations: Record<string, Record<string, string>> = JSON.parse(
+      JSON.stringify(s?.translations ?? {}),
+    );
+    for (const l of LANGS)
+      if (v(`s-n-${l}`))
+        translations[l] = { ...translations[l], name: v(`s-n-${l}`) };
     const common = {
       name: v("s-name"),
       city: v("s-city") || null,
@@ -234,7 +360,11 @@ function editForm(s: School | undefined): HTMLElement {
     save.disabled = true;
     try {
       const saved = s
-        ? await api<{ school: School }>("PUT", `/admin/schools/${encodeURIComponent(s.id)}`, common)
+        ? await api<{ school: School }>(
+            "PUT",
+            `/admin/schools/${encodeURIComponent(s.id)}`,
+            common,
+          )
         : await api<{ school: School }>("POST", "/admin/schools", {
             ...common,
             email_domain: v("s-domain"),
@@ -257,18 +387,33 @@ function editForm(s: School | undefined): HTMLElement {
 /** A 422 carries the planner's per-item errors (unknown region or city, a domain another school owns…). */
 function saveError(e: unknown): string {
   if (e instanceof ApiError && e.status === 422) {
-    const errors = (e.body as unknown as { errors?: Report["errors"] }).errors ?? [];
+    const errors =
+      (e.body as unknown as { errors?: Report["errors"] }).errors ?? [];
     if (errors.length) return errors.map((x) => x.error).join("; ");
   }
   return errorText(e);
 }
 
-async function post(items: unknown[], action: "preview" | "apply"): Promise<Report> {
+async function post(
+  items: unknown[],
+  action: "preview" | "apply",
+): Promise<Report> {
   try {
-    return await api<Report>("POST", "/admin/schools/import", { action, items });
+    return await api<Report>("POST", "/admin/schools/import", {
+      action,
+      items,
+    });
   } catch (e) {
     // 422 carries the report with its per-item errors
-    if (e instanceof ApiError && e.status === 422) return { applied: false, created: [], modified: [], unchanged: [], errors: (e.body as unknown as { errors?: Report["errors"] }).errors ?? [] };
+    if (e instanceof ApiError && e.status === 422)
+      return {
+        applied: false,
+        created: [],
+        modified: [],
+        unchanged: [],
+        errors:
+          (e.body as unknown as { errors?: Report["errors"] }).errors ?? [],
+      };
     throw e;
   }
 }
@@ -276,11 +421,19 @@ async function post(items: unknown[], action: "preview" | "apply"): Promise<Repo
 function reportView(r: Report): HTMLElement {
   const box = el("div", undefined, "stack");
   const line = (text: string, cls?: string) => box.append(el("p", text, cls));
-  if (r.errors.length) for (const e of r.errors) line(`${e.email_domain} (#${e.index + 1}): ${e.error}`, "msg error");
+  if (r.errors.length)
+    for (const e of r.errors)
+      line(`${e.email_domain} (#${e.index + 1}): ${e.error}`, "msg error");
   for (const id of r.created) line(t("schoolWillCreate", { id }), "msg ok");
-  for (const m of r.modified) line(t("schoolWillChange", { id: m.id, changes: m.changes.join(", ") }), "msg ok");
-  if (r.unchanged.length) line(t("schoolUnchanged", { count: r.unchanged.length }), "muted");
-  if (!r.errors.length && !r.created.length && !r.modified.length) line(t("nothingChanged"), "muted");
+  for (const m of r.modified)
+    line(
+      t("schoolWillChange", { id: m.id, changes: m.changes.join(", ") }),
+      "msg ok",
+    );
+  if (r.unchanged.length)
+    line(t("schoolUnchanged", { count: r.unchanged.length }), "muted");
+  if (!r.errors.length && !r.created.length && !r.modified.length)
+    line(t("nothingChanged"), "muted");
   if (r.applied) line(t("schoolApplied"), "msg ok");
   return box;
 }
@@ -290,31 +443,75 @@ function reportView(r: Report): HTMLElement {
 async function drawSso(s: School, holder: HTMLElement): Promise<void> {
   let cfg: Sso | null = null;
   try {
-    cfg = (await api<{ sso: Sso }>("GET", `/admin/schools/${encodeURIComponent(s.id)}/sso`)).sso;
+    cfg = (
+      await api<{ sso: Sso }>(
+        "GET",
+        `/admin/schools/${encodeURIComponent(s.id)}/sso`,
+      )
+    ).sso;
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 404)) return void holder.replaceChildren(el("p", errorText(e), "msg error"));
+    if (!(e instanceof ApiError && e.status === 404))
+      return void holder.replaceChildren(el("p", errorText(e), "msg error"));
   }
   if (openId !== s.id) return;
   holder.replaceChildren();
   if (!canWrite) {
-    holder.append(el("p", cfg ? t("schoolSsoOn", { client: cfg.clientId }) : t("schoolSsoNone"), "muted"));
+    holder.append(
+      el(
+        "p",
+        cfg ? t("schoolSsoOn", { client: cfg.clientId }) : t("schoolSsoNone"),
+        "muted",
+      ),
+    );
     return;
   }
   const form = el("form", undefined, "stack");
   const c = cfg;
   form.append(
     checkbox("o-enabled", t("schoolSsoEnabled"), c?.enabled ?? false),
-    field(t("schoolSsoButton"), input("o-label", c?.buttonLabel ?? "", { maxLength: 40 })),
+    field(
+      t("schoolSsoButton"),
+      input("o-label", c?.buttonLabel ?? "", { maxLength: 40 }),
+    ),
     field("Issuer", input("o-issuer", c?.issuer ?? "")),
-    field(t("schoolSsoAuth"), input("o-auth", c?.authorizationEndpoint ?? "", { required: true })),
-    field(t("schoolSsoToken"), input("o-token", c?.tokenEndpoint ?? "", { required: true })),
+    field(
+      t("schoolSsoAuth"),
+      input("o-auth", c?.authorizationEndpoint ?? "", { required: true }),
+    ),
+    field(
+      t("schoolSsoToken"),
+      input("o-token", c?.tokenEndpoint ?? "", { required: true }),
+    ),
     field("Userinfo", input("o-userinfo", c?.userinfoEndpoint ?? "")),
     field("JWKS", input("o-jwks", c?.jwksUri ?? "")),
-    field("Client ID", input("o-client", c?.clientId ?? "", { required: true })),
-    field(t("schoolSsoSecret"), input("o-secret", "", { type: "password", autocomplete: "new-password" }), c?.hasSecret ? t("schoolSsoSecretSet") : t("schoolSsoSecretNone")),
+    field(
+      "Client ID",
+      input("o-client", c?.clientId ?? "", { required: true }),
+    ),
+    field(
+      t("schoolSsoSecret"),
+      input("o-secret", "", { type: "password", autocomplete: "new-password" }),
+      c?.hasSecret ? t("schoolSsoSecretSet") : t("schoolSsoSecretNone"),
+    ),
     field("Scopes", input("o-scopes", c?.scopes ?? "openid email profile")),
-    field(t("schoolSsoClaims"), area("o-claims", JSON.stringify(c?.claims ?? { subject: "sub", email: "email", name: "name" }, null, 1), 5), t("schoolSsoClaimsHint")),
-    field(t("schoolDomains"), area("o-domains", (c?.emailDomains ?? []).join("\n")), t("schoolOnePerLine")),
+    field(
+      t("schoolSsoClaims"),
+      area(
+        "o-claims",
+        JSON.stringify(
+          c?.claims ?? { subject: "sub", email: "email", name: "name" },
+          null,
+          1,
+        ),
+        5,
+      ),
+      t("schoolSsoClaimsHint"),
+    ),
+    field(
+      t("schoolDomains"),
+      area("o-domains", (c?.emailDomains ?? []).join("\n")),
+      t("schoolOnePerLine"),
+    ),
   );
   const err = el("p", undefined, "msg");
   err.setAttribute("role", "alert");
@@ -327,7 +524,10 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
         async () => {
           if (!confirm(t("schoolSsoRemoveConfirm"))) return;
           try {
-            await api("DELETE", `/admin/schools/${encodeURIComponent(s.id)}/sso`);
+            await api(
+              "DELETE",
+              `/admin/schools/${encodeURIComponent(s.id)}/sso`,
+            );
             await drawSso(s, holder);
           } catch (e) {
             show(err, errorText(e), "error");
@@ -339,7 +539,8 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
   form.append(err, actions);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const v = (id: string) => ($(`#${id}`, form) as HTMLInputElement).value.trim();
+    const v = (id: string) =>
+      ($(`#${id}`, form) as HTMLInputElement).value.trim();
     let claims: unknown;
     try {
       claims = JSON.parse(v("o-claims"));
@@ -384,14 +585,22 @@ $("#bulk-form").addEventListener("submit", async (ev) => {
   bulkApply.hidden = true;
   show(bulkMsg, "");
   try {
-    const parsed: unknown = JSON.parse(($("#bulk-json") as HTMLTextAreaElement).value);
+    const parsed: unknown = JSON.parse(
+      ($("#bulk-json") as HTMLTextAreaElement).value,
+    );
     bulkItems = Array.isArray(parsed) ? parsed : [];
-    if (!bulkItems.length) return void show(bulkMsg, t("schoolImportEmpty"), "error");
+    if (!bulkItems.length)
+      return void show(bulkMsg, t("schoolImportEmpty"), "error");
     const r = await post(bulkItems, "preview");
     bulkReport.append(reportView(r));
-    bulkApply.hidden = !!r.errors.length || (!r.created.length && !r.modified.length);
+    bulkApply.hidden =
+      !!r.errors.length || (!r.created.length && !r.modified.length);
   } catch (e) {
-    show(bulkMsg, e instanceof SyntaxError ? t("schoolImportInvalid") : errorText(e), "error");
+    show(
+      bulkMsg,
+      e instanceof SyntaxError ? t("schoolImportInvalid") : errorText(e),
+      "error",
+    );
   }
 });
 bulkApply.addEventListener("click", async () => {
@@ -420,7 +629,8 @@ if (canWrite) {
   imp.hidden = false;
   imp.addEventListener("click", () => bulk.open());
 }
-for (const id of ["f-text", "f-region", "f-state"]) $(`#${id}`).addEventListener("input", renderList);
+for (const id of ["f-text", "f-region", "f-state"])
+  $(`#${id}`).addEventListener("input", renderList);
 $("#filters").addEventListener("submit", (ev) => ev.preventDefault());
 panel.dlg.addEventListener("close", () => (openId = undefined));
 onLangChange(() => {
