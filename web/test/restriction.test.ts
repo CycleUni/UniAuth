@@ -68,6 +68,8 @@ describe("support contact when a sanction has no appeal URL", () => {
         expect(v?.appeal).toBeNull();
         expect(v?.contact).toEqual({ address: "support@unicou.app", label: translate(lang, "restrictedContact") });
         expect(translate(lang, "restrictedContact")).not.toBe("restrictedContact");
+        // Neutral wording (decided 2026-12-12): it promises no appeal process or outcome (docs/08 C2, C6), so it must not say "appeal"/申訴.
+        expect(translate(lang, "restrictedContact")).not.toMatch(/appeal|申訴/i);
       }
     });
   }

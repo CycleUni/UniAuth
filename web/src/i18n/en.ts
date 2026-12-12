@@ -35,7 +35,7 @@ export const en: Record<Key, string> = {
   restrictedSuspensionOpen: "This account is suspended and cannot sign in for now.",
   restrictedReason: "Reason: {reason}",
   restrictedAppeal: "Appeal this decision",
-  restrictedContact: "To appeal, write to:",
+  restrictedContact: "If you have questions or objections about this decision, write to:",
   authorizePasskeyIntro: "{product} asks you to confirm who you are with a passkey.",
   authorizePasskeyContinue: "Continue with a passkey",
   authorizePasskeyUnsupported: "This browser does not support passkeys, so you cannot continue here. Use a recent version of Chrome, Safari, Edge or Firefox, or another device.",

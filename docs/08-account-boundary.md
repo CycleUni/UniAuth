@@ -32,7 +32,7 @@
 | **P4** | **稽核保留不變**：`audit_events` 已有 365 天的每日 `DELETE`（`cleanup`），不加新排程；刪帳後 `actor_id` 仍是同一個 id（指向已匿名的列），**隱私文字不得說稽核「不再可辨識你」**，只能說列上的個人資料已刪除 | 實際行為與 [13](13-privacy-text-gaps.md) 一致 |
 | **P5** | **學校信箱驗證頁的「回到產品」**：驗證信連結多帶 `from=<clientId>`（只在 `unibooks`／`unicou` 時採用）；頁面從已內嵌的 `about` 網址取網站根（`https://unicou.app/about/` → `https://unicou.app/`）顯示「回到 {產品}」連結。不新增設定、不要求 App 新增原生註冊（UniCou 已確認 Q10：App 使用者自己切回，由 App 回前景時重讀）。舊信（無 `from`）不顯示連結，只有「前往帳號」 | 取代寫死 UniBooks 的純文字；零新設定、零 RPC |
 
-**未委託、仍待使用者決定**：A5（UniCou 何時接 `getStaffScopes`）、A6（本地 passkey 2FA 使用者遷移期）、B3（學校主檔）、B4（語系）、B5（`is_banned` 欄位）、B6（機構／書展角色）、B7（回滾窗口長度）、C6（處分／到期是否寄信）、C7（舊 ban 資料顯示）、C8（`security_lock` 自助解除）。
+**未委託、仍待使用者決定**：A5（UniCou 何時接 `getStaffScopes`）、A6（本地 passkey 2FA 使用者遷移期）、B3（學校主檔）、B4（語系）、B5（`is_banned` 欄位）、B6（機構／書展角色）、B7（回滾窗口長度，已由 Claude 代決 2026-12-12，見決定表）、C6（處分信，已由 Claude 代決 2026-12-12，見決定表）、C7（舊 ban 資料顯示）、C8（`security_lock` 自助解除）。
 
 
 ## 0. 原則提案（B 的依據，A、C 也用）
@@ -404,14 +404,14 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
 | B4 | 語系 | `users.locale` 與介面語言是否統一 | **已決定（使用者，2026-12-12）：統一，以 UniAuth 為準**。UniCou 已完成：新欄位 `ua_locale` 如實保存（含 `zh-HK`），`users.locale`（`zh-TW`／`en`）只在 UniAuth 的值改變時才被覆寫，使用者在 App 內的選擇在那之前保留。寫回：新增產品可呼叫的 `setLocale` RPC（進行中），UniBooks 與 UniCou 在使用者改語言時呼叫，兩邊才真正同步 |
 | B5 | UniBooks `is_banned` | 欄位是否可刪 | **已決定（使用者，2026-12-12）：刪，先在分支上處理**。UniBooks 分支 `feat/remove-is-banned` 已完成（讀寫全部移除、migration `0016`、797 個測試通過），未合併。**前置條件：C7**（匯入遷移會把本地被停權者變成啟用帳號，欄位一刪就解封）。套用 migration 到 production 前先查 `SELECT COUNT(*) FROM users WHERE is_banned=1` |
 | B6 | 機構／書展角色 | 是否留產品 | **已決定（使用者，2026-12-12）：留在產品** |
-| B7 | 回滾窗口 | 何時清本地憑證與欄位 | **Claude 的提案，待使用者確認（2026-12-12）**：從真人資料遷移完成日起算 30 天；第 30 天一次清本地 `password_hash`、`google_id`、舊登入分支與 `AUTH_BACKEND`／`UA_STANDING` 旗標；`users.role`、`staff_managed_regions` 等欄位再多留一個版本才 drop。窗口越長，回滾越會丟掉 UniAuth 已寫入的資料，舊雜湊也是資安負債 |
+| B7 | 回滾窗口 | 何時清本地憑證與欄位 | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）**：**窗口＝從「真人資料切換完成日」起算 30 天**；第 30 天一次清本地 `password_hash`、`google_id`、舊登入分支與 `AUTH_BACKEND`／`UA_STANDING` 旗標；`users.role`、`staff_managed_regions` 等欄位再多留一個版本才 drop。窗口越長，回滾越會丟掉 UniAuth 已寫入的資料，舊雜湊也是資安負債。**現況下最簡單的做法（產品尚未上線、D1 沒有真人資料，使用者 2026-12-12 說明）：** 切換發生時若產品**還沒有任何真人使用者**，窗口是 0 天——不需要 D1 備份、副本演練或回滾路徑，切換後做完冒煙測試就可以直接清；30 天只在「切換當天已有真人」時才適用 |
 | C0 | 改變已決定事項 | 接受新增平台處分 | **已決定**：接受 |
 | C1 | 發動權 | 誰能 ban／suspend | **已決定**：`platform_admin`＋`user_support`（權限 `users.ban`），不新增角色；員工帳號要 `staff.manage` |
 | C2 | 申訴 | 有無申訴、覆核 | **已決定**：只提供聯絡方式，無流程、無覆核 |
 | C3 | 產品請求 | 要不要 `requestPlatformSanction` | **已決定**：不做 |
 | C4 | 隱藏刊登 | 平台處分是否隱藏 UniBooks 刊登 | **已決定**：三種 kind 都軟隱藏，由鏡像狀態過濾，解除自動恢復 |
 | C5 | 保留 | 處分與重註冊防護的保留期限 | **已決定**：處分列結束後 2 年；僅有生效 ban 者刪帳後保留加鹽 email 雜湊 1 年（§D.4）|
-| C6 | 通知 | 處分／到期是否寄信 | **Claude 的提案，待使用者確認（2026-12-12）**：只對 `ban`、`suspension` 寄一封處分通知（類型、對本人的說明、結束日、申訴方式）；`security_lock` 不寄（原因可能是信箱疑似被盜，寄信等於通知攻擊者）；到期不寄。約 100–130 行加測試，無 migration、無 RPC。申訴方式用 `appealUrl`，沒有就用該產品的 `support@`（M1/M2）；寄的是處分原因，文字要請法務看過 |
+| C6 | 通知 | 處分／到期是否寄信 | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）：上線時一律不寄處分信，程式不變。** 理由（低負載）：本人下次登入時託管頁已顯示類型、原因與聯絡方式（C2），寄信多一個信件型別、觸發點與測試，且信件文字屬 M4（法務）範圍，內容未定前不該先寫死。若 M4 之後決定要寄：只寄 `ban`、`suspension`（類型、對本人的說明、結束日、聯絡方式；用中性字句，不承諾申訴結果）；`security_lock` 與到期**永遠不寄**（鎖定原因可能是信箱疑似被盜，寄信等於通知攻擊者）；約 100–130 行加測試，無 migration、無 RPC |
 | C7 | 舊 ban 資料 | 是否顯示歷史 | **已決定（使用者，2026-12-12）：B5 套用前，把 UniBooks 被停權的人轉成 UniAuth 的 `ban` 處分並設 `is_active=0`（實作中）**。討論過程：討論代理發現，目前遷移把 `is_banned=1` 的人以啟用帳號匯入，只靠本地欄位擋；欄位刪除後這些人等於被解封，UniCou 與 CycleUni 帳號中心也擋不住。建議：B5 套用前，把 `productBanned` 名單轉成 UniAuth 的 `ban` 處分並設 `is_active=0`（擴充 `migrate/unibooks.ts` 約 30–50 行；`public_note` 用固定通用句，不照搬舊自由文字）。這**推翻**先前代為決定的「匯入皆啟用」（§C.4）|
 | C8 | 鎖定自助解除 | 本人能否自助解 `security_lock` | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）：不做自助解除，只由員工解除**。`security_lock` 一律由員工或帳號合併造成；經信箱解除的流程正好對「信箱疑似被盜」失效。隱私文字不得提自助解除（13 §6）。0 行碼 |
 

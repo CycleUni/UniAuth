@@ -18,7 +18,9 @@
 
 ## 1. 備份與回滾總則
 
-**每次對遠端 D1 套 migration 之前**都做這兩件事（§5 會逐步引用）：
+> **前提（使用者 2026-12-12 說明）：產品尚未上線，D1 沒有真人資料。** 在庫裡出現真人資料（§5 步驟 3 匯入真實使用者）**之前**，下面的匯出＋書籤與 D1 副本演練**不是上線阻擋項**，可略過，直接 migrate。**從匯入真人那一刻起**，它們就是必做。**不變的是切換順序**（已被封禁的人先轉成 ban、再套產品 0016、最後切旗標；§4、§5 步驟 3–5）。
+
+**庫裡有真人資料之後，每次對遠端 D1 套 migration 之前**都做這兩件事（§5 會逐步引用）：
 
 - [ ] 匯出：`wrangler d1 export uniauth --remote --output backup-<UTC 時間>.sql`。預期：檔案產生且大小合理；`grep -c "CREATE TABLE" backup-*.sql` 不為 0。備份含個資，存在受控位置，不進 git。**（未驗證：repo 文件沒有寫過 `d1 export`／`time-travel` 指令，這是 wrangler 的標準功能。第一次在 production 的 D1 試，唯讀，沒有風險；匯出檔含個資。）**
 - [ ] Time Travel 書籤：`wrangler d1 time-travel info uniauth`。預期：印出目前 bookmark／時間戳；**抄進切換紀錄**。還原指令是 `wrangler d1 time-travel restore uniauth --bookmark=<bookmark>`，但它是**整個資料庫回到那個時間點**，之後的所有寫入（含新註冊、密碼變更）都會消失；只在資料毀損時用，指揮官核可。
@@ -43,7 +45,7 @@
 
 ## 2. 預發佈部署（直接用 production 資源，尚未公開）
 
-> **沒有 staging 環境**（使用者決定）。產品公開之前，部署與驗證都在 production 的網址與資源上用測試帳號做；方案、什麼可以做、什麼仍要保護、測試帳號命名與清理，寫在 [04](04-deployment.md) §9。這一節的資源都是**真的**（將來公開後繼續用的那一份），所以每一次對遠端 D1 套 migration 前都先做 §1 的匯出＋Time Travel 書籤。標 **（未驗證）** 的遠端指令沒有實跑過，只有三個專案的 `wrangler deploy --dry-run` 實測通過（2026-12-12）。三個專案的 `wrangler.jsonc` 都沒有 `env` 區塊。**前提（使用者 2026-12-12 決定，§7 M5）：真人要保護。** UniBooks 有真人使用者，所以預發佈**不**把產品的 `AUTH_BACKEND` 改成 `uniauth`（它是全域旗標，改了就是所有人切換；04 §9.2a）。產品對真人維持 `AUTH_BACKEND=local`、`UA_STANDING=legacy`，直到真實資料匯入 UniAuth 並對帳通過才切換。預發佈驗證只在 UniAuth 本身與本機雙 Worker 做。
+> **沒有 staging 環境**（使用者決定）。產品公開之前，部署與驗證都在 production 的網址與資源上用測試帳號做；方案、什麼可以做、什麼仍要保護、測試帳號命名與清理，寫在 [04](04-deployment.md) §9。這一節的資源都是**真的**（將來公開後繼續用的那一份），所以庫裡有真人資料之後，每一次對遠端 D1 套 migration 前都先做 §1 的匯出＋Time Travel 書籤（沒有真人資料之前可略過）。標 **（未驗證）** 的遠端指令沒有實跑過，只有三個專案的 `wrangler deploy --dry-run` 實測通過（2026-12-12）。三個專案的 `wrangler.jsonc` 都沒有 `env` 區塊。**前提（使用者 2026-12-12 決定，§7 M5）：真人要保護。** UniBooks 有真人使用者，所以預發佈**不**把產品的 `AUTH_BACKEND` 改成 `uniauth`（它是全域旗標，改了就是所有人切換；04 §9.2a）。產品對真人維持 `AUTH_BACKEND=local`、`UA_STANDING=legacy`，直到真實資料匯入 UniAuth 並對帳通過才切換。預發佈驗證只在 UniAuth 本身與本機雙 Worker 做。
 
 - [ ] 子模組：`git submodule update --init`（`vendor/cycleuni-logo`；沒有它 `sync:brand` 會失敗）。預期：`git submodule status` 的 hash 前面沒有 `-`。
 - [ ] 依賴：`cd web && npm ci`；`cd ../admin && npm ci`；`cd ../api && npm ci`。
@@ -57,7 +59,7 @@
 - [ ] 密鑰（**未驗證**；逐個貼入，**不要用指令列參數帶值**）：`wrangler secret put SECRET_KEY`（≥32 字元隨機字串；`openssl rand -base64 48` 可產生，輸出不要留在終端紀錄）、`TURNSTILE_SECRET`（真 widget 的 secret）、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`。預期：`wrangler secret list` 列出這四個名稱。
 - [ ] 部署（**未驗證**）：`cd api && npm run deploy:first`（= `wrangler deploy` 後 `wrangler d1 migrations apply UNIAUTH_DB --remote`）。**首次部署的順序與之後不同**，且首次沒有舊資料所以沒有東西可備份；之後每次用 `npm run deploy`（先 migrate 再 deploy），**每次有新 migration 前先做 §1**。預期：migration 0001–0015 全部 applied。再部署兩個產品（UniAuth 要先存在；各產品的部署指令見各自文件）。
 - [ ] `SECRET_KEY` 輪替演練（**破壞性演練，只在 §8 公開關卡之前**；一次即可）：照 04 §8 在 production 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。演練完刪掉 `SECRET_KEY_PREVIOUS`，把結果寫進紀錄。
-- [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不帶測試標記，公開前不清）；其他測試帳號依 04 §9.3 的標記（信箱 `<序號>@uatest.cycleuni.com`；社群登入的測試帳號手動登記 id）建立，並把**測試帳號 id 清單**寫進切換紀錄的「測試資料清單」。
+- [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不登記進測試清單，公開前不清）；測試帳號**只靠 id 清單辨認**（M6，使用者 2026-12-12 決定，沒有信箱網域或樣式標記，04 §9.3）：每建一個（含社群登入的）就**立刻**把 `users.id` 寫進切換紀錄的「測試資料清單」。
 - [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `allowedOrigins`（含 `https://`、無結尾斜線；**用 production 的產品網址**）、`googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 4 的規則。為測試加的額外項目（localhost 等）記進測試資料清單，§8 要移除。
 
 ## 3. 預發佈驗證（production，測試帳號）
@@ -127,7 +129,7 @@
 
 **步驟 3（匯入真實資料）以後只能在 §8 公開關卡通過之後做**；步驟 0–2 在預發佈期間已做過或可重做。
 
-通用規則：每步開始前確認上一步的 **Go** 條件；任何 **Stop** 條件成立，先回滾**本步**再通知指揮官，不要硬往下走。每次 D1 migration 前都先做 §1 的匯出＋書籤。
+通用規則：每步開始前確認上一步的 **Go** 條件；任何 **Stop** 條件成立，先回滾**本步**再通知指揮官，不要硬往下走。庫裡有真人資料之後，每次 D1 migration 前都先做 §1 的匯出＋書籤（沒有真人資料前可略過）。
 
 **步驟 0：凍結與基準**
 - [ ] 公告維護窗口；UniBooks 進維護模式（匯入期間不接受新註冊／改資料，03 步驟 4）。
@@ -135,7 +137,7 @@
 - Go：基準記下；Stop：無法進維護模式。
 
 **步驟 1：UniAuth migration（0008–0015）**
-- [ ] §1 的匯出＋Time Travel 書籤（抄進紀錄）。
+- [ ] §1 的匯出＋Time Travel 書籤（抄進紀錄；庫裡還沒有真人資料時略過）。
 - [ ] 若 production 的 UniAuth 已有資料：確認 §4 的 `is_active` 修正已完成（0012 的回填不可事後撤銷成「沒發生過」）。
 - 預發佈已做過：production 的 UniAuth 在 §2 就已 migrate 並部署。此步只處理**自那之後新增的 migration**（照上一項先備份）與重新驗證；沒有新 migration 就只做觸發器檢查。
 - [ ] 若是第一次建庫：`cd api && npm run migrate:remote`（首次建庫也一樣；順序見 §2「部署」）。預期：列出 applied 的 migration，無錯誤。
@@ -195,7 +197,7 @@
 - Go：錯誤率與切換前一致、無使用者回報被鎖／被降權。Stop：任何 403 `auth.errAccountDisabled` 異常增加、員工權力異常 → 該產品改回 `legacy`（立即生效，無資料遷移）。
 
 **步驟 9：清理（回滾窗口之後，另案進行）**
-- [ ] 回滾窗口長度未決（08 B7）。窗口過後才：刪產品的 `uniauthStanding.ts`、`staffAuthority.ts` 的快取、舊事件處理與 KV 去重、移除 `UA_STANDING` 旗標（11 §11 步驟 5）。`users.role`、`staff_managed_regions` 再留一個版本。**不屬於上線當天。**
+- [ ] 回滾窗口＝切換完成日起 30 天（08 B7，Claude 2026-12-12 代決，使用者可推翻；**若切換時產品還沒有真人使用者，窗口為 0 天，切換後冒煙通過即可清**）。窗口過後才：刪產品的 `uniauthStanding.ts`、`staffAuthority.ts` 的快取、舊事件處理與 KV 去重、移除 `UA_STANDING` 旗標（11 §11 步驟 5）。`users.role`、`staff_managed_regions` 再留一個版本。**不屬於上線當天。**
 
 ## 6. 監控與警報
 
@@ -240,8 +242,8 @@
 | B4 | `users.locale` 與各產品介面語言是否統一 | 不統一 | **UniCou 部分是（要注意）** | UniAuth 的 `locale` 用於帳號信件（`mail/`）。**UniCou 每次 refresh 把 `users.locale` 覆寫成 UniAuth 的值**（`services/accounts/standing.ts` `syncProfile`），而且把 `zh-HK` 收斂成 `zh-TW`（只認 `en`）；UniBooks 沒有這個覆寫。也就是 UniCou 事實上已偏向「統一」，且丟掉 zh-HK。請決定這是否是你要的 |
 | B5 | UniBooks `is_banned` 欄位是否可刪 | 先確認沒有寫入者再刪 | **否（分支已完成，未合併、未套用）** | 使用者決定刪（08 B5）。UniBooks 分支 `feat/remove-is-banned`（migration `0016`）移除了讀寫；匯入工具已改成把 `is_banned=1` 轉成 UniAuth `ban` 處分（報告 `bannedConverted`，見 03、本檔 §4）。**`0016` 必須在匯入之後才能套用**；刪欄位仍是回滾窗口（B7）之後的事 |
 | B6 | 機構／書展角色是否留在產品 | 留 | **是** | UniAuth 的角色目錄（`services/staff.ts`）沒有機構／書展角色，遷移工具也不處理；程式等於已選「留在產品」 |
-| B7 | 回滾窗口多長（何時清本地憑證與欄位） | — | **否** | 沒有任何程式依賴；`AUTH_BACKEND`、`UA_STANDING` 兩個旗標讓回滾隨時可行，清理（§5 步驟 9）因此無法排程 |
-| C6 | 處分／到期是否寄信 | 處分寄、到期不寄 | **是（目前不寄）** | `mail/types.ts` 只有 `account_link`、`passkey_added`、`security_notice`、`account_exists`、`school_notice`，**沒有處分信**，到期結算也不發信。決定「要寄」＝新增信件型別與觸發點 |
+| B7 | 回滾窗口多長（何時清本地憑證與欄位） | — | **否（Claude 2026-12-12 代決，使用者可推翻）** | 切換完成日起 30 天；產品尚未上線、沒有真人資料時窗口為 0 天（08 B7）。沒有任何程式依賴；`AUTH_BACKEND`、`UA_STANDING` 兩個旗標讓回滾隨時可行，清理（§5 步驟 9）排在窗口之後 |
+| C6 | 處分／到期是否寄信 | — | **是（Claude 2026-12-12 代決，使用者可推翻）：上線時不寄，程式已是這樣** | `mail/types.ts` 沒有處分信，到期結算也不發信，維持不變；本人登入時託管頁會顯示原因與聯絡方式。之後若 M4（法務）要求通知：只寄 `ban`、`suspension`，`security_lock` 與到期永不寄（08 C6） |
 | C7 | 舊 ban 資料（產品本地）是否顯示歷史 | 視 B5 | **匯入工具已做；production 尚未執行** | 匯入會把 UniBooks 本地被停權者轉成 UniAuth `ban` 處分（舊的 `ban_reason` 文字不複製）；實際轉換要等 production 匯入跑過（§4） |
 | C8 | 本人能否自助解除 `security_lock` | 能（忘記密碼＋信箱驗證） | **是（目前不能）** | `services/sanctions.ts` 只有員工的 `unlockUser`／lift；沒有自助路徑，也沒有相關測試。選「能」要新增流程 |
 | M1 | `MAIL_SUPPORT`：有沒有真的客服信箱 | — | **是（使用者 2026-12-12 決定）** | 按產品區分：`support@cycleuni.com`、`support@unibooks.app`、`support@unicou.app`；`MAIL_SUPPORT=support@cycleuni.com` 已設。信箱要先建好能收信（§7） |
@@ -249,7 +251,7 @@
 | M3 | 「email 雜湊擋重新註冊」要不要做 | 法務同意才做 | **不做（Claude 代為決定 2026-12-12，使用者可推翻）** | 被停權的帳號刪不掉（`deleteAccount` 先過 `requireLiveUser`，停用帳號丟 `errAccountDisabled`），原 email 的列還在、email 唯一，同 email 本來就註冊不了；換 email 雜湊也擋不住。省一個 migration、一個 secret、每次註冊一次 D1 查詢。`banned_email_hashes`、`SANCTION_HASH_KEY` 不建；隱私權文字不得提雜湊保留（[13](13-privacy-text-gaps.md)） |
 | M4 | 法務：處分保留 2 年、`internal_note`、刪帳後仍保留處分 | — | **預設已定，書面意見仍待法務（2026-12-12）** | 預設（法務沒回時）：已結束處分保留 2 年（`SANCTION_RETENTION`，1 行常數可改）；刪帳時一併清掉 `internal_note`／`public_note` 並收掉仍開啟的處分（實作中）；隱私文字用「假名化」說法，不寫「刪帳後稽核與你無關」。要問法務：(a) 2 年必要性；(b) 刪帳後是否還要保留處分骨架（類型、原因代碼、日期），不需要就直接刪列；(c) 清自由文字是否足夠；(d)「假名化」說法是否可接受 |
 | M5 | 真人要不要保護；預發佈方案的前提 | — | **是（使用者 2026-12-12 決定，細節由 Claude 擬定）** | 真人要保護：產品對真人維持 `AUTH_BACKEND=local`、`UA_STANDING=legacy`，到資料遷移進 UniAuth 並驗證才切換；預發佈只用測試帳號、只在 UniAuth 本身與本機雙 Worker；旗標是全域的，所以切換是「匯入＋對帳＋窗口＋可回滾」的一次動作（04 §9.2a、§5 步驟 5）。UniCou：沒有使用者匯入工具（未實作），有真人就不切。UniCou 的 production 網址 `https://unicou.app`（已決定） |
-| M6 | 測試帳號的標記與審計列清理策略 | — | **是（使用者 2026-12-12 決定，細節由 Claude 擬定）** | 取代「`uatest-` ＋ 刪 `at < 關卡時間` 的全部審計列」（那會刪掉真人的稽核紀錄）。標記：保留網域 `@uatest.cycleuni.com`（社群登入的測試帳號手動登記 id）；清理只刪屬於這些使用者 id 的列（含 `actor_id`／`target_id` 屬於它們的審計列），不以時間刪（04 §9.3、§9.7）。不需要新程式；子網域的 Email Routing 未驗證 |
+| M6 | 測試帳號的標記與審計列清理策略 | — | **是（使用者 2026-12-12 決定）** | 取代「`uatest-` ＋ 刪 `at < 關卡時間` 的全部審計列」（那會刪掉真人的稽核紀錄）。**測試帳號只靠 id 清單辨認**（建立當下手動登記；沒有保留網域、信箱樣式或 `is_test` 欄位）；清理只刪屬於這些使用者 id 的列（含 `actor_id`／`target_id` 屬於它們的審計列），不以時間、不以信箱樣式刪（04 §9.3、§9.7）。不需要新程式 |
 
 另外 [05](05-web-design.md) §17 還有幾項設計待決（zh-HK 條款頁、主題切換等），與上線順序無關，這裡不重複。
 
@@ -261,8 +263,8 @@
 
 - [ ] **1. 破壞性演練已完成且全部恢復。** 切換紀錄的「測試資料清單」逐項有「已恢復」：郵件重試與 DLQ（§3.4）、`event_outbox` 重送（§3.2）、`SECRET_KEY` 輪替（§2）、`wrangler rollback` 演練（若做了）。驗證：`wrangler secret list` 有 `SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`，**沒有** `SECRET_KEY_PREVIOUS`；三個 DLQ 的 consumer 綁定都在（§2）。Go：全部恢復。Stop：任一項沒恢復或沒記錄。
 - [ ] **2. 設定定案。** `ENVIRONMENT=production`、`RP_ID=cycleuni.com`（此後**不能改**，改了所有 passkey 失效）、`MAILJET_SANDBOX` 未設、`TURNSTILE_SITE_KEY` 是真 widget 且 `npm run build:production` 通過。`/.well-known/webauthn` 的 origins 只有正式產品網域。Go：全部符合。Stop：任何一項不是正式值。
-- [ ] **3. 備份與書籤。** 清理之前做 §1 的匯出＋Time Travel 書籤，檔名與書籤抄進紀錄。Go：檔案存在、書籤有。Stop：做不出備份。
-- [ ] **4. 測試資料已清理（04 §9.7）。** 先在 D1 副本整套跑過，再對 production 執行（**只依測試帳號 id 清單，不依時間**）：測試帳號與其 `account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`、`merge_requests`、屬於測試帳號 id 的審計列（`actor_id`／`target_id`）、測試 R2 物件、測試 client 的 `redirectUris`／`allowedOrigins` 項目，以及產品端的測試使用者與資料。Go：`SELECT COUNT(*) FROM users WHERE id IN <T>` 與 `… WHERE email LIKE '%@uatest.cycleuni.com'` 為 0；`audit_events` 筆數只減少預期的測試列；`users`、`staff_roles`、`user_products` 的筆數等於預期（匯入的真人＋真實管理員）；`GET /admin/clients` 只剩正式項目；`student_id_requests WHERE image_key IS NOT NULL` 與 R2 物件逐一對得上（沒有孤兒）。Stop：有殘留或筆數無法解釋。
+- [ ] **3. 備份與書籤（庫裡已有真人資料時才做）。** 清理之前做 §1 的匯出＋Time Travel 書籤，檔名與書籤抄進紀錄。Go：檔案存在、書籤有。Stop：做不出備份。沒有真人資料時略過（使用者 2026-12-12）。
+- [ ] **4. 測試資料已清理（04 §9.7）。** 對 production 執行（**只依測試帳號 id 清單，不依時間、不依信箱樣式**；庫裡已有真人資料時才先在 D1 副本整套跑過）：測試帳號與其 `account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`、`merge_requests`、屬於測試帳號 id 的審計列（`actor_id`／`target_id`）、測試 R2 物件、測試 client 的 `redirectUris`／`allowedOrigins` 項目，以及產品端的測試使用者與資料。Go：`SELECT COUNT(*) FROM users WHERE id IN <T>` 為 0；`audit_events` 筆數只減少預期的測試列；`users`、`staff_roles`、`user_products` 的筆數等於預期（匯入的真人＋真實管理員）；`GET /admin/clients` 只剩正式項目；`student_id_requests WHERE image_key IS NOT NULL` 與 R2 物件逐一對得上（沒有孤兒）。Stop：有殘留或筆數無法解釋。
 - [ ] **5. 佇列乾淨。** 三個 DLQ 深度為 0、`SELECT COUNT(*) FROM event_outbox` 為 0（cron 之後再看一次）。Go／Stop：同上。
 - [ ] **6. 資料匯入演練通過。** §4 在 D1 副本上完成，筆數對帳每項有數字且差異可解釋、員工角色對帳無遺漏；副本與匯出檔已刪（04 §9.2）。Go：全部吻合。Stop：差異無法解釋。
 - [ ] **7. 警報與值班。** §6 的「Worker 錯誤率」「Queues 積壓」通知規則已設且有收件人（規則名稱記進紀錄），值班表已建（切換日與其後 7 天）。Go：規則名稱在紀錄中且試發過一次通知。Stop：沒有任何警報（目前 repo 沒有警報設定，§6）。
@@ -276,6 +278,6 @@
 | --- | --- |
 | 破壞性演練（移除密鑰、讓 consumer 消失、輪替演練、壓測、`wrangler rollback` 演練） | 想驗就回到副本（04 §9.2）；production 只做 §5 與 §6 列出的步驟，每步有 Go／Stop |
 | 新增測試帳號、用測試標記區分資料 | 冒煙測試只用你自己的真實帳號；真的必須另建測試帳號時，當日用完立刻刪除並記進紀錄 |
-| 直接對 production D1 試驗性寫入 | 一律先在副本上跑，再對 production 套用，並先匯出＋書籤（§1） |
+| 對有真人資料的 production D1 試驗性寫入 | 一律先在副本上跑，再對 production 套用，並先匯出＋書籤（§1）；庫裡還沒有真人資料時不受此限 |
 | 在 production 暫時改設定（`MAILJET_SANDBOX`、關閉檢查）試試看 | 沒有這種選項：信是真的，改設定要有書面理由與回復步驟 |
 | 用時間或樣式猜測哪些列是測試資料、依時間刪審計列 | 沒有了：關卡後 production 裡的每一列都視為真人資料；殘留的測試帳號只能用 04 §9.7 的 id 清單清理 |

@@ -223,7 +223,7 @@ cd ../../UniBooks/server
 
 | 一定要做 | 做法 | 為什麼 |
 | --- | --- | --- |
-| **每次對遠端 D1 套 migration 之前**：匯出＋Time Travel 書籤 | `wrangler d1 export uniauth --remote --output backup-<UTC 時間>.sql`；`wrangler d1 time-travel info uniauth`（書籤抄進紀錄）。UniBooks、UniCou 的 D1 套自己的 migration 時同樣做。**未驗證**，第一次先照 runbook §1 試 | migration 沒有反向；觸發器在遠端 D1 沒有驗證過（§5.2）；D1 是將來的正式資料庫 |
+| **每次對遠端 D1 套 migration 之前**：匯出＋Time Travel 書籤（**只在庫裡有真人資料之後才需要**；產品尚未上線、沒有真人資料時略過，使用者 2026-12-12） | `wrangler d1 export uniauth --remote --output backup-<UTC 時間>.sql`；`wrangler d1 time-travel info uniauth`（書籤抄進紀錄）。UniBooks、UniCou 的 D1 套自己的 migration 時同樣做。**未驗證**，第一次先照 runbook §1 試 | migration 沒有反向；觸發器在遠端 D1 沒有驗證過（§5.2）；D1 是將來的正式資料庫 |
 | **UniBooks 真實資料匯入的演練在 D1 副本上做，不在 live 資料庫上** | 見下方「副本演練」 | 匯入會寫入大量真實個資，並做合併與匿名化，寫錯的回復成本很高；live 資料庫只做最後一次正式匯入 |
 | 密鑰只用 `wrangler secret put` 互動貼入，不進 repo、不進指令列參數、不貼進聊天 | 同 §3 | production 密鑰就是將來的密鑰 |
 | 學生證 R2 bucket 維持私有 | §2：不綁網域、不開 r2.dev | 即使只有測試照片，bucket 設定公開之後不會自己變回私有 |
@@ -260,7 +260,7 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 2. **UniAuth 本身的驗證**（用 §9.3 的測試帳號，不需要產品旗標）：託管頁註冊／登入／passkey／Turnstile／真郵件／後台、員工 passkey 規則、`/.well-known/webauthn`。這覆蓋 [12](12-launch-runbook.md) §3.3、§3.4 與 §3.1 的大部分。
 3. **產品 ↔ UniAuth 的接線驗證**不碰 production：用 §6 的本機雙 Worker（`--var AUTH_BACKEND:uniauth`，本機 D1，`MAILJET_*` 清空）加各產品自己的自動化測試；匯入先在本機與 D1 副本演練（`docs/03`、[12](12-launch-runbook.md) §4），用匿名化或副本資料。產品側 RPC 的 production 冒煙（[12](12-launch-runbook.md) §3.2）**移到第 4 步的切換窗口**。
 4. **切換是一次有條件的全體切換，不是測試**：只有在 (a) 真實資料已匯入 production UniAuth 且 §4 對帳通過、(b) 第 2、3 步通過、(c) 切換前不久用最新匯出重做增量匯入（`docs/03`；UniBooks 的「維護模式」**程式裡沒有實作**，要嘗試凍結寫入只能用公告與選低流量時段，或接受短窗口的差異）之後，才切一個產品（UniBooks 為主）。切完**立刻**用你自己的真實帳號與一個測試帳號走登入、登出、忘記密碼，並看 `audit_events` 的 `auth.login`／`auth.login_failed`、產品 5xx。
-5. **明確的回滾**：任何一項異常，把該產品的 `AUTH_BACKEND` 改回 `local`（`UA_STANDING` 維持 `legacy`）並重新部署；本地的 `users`、密碼雜湊、`users.role`、`staff_managed_regions` 原樣保留。**代價：** 切換後到回滾之間，在 UniAuth 發生的註冊與改密碼不會回到產品本地（[12](12-launch-runbook.md) §1 表）；回滾後從 UniAuth 的 `audit_events`（`auth.register`、密碼變更類）列出這些人，通知他們用「忘記密碼」重設，或手動補進本地。窗口越短、流量越低，這一步越小。
+5. **明確的回滾**（窗口長度見 [08](08-account-boundary.md) B7：切換日起 30 天；產品尚未上線、沒有真人時窗口為 0 天，這一步與下面的代價都不適用）：任何一項異常，把該產品的 `AUTH_BACKEND` 改回 `local`（`UA_STANDING` 維持 `legacy`）並重新部署；本地的 `users`、密碼雜湊、`users.role`、`staff_managed_regions` 原樣保留。**代價：** 切換後到回滾之間，在 UniAuth 發生的註冊與改密碼不會回到產品本地（[12](12-launch-runbook.md) §1 表）；回滾後從 UniAuth 的 `audit_events`（`auth.register`、密碼變更類）列出這些人，通知他們用「忘記密碼」重設，或手動補進本地。窗口越短、流量越低，這一步越小。
 6. UniCou 另受上面「UniCou」那句限制：沒有使用者匯入工具，有真人就不切。
 
 **可選、未實作的替代：** 在產品程式加「測試帳號允許清單」，讓清單內的人走 UniAuth、其他人走本地。這要改產品兩種登入路徑並存的程式（UniBooks／UniCou 的 repo，本專案不改），而且每個請求都要分辨走哪條，風險比「資料先匯入、窗口切換、可回滾」高，**不建議**。另一種是為產品另外部署一個指向資料庫副本的預覽 Worker；這在三個 `wrangler.jsonc` 都沒有 `env` 區塊、使用者決定不設 staging 的前提下是新的基礎設施，且 `workers.dev` 位址不可登記進 `allowedOrigins`（§9.5），所以也不採用。
@@ -271,9 +271,9 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 
 **標記（不需要任何程式碼或 migration）：**
 
-- **電子郵件：保留網域 `uatest.cycleuni.com`**。所有測試帳號的信箱都是 `<序號>@uatest.cycleuni.com`（例如 `t01@uatest.cycleuni.com`）。這個網域是你自己的（`cycleuni.com` 的子網域），**真人使用者不可能擁有這個網域的信箱**，所以沒有「真人剛好用了這個樣式」的風險（對照：舊方案的 `+uatest-` 加號定址，任何人都可以在自己的信箱寫出來）。需要先在 DNS／Cloudflare Email Routing 為 `uatest.cycleuni.com` 設 catch-all 轉寄到你的信箱，**子網域的 Email Routing 與 Mailjet 寄到該網域的行為都未驗證**，第一次先寄一封確認收得到。UniAuth 的 `users.email` 只存小寫，且唯一，序號不重複使用。
-- **用 Google／Apple 登入的測試帳號**：信箱是你自己的真實信箱，沒辦法用保留網域。這些帳號改用**明確的 id 清單**：建立後立刻把 `users.id` 抄進切換紀錄的「測試帳號 id 清單」。
-- **測試帳號 id 清單是唯一的刪除依據**：清單＝`email LIKE '%@uatest.cycleuni.com'` 查出來的 id（人工看過）＋手動登記的社群登入測試帳號 id。刪除用**字面的 id 清單**，不在刪除當下重新用樣式查（避免樣式漂移、也避免子表刪完後查不到）。
+- **電子郵件：不做任何標記（使用者 2026-12-12 決定：測試帳號只靠 id 清單辨認，不用保留網域／子網域，也不用信箱樣式）**。測試帳號用任何你收得到信的信箱註冊（例如你自己信箱的別名），**信箱本身不是刪除依據**，也沒有要在 DNS／Email Routing 額外設定的東西。UniAuth 的 `users.email` 只存小寫，且唯一。
+- **社群登入的測試帳號**：信箱是你自己的真實信箱，與其他測試帳號一樣只靠 id 清單。每建一個測試帳號（任何方式），**立刻**把 `users.id` 抄進切換紀錄的「測試帳號 id 清單」。
+- **測試帳號 id 清單是唯一的刪除依據（決定 M6，2026-12-12，使用者決定）**：清單只由「建立當下手動登記」而來，不由信箱樣式、網域、顯示名稱、建立時間查出來。刪除用**字面的 id 清單**，不在刪除當下重新用任何樣式查。**漏登記的帳號就不會被清**（會留到你手動發現），這是刻意的取捨：寧可留一個測試帳號，也不誤刪真人。
 - **顯示名稱**：以 `[TEST]` 開頭（只是方便人眼辨認，**不作為刪除依據**）。
 - **員工角色**：只授予測試帳號，或授予你**本人真實帳號**（不帶標記，不被清掉）。測試員工帳號的角色隨帳號一起刪。
 - **測試用的 client 設定**：為了測試加的 `redirectUris`、`allowedOrigins`（`localhost`、`127.0.0.1`、`workers.dev` 等）記進切換紀錄，切換前移除（§9.7）。
@@ -281,7 +281,7 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 - **產品端**：產品庫裡測試帳號以 UniAuth 的使用者 id 出現（需要產品旗標為 `uniauth` 才會有；真人未切換前通常沒有）；清理時用同一份 id 清單到產品端依 id 刪。
 - **紀錄**：切換紀錄開「測試資料清單」：序號範圍、**測試帳號 id 清單**、建立過的 client 變更、上傳過照片的帳號、做過的破壞性演練與是否已恢復。
 
-**需要程式碼的地方（都沒有實作，也都不是必要）：** (a) 註冊時拒絕陌生人使用 `@uatest.cycleuni.com`（不必要：陌生人收不到該網域的驗證信，無法完成驗證，未驗證的註冊本來就會在 14 天內清掉）；(b) `users` 加 `is_test` 欄位（要 migration 與註冊路徑；比保留網域多出移動零件，不採用）。
+**需要程式碼的地方（都沒有實作，也都不是必要）：** (a) `users` 加 `is_test` 欄位（要 migration 與註冊路徑；id 清單已足夠，不採用）；(b) 註冊時依信箱樣式擋或標記（不做：會重新引入「樣式」這個依據）。
 
 ### 9.4 production 的設定（預發佈期間與公開後相同）
 
@@ -355,13 +355,12 @@ wrangler secret put MAILJET_SECRET_KEY
 
 ### 9.7 測試資料清理（reset）：只刪測試帳號 id 的資料，不以時間刪
 
-**時機：** 測試完成後、隨時（可在匯入真實使用者**之前或之後**，因為只靠 id，不會碰到真人）。**先做 §9.2 的匯出＋書籤**，並**先在 §9.2 的 D1 副本上整套跑過**（下面的 SQL 與刪除順序都**未驗證**：外鍵在 D1 是強制的，順序錯會失敗；0011／0012 的觸發器在刪除時會動 `standing_version`，通常無害）。**不使用「關卡時間」、不刪「早於某時間」的列**：真人匯入之後，那會刪掉真人的稽核紀錄（舊方案的錯誤，M6）。
+**時機：** 測試完成後、隨時（可在匯入真實使用者**之前或之後**，因為只靠 id，不會碰到真人）。**備份與副本演練只在「庫裡已有真人資料」時才需要**（使用者 2026-12-12：產品尚未上線、D1 沒有真人資料，此時直接清即可，不是上線阻擋項）；有真人資料之後，先做 §9.2 的匯出＋書籤，並先在 §9.2 的 D1 副本上整套跑過（下面的 SQL 與刪除順序都**未驗證**：外鍵在 D1 是強制的，順序錯會失敗；0011／0012 的觸發器在刪除時會動 `standing_version`，通常無害）。**不使用「關卡時間」、不刪「早於某時間」的列**：真人匯入之後，那會刪掉真人的稽核紀錄（舊方案的錯誤，M6）。
 
-**第 1 步：產生測試帳號 id 清單，人工逐筆看過，存成 `test-ids.txt`（一行一個 id）。**
+**第 1 步：取得測試帳號 id 清單（切換紀錄裡手動登記的那份），人工逐筆看過，存成 `test-ids.txt`（一行一個 id）。清單不從信箱樣式或時間產生。**
 
 ```
-SELECT id, email, display_name, is_platform_admin FROM users WHERE email LIKE '%@uatest.cycleuni.com';
--- 再加上切換紀錄裡手動登記的社群登入測試帳號 id
+SELECT id, email, display_name, is_platform_admin FROM users WHERE id IN <T>;   -- 只用來人工核對清單裡每個 id 是否確為測試帳號（<T> 是切換紀錄裡手動登記的 id 清單）
 ```
 
 護欄（三項都要過，否則停止）：(1) 清單**不含**任何 `is_platform_admin = 1` 的列、也不含你本人的真實帳號；(2) 清單與切換紀錄的「測試帳號 id 清單」一致；(3) 清單與真人匯入檔沒有交集：`grep -F -f test-ids.txt import.sql` 必須沒有輸出（`import.sql` 帶有被匯入的 id；匯入檔另外存在受控位置，用完刪除）。把清單轉成 SQL 的字面清單，下面以 `<T>`（例如 `('id1','id2',…)`）代表。
@@ -396,7 +395,7 @@ DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
 | 你的測試裝置上的 passkey | 資料庫刪了之後，手機、瀏覽器、安全金鑰上的這些 passkey 變成無效，手動移除，免得公開後登入畫面出現無用選項 |
 | 產品端（UniBooks、UniCou） | 以第 1 步的 id 清單，刪測試使用者與其相關資料（刊登、訊息、檔案、R2 物件）、測試用的 `ua_standing` 鏡像列、產品佇列的殘留訊息。**依各產品文件逐表確認，未驗證；產品庫沒有「測試」標記，只有 id**。產品旗標在真人切換前沒有開過，通常沒有這些列 |
 
-**第 4 步：驗證。** `SELECT COUNT(*) FROM users WHERE id IN <T>` 與 `SELECT COUNT(*) FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>` 為 0；`SELECT COUNT(*) FROM users WHERE email LIKE '%@uatest.cycleuni.com'` 為 0；`users`、`staff_roles`、`user_products` 的筆數等於「匯入的真人數＋你自己的管理員」（對照匯入報告）；`audit_events` 的總筆數只減少你預期的測試列數（刪除前後各記一次 `COUNT(*)`，差值＝第 3 步 `DELETE` 回報的列數）；沒有孤兒：`SELECT COUNT(*) FROM passkeys WHERE user_id NOT IN (SELECT id FROM users)` 等同類查詢為 0；`wrangler d1 time-travel info uniauth` 的新書籤抄進紀錄。
+**第 4 步：驗證。** `SELECT COUNT(*) FROM users WHERE id IN <T>` 與 `SELECT COUNT(*) FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>` 為 0；`users`、`staff_roles`、`user_products` 的筆數等於「匯入的真人數＋你自己的管理員」（對照匯入報告）；`audit_events` 的總筆數只減少你預期的測試列數（刪除前後各記一次 `COUNT(*)`，差值＝第 3 步 `DELETE` 回報的列數）；沒有孤兒：`SELECT COUNT(*) FROM passkeys WHERE user_id NOT IN (SELECT id FROM users)` 等同類查詢為 0；`wrangler d1 time-travel info uniauth` 的新書籤抄進紀錄。
 
 **需要的程式碼：** 沒有（純 SQL 與紀錄）。若想少一點手工，可寫一支腳本把 `test-ids.txt` 轉成上面的 SQL，**未實作**，也不是必要。
 
