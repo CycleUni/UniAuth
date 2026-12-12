@@ -33,9 +33,7 @@ const PENDING_EVENTS = {
 
 // Types UniAuth exports that a product has not copied yet, per product, with the reason. Same rules as PENDING_EVENTS: a notice, and a
 // stale entry (the product has the copy now, or UniAuth dropped the type) is reported as drift.
-const PENDING_TYPES = {
-  UniBooks: { SetLocaleResult: 'RPC setLocale (docs/02 §3.2): the product copies the type when it starts calling it' },
-};
+const PENDING_TYPES = {};
 
 const PRODUCTS = [
   {
