@@ -52,7 +52,7 @@ import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
 import type { UserRow } from '../services/users';
 import type { Amr } from './types';
 import { checkSession } from '../services/sessions';
-import { changePasswordForProduct, setLocaleForProduct } from '../services/profile';
+import { authStateForProduct, changePasswordForProduct, reauthForProduct, setLocaleForProduct } from '../services/profile';
 import { toAuthUser } from '../services/users';
 import type { AuthUser, ClientId, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
 
@@ -74,6 +74,7 @@ const proofSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('google'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
   z.object({ type: z.literal('apple'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
 ]);
+const reauthProofInput = z.object({ userId: z.string().min(1).max(64), proof: proofSchema });
 const rebindInput = z.object({ rebindToken: z.string().min(1).max(256), proof: proofSchema, clientIp: z.string().max(64).optional() });
 const registerInput = z.object({
   email: z.email().max(254),
@@ -586,6 +587,27 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    */
   extendInvites(input: unknown) {
     return this.run(async () => extendInvites(this.env, this.clientId, parse(extendInvitesInput, input)));
+  }
+
+  /**
+   * The account and its linked identities (provider, email, createdAt), for the product's "how I sign in" page. Unknown or deleted:
+   * `common.errNotFound`; locked: `auth.errAccountDisabled`.
+   */
+  getAuthState(input: unknown) {
+    return this.run(async () => authStateForProduct(this.env, parse(idInput, input).userId));
+  }
+
+  /**
+   * Prove again inside the product before a sensitive action: the password (counts toward the sign-in lockout) or a Google / Apple
+   * ID token of an identity already linked to the account, verified against this product's audiences. Wrong password or another
+   * account's token: `auth.errInvalidCredentials`; bad token: `auth.errIdTokenInvalid`. Never links or creates anything, and
+   * UniAuth's own sessions keep their auth_time: the product records the new time on its own session.
+   */
+  reauthProof(input: unknown) {
+    return this.run(async (client) => {
+      const i = parse(reauthProofInput, input);
+      return reauthForProduct(this.env, i.userId, i.proof, this.audiences(client));
+    });
   }
 
   /** Schools whose school sign-in is on: the products' "sign in with your school" buttons. */
