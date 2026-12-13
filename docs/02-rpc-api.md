@@ -123,6 +123,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `listSchools({regionCode?, since?})` → `{version, schools[]}` | 學校主檔。不帶 `since` 只回啟用中的；帶 `since`（先前回答的 `version`）只回有異動的，**含已停用**。產品放 KV |
 | `getSchool({id})` → 學校或 `null`；`matchSchoolByEmail({email})` | 學校查詢與以信箱網域比對（母網域也算）|
 | `listRegions()`、`listCities({regionCode})` | 主檔輔助 |
+| `listSsoSchools()` → `[{id, buttonLabel}]` | 已啟用校園 SSO、且學校仍啟用的學校，給產品畫「用學校帳號登入」按鈕（與 HTTP `GET /sso/schools` 同一份清單，只回 id 與按鈕文字；名稱等由產品從 `listSchools` 鏡像取得）|
 
 > **規劃中（尚未實作）**：`getUser`（完整 `AuthUser`）。產品需要自己的 `AuthUser` 時用 `checkSession`。
 
@@ -132,7 +133,8 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | --- | --- |
 | `getTerms()` → `{documents:[{document, version}]}` | 這個產品需要同意的文件（`cycleuni` 加上該產品自己的）與目前版本，先給使用者看再呼叫 `acceptConsents` |
 | `acceptConsents({userId, documents:[{document, version}]})` → `{missing}` | 使用者在產品自己的畫面同意條款（1～3 筆）。只能同意 `cycleuni` 與本產品的文件，否則 `common.errForbidden`；版本必須是目前版本，否則 409 `common.errConflict`（`fields.version='outdated'`）；使用者不存在 `common.errNotFound`。回傳仍缺的文件 |
-| `createInvite({email, displayName?})` → `{userId, created, activated}` | UniCou 名冊／TA 邀請：建立或延長待啟用帳號（14 天）。地址已有正式帳號時不動它（`created=false, activated=true`），只記下產品使用關係。邀請者不是參數，產品身分取自 binding |
+| `createInvite({email, displayName?, expiresAt?})` → `{userId, created, activated, expiresAt}` | UniCou 名冊／TA 邀請：建立或延長待啟用帳號。`expiresAt`（毫秒）是到期日，沒給是 14 天，最多 180 天；已有的較晚日期不會被縮短，回傳實際存下的日期。地址已有正式帳號時不動它（`created=false, activated=true, expiresAt=null`），只記下產品使用關係。邀請者不是參數，產品身分取自 binding |
+| `extendInvites({userIds, expiresAt})` → `{invites:[{userId, expiresAt}], activated}` | 延長本產品的待啟用帳號（最多 500 個 id；同樣最多 180 天、不縮短），`invites` 是實際存下的日期，`activated` 是期間已認領的帳號。別的產品的、已刪除的或不存在的 id 兩邊都不列。`expiresAt` 不在未來時不延長任何帳號，產品清理過期邀請前用這個方式先問誰已認領 |
 | `ackMerge({requestId, ok, reason?})` → `{status}` | 產品回報已搬完 `account.merged` 事件對應的資料（`ok=true`）或做不到（`ok=false`，附原因）。冪等；只有請求中列出的產品可回報，否則 `common.errNotFound`（§5）|
 
 ### 3.5 Passkey（Related Origin Requests）
@@ -523,13 +525,13 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | 學校主檔（匯入沿用 SchoolList 格式、依 email 網域比對學校、地區與城市）| `listSchools`（`since` 增量）、`getSchool`、`matchSchoolByEmail`、`listRegions`、`listCities` | `GET /admin/schools`、`POST /admin/schools/import`（preview／apply，僅平台管理員）|
 
 | 產品事件 Queue（`uniauth-events-unibooks／unicou`）：`account.deleted`、`account.locked`、`account.merged`、`school.changed`、`consent.changed` 皆已有發送點；Queue 拒收的事件進 `event_outbox`，每 10 分鐘 cron 以同一 `eventId` 重送 | — | — |
-| 名冊邀請（14 天，Google／Apple／Email 確認時認領）與每日清理 cron（保留期見 §5.2）| `createInvite` | — |
+| 名冊邀請（預設 14 天，產品可指定到 180 天並延長；Google／Apple／Email 確認時認領）與每日清理 cron（保留期見 §5.2）| `createInvite`、`extendInvites` | — |
 
 | 帳號中心：資料與使用者名稱、重新驗證 `POST /me/reauth`（10 分鐘內算「最近登入」）、連結／解除 Google／Apple、設定／修改／移除密碼（其他瀏覽器登出，本機保留）、改 Email（確認連結寄到新信箱，完成後全部重新登入）、登入裝置、使用過的產品、條款同意、`logout-all`、刪除帳號（軟刪除並發 `account.deleted`）| — | `/me*`、`/auth/email/change`、`/auth/logout-all` |
 
 | Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
 
-| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號導回登入頁）| — | `/sso/*`、`/admin/schools/{id}/sso` |
+| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號導回登入頁）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時；提交為單一 D1 batch，原子；passkey 保護的帳號不可被併入 `errPasskeyNeeded`）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
 | 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences、啟用狀態；只有列表與修改）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |

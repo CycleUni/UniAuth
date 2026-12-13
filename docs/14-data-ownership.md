@@ -103,7 +103,7 @@
 
 | 項目 | 刪帳（UniAuth `deleteAccount`） | 其他清除 | 與 [13](13-privacy-text-gaps.md)／About 隱私頁的差異 |
 | --- | --- | --- | --- |
-| `users` 列 | 軟刪除：`email` 改占位、名稱 `Deleted user`、`password_hash`／`username`／頭像／名姓 NULL、`is_active=0`、`lock_reason=NULL`、`token_version+1` | 從未確認的註冊／過期邀請 14 天後整列刪（`cleanup`） | `locale`、`last_login_at`（從未登入者補成刪帳時間）、`created_at` 仍在；`cleanup` 不處理 `deleted_at IS NOT NULL` 的列 |
+| `users` 列 | 軟刪除：`email` 改占位、名稱 `Deleted user`、`password_hash`／`username`／頭像／名姓 NULL、`is_active=0`、`lock_reason=NULL`、`token_version+1` | 從未確認的註冊 14 天後、過期邀請到期後整列刪（`cleanup`） | `locale`、`last_login_at`（從未登入者補成刪帳時間）、`created_at` 仍在；`cleanup` 不處理 `deleted_at IS NOT NULL` 的列 |
 | `user_identities`、`passkeys`、`one_time_tokens` | 全刪 | 到期 token：到期後 1 天 | 一致 |
 | `staff_roles` | 全刪＋`staff.changed` | — | 一致 |
 | 學校資料（`user_schools`、`school_verifications`、`student_id_requests`）＋R2 圖 | 全刪；圖先讀 key、列刪後刪物件，失敗由孤兒掃描補 | 失效驗證滿 90 天清信箱／學號／撤銷原因；已拒絕／已取消申請 365 天整列刪；審核中 30 天自動取消；孤兒圖每日掃 | 一致 |

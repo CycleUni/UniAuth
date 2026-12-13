@@ -30,7 +30,8 @@ import {
 } from '../services/passkeys';
 import { ipLimit, keyLimit } from '../services/limits';
 import { ackMerge } from '../services/merge';
-import { createInvite } from '../services/invites';
+import { createInvite, extendInvites } from '../services/invites';
+import { listSsoSchools } from '../services/sso';
 import {
   cancelStudentIdVerification,
   confirmSchoolEmail,
@@ -120,7 +121,12 @@ const passkeyDeleteInput = z.object({ userId: userIdField, id: passkeyIdField })
 const exchangeInput = z.object({ code: z.string().min(1).max(256), codeVerifier: z.string(), redirectUri: z.url() });
 const idInput = z.object({ userId: z.string().min(1).max(64) });
 const profilesInput = z.object({ userIds: z.array(z.string().min(1).max(64)).max(200) });
-const inviteInput = z.object({ email: z.string().min(3).max(254), displayName: z.string().max(50).optional() });
+const inviteInput = z.object({
+  email: z.string().min(3).max(254),
+  displayName: z.string().max(50).optional(),
+  expiresAt: z.number().int().positive().optional(),
+});
+const extendInvitesInput = z.object({ userIds: z.array(userIdField).max(500), expiresAt: z.number().int() });
 const consentsInput = z.object({
   userId: z.string().min(1).max(64),
   documents: z
@@ -570,8 +576,21 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   createInvite(input: unknown) {
     return this.run(async () => {
       const i = parse(inviteInput, input);
-      return createInvite(this.env, { email: i.email, displayName: i.displayName, clientId: this.clientId });
+      return createInvite(this.env, { email: i.email, displayName: i.displayName, expiresAt: i.expiresAt, clientId: this.clientId });
     });
+  }
+
+  /**
+   * Extend up to 500 of this product's pending invites (never shortened, capped at 180 days) and learn which ids were
+   * claimed meanwhile. A date not in the future extends nothing, so a product can ask who has activated before it deletes.
+   */
+  extendInvites(input: unknown) {
+    return this.run(async () => extendInvites(this.env, this.clientId, parse(extendInvitesInput, input)));
+  }
+
+  /** Schools whose school sign-in is on: the products' "sign in with your school" buttons. */
+  listSsoSchools() {
+    return this.run(async () => (await listSsoSchools(this.env)).map((s) => ({ id: s.id, buttonLabel: s.buttonLabel })));
   }
 
   /** A product reports that it moved its data for an `account.merged` event (or could not). Idempotent. */
