@@ -1,5 +1,6 @@
 /** Pre-created accounts for a product's roster (UniCou §6.7): no password, unverified, claimed by whoever proves the mailbox. */
 import type { Env } from '../env';
+import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { DAY, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
@@ -21,6 +22,7 @@ export async function createInvite(
 ): Promise<{ userId: string; created: boolean; activated: boolean; expiresAt: number | null }> {
   const email = normalizeEmail(input.email);
   const at = now();
+  if (input.expiresAt !== undefined && input.expiresAt <= at) throw new AppError('common.errValidation', { expiresAt: 'past' });
   const target = inviteTarget(at, input.expiresAt);
   const existing = await findLiveByEmail(env, email);
   if (existing) {
@@ -61,7 +63,7 @@ export async function extendInvites(
     await env.UNIAUTH_DB.prepare(
       'UPDATE users SET invite_expires_at = MAX(COALESCE(invite_expires_at, 0), ?1), updated_at = ?2 ' +
         `WHERE id IN (SELECT value FROM json_each(?3)) AND deleted_at IS NULL AND ${PENDING} ` +
-        'AND id IN (SELECT user_id FROM user_products WHERE client_id = ?4)',
+        'AND EXISTS (SELECT 1 FROM user_products p WHERE p.user_id = users.id AND p.client_id = ?4)',
     )
       .bind(inviteTarget(at, input.expiresAt), at, ids, clientId)
       .run();

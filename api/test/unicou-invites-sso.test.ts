@@ -33,6 +33,18 @@ describe('createInvite with a date (UniCou keeps invitations for a term)', () =>
     expect(await expiryOf(plain.userId)).toBe(capped.expiresAt);
   });
 
+  it('refuses a date that is not in the future, and creates nothing', async () => {
+    const email = `past-${crypto.randomUUID()}@example.edu`;
+    for (const expiresAt of [Date.now() - DAY, Date.now()]) {
+      expect(await cou().createInvite({ email, expiresAt })).toMatchObject({
+        ok: false,
+        code: 'common.errValidation',
+        fields: { expiresAt: 'past' },
+      });
+    }
+    expect(await env.UNIAUTH_DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first()).toBeNull();
+  });
+
   it('answers no date for an address that already has a real account', async () => {
     const email = `real-${crypto.randomUUID()}@example.edu`;
     const id = await seedUser({ email, password: 'right-password' });

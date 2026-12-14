@@ -74,7 +74,6 @@ const proofSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('google'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
   z.object({ type: z.literal('apple'), credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() }),
 ]);
-const reauthProofInput = z.object({ userId: z.string().min(1).max(64), proof: proofSchema });
 const rebindInput = z.object({ rebindToken: z.string().min(1).max(256), proof: proofSchema, clientIp: z.string().max(64).optional() });
 const registerInput = z.object({
   email: z.email().max(254),
@@ -105,6 +104,18 @@ const passkeySignInInput = z.object({
   origin: originField,
   clientIp: z.string().max(64).optional(),
   turnstileToken: z.string().max(2048).optional(), // accepted, not required: a passkey is not guessable, like the HTTP route
+});
+const reauthProofInput = z.object({
+  userId: z.string().min(1).max(64),
+  proof: z.discriminatedUnion('type', [
+    ...proofSchema.options,
+    z.object({
+      type: z.literal('passkey'),
+      challengeId: z.string().min(1).max(128),
+      response: authenticationResponse,
+      origin: originField,
+    }),
+  ]),
 });
 const userIdField = z.string().min(1).max(64);
 const passkeyIdField = z.string().min(1).max(1024);
@@ -598,15 +609,21 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * Prove again inside the product before a sensitive action: the password (counts toward the sign-in lockout) or a Google / Apple
-   * ID token of an identity already linked to the account, verified against this product's audiences. Wrong password or another
-   * account's token: `auth.errInvalidCredentials`; bad token: `auth.errIdTokenInvalid`. Never links or creates anything, and
-   * UniAuth's own sessions keep their auth_time: the product records the new time on its own session.
+   * Prove again inside the product before a sensitive action: the password (counts toward the sign-in lockout), a Google / Apple
+   * ID token of an identity already linked to the account, verified against this product's audiences, or one of the account's
+   * passkeys (options from `passkeyLoginOptions`). Wrong password or another account's token: `auth.errInvalidCredentials`; bad
+   * token: `auth.errIdTokenInvalid`; another account's passkey: `auth.errPasskeyFailed`; an account that requires a passkey
+   * proving with anything else: `auth.errSecondFactorRequired`; a sanction in force: `auth.errAccountRestricted`. Never links or
+   * creates anything, and UniAuth's own sessions keep their auth_time: the product records the new time on its own session.
    */
   reauthProof(input: unknown) {
     return this.run(async (client) => {
       const i = parse(reauthProofInput, input);
-      return reauthForProduct(this.env, i.userId, i.proof, this.audiences(client));
+      const proof = i.proof.type === 'passkey' ? { ...i.proof, response: asAuthentication(i.proof.response) } : i.proof;
+      return reauthForProduct(this.env, i.userId, proof, this.audiences(client), {
+        clientId: this.clientId,
+        allowedOrigins: client.allowed_origins,
+      });
     });
   }
 
