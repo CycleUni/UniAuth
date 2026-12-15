@@ -16,7 +16,7 @@ describe('/me middleware runs once per request', () => {
     const original = db.prepare.bind(db);
     let sessionReads = 0;
     db.prepare = (sql: string) => {
-      if (sql.includes('FROM auth_sessions s JOIN users')) sessionReads++;
+      if (sql.includes('from "auth_sessions" inner join "users"')) sessionReads++;
       return original(sql);
     };
     try {

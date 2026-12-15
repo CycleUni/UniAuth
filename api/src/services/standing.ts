@@ -6,6 +6,24 @@
  * Privacy rules enforced here, by what is SELECTed (not by what is later left out): no `lock_reason`, no `internal_note`, no
  * campus address, no student number, no other product's roles. test/standing-privacy.test.ts scans the serialized outputs.
  */
+import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import {
+  accountSanctions,
+  clients,
+  createDb,
+  outer,
+  passkeys,
+  platformSettings,
+  runBatch,
+  schoolVerifications,
+  staffRoles,
+  termsVersions,
+  userConsents,
+  userProducts,
+  userSchools,
+  users,
+  type Statement,
+} from '../db';
 import type { Env } from '../env';
 import { staffPasskeyEnforced } from '../lib/environment';
 import { now } from '../lib/time';
@@ -114,59 +132,111 @@ export function standingStatements(
   userId: string,
   at: number,
   opts: StandingOptions = {},
-): { statements: D1PreparedStatement[]; parse: (results: D1Result[]) => StandingRaw } {
-  const db = env.UNIAUTH_DB;
-  const statements = [
+): { statements: Statement[]; parse: (results: readonly unknown[]) => StandingRaw } {
+  const db = createDb(env.UNIAUTH_DB);
+  const u = users;
+  const statements: Statement[] = [
     db
-      .prepare(
-        `SELECT u.id, u.email, u.email_verified_at, u.username, u.display_name, u.given_name, u.family_name, u.avatar_url, u.locale,
-                u.is_active, u.passkey_required, u.token_version, u.standing_version, u.school_prompted_at, u.updated_at, u.deleted_at,
-                u.password_hash IS NOT NULL AS has_password,
-                EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = u.id) AS has_passkey,
-                EXISTS (SELECT 1 FROM account_sanctions s WHERE s.user_id = u.id AND s.lifted_at IS NULL) AS has_open_sanction
-         FROM users u WHERE u.id = ?1`,
-      )
-      .bind(userId),
-    db.prepare('SELECT role, scope_type, scope_value FROM staff_roles WHERE user_id = ?1 ORDER BY created_at, id').bind(userId),
+      .select({
+        id: u.id,
+        email: u.email,
+        email_verified_at: u.emailVerifiedAt,
+        username: u.username,
+        display_name: u.displayName,
+        given_name: u.givenName,
+        family_name: u.familyName,
+        avatar_url: u.avatarUrl,
+        locale: u.locale,
+        is_active: u.isActive,
+        passkey_required: u.passkeyRequired,
+        token_version: u.tokenVersion,
+        standing_version: u.standingVersion,
+        school_prompted_at: u.schoolPromptedAt,
+        updated_at: u.updatedAt,
+        deleted_at: u.deletedAt,
+        has_password: sql<number>`${u.passwordHash} IS NOT NULL`,
+        has_passkey: sql<number>`EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${outer(u.id)})`,
+        has_open_sanction: sql<number>`EXISTS (SELECT 1 FROM ${accountSanctions} WHERE ${accountSanctions.userId} = ${outer(u.id)} AND ${accountSanctions.liftedAt} IS NULL)`,
+      })
+      .from(u)
+      .where(eq(u.id, userId)),
+    db
+      .select({ role: staffRoles.role, scope_type: staffRoles.scopeType, scope_value: staffRoles.scopeValue })
+      .from(staffRoles)
+      .where(eq(staffRoles.userId, userId))
+      .orderBy(staffRoles.createdAt, staffRoles.id),
     // In force now. Never internal_note.
     db
-      .prepare(
-        `SELECT id, kind, reason_code, public_note, appeal_url, starts_at, expires_at FROM account_sanctions
-         WHERE user_id = ?1 AND lifted_at IS NULL AND starts_at <= ?2 AND (expires_at IS NULL OR expires_at > ?2)`,
-      )
-      .bind(userId, at),
+      .select({
+        id: accountSanctions.id,
+        kind: accountSanctions.kind,
+        reason_code: accountSanctions.reasonCode,
+        public_note: accountSanctions.publicNote,
+        appeal_url: accountSanctions.appealUrl,
+        starts_at: accountSanctions.startsAt,
+        expires_at: accountSanctions.expiresAt,
+      })
+      .from(accountSanctions)
+      .where(
+        and(
+          eq(accountSanctions.userId, userId),
+          isNull(accountSanctions.liftedAt),
+          lte(accountSanctions.startsAt, at),
+          or(isNull(accountSanctions.expiresAt), gt(accountSanctions.expiresAt, at)),
+        ),
+      ),
     // Every document, current version, when it was published, and whether this person holds exactly that version.
     db
-      .prepare(
-        `SELECT d.document AS document, COALESCE(s.value, '0') AS version, COALESCE(tv.published_at, 0) AS published_at,
-                EXISTS (SELECT 1 FROM user_consents c WHERE c.user_id = ?1 AND c.document = d.document AND c.version = COALESCE(s.value, '0')) AS accepted
-         FROM (SELECT 'cycleuni' AS document UNION ALL SELECT 'unibooks' UNION ALL SELECT 'unicou') d
-         LEFT JOIN platform_settings s ON s.key = 'terms.' || d.document
-         LEFT JOIN terms_versions tv ON tv.document = d.document AND tv.version = COALESCE(s.value, '0')`,
-      )
-      .bind(userId),
-    db.prepare('SELECT region_code, school_id, updated_at FROM user_schools WHERE user_id = ?1 ORDER BY region_code').bind(userId),
+      .select({
+        document: sql<ConsentDocument>`d.document`,
+        version: sql<string>`COALESCE(${platformSettings.value}, '0')`,
+        published_at: sql<number>`COALESCE(${termsVersions.publishedAt}, 0)`,
+        accepted: sql<number>`EXISTS (SELECT 1 FROM ${userConsents} WHERE ${userConsents.userId} = ${userId} AND ${userConsents.document} = d.document AND ${userConsents.version} = COALESCE(${platformSettings.value}, '0'))`,
+      })
+      .from(sql`(SELECT 'cycleuni' AS document UNION ALL SELECT 'unibooks' UNION ALL SELECT 'unicou') d`)
+      .leftJoin(platformSettings, sql`${platformSettings.key} = 'terms.' || d.document`)
+      .leftJoin(
+        termsVersions,
+        and(sql`${termsVersions.document} = d.document`, sql`${termsVersions.version} = COALESCE(${platformSettings.value}, '0')`),
+      ),
+    db
+      .select({ region_code: userSchools.regionCode, school_id: userSchools.schoolId, updated_at: userSchools.updatedAt })
+      .from(userSchools)
+      .where(eq(userSchools.userId, userId))
+      .orderBy(userSchools.regionCode),
     // No edu_email, no student_number.
     db
-      .prepare(
-        `SELECT id, region_code, school_id, method, verified_at, last_reverified_at, expires_at, is_active
-         FROM school_verifications WHERE user_id = ?1 ORDER BY region_code, id`,
-      )
-      .bind(userId),
+      .select({
+        id: schoolVerifications.id,
+        region_code: schoolVerifications.regionCode,
+        school_id: schoolVerifications.schoolId,
+        method: schoolVerifications.method,
+        verified_at: schoolVerifications.verifiedAt,
+        last_reverified_at: schoolVerifications.lastReverifiedAt,
+        expires_at: schoolVerifications.expiresAt,
+        is_active: schoolVerifications.isActive,
+      })
+      .from(schoolVerifications)
+      .where(eq(schoolVerifications.userId, userId))
+      .orderBy(schoolVerifications.regionCode, schoolVerifications.id),
   ];
-  const clientAt = opts.clientId
-    ? statements.push(db.prepare('SELECT id, is_active, consent_document FROM clients WHERE id = ?1').bind(opts.clientId)) - 1
-    : -1;
+  const clientColumns = { id: clients.id, is_active: clients.isActive, consent_document: clients.consentDocument };
+  const clientAt = opts.clientId ? statements.push(db.select(clientColumns).from(clients).where(eq(clients.id, opts.clientId))) - 1 : -1;
   const clientsAt = opts.allClients
-    ? statements.push(db.prepare("SELECT id, is_active, consent_document FROM clients WHERE id IN ('unibooks', 'unicou')")) - 1
+    ? statements.push(
+        db
+          .select(clientColumns)
+          .from(clients)
+          .where(inArray(clients.id, ['unibooks', 'unicou'])),
+      ) - 1
     : -1;
   const productsAt = opts.recipients
-    ? statements.push(db.prepare('SELECT client_id FROM user_products WHERE user_id = ?1').bind(userId)) - 1
+    ? statements.push(db.select({ client_id: userProducts.clientId }).from(userProducts).where(eq(userProducts.userId, userId))) - 1
     : -1;
   return {
     statements,
     parse(results) {
-      const rows = <T>(i: number) => (results[i]?.results ?? []) as T[];
+      const rows = <T>(i: number) => (results[i] ?? []) as T[];
       return {
         at,
         userId,
@@ -188,7 +258,7 @@ export function standingStatements(
 /** One round trip. */
 export async function readStandingRaw(env: Env, userId: string, opts: StandingOptions = {}): Promise<StandingRaw> {
   const { statements, parse } = standingStatements(env, userId, now(), opts);
-  return parse(await env.UNIAUTH_DB.batch(statements));
+  return parse(await runBatch(createDb(env.UNIAUTH_DB), statements));
 }
 
 const RANK: Record<Restriction['kind'], number> = { ban: 0, suspension: 1, security_lock: 2 };

@@ -1,3 +1,5 @@
+import { and, eq, sql } from 'drizzle-orm';
+import { createDb, userIdentities, users, type Statement } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -26,7 +28,7 @@ export interface IdSignInInput {
   /** Hosted page only: leave a `passkey_required` account for the second step instead of refusing it. */
   deferSecondFactor?: boolean | undefined;
   /** Hosted page: sign-in writes are collected here for the caller's batch (see `completeSignIn`). */
-  pending?: D1PreparedStatement[] | undefined;
+  pending?: Statement[] | undefined;
 }
 
 export interface Verified {
@@ -66,18 +68,38 @@ export async function verifyCredential(
 }
 
 async function identityOwner(env: Env, provider: Provider, sub: string): Promise<string | null> {
-  const row = await env.UNIAUTH_DB.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
-    .bind(provider, sub)
-    .first<{ user_id: string }>();
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({ user_id: userIdentities.userId })
+    .from(userIdentities)
+    .where(and(eq(userIdentities.provider, provider), eq(userIdentities.subject, sub)))
+    .get();
   return row?.user_id ?? null;
 }
 
 async function linkIdentity(env: Env, userId: string, provider: Provider, v: Verified): Promise<void> {
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(provider, v.sub, userId, v.email, v.emailVerified ? 1 : 0, now(), now())
+  await createDb(env.UNIAUTH_DB)
+    .insert(userIdentities)
+    .values({
+      provider,
+      subject: v.sub,
+      userId,
+      email: v.email,
+      emailVerified: v.emailVerified ? 1 : 0,
+      createdAt: now(),
+      lastUsedAt: now(),
+    })
     .run();
+}
+
+/** The subject of the user's identity at `provider`, if any (one per provider: ux_identity_user_provider). */
+async function subjectOf(env: Env, userId: string, provider: Provider): Promise<{ subject: string } | null> {
+  return (
+    (await createDb(env.UNIAUTH_DB)
+      .select({ subject: userIdentities.subject })
+      .from(userIdentities)
+      .where(and(eq(userIdentities.userId, userId), eq(userIdentities.provider, provider)))
+      .get()) ?? null
+  );
 }
 
 export function maskEmail(email: string): string {
@@ -86,9 +108,11 @@ export function maskEmail(email: string): string {
 }
 
 async function methodsOf(env: Env, user: UserRow): Promise<string[]> {
-  const { results } = await env.UNIAUTH_DB.prepare('SELECT provider FROM user_identities WHERE user_id = ?')
-    .bind(user.id)
-    .all<{ provider: string }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({ provider: userIdentities.provider })
+    .from(userIdentities)
+    .where(eq(userIdentities.userId, user.id))
+    .all();
   return [...(user.password_hash ? ['password'] : []), ...results.map((r) => r.provider)];
 }
 
@@ -115,8 +139,10 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
       deferSecondFactor: input.deferSecondFactor,
       pending: input.pending,
     });
-    await env.UNIAUTH_DB.prepare('UPDATE user_identities SET last_used_at = ? WHERE provider = ? AND subject = ?')
-      .bind(now(), input.provider, v.sub)
+    await createDb(env.UNIAUTH_DB)
+      .update(userIdentities)
+      .set({ lastUsedAt: now() })
+      .where(and(eq(userIdentities.provider, input.provider), eq(userIdentities.subject, v.sub)))
       .run();
     return { user, created: false };
   }
@@ -125,9 +151,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
   const existing = await findLiveByEmail(env, v.email);
 
   if (existing) {
-    const same = await env.UNIAUTH_DB.prepare('SELECT subject FROM user_identities WHERE user_id = ? AND provider = ?')
-      .bind(existing.id, input.provider)
-      .first<{ subject: string }>();
+    const same = await subjectOf(env, existing.id, input.provider);
     if (same) {
       const rebindToken = randomToken();
       await env.UNIAUTH_KV.put(
@@ -144,10 +168,10 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
       });
     }
     if (existing.email_verified_at === null) {
-      await env.UNIAUTH_DB.prepare(
-        'UPDATE users SET password_hash = NULL, email_verified_at = ?, activated_at = COALESCE(activated_at, ?), updated_at = ? WHERE id = ?',
-      )
-        .bind(now(), now(), now(), existing.id)
+      await createDb(env.UNIAUTH_DB)
+        .update(users)
+        .set({ passwordHash: null, emailVerifiedAt: now(), activatedAt: sql`COALESCE(${users.activatedAt}, ${now()})`, updatedAt: now() })
+        .where(eq(users.id, existing.id))
         .run();
       await invalidateAllSessions(env, existing.id);
     }
@@ -196,7 +220,7 @@ export async function rebind(
     ip?: string | undefined;
     clientId?: string | undefined;
     deferSecondFactor?: boolean | undefined;
-    pending?: D1PreparedStatement[] | undefined;
+    pending?: Statement[] | undefined;
   },
 ): Promise<UserRow> {
   await ipLimit(env, input.ip);
@@ -207,9 +231,7 @@ export async function rebind(
   await keyLimit(env, `rebind:${grant.userId}`);
 
   const user = await findById(env, grant.userId);
-  const current = await env.UNIAUTH_DB.prepare('SELECT subject FROM user_identities WHERE user_id = ? AND provider = ?')
-    .bind(grant.userId, grant.provider)
-    .first<{ subject: string }>();
+  const current = await subjectOf(env, grant.userId, grant.provider);
   // The account changed since the token was made (binding moved or removed): start over.
   if (!user || user.deleted_at !== null || !current || current.subject === grant.sub) throw new AppError('auth.errRebindTokenInvalid');
 
@@ -229,11 +251,18 @@ export async function rebind(
   if (!proven) throw new AppError('auth.errInvalidCredentials');
 
   if ((await identityOwner(env, grant.provider, grant.sub)) !== null) throw new AppError('auth.errIdentityTaken');
-  await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ? AND provider = ?').bind(user.id, grant.provider),
-    env.UNIAUTH_DB.prepare(
-      'INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at, last_used_at) VALUES (?, ?, ?, ?, 1, ?, ?)',
-    ).bind(grant.provider, grant.sub, user.id, (JSON.parse(raw) as { email: string }).email, now(), now()),
+  const db = createDb(env.UNIAUTH_DB);
+  await db.batch([
+    db.delete(userIdentities).where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, grant.provider))),
+    db.insert(userIdentities).values({
+      provider: grant.provider,
+      subject: grant.sub,
+      userId: user.id,
+      email: (JSON.parse(raw) as { email: string }).email,
+      emailVerified: 1,
+      createdAt: now(),
+      lastUsedAt: now(),
+    }),
   ]);
   await env.UNIAUTH_KV.delete(key);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.rebind', detail: { provider: grant.provider } });

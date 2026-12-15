@@ -1,3 +1,5 @@
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import { authSessions, createDb, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
@@ -22,8 +24,24 @@ export interface UserRow {
   deleted_at: number | null;
 }
 
-const COLUMNS =
-  'id, email, email_verified_at, password_hash, username, display_name, given_name, family_name, avatar_url, locale, is_active, passkey_required, token_version, updated_at, deleted_at';
+/** The columns every UserRow read selects, under their SQL names (the shape the rest of the code reads). */
+export const userColumns = {
+  id: users.id,
+  email: users.email,
+  email_verified_at: users.emailVerifiedAt,
+  password_hash: users.passwordHash,
+  username: users.username,
+  display_name: users.displayName,
+  given_name: users.givenName,
+  family_name: users.familyName,
+  avatar_url: users.avatarUrl,
+  locale: users.locale,
+  is_active: users.isActive,
+  passkey_required: users.passkeyRequired,
+  token_version: users.tokenVersion,
+  updated_at: users.updatedAt,
+  deleted_at: users.deletedAt,
+};
 
 export function toAuthUser(u: UserRow): AuthUser {
   return {
@@ -45,15 +63,23 @@ export function toAuthUser(u: UserRow): AuthUser {
 
 /** Live accounts only: a deleted row keeps its id for the products' foreign keys but is never "found" by e-mail. */
 export async function findLiveByEmail(env: Env, email: string): Promise<UserRow | null> {
-  return env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM users WHERE email = ? AND deleted_at IS NULL`).bind(email).first<UserRow>();
+  const db = createDb(env.UNIAUTH_DB);
+  return (
+    (await db
+      .select(userColumns)
+      .from(users)
+      .where(and(eq(users.email, email), isNull(users.deletedAt)))
+      .get()) ?? null
+  );
 }
 
-export function findByIdStatement(env: Env, id: string): D1PreparedStatement {
-  return env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM users WHERE id = ?`).bind(id);
+/** The account read by id, for a `db.batch`; its result is the row or undefined. */
+export function findByIdStatement(env: Env, id: string) {
+  return createDb(env.UNIAUTH_DB).select(userColumns).from(users).where(eq(users.id, id));
 }
 
 export async function findById(env: Env, id: string): Promise<UserRow | null> {
-  return findByIdStatement(env, id).first<UserRow>();
+  return (await findByIdStatement(env, id).get()) ?? null;
 }
 
 export async function requireLiveUser(env: Env, id: string): Promise<UserRow> {
@@ -64,15 +90,17 @@ export async function requireLiveUser(env: Env, id: string): Promise<UserRow> {
 }
 
 /** The upsert behind `touchProduct`, for a `db.batch`; its row is `{ first_seen_at }`, and "new to the product" means it equals `at`. */
-export function touchProductStatement(env: Env, userId: string, clientId: string, at: number): D1PreparedStatement {
-  return env.UNIAUTH_DB.prepare(
-    'INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, client_id) DO UPDATE SET last_seen_at = excluded.last_seen_at RETURNING first_seen_at',
-  ).bind(userId, clientId, at, at);
+export function touchProductStatement(env: Env, userId: string, clientId: string, at: number) {
+  return createDb(env.UNIAUTH_DB)
+    .insert(userProducts)
+    .values({ userId, clientId, firstSeenAt: at, lastSeenAt: at })
+    .onConflictDoUpdate({ target: [userProducts.userId, userProducts.clientId], set: { lastSeenAt: sql`excluded.last_seen_at` } })
+    .returning({ first_seen_at: userProducts.firstSeenAt });
 }
 
 export async function touchProduct(env: Env, userId: string, clientId: string, at: number): Promise<boolean> {
-  const inserted = await touchProductStatement(env, userId, clientId, at).first<{ first_seen_at: number }>();
-  return inserted?.first_seen_at === at;
+  const inserted = await touchProductStatement(env, userId, clientId, at).get();
+  return inserted.first_seen_at === at;
 }
 
 export async function createUser(
@@ -88,20 +116,19 @@ export async function createUser(
 ): Promise<UserRow> {
   const id = uuidv7();
   const at = Date.now();
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO users (id, email, email_verified_at, password_hash, display_name, avatar_url, locale, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(
+  await createDb(env.UNIAUTH_DB)
+    .insert(users)
+    .values({
       id,
-      u.email,
-      u.emailVerified ? at : null,
-      u.passwordHash ?? null,
-      u.displayName.slice(0, 50) || 'User',
-      u.avatarUrl ?? null,
-      u.locale,
-      at,
-      at,
-    )
+      email: u.email,
+      emailVerifiedAt: u.emailVerified ? at : null,
+      passwordHash: u.passwordHash ?? null,
+      displayName: u.displayName.slice(0, 50) || 'User',
+      avatarUrl: u.avatarUrl ?? null,
+      locale: u.locale,
+      createdAt: at,
+      updatedAt: at,
+    })
     .run();
   return (await findById(env, id)) as UserRow;
 }
@@ -109,8 +136,15 @@ export async function createUser(
 /** Sign every browser out of UniAuth and make every product refuse its next refresh: password change, takeover protection. */
 export async function invalidateAllSessions(env: Env, userId: string): Promise<void> {
   const at = Date.now();
-  await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare('UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE id = ?').bind(at, userId),
-    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, userId),
+  const db = createDb(env.UNIAUTH_DB);
+  await db.batch([
+    db
+      .update(users)
+      .set({ tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
+      .where(eq(users.id, userId)),
+    db
+      .update(authSessions)
+      .set({ revokedAt: at })
+      .where(and(eq(authSessions.userId, userId), isNull(authSessions.revokedAt))),
   ]);
 }

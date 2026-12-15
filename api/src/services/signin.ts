@@ -1,3 +1,5 @@
+import { eq } from 'drizzle-orm';
+import { createDb, runBatch, users, type Statement } from '../db';
 import type { Env } from '../env';
 import { dummyVerify, hashPassword, needsRehash, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -18,13 +20,13 @@ export interface PasswordLoginInput {
   clientId?: string | undefined;
   deferSecondFactor?: boolean | undefined;
   /** Hosted page: collect the sign-in writes here instead of running them, so the caller can batch them with the session insert. */
-  pending?: D1PreparedStatement[] | undefined;
+  pending?: Statement[] | undefined;
 }
 
 /** Run the sign-in writes as one batch (one round trip), or hand them to the caller's batch. A failing audit insert fails the sign-in. */
-async function writeSignIn(env: Env, statements: D1PreparedStatement[], pending: D1PreparedStatement[] | undefined): Promise<void> {
+async function writeSignIn(env: Env, statements: Statement[], pending: Statement[] | undefined): Promise<void> {
   if (pending) pending.push(...statements);
-  else await env.UNIAUTH_DB.batch(statements);
+  else await runBatch(createDb(env.UNIAUTH_DB), statements);
 }
 
 /** The shared checks and bookkeeping of every successful sign-in, whatever the method. */
@@ -36,7 +38,7 @@ export async function completeSignIn(
     ip?: string | undefined;
     clientId?: string | undefined;
     deferSecondFactor?: boolean | undefined;
-    pending?: D1PreparedStatement[] | undefined;
+    pending?: Statement[] | undefined;
   },
 ): Promise<void> {
   await refuseIfRestricted(env, user);
@@ -49,15 +51,17 @@ export async function completeSignIn(
   await writeSignIn(
     env,
     [
-      env.UNIAUTH_DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id),
-      await auditStatement(env, {
-        actorId: user.id,
-        actorKind: 'user',
-        ...(meta.clientId ? { clientId: meta.clientId } : {}),
-        action: 'auth.login',
-        ...(meta.ip ? { ip: meta.ip } : {}),
-        detail: { method },
-      }),
+      createDb(env.UNIAUTH_DB).update(users).set({ lastLoginAt: now() }).where(eq(users.id, user.id)),
+      (
+        await auditStatement(env, {
+          actorId: user.id,
+          actorKind: 'user',
+          ...(meta.clientId ? { clientId: meta.clientId } : {}),
+          action: 'auth.login',
+          ...(meta.ip ? { ip: meta.ip } : {}),
+          detail: { method },
+        })
+      ).statement,
     ],
     meta.pending,
   );
@@ -68,19 +72,21 @@ export async function recordSignIn(
   env: Env,
   user: UserRow,
   amr: Amr[],
-  meta: { ip?: string | undefined; pending?: D1PreparedStatement[] | undefined },
+  meta: { ip?: string | undefined; pending?: Statement[] | undefined },
 ): Promise<void> {
   await writeSignIn(
     env,
     [
-      env.UNIAUTH_DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id),
-      await auditStatement(env, {
-        actorId: user.id,
-        actorKind: 'user',
-        action: 'auth.login',
-        ...(meta.ip ? { ip: meta.ip } : {}),
-        detail: { method: amr.join('+') },
-      }),
+      createDb(env.UNIAUTH_DB).update(users).set({ lastLoginAt: now() }).where(eq(users.id, user.id)),
+      (
+        await auditStatement(env, {
+          actorId: user.id,
+          actorKind: 'user',
+          action: 'auth.login',
+          ...(meta.ip ? { ip: meta.ip } : {}),
+          detail: { method: amr.join('+') },
+        })
+      ).statement,
     ],
     meta.pending,
   );
@@ -124,8 +130,10 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
     pending: input.pending,
   });
   if (user.password_hash && needsRehash(user.password_hash)) {
-    await env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
-      .bind(await hashPassword(input.password), user.id)
+    await createDb(env.UNIAUTH_DB)
+      .update(users)
+      .set({ passwordHash: await hashPassword(input.password) })
+      .where(eq(users.id, user.id))
       .run();
   }
   return user;
