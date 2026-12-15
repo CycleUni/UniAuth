@@ -4,6 +4,26 @@
  * `ackMerge`; UniAuth only then moves identities, passkeys, consents and product marks, and retires the other account.
  * First version: at most one product may know either account (no cross-product commit to coordinate).
  */
+import { and, eq, gt, inArray, isNull, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
+import {
+  accountSanctions,
+  authSessions,
+  createDb,
+  maybeRow,
+  mergeRequests,
+  oneTimeTokens,
+  outer,
+  passkeys,
+  runBatch,
+  schoolVerifications,
+  studentIdRequests,
+  userConsents,
+  userIdentities,
+  userProducts,
+  userSchools,
+  users,
+} from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -18,8 +38,11 @@ import { deleteRequestImage } from './school-verification';
 import { productsWithRoles, staffPurgeStatements } from './staff';
 import { requireLiveUser } from './users';
 
-/** A sanction row that is in force at ?1 (not lifted, not yet ended). */
-const IN_FORCE = '(s.lifted_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > ?1))';
+/** A sanction row that is in force at `at` (not lifted, not yet ended). */
+const inForce = (s: { liftedAt: AnyColumn; expiresAt: AnyColumn }, at: number): SQL =>
+  and(isNull(s.liftedAt), or(isNull(s.expiresAt), gt(s.expiresAt, at))) as SQL;
+/** `account_sanctions AS s`, for the raw subqueries over the alias `s` (an alias in a sql template renders its name only). */
+const sanctionsAsS = sql`${accountSanctions} AS ${sql.identifier('s')}`;
 const TOKEN_TTL = 10 * MINUTE;
 export const REQUEST_TTL = HOUR;
 const key = async (token: string) => `merge:${await sha256Hex(token)}`;
@@ -32,11 +55,10 @@ export async function issueMergeToken(env: Env, toUserId: string, fromUserId: st
 }
 
 const productsOf = async (env: Env, ids: string[]): Promise<string[]> => {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT DISTINCT client_id FROM user_products WHERE user_id IN (${ids.map(() => '?').join(',')})`,
-  )
-    .bind(...ids)
-    .all<{ client_id: string }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .selectDistinct({ client_id: userProducts.clientId })
+    .from(userProducts)
+    .where(inArray(userProducts.userId, ids));
   return results.map((r) => r.client_id);
 };
 
@@ -52,24 +74,38 @@ export async function requestMerge(
   if (grant.toUserId !== session.userId) throw new AppError('auth.errTokenInvalid');
   await env.UNIAUTH_KV.delete(await key(mergeToken));
   const to = await requireLiveUser(env, grant.toUserId);
-  const from = await env.UNIAUTH_DB.prepare(
-    `SELECT id, is_active, deleted_at, passkey_required,
-            (SELECT COUNT(*) FROM account_sanctions s WHERE s.user_id = users.id AND ${IN_FORCE}) AS sanctions
-       FROM users WHERE id = ?2`,
-  )
-    .bind(now(), grant.fromUserId)
-    .first<{ id: string; is_active: number; deleted_at: number | null; passkey_required: number; sanctions: number }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const s = alias(accountSanctions, 's');
+  const from = maybeRow(
+    await db
+      .select({
+        id: users.id,
+        is_active: users.isActive,
+        deleted_at: users.deletedAt,
+        passkey_required: users.passkeyRequired,
+        sanctions: sql<number>`(SELECT COUNT(*) FROM ${sanctionsAsS} WHERE ${s.userId} = ${outer(users.id)} AND ${inForce(s, now())})`,
+      })
+      .from(users)
+      .where(eq(users.id, grant.fromUserId))
+      .get(),
+  );
   if (!from || from.deleted_at !== null || from.id === to.id) throw new AppError('auth.errTokenInvalid');
   // A sanction must not be shed by merging the sanctioned account away: refuse (is_active = 0 already says so; the row count is the
   // second line, should the two ever disagree). A sanction that arrives while the request waits for a product is carried over in commit().
   if (from.is_active !== 1 || from.sanctions > 0) throw new AppError('auth.errAccountDisabled');
   // A passkey-protected account is not absorbed on the strength of a Google or Apple token alone.
   if (from.passkey_required === 1) throw new AppError('auth.errPasskeyNeeded');
-  const open = await env.UNIAUTH_DB.prepare(
-    "SELECT 1 AS x FROM merge_requests WHERE status = 'pending' AND (from_user_id IN (?, ?) OR to_user_id IN (?, ?)) AND created_at > ?",
-  )
-    .bind(from.id, to.id, from.id, to.id, now() - REQUEST_TTL)
-    .first();
+  const m = mergeRequests;
+  const pair = [from.id, to.id];
+  const open = maybeRow(
+    await db
+      .select({ x: sql`1` })
+      .from(m)
+      .where(
+        and(eq(m.status, 'pending'), or(inArray(m.fromUserId, pair), inArray(m.toUserId, pair)), gt(m.createdAt, now() - REQUEST_TTL)),
+      )
+      .get(),
+  );
   if (open) throw new AppError('common.errConflict', { merge: 'pending' });
 
   const products = await productsOf(env, [from.id, to.id]);
@@ -77,10 +113,17 @@ export async function requestMerge(
 
   const id = uuidv7();
   const at = now();
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO merge_requests (id, from_user_id, to_user_id, status, products, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(id, from.id, to.id, 'pending', JSON.stringify(products), at, at)
+  await db
+    .insert(mergeRequests)
+    .values({
+      id,
+      fromUserId: from.id,
+      toUserId: to.id,
+      status: 'pending',
+      products: JSON.stringify(products),
+      createdAt: at,
+      updatedAt: at,
+    })
     .run();
   if (products.length === 0) {
     await commit(env, id);
@@ -90,20 +133,28 @@ export async function requestMerge(
   return { requestId: id, status: 'pending' };
 }
 
-interface RequestRow {
-  id: string;
-  from_user_id: string;
-  to_user_id: string;
-  status: 'pending' | 'done' | 'failed';
-  products: string;
-  reason: string | null;
-  created_at: number;
-}
+const REQUEST = {
+  id: mergeRequests.id,
+  from_user_id: mergeRequests.fromUserId,
+  to_user_id: mergeRequests.toUserId,
+  status: mergeRequests.status,
+  products: mergeRequests.products,
+  reason: mergeRequests.reason,
+  created_at: mergeRequests.createdAt,
+};
+
+const loadRequest = async (env: Env, where: SQL | undefined) =>
+  maybeRow(await createDb(env.UNIAUTH_DB).select(REQUEST).from(mergeRequests).where(where).get());
+
+const failRequest = (env: Env, id: string, reason: string) =>
+  createDb(env.UNIAUTH_DB)
+    .update(mergeRequests)
+    .set({ status: 'failed', reason, updatedAt: now() })
+    .where(eq(mergeRequests.id, id))
+    .run();
 
 export async function getMergeRequest(env: Env, userId: string, id: string) {
-  const r = await env.UNIAUTH_DB.prepare('SELECT * FROM merge_requests WHERE id = ? AND to_user_id = ?')
-    .bind(id, userId)
-    .first<RequestRow>();
+  const r = await loadRequest(env, and(eq(mergeRequests.id, id), eq(mergeRequests.toUserId, userId)));
   if (!r) throw new AppError('common.errNotFound');
   const expired = r.status === 'pending' && now() - r.created_at > REQUEST_TTL;
   return { requestId: r.id, status: expired ? 'failed' : r.status, reason: expired ? 'timeout' : r.reason };
@@ -115,19 +166,15 @@ export async function ackMerge(
   clientId: string,
   input: { requestId: string; ok: boolean; reason?: string | undefined },
 ): Promise<{ status: string }> {
-  const r = await env.UNIAUTH_DB.prepare('SELECT * FROM merge_requests WHERE id = ?').bind(input.requestId).first<RequestRow>();
+  const r = await loadRequest(env, eq(mergeRequests.id, input.requestId));
   if (!r || !(JSON.parse(r.products) as string[]).includes(clientId)) throw new AppError('common.errNotFound');
   if (r.status !== 'pending') return { status: r.status };
   if (now() - r.created_at > REQUEST_TTL) {
-    await env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'failed', reason = 'timeout', updated_at = ? WHERE id = ?")
-      .bind(now(), r.id)
-      .run();
+    await failRequest(env, r.id, 'timeout');
     return { status: 'failed' };
   }
   if (!input.ok) {
-    await env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'failed', reason = ?, updated_at = ? WHERE id = ?")
-      .bind((input.reason ?? 'refused').slice(0, 200), now(), r.id)
-      .run();
+    await failRequest(env, r.id, (input.reason ?? 'refused').slice(0, 200));
     return { status: 'failed' };
   }
   await commit(env, r.id);
@@ -136,95 +183,146 @@ export async function ackMerge(
 
 /** Fold `from` into `to`, once: the request is marked done in the same transaction as the moves. */
 async function commit(env: Env, requestId: string): Promise<void> {
-  const r = await env.UNIAUTH_DB.prepare('SELECT * FROM merge_requests WHERE id = ?').bind(requestId).first<RequestRow>();
+  const r = await loadRequest(env, eq(mergeRequests.id, requestId));
   if (!r || r.status !== 'pending') return;
   const { from_user_id: from, to_user_id: to } = r;
   const at = now();
+  const db = createDb(env.UNIAUTH_DB);
+  const sir = studentIdRequests;
+  // A pending student-ID request of `from` in a region where `to` has one pending too: it is cancelled.
+  const pendingOfTo = sql`(SELECT ${sir.regionCode} FROM ${sir} WHERE ${sir.userId} = ${to} AND ${sir.status} = 'pending')`;
+  const doubled = and(eq(sir.userId, from), eq(sir.status, 'pending'), sql`${sir.regionCode} IN ${pendingOfTo}`);
   // Cancelled requests lose their photo; the keys are read first, the objects deleted after the batch (R2 is not in the transaction).
-  const doomed = await env.UNIAUTH_DB.prepare(
-    `SELECT id, image_key FROM student_id_requests WHERE user_id = ?1 AND status = 'pending'
-       AND region_code IN (SELECT region_code FROM student_id_requests WHERE user_id = ?2 AND status = 'pending')`,
-  )
-    .bind(from, to)
-    .all<{ id: string; image_key: string | null }>();
-  const hadSchoolData = await env.UNIAUTH_DB.prepare(
-    `SELECT (SELECT COUNT(*) FROM user_schools WHERE user_id = ?1) + (SELECT COUNT(*) FROM school_verifications WHERE user_id = ?1)
-       + (SELECT COUNT(*) FROM student_id_requests WHERE user_id = ?1) AS n`,
-  )
-    .bind(from)
-    .first<{ n: number }>();
+  const doomed = await db.select({ id: sir.id, image_key: sir.imageKey }).from(sir).where(doubled);
+  const countOf = (table: typeof userSchools | typeof schoolVerifications | typeof studentIdRequests) =>
+    sql`(SELECT COUNT(*) FROM ${table} WHERE ${table.userId} = ${from})`;
+  const hadSchoolData = maybeRow(
+    await db
+      .select({ n: sql<number>`${countOf(userSchools)} + ${countOf(schoolVerifications)} + ${countOf(studentIdRequests)}` })
+      .from(sql`(SELECT 1)`)
+      .get(),
+  );
   const staffProducts = await productsWithRoles(env, from);
-  await env.UNIAUTH_DB.batch([
+  const sv = schoolVerifications;
+  const live = and(eq(sv.isActive, 1), or(isNull(sv.expiresAt), gt(sv.expiresAt, at)));
+  const regionsOf = (userId: string, where?: SQL) =>
+    sql`(SELECT ${sv.regionCode} FROM ${sv} WHERE ${sv.userId} = ${userId}${where ? sql` AND ${where}` : sql``})`;
+  const fromPrompted = sql`(SELECT ${users.schoolPromptedAt} FROM ${users} WHERE ${users.id} = ${from})`;
+  const s = alias(accountSanctions, 's');
+  await runBatch(db, [
     // Staff roles are never moved to the surviving account: a merge must not hand privileges over (docs/07-admin-roles.md §8).
     ...staffPurgeStatements(env, from),
     // School data (docs/06-school-verification.md §9; order after UniBooks' merge): declared schools, then verifications (a live row beats
     // a dead one, otherwise the surviving account's wins), then student-ID requests (a second pending one in a region is cancelled).
-    env.UNIAUTH_DB.prepare(
-      'DELETE FROM user_schools WHERE user_id = ?1 AND region_code IN (SELECT region_code FROM user_schools WHERE user_id = ?2)',
-    ).bind(from, to),
-    env.UNIAUTH_DB.prepare('UPDATE user_schools SET user_id = ?2 WHERE user_id = ?1').bind(from, to),
-    env.UNIAUTH_DB.prepare(
-      `DELETE FROM school_verifications WHERE user_id = ?2 AND NOT (is_active = 1 AND (expires_at IS NULL OR expires_at > ?3))
-         AND region_code IN (SELECT region_code FROM school_verifications WHERE user_id = ?1 AND is_active = 1 AND (expires_at IS NULL OR expires_at > ?3))`,
-    ).bind(from, to, at),
-    env.UNIAUTH_DB.prepare(
-      'DELETE FROM school_verifications WHERE user_id = ?1 AND region_code IN (SELECT region_code FROM school_verifications WHERE user_id = ?2)',
-    ).bind(from, to),
-    env.UNIAUTH_DB.prepare('UPDATE school_verifications SET user_id = ?2 WHERE user_id = ?1').bind(from, to),
-    env.UNIAUTH_DB.prepare(
-      `UPDATE student_id_requests SET status = 'cancelled', image_key = NULL, updated_at = ?3
-       WHERE user_id = ?1 AND status = 'pending'
-         AND region_code IN (SELECT region_code FROM student_id_requests WHERE user_id = ?2 AND status = 'pending')`,
-    ).bind(from, to, at),
-    env.UNIAUTH_DB.prepare('UPDATE student_id_requests SET user_id = ?2 WHERE user_id = ?1').bind(from, to),
-    env.UNIAUTH_DB.prepare('UPDATE student_id_requests SET reviewed_by = ?2 WHERE reviewed_by = ?1').bind(from, to),
-    env.UNIAUTH_DB.prepare(
-      `UPDATE users SET school_prompted_at = CASE WHEN school_prompted_at IS NULL THEN (SELECT school_prompted_at FROM users WHERE id = ?1)
-         WHEN (SELECT school_prompted_at FROM users WHERE id = ?1) IS NULL THEN school_prompted_at
-         ELSE MIN(school_prompted_at, (SELECT school_prompted_at FROM users WHERE id = ?1)) END WHERE id = ?2`,
-    ).bind(from, to),
+    db
+      .delete(userSchools)
+      .where(
+        and(
+          eq(userSchools.userId, from),
+          sql`${userSchools.regionCode} IN (SELECT ${userSchools.regionCode} FROM ${userSchools} WHERE ${userSchools.userId} = ${to})`,
+        ),
+      ),
+    db.update(userSchools).set({ userId: to }).where(eq(userSchools.userId, from)),
+    db
+      .delete(schoolVerifications)
+      .where(and(eq(sv.userId, to), sql`NOT (${live})`, sql`${sv.regionCode} IN ${regionsOf(from, live)}`)),
+    db.delete(schoolVerifications).where(and(eq(sv.userId, from), sql`${sv.regionCode} IN ${regionsOf(to)}`)),
+    db.update(schoolVerifications).set({ userId: to }).where(eq(sv.userId, from)),
+    db.update(studentIdRequests).set({ status: 'cancelled', imageKey: null, updatedAt: at }).where(doubled),
+    db.update(studentIdRequests).set({ userId: to }).where(eq(sir.userId, from)),
+    db.update(studentIdRequests).set({ reviewedBy: to }).where(eq(sir.reviewedBy, from)),
+    db
+      .update(users)
+      .set({
+        schoolPromptedAt: sql`CASE WHEN ${users.schoolPromptedAt} IS NULL THEN ${fromPrompted}
+          WHEN ${fromPrompted} IS NULL THEN ${users.schoolPromptedAt}
+          ELSE MIN(${users.schoolPromptedAt}, ${fromPrompted}) END`,
+      })
+      .where(eq(users.id, to)),
     // One identity per provider per account: the surviving account keeps its own, takes the ones it lacks.
-    env.UNIAUTH_DB.prepare(
-      'UPDATE user_identities SET user_id = ? WHERE user_id = ? AND provider NOT IN (SELECT provider FROM user_identities WHERE user_id = ?)',
-    ).bind(to, from, to),
-    env.UNIAUTH_DB.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(from),
-    env.UNIAUTH_DB.prepare('UPDATE passkeys SET user_id = ? WHERE user_id = ?').bind(to, from),
-    env.UNIAUTH_DB.prepare(
-      'INSERT OR IGNORE INTO user_consents (user_id, document, version, accepted_at) SELECT ?, document, version, accepted_at FROM user_consents WHERE user_id = ?',
-    ).bind(to, from),
-    env.UNIAUTH_DB.prepare(
-      'INSERT OR IGNORE INTO user_products (user_id, client_id, first_seen_at, last_seen_at) SELECT ?, client_id, first_seen_at, last_seen_at FROM user_products WHERE user_id = ?',
-    ).bind(to, from),
-    env.UNIAUTH_DB.prepare(
-      "UPDATE users SET email = ?, email_verified_at = NULL, password_hash = NULL, username = NULL, display_name = 'Merged user', given_name = NULL, family_name = NULL, avatar_url = NULL, passkey_required = 0, is_active = 0, token_version = token_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?",
-    ).bind(`merged-${from}@deleted.invalid`, at, at, from),
-    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, from),
-    env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE user_id = ?').bind(from),
+    db
+      .update(userIdentities)
+      .set({ userId: to })
+      .where(
+        and(
+          eq(userIdentities.userId, from),
+          sql`${userIdentities.provider} NOT IN (SELECT ${userIdentities.provider} FROM ${userIdentities} WHERE ${userIdentities.userId} = ${to})`,
+        ),
+      ),
+    db.delete(userIdentities).where(eq(userIdentities.userId, from)),
+    db.update(passkeys).set({ userId: to }).where(eq(passkeys.userId, from)),
+    db
+      .insert(userConsents)
+      .select(sql`SELECT ${to}, document, version, accepted_at FROM user_consents WHERE user_id = ${from}`)
+      .onConflictDoNothing(),
+    db
+      .insert(userProducts)
+      .select(sql`SELECT ${to}, client_id, first_seen_at, last_seen_at FROM user_products WHERE user_id = ${from}`)
+      .onConflictDoNothing(),
+    db
+      .update(users)
+      .set({
+        email: `merged-${from}@deleted.invalid`,
+        emailVerifiedAt: null,
+        passwordHash: null,
+        username: null,
+        displayName: 'Merged user',
+        givenName: null,
+        familyName: null,
+        avatarUrl: null,
+        passkeyRequired: 0,
+        isActive: 0,
+        tokenVersion: sql`${users.tokenVersion} + 1`,
+        deletedAt: at,
+        updatedAt: at,
+      })
+      .where(eq(users.id, from)),
+    db
+      .update(authSessions)
+      .set({ revokedAt: at })
+      .where(and(eq(authSessions.userId, from), isNull(authSessions.revokedAt))),
+    db.delete(oneTimeTokens).where(eq(oneTimeTokens.userId, from)),
     // A sanction in force on the retired account moves to the surviving one (the person is the same): a ban, suspension or lock cannot be
     // shed by merging. Only reachable when it was imposed after the request was made (requestMerge refuses a sanctioned account);
     // lifted and ended ones stay behind as history. The surviving account is switched off like createSanction does.
-    env.UNIAUTH_DB.prepare(
-      `INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, expires_at, created_by, created_at)
-       SELECT 'merge-' || lower(hex(randomblob(8))), ?1, kind, reason_code, public_note, internal_note, appeal_url, starts_at, expires_at, created_by, ?3
-       FROM account_sanctions s WHERE s.user_id = ?2 AND ${IN_FORCE.replace('?1', '?3')}`,
-    ).bind(to, from, at),
-    env.UNIAUTH_DB.prepare(
-      `UPDATE users SET is_active = 0, token_version = token_version + 1, updated_at = ?2
-       WHERE id = ?1 AND is_active = 1 AND EXISTS (SELECT 1 FROM account_sanctions s WHERE s.user_id = ?1 AND ${IN_FORCE.replace('?1', '?2')})`,
-    ).bind(to, at),
-    env.UNIAUTH_DB.prepare(
-      'UPDATE auth_sessions SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id = ?1 AND is_active = 0)',
-    ).bind(to, at),
-    // standing_version too, explicitly: the resync event below must carry a version newer than any the products hold, even when nothing moved.
-    env.UNIAUTH_DB.prepare('UPDATE users SET updated_at = ?, standing_version = standing_version + 1 WHERE id = ?').bind(at, to),
-    // Last, in the same transaction: if any move fails the request stays pending and can be retried.
-    env.UNIAUTH_DB.prepare("UPDATE merge_requests SET status = 'done', updated_at = ? WHERE id = ? AND status = 'pending'").bind(
-      at,
-      requestId,
+    db.insert(accountSanctions).select(
+      sql`SELECT 'merge-' || lower(hex(randomblob(8))), ${to}, ${s.kind}, ${s.reasonCode}, ${s.publicNote}, ${s.internalNote},
+            ${s.appealUrl}, ${s.startsAt}, ${s.expiresAt}, ${s.createdBy}, NULL, NULL, NULL, ${at}, NULL
+          FROM ${sanctionsAsS} WHERE ${s.userId} = ${from} AND ${inForce(s, at)}`,
     ),
+    db
+      .update(users)
+      .set({ isActive: 0, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
+      .where(
+        and(
+          eq(users.id, to),
+          eq(users.isActive, 1),
+          sql`EXISTS (SELECT 1 FROM ${sanctionsAsS} WHERE ${s.userId} = ${to} AND ${inForce(s, at)})`,
+        ),
+      ),
+    db
+      .update(authSessions)
+      .set({ revokedAt: at })
+      .where(
+        and(
+          eq(authSessions.userId, to),
+          isNull(authSessions.revokedAt),
+          sql`EXISTS (SELECT 1 FROM ${users} WHERE ${users.id} = ${to} AND ${users.isActive} = 0)`,
+        ),
+      ),
+    // standing_version too, explicitly: the resync event below must carry a version newer than any the products hold, even when nothing moved.
+    db
+      .update(users)
+      .set({ updatedAt: at, standingVersion: sql`${users.standingVersion} + 1` })
+      .where(eq(users.id, to)),
+    // Last, in the same transaction: if any move fails the request stays pending and can be retried.
+    db
+      .update(mergeRequests)
+      .set({ status: 'done', updatedAt: at })
+      .where(and(eq(mergeRequests.id, requestId), eq(mergeRequests.status, 'pending'))),
   ]);
   await audit(env, { actorId: to, actorKind: 'user', action: 'account.merge', detail: { from, requestId } });
-  for (const d of doomed.results) await deleteRequestImage(env, d.id, d.image_key);
+  for (const d of doomed) await deleteRequestImage(env, d.id, d.image_key);
   for (const product of staffProducts) await publishEvent(env, { type: 'staff.changed', userId: from, product });
   // The products acked before this moved: tell them what the surviving account's school state is now (and its whole standing).
   if ((hadSchoolData?.n ?? 0) > 0) await republishSchoolState(env, to);

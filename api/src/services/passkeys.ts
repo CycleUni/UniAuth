@@ -12,6 +12,8 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { isoBase64URL, isoUint8Array } from '@simplewebauthn/server/helpers';
+import { and, asc, count, eq, ne, sql } from 'drizzle-orm';
+import { clients, createDb, maybeRow, passkeys, runBatch, userIdentities, users, type Statement } from '../db';
 import type { Env } from '../env';
 import { staffPasskeyEnforced } from '../lib/environment';
 import { randomToken, sha256Hex } from '../lib/crypto';
@@ -91,9 +93,13 @@ const rp = (env: Env) => ({ rpID: env.RP_ID, rpName: 'CycleUni' });
  */
 export async function allowedOrigins(env: Env, clientId?: string): Promise<string[]> {
   if (!clientId) return [env.SITE_ORIGIN];
-  const row = await env.UNIAUTH_DB.prepare('SELECT allowed_origins FROM clients WHERE id = ? AND is_active = 1')
-    .bind(clientId)
-    .first<{ allowed_origins: string }>();
+  const row = maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .select({ allowed_origins: clients.allowedOrigins })
+      .from(clients)
+      .where(and(eq(clients.id, clientId), sql`${clients.isActive} = 1`))
+      .get(),
+  );
   if (!row) throw new AppError('common.errForbidden');
   return [env.SITE_ORIGIN, ...(JSON.parse(row.allowed_origins) as string[])];
 }
@@ -131,15 +137,32 @@ interface PasskeyRow {
   created_at: number;
   last_used_at: number | null;
 }
-const PK = 'id, user_id, public_key, counter, transports, device_type, backed_up, aaguid, name, created_at, last_used_at';
+const PK = {
+  id: passkeys.id,
+  user_id: passkeys.userId,
+  public_key: passkeys.publicKey,
+  counter: passkeys.counter,
+  transports: passkeys.transports,
+  device_type: passkeys.deviceType,
+  backed_up: passkeys.backedUp,
+  aaguid: passkeys.aaguid,
+  name: passkeys.name,
+  created_at: passkeys.createdAt,
+  last_used_at: passkeys.lastUsedAt,
+};
+
+const ownPasskeys = (env: Env, userId: string): Promise<PasskeyRow[]> =>
+  createDb(env.UNIAUTH_DB).select(PK).from(passkeys).where(eq(passkeys.userId, userId));
 
 const transportsOf = (r: PasskeyRow) => (r.transports ? (JSON.parse(r.transports) as AuthenticatorTransportFuture[]) : undefined);
 type AuthenticatorTransportFuture = NonNullable<RegistrationResponseJSON['response']['transports']>[number];
 
 export async function listPasskeys(env: Env, userId: string) {
-  const { results } = await env.UNIAUTH_DB.prepare(`SELECT ${PK} FROM passkeys WHERE user_id = ? ORDER BY created_at`)
-    .bind(userId)
-    .all<PasskeyRow>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select(PK)
+    .from(passkeys)
+    .where(eq(passkeys.userId, userId))
+    .orderBy(asc(passkeys.createdAt));
   return results.map((r) => ({
     id: r.id,
     name: r.name,
@@ -161,7 +184,7 @@ export async function registrationOptions(env: Env, session: AuthSession) {
 export async function registrationOptionsFor(env: Env, userId: string, caller: Caller) {
   await resolveOrigin(env, caller);
   const user = await requireLiveUser(env, userId);
-  const own = (await env.UNIAUTH_DB.prepare(`SELECT ${PK} FROM passkeys WHERE user_id = ?`).bind(user.id).all<PasskeyRow>()).results;
+  const own = await ownPasskeys(env, user.id);
   if (own.length >= MAX_PASSKEYS) throw new AppError('auth.errPasskeyLimit');
   const { rpID, rpName } = rp(env);
   const options = await generateRegistrationOptions({
@@ -214,22 +237,21 @@ export async function verifyRegistrationFor(
   const name = (input.name?.trim() || (info.credentialDeviceType === 'multiDevice' ? 'Passkey (synced)' : 'Passkey')).slice(0, 60);
   const at = now();
   try {
-    await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare(
-        'INSERT INTO passkeys (id, user_id, public_key, counter, transports, device_type, backed_up, aaguid, name, rp_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      ).bind(
-        info.credential.id,
-        user.id,
-        isoBase64URL.fromBuffer(info.credential.publicKey),
-        info.credential.counter,
-        transports?.length ? JSON.stringify(transports) : null,
-        info.credentialDeviceType,
-        info.credentialBackedUp ? 1 : 0,
-        info.aaguid,
+    const db = createDb(env.UNIAUTH_DB);
+    await runBatch(db, [
+      db.insert(passkeys).values({
+        id: info.credential.id,
+        userId: user.id,
+        publicKey: isoBase64URL.fromBuffer(info.credential.publicKey),
+        counter: info.credential.counter,
+        transports: transports?.length ? JSON.stringify(transports) : null,
+        deviceType: info.credentialDeviceType,
+        backedUp: info.credentialBackedUp ? 1 : 0,
+        aaguid: info.aaguid,
         name,
-        rpID,
-        at,
-      ),
+        rpId: rpID,
+        createdAt: at,
+      }),
       // Staff (production): from the first passkey on the account requires it, and sessions made without one end (docs/08 D.2).
       enforcePasskeyStatement(env, user.id, at),
     ]);
@@ -262,7 +284,11 @@ export async function renamePasskey(env: Env, userId: string, id: string, rawNam
   const user = await requireLiveUser(env, userId);
   const name = rawName.trim().slice(0, 60);
   if (!name) throw new AppError('common.errValidation', { name: 'required' });
-  const res = await env.UNIAUTH_DB.prepare('UPDATE passkeys SET name = ? WHERE id = ? AND user_id = ?').bind(name, id, user.id).run();
+  const res = await createDb(env.UNIAUTH_DB)
+    .update(passkeys)
+    .set({ name })
+    .where(and(eq(passkeys.id, id), eq(passkeys.userId, user.id)))
+    .run();
   if (res.meta.changes === 0) throw new AppError('common.errNotFound');
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'passkey.renamed' });
   return { id, name };
@@ -270,23 +296,32 @@ export async function renamePasskey(env: Env, userId: string, id: string, rawNam
 
 export async function deletePasskeyFor(env: Env, userId: string, id: string): Promise<void> {
   const user = await requireLiveUser(env, userId);
-  const mine = await env.UNIAUTH_DB.prepare('SELECT id FROM passkeys WHERE id = ? AND user_id = ?').bind(id, user.id).first();
+  const db = createDb(env.UNIAUTH_DB);
+  const mine = maybeRow(
+    await db
+      .select({ id: passkeys.id })
+      .from(passkeys)
+      .where(and(eq(passkeys.id, id), eq(passkeys.userId, user.id)))
+      .get(),
+  );
   if (!mine) throw new AppError('common.errNotFound');
-  const [others, ids] = await Promise.all([
-    env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND id != ?').bind(user.id, id).first<{ n: number }>(),
-    env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM user_identities WHERE user_id = ?').bind(user.id).first<{ n: number }>(),
+  const [[others], [ids]] = await Promise.all([
+    db
+      .select({ n: count() })
+      .from(passkeys)
+      .where(and(eq(passkeys.userId, user.id), ne(passkeys.id, id))),
+    db.select({ n: count() }).from(userIdentities).where(eq(userIdentities.userId, user.id)),
   ]);
   // Production: the passkey of a staff member is what makes their powers count (docs/08 D.2): the last one stays.
   const staff = await holdsStaffRole(env, user.id);
   if (staff && staffPasskeyEnforced(env) && (others?.n ?? 0) === 0) throw new AppError('auth.errStaffPasskeyRequired');
   if ((others?.n ?? 0) + (ids?.n ?? 0) + (user.password_hash ? 1 : 0) === 0) throw new AppError('auth.errLastSignInMethod');
-  await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare('DELETE FROM passkeys WHERE id = ?').bind(id),
+  const statements: Statement[] = [
+    db.delete(passkeys).where(eq(passkeys.id, id)),
     // Without a passkey left the second step could never be answered: switch it off rather than lock the owner out.
-    ...((others?.n ?? 0) === 0
-      ? [env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 0, updated_at = ? WHERE id = ?').bind(now(), user.id)]
-      : []),
-  ]);
+    ...((others?.n ?? 0) === 0 ? [db.update(users).set({ passkeyRequired: 0, updatedAt: now() }).where(eq(users.id, user.id))] : []),
+  ];
+  await runBatch(db, statements);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'passkey.removed' });
   if (staff) await publishEvent(env, { type: 'standing.changed', userId: user.id, reason: 'passkey' });
 }
@@ -296,8 +331,10 @@ export async function setPasskeyRequired(env: Env, session: AuthSession, on: boo
   const user = await requireLiveUser(env, session.userId);
   if (on && (await listPasskeys(env, user.id)).length === 0) throw new AppError('auth.errPasskeyNeeded');
   if (!on && staffPasskeyEnforced(env) && (await holdsStaffRole(env, user.id))) throw new AppError('auth.errStaffPasskeyRequired');
-  await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = ?, updated_at = ? WHERE id = ?')
-    .bind(on ? 1 : 0, now(), user.id)
+  await createDb(env.UNIAUTH_DB)
+    .update(users)
+    .set({ passkeyRequired: on ? 1 : 0, updatedAt: now() })
+    .where(eq(users.id, user.id))
     .run();
   await audit(env, { actorId: user.id, actorKind: 'user', action: on ? 'passkey.required_on' : 'passkey.required_off' });
 }
@@ -317,7 +354,7 @@ async function checkAssertion(
   expectedOrigin: string,
   userId?: string,
 ): Promise<{ user: UserRow }> {
-  const row = await env.UNIAUTH_DB.prepare(`SELECT ${PK} FROM passkeys WHERE id = ?`).bind(response.id).first<PasskeyRow>();
+  const row = maybeRow(await createDb(env.UNIAUTH_DB).select(PK).from(passkeys).where(eq(passkeys.id, response.id)).get());
   if (!row || (userId !== undefined && row.user_id !== userId)) throw new AppError('auth.errPasskeyFailed');
   const user = await findById(env, row.user_id);
   if (!user || user.deleted_at !== null) throw new AppError('auth.errPasskeyFailed');
@@ -341,8 +378,10 @@ async function checkAssertion(
   } catch {
     throw new AppError('auth.errPasskeyFailed');
   }
-  await env.UNIAUTH_DB.prepare('UPDATE passkeys SET counter = ?, backed_up = ?, last_used_at = ? WHERE id = ?')
-    .bind(info.newCounter, info.credentialBackedUp ? 1 : 0, now(), row.id)
+  await createDb(env.UNIAUTH_DB)
+    .update(passkeys)
+    .set({ counter: info.newCounter, backedUp: info.credentialBackedUp ? 1 : 0, lastUsedAt: now() })
+    .where(eq(passkeys.id, row.id))
     .run();
   await refuseIfRestricted(env, user);
   return { user };
@@ -365,7 +404,7 @@ export async function loginWithPasskey(
 
 /** After a first factor for an account with `passkey_required`: the options limited to the account's own passkeys. */
 export async function beginSecondFactor(env: Env, user: UserRow, first: Amr) {
-  const own = (await env.UNIAUTH_DB.prepare(`SELECT ${PK} FROM passkeys WHERE user_id = ?`).bind(user.id).all<PasskeyRow>()).results;
+  const own = await ownPasskeys(env, user.id);
   if (own.length === 0) throw new AppError('auth.errSecondFactorRequired');
   const options = await generateAuthenticationOptions({
     rpID: env.RP_ID,

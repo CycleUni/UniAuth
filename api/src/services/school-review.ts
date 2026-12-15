@@ -2,6 +2,9 @@
  * Student-ID review, revocation, housekeeping and deletion of school data (docs/06-school-verification.md §5, §7).
  * Everything here is for platform administrators or the daily cron; products only see the results through events and `getSchoolStatus`.
  */
+import { and, count, desc, eq, exists, inArray, isNotNull, lt, ne, notExists, notLike, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
+import { createDb, maybeRow, outer, runBatch, schoolVerifications, studentIdRequests, users, userSchools, type Statement } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { DAY, now } from '../lib/time';
@@ -9,7 +12,7 @@ import { resolveMailLang } from '../mail/locales';
 import { audit } from './audit';
 import { publishEvent, publishPiiCleared } from './events';
 import { getSchool } from './schools';
-import { deleteRequestImage, schoolDisplayName, verificationExpiry, type RequestRow } from './school-verification';
+import { deleteRequestImage, REQUEST_COLUMNS, schoolDisplayName, verificationExpiry, type RequestRow } from './school-verification';
 import { regionAllowed } from './staff';
 import { findById } from './users';
 
@@ -32,14 +35,10 @@ const ORPHAN_PAGE = 200;
  * for outside the scope is refused (403); a single object outside it does not exist for them (404, no hint that it is there).
  */
 export type Regions = string[] | null;
-const inList = (col: string, regions: string[]) => ({ sql: `${col} IN (${regions.map(() => '?').join(',')})`, binds: regions });
-function scopeFilter(regions: Regions, col: string, asked: string | undefined, where: string[], binds: (string | number)[]): void {
+const inRegions = (col: AnyColumn, regions: Regions): SQL | undefined => (regions === null ? undefined : inArray(col, regions));
+function scopeFilter(regions: Regions, col: AnyColumn, asked: string | undefined, where: (SQL | undefined)[]): void {
   if (asked && !regionAllowed(regions, asked.toUpperCase())) throw new AppError('admin.errRegionForbidden');
-  if (regions !== null) {
-    const f = inList(col, regions);
-    where.push(f.sql);
-    binds.push(...f.binds);
-  }
+  where.push(inRegions(col, regions));
 }
 const requireInScope = (regions: Regions, regionCode: string): void => {
   if (!regionAllowed(regions, regionCode)) throw new AppError('common.errNotFound');
@@ -58,53 +57,43 @@ export interface ListRequestsInput {
 const STATUSES = ['pending', 'approved', 'rejected', 'cancelled'];
 
 export async function listStudentIdRequests(env: Env, input: ListRequestsInput, regions: Regions) {
-  const where: string[] = [];
-  const binds: (string | number)[] = [];
+  const db = createDb(env.UNIAUTH_DB);
+  const r = studentIdRequests;
+  const where: (SQL | undefined)[] = [];
   if (input.status !== undefined) {
     if (!STATUSES.includes(input.status)) throw new AppError('common.errValidation', { status: 'invalid' });
-    where.push('r.status = ?');
-    binds.push(input.status);
+    where.push(eq(r.status, input.status as RequestRow['status']));
   }
-  if (input.region) {
-    where.push('r.region_code = ?');
-    binds.push(input.region.toUpperCase());
-  }
-  scopeFilter(regions, 'r.region_code', input.region, where, binds);
-  if (input.school) {
-    where.push('r.school_id = ?');
-    binds.push(input.school);
-  }
-  if (input.before !== undefined) {
-    where.push('r.created_at < ?');
-    binds.push(input.before);
-  }
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT r.id, r.region_code, r.school_id, r.student_number, r.status, r.reject_reason, r.created_at, r.updated_at, r.reviewed_at,
-            r.reviewed_by, r.image_key IS NOT NULL AS has_image, u.id AS user_id, u.email, u.display_name
-     FROM student_id_requests r JOIN users u ON u.id = r.user_id
-     ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY r.created_at DESC, r.id DESC LIMIT ?`,
-  )
-    .bind(...binds, clamp(input.limit, 50, 100))
-    .all<{
-      id: string;
-      region_code: string;
-      school_id: string;
-      student_number: string;
-      status: string;
-      reject_reason: string;
-      created_at: number;
-      updated_at: number;
-      reviewed_at: number | null;
-      reviewed_by: string | null;
-      has_image: number;
-      user_id: string;
-      email: string;
-      display_name: string;
-    }>();
-  const pf = regions === null ? { sql: '1', binds: [] as string[] } : inList('region_code', regions);
-  const pending = await env.UNIAUTH_DB.prepare(`SELECT COUNT(*) AS n FROM student_id_requests WHERE status = 'pending' AND ${pf.sql}`)
-    .bind(...pf.binds)
-    .first<{ n: number }>();
+  if (input.region) where.push(eq(r.regionCode, input.region.toUpperCase()));
+  scopeFilter(regions, r.regionCode, input.region, where);
+  if (input.school) where.push(eq(r.schoolId, input.school));
+  if (input.before !== undefined) where.push(lt(r.createdAt, input.before));
+  const results = await db
+    .select({
+      id: r.id,
+      region_code: r.regionCode,
+      school_id: r.schoolId,
+      student_number: r.studentNumber,
+      status: r.status,
+      reject_reason: r.rejectReason,
+      created_at: r.createdAt,
+      updated_at: r.updatedAt,
+      reviewed_at: r.reviewedAt,
+      reviewed_by: r.reviewedBy,
+      has_image: sql<number>`${outer(r.imageKey)} IS NOT NULL`,
+      user_id: users.id,
+      email: users.email,
+      display_name: users.displayName,
+    })
+    .from(r)
+    .innerJoin(users, eq(users.id, r.userId))
+    .where(and(...where))
+    .orderBy(desc(r.createdAt), desc(r.id))
+    .limit(clamp(input.limit, 50, 100));
+  const [pending] = await db
+    .select({ n: count() })
+    .from(r)
+    .where(and(eq(r.status, 'pending'), inRegions(r.regionCode, regions)));
   return {
     pendingCount: pending?.n ?? 0,
     requests: results.map((r) => ({
@@ -125,7 +114,9 @@ export async function listStudentIdRequests(env: Env, input: ListRequestsInput, 
 }
 
 async function loadRequest(env: Env, id: string, regions: Regions): Promise<RequestRow> {
-  const row = await env.UNIAUTH_DB.prepare('SELECT * FROM student_id_requests WHERE id = ?').bind(id).first<RequestRow>();
+  const row = maybeRow(
+    await createDb(env.UNIAUTH_DB).select(REQUEST_COLUMNS).from(studentIdRequests).where(eq(studentIdRequests.id, id)).get(),
+  );
   if (!row) throw new AppError('common.errNotFound');
   requireInScope(regions, row.region_code);
   return row;
@@ -133,26 +124,39 @@ async function loadRequest(env: Env, id: string, regions: Regions): Promise<Requ
 
 export async function getStudentIdRequest(env: Env, id: string, regions: Regions) {
   const r = await loadRequest(env, id, regions);
+  const db = createDb(env.UNIAUTH_DB);
+  const q = studentIdRequests;
   const [user, declared, previous, others, school] = await Promise.all([
     findById(env, r.user_id),
-    env.UNIAUTH_DB.prepare('SELECT school_id FROM user_schools WHERE user_id = ? AND region_code = ?')
-      .bind(r.user_id, r.region_code)
-      .first<{ school_id: string }>(),
+    declaredSchool(env, r.user_id, r.region_code),
     // Only the reviewer's own regions: the same person's requests elsewhere are not theirs to see.
-    env.UNIAUTH_DB.prepare(
-      `SELECT id, status, student_number, reject_reason, school_id, created_at, reviewed_at FROM student_id_requests
-       WHERE user_id = ? AND id != ? ${regions === null ? '' : `AND ${inList('region_code', regions).sql}`} ORDER BY created_at DESC`,
-    )
-      .bind(r.user_id, r.id, ...(regions ?? []))
-      .all(),
+    db
+      .select({
+        id: q.id,
+        status: q.status,
+        student_number: q.studentNumber,
+        reject_reason: q.rejectReason,
+        school_id: q.schoolId,
+        created_at: q.createdAt,
+        reviewed_at: q.reviewedAt,
+      })
+      .from(q)
+      .where(and(eq(q.userId, r.user_id), ne(q.id, r.id), inRegions(q.regionCode, regions)))
+      .orderBy(desc(q.createdAt)),
     // Other accounts that filed the same number at the same school (re-use of one card).
-    env.UNIAUTH_DB.prepare(
-      `SELECT q.id, q.status, q.created_at, u.id AS user_id, u.email, u.display_name
-       FROM student_id_requests q JOIN users u ON u.id = q.user_id
-       WHERE q.school_id = ? AND q.student_number = ? AND q.user_id != ? ORDER BY q.created_at DESC`,
-    )
-      .bind(r.school_id, r.student_number, r.user_id)
-      .all(),
+    db
+      .select({
+        id: q.id,
+        status: q.status,
+        created_at: q.createdAt,
+        user_id: users.id,
+        email: users.email,
+        display_name: users.displayName,
+      })
+      .from(q)
+      .innerJoin(users, eq(users.id, q.userId))
+      .where(and(eq(q.schoolId, r.school_id), eq(q.studentNumber, r.student_number), ne(q.userId, r.user_id)))
+      .orderBy(desc(q.createdAt)),
     getSchool(env, r.school_id),
   ]);
   return {
@@ -174,8 +178,8 @@ export async function getStudentIdRequest(env: Env, id: string, regions: Regions
       displayName: user?.display_name ?? null,
       declaredSchoolId: declared?.school_id ?? null,
     },
-    previousRequests: previous.results,
-    otherAccountsSameStudentNumber: others.results,
+    previousRequests: previous,
+    otherAccountsSameStudentNumber: others,
   };
 }
 
@@ -189,6 +193,15 @@ export async function readStudentIdImage(env: Env, adminId: string, id: string, 
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.student_id_image_viewed', targetId: id });
   return obj;
 }
+
+const declaredSchool = async (env: Env, userId: string, regionCode: string) =>
+  maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .select({ school_id: userSchools.schoolId })
+      .from(userSchools)
+      .where(and(eq(userSchools.userId, userId), eq(userSchools.regionCode, regionCode)))
+      .get(),
+  );
 
 async function userMailTarget(env: Env, userId: string) {
   const user = await findById(env, userId);
@@ -231,46 +244,85 @@ async function sendSchoolNotice(
 export async function approveStudentIdRequest(env: Env, adminId: string, id: string, regions: Regions): Promise<void> {
   const r = await loadRequest(env, id, regions);
   if (r.status !== 'pending') throw new AppError('school.errAlreadyDecided');
-  const other = await env.UNIAUTH_DB.prepare(
-    "SELECT 1 AS x FROM student_id_requests WHERE school_id = ? AND student_number = ? AND status = 'approved' AND user_id != ?",
-  )
-    .bind(r.school_id, r.student_number, r.user_id)
-    .first();
+  const db = createDb(env.UNIAUTH_DB);
+  const q = studentIdRequests;
+  const other = maybeRow(
+    await db
+      .select({ x: sql`1` })
+      .from(q)
+      .where(and(eq(q.schoolId, r.school_id), eq(q.studentNumber, r.student_number), eq(q.status, 'approved'), ne(q.userId, r.user_id)))
+      .get(),
+  );
   if (other) throw new AppError('school.errStudentNumberTaken');
-  const declaredBefore = await env.UNIAUTH_DB.prepare('SELECT school_id FROM user_schools WHERE user_id = ? AND region_code = ?')
-    .bind(r.user_id, r.region_code)
-    .first<{ school_id: string }>();
+  const declaredBefore = await declaredSchool(env, r.user_id, r.region_code);
   const at = now();
-  const guard = "FROM student_id_requests WHERE id = ?1 AND status = 'approved' AND reviewed_at = ?2 AND reviewed_by = ?3";
-  let results;
+  const expires = verificationExpiry(at);
+  // The approved row, once this batch has marked it: the writes below copy from it, and do nothing if it was decided meanwhile.
+  const guard = sql`FROM student_id_requests WHERE id = ${id} AND status = 'approved' AND reviewed_at = ${at} AND reviewed_by = ${adminId}`;
+  const pendingRow = alias(studentIdRequests, 'pending_row');
+  let results: D1Result[];
   try {
-    results = await env.UNIAUTH_DB.batch([
+    results = (await runBatch(db, [
       // A renewal with the same number: the same person's earlier approval gives the number up (the unique index holds it for one row).
-      env.UNIAUTH_DB.prepare(
-        `UPDATE student_id_requests SET student_number = '${CLEARED_NUMBER_PREFIX}' || id
-         WHERE school_id = ?1 AND student_number = ?2 AND user_id = ?3 AND status = 'approved' AND id != ?4
-           AND EXISTS (SELECT 1 FROM student_id_requests WHERE id = ?4 AND status = 'pending')`,
-      ).bind(r.school_id, r.student_number, r.user_id, id),
-      env.UNIAUTH_DB.prepare(
-        "UPDATE student_id_requests SET status = 'approved', image_key = NULL, reviewed_by = ?3, reviewed_at = ?2, updated_at = ?2 WHERE id = ?1 AND status = 'pending'",
-      ).bind(id, at, adminId),
-      env.UNIAUTH_DB.prepare(
-        `INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, is_manual, verified_at, expires_at, is_active, created_at, updated_at)
-         SELECT 'sv-' || id, user_id, region_code, school_id, NULL, 'student_id', student_number, 1, ?2, ?4, 1, ?2, ?2 ${guard}
-         ON CONFLICT (user_id, region_code) DO UPDATE SET
-           school_id = excluded.school_id, edu_email = NULL, method = 'student_id', student_number = excluded.student_number, is_manual = 1,
-           verified_at = excluded.verified_at, last_reverified_at = NULL, expires_at = excluded.expires_at, is_active = 1,
-           revoked_at = NULL, revoked_by = NULL, revoked_reason = NULL, updated_at = excluded.updated_at`,
-      ).bind(id, at, adminId, verificationExpiry(at)),
-      env.UNIAUTH_DB.prepare(
-        `INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at)
-         SELECT user_id, region_code, school_id, ?2, ?2 ${guard}
-         ON CONFLICT (user_id, region_code) DO UPDATE SET school_id = excluded.school_id, updated_at = excluded.updated_at`,
-      ).bind(id, at, adminId),
-      env.UNIAUTH_DB.prepare(
-        `UPDATE users SET school_prompted_at = COALESCE(school_prompted_at, ?2) WHERE id = (SELECT user_id ${guard})`,
-      ).bind(id, at, adminId),
-    ]);
+      db
+        .update(q)
+        .set({ studentNumber: sql`${CLEARED_NUMBER_PREFIX} || ${q.id}` })
+        .where(
+          and(
+            eq(q.schoolId, r.school_id),
+            eq(q.studentNumber, r.student_number),
+            eq(q.userId, r.user_id),
+            eq(q.status, 'approved'),
+            ne(q.id, id),
+            exists(
+              db
+                .select({ x: sql`1` })
+                .from(pendingRow)
+                .where(and(eq(pendingRow.id, id), eq(pendingRow.status, 'pending'))),
+            ),
+          ),
+        ),
+      db
+        .update(q)
+        .set({ status: 'approved', imageKey: null, reviewedBy: adminId, reviewedAt: at, updatedAt: at })
+        .where(and(eq(q.id, id), eq(q.status, 'pending'))),
+      // Every column, in the table's order (drizzle's INSERT … SELECT lists them all).
+      db
+        .insert(schoolVerifications)
+        .select(
+          sql`SELECT 'sv-' || id, user_id, region_code, school_id, NULL, 'student_id', student_number, 1, ${at}, NULL, ${expires}, NULL,
+                1, NULL, NULL, NULL, ${at}, ${at} ${guard}`,
+        )
+        .onConflictDoUpdate({
+          target: [schoolVerifications.userId, schoolVerifications.regionCode],
+          set: {
+            schoolId: sql`excluded.school_id`,
+            eduEmail: null,
+            method: 'student_id',
+            studentNumber: sql`excluded.student_number`,
+            isManual: 1,
+            verifiedAt: sql`excluded.verified_at`,
+            lastReverifiedAt: null,
+            expiresAt: sql`excluded.expires_at`,
+            isActive: 1,
+            revokedAt: null,
+            revokedBy: null,
+            revokedReason: null,
+            updatedAt: sql`excluded.updated_at`,
+          },
+        }),
+      db
+        .insert(userSchools)
+        .select(sql`SELECT user_id, region_code, school_id, ${at}, ${at} ${guard}`)
+        .onConflictDoUpdate({
+          target: [userSchools.userId, userSchools.regionCode],
+          set: { schoolId: sql`excluded.school_id`, updatedAt: sql`excluded.updated_at` },
+        }),
+      db
+        .update(users)
+        .set({ schoolPromptedAt: sql`COALESCE(${users.schoolPromptedAt}, ${at})` })
+        .where(eq(users.id, sql`(SELECT user_id ${guard})`)),
+    ])) as D1Result[];
   } catch (e) {
     if (isUnique(e)) throw new AppError('school.errStudentNumberTaken');
     throw e;
@@ -309,10 +361,10 @@ export async function rejectStudentIdRequest(env: Env, adminId: string, id: stri
   const r = await loadRequest(env, id, regions);
   if (r.status !== 'pending') throw new AppError('school.errAlreadyDecided');
   const at = now();
-  const res = await env.UNIAUTH_DB.prepare(
-    "UPDATE student_id_requests SET status = 'rejected', reject_reason = ?, image_key = NULL, reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
-  )
-    .bind(reason, adminId, at, at, id)
+  const res = await createDb(env.UNIAUTH_DB)
+    .update(studentIdRequests)
+    .set({ status: 'rejected', rejectReason: reason, imageKey: null, reviewedBy: adminId, reviewedAt: at, updatedAt: at })
+    .where(and(eq(studentIdRequests.id, id), eq(studentIdRequests.status, 'pending')))
     .run();
   if (res.meta.changes === 0) throw new AppError('school.errAlreadyDecided');
   await deleteRequestImage(env, id, r.image_key);
@@ -348,37 +400,35 @@ export async function listSchoolVerifications(
   },
   regions: Regions,
 ) {
-  const where: string[] = [];
-  const binds: (string | number)[] = [];
-  if (input.user) {
-    where.push('v.user_id = ?');
-    binds.push(input.user);
-  }
-  if (input.region) {
-    where.push('v.region_code = ?');
-    binds.push(input.region.toUpperCase());
-  }
-  scopeFilter(regions, 'v.region_code', input.region, where, binds);
-  if (input.school) {
-    where.push('v.school_id = ?');
-    binds.push(input.school);
-  }
-  if (input.active === '0' || input.active === '1') {
-    where.push('v.is_active = ?');
-    binds.push(Number(input.active));
-  }
-  if (input.before !== undefined) {
-    where.push('v.created_at < ?');
-    binds.push(input.before);
-  }
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT v.id, v.user_id, v.region_code, v.school_id, v.method, v.verified_at, v.expires_at, v.is_active, v.revoked_at, v.revoked_reason,
-            v.created_at, u.email, u.display_name
-     FROM school_verifications v JOIN users u ON u.id = v.user_id
-     ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY v.created_at DESC, v.id DESC LIMIT ?`,
-  )
-    .bind(...binds, clamp(input.limit, 50, 100))
-    .all<Record<string, string | number | null>>();
+  const v = schoolVerifications;
+  const where: (SQL | undefined)[] = [];
+  if (input.user) where.push(eq(v.userId, input.user));
+  if (input.region) where.push(eq(v.regionCode, input.region.toUpperCase()));
+  scopeFilter(regions, v.regionCode, input.region, where);
+  if (input.school) where.push(eq(v.schoolId, input.school));
+  if (input.active === '0' || input.active === '1') where.push(eq(v.isActive, Number(input.active)));
+  if (input.before !== undefined) where.push(lt(v.createdAt, input.before));
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({
+      id: v.id,
+      user_id: v.userId,
+      region_code: v.regionCode,
+      school_id: v.schoolId,
+      method: v.method,
+      verified_at: v.verifiedAt,
+      expires_at: v.expiresAt,
+      is_active: v.isActive,
+      revoked_at: v.revokedAt,
+      revoked_reason: v.revokedReason,
+      created_at: v.createdAt,
+      email: users.email,
+      display_name: users.displayName,
+    })
+    .from(v)
+    .innerJoin(users, eq(users.id, v.userId))
+    .where(and(...where))
+    .orderBy(desc(v.createdAt), desc(v.id))
+    .limit(clamp(input.limit, 50, 100));
   return {
     verifications: results.map((v) => ({
       id: v.id,
@@ -397,22 +447,24 @@ export async function listSchoolVerifications(
 }
 
 export async function revokeSchoolVerification(env: Env, adminId: string, id: string, reason: string, regions: Regions): Promise<void> {
+  const db = createDb(env.UNIAUTH_DB);
+  const v = schoolVerifications;
   if (regions !== null) {
-    const own = await env.UNIAUTH_DB.prepare('SELECT region_code FROM school_verifications WHERE id = ?')
-      .bind(id)
-      .first<{ region_code: string }>();
+    const own = maybeRow(await db.select({ region_code: v.regionCode }).from(v).where(eq(v.id, id)).get());
     if (own) requireInScope(regions, own.region_code);
   }
   const at = now();
-  const row = await env.UNIAUTH_DB.prepare(
-    `UPDATE school_verifications SET is_active = 0, revoked_at = ?, revoked_by = ?, revoked_reason = ?, updated_at = ?
-     WHERE id = ? AND is_active = 1 RETURNING user_id, region_code, school_id`,
-  )
-    .bind(at, adminId, reason, at, id)
-    .first<{ user_id: string; region_code: string; school_id: string }>();
+  const row = maybeRow(
+    await db
+      .update(schoolVerifications)
+      .set({ isActive: 0, revokedAt: at, revokedBy: adminId, revokedReason: reason, updatedAt: at })
+      .where(and(eq(v.id, id), eq(v.isActive, 1)))
+      .returning({ user_id: v.userId, region_code: v.regionCode, school_id: v.schoolId })
+      .get(),
+  );
   if (!row) {
-    const exists = await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM school_verifications WHERE id = ?').bind(id).first();
-    throw new AppError(exists ? 'school.errNotVerified' : 'common.errNotFound');
+    const found = maybeRow(await db.select({ x: sql`1` }).from(v).where(eq(v.id, id)).get());
+    throw new AppError(found ? 'school.errNotVerified' : 'common.errNotFound');
   }
   await audit(env, {
     actorId: adminId,
@@ -434,20 +486,22 @@ export async function revokeSchoolVerification(env: Env, adminId: string, id: st
 // ── deletion ──
 
 /** Statements that remove a person's school data; part of the account-deletion batch (and of the stale-user cleanup). */
-export function schoolPurgeStatements(env: Env, userId: string): D1PreparedStatement[] {
+export function schoolPurgeStatements(env: Env, userId: string): Statement[] {
+  const db = createDb(env.UNIAUTH_DB);
   return [
-    env.UNIAUTH_DB.prepare('DELETE FROM student_id_requests WHERE user_id = ?').bind(userId),
-    env.UNIAUTH_DB.prepare('DELETE FROM school_verifications WHERE user_id = ?').bind(userId),
-    env.UNIAUTH_DB.prepare('DELETE FROM user_schools WHERE user_id = ?').bind(userId),
+    db.delete(studentIdRequests).where(eq(studentIdRequests.userId, userId)),
+    db.delete(schoolVerifications).where(eq(schoolVerifications.userId, userId)),
+    db.delete(userSchools).where(eq(userSchools.userId, userId)),
   ];
 }
 
 /** Photo keys on a person's rows (read BEFORE the rows are deleted; a moved request keeps the old owner's key prefix). */
 export async function studentIdKeysOf(env: Env, userId: string): Promise<string[]> {
-  const { results } = await env.UNIAUTH_DB.prepare('SELECT image_key FROM student_id_requests WHERE user_id = ? AND image_key IS NOT NULL')
-    .bind(userId)
-    .all<{ image_key: string }>();
-  return results.map((r) => r.image_key);
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({ image_key: studentIdRequests.imageKey })
+    .from(studentIdRequests)
+    .where(and(eq(studentIdRequests.userId, userId), isNotNull(studentIdRequests.imageKey)));
+  return results.flatMap((r) => (r.image_key === null ? [] : [r.image_key]));
 }
 
 /** After the rows are gone: delete the objects, by key and by the person's prefix. A failure is left to the orphan sweep. */
@@ -497,29 +551,29 @@ export async function schoolHousekeeping(env: Env, at: number = now()): Promise<
     reminded: 0,
   };
 
-  const stale = await env.UNIAUTH_DB.prepare(
-    "UPDATE student_id_requests SET status = 'cancelled', updated_at = ?1 WHERE status = 'pending' AND created_at < ?2 RETURNING id, image_key",
-  )
-    .bind(at, at - PENDING_MAX_AGE)
-    .all<{ id: string; image_key: string | null }>();
-  for (const r of stale.results) {
+  const db = createDb(env.UNIAUTH_DB);
+  const q = studentIdRequests;
+  const stale = await db
+    .update(q)
+    .set({ status: 'cancelled', updatedAt: at })
+    .where(and(eq(q.status, 'pending'), lt(q.createdAt, at - PENDING_MAX_AGE)))
+    .returning({ id: q.id, image_key: q.imageKey });
+  for (const r of stale) {
     // The key stays on the row until the object is gone, so a failed delete is retried below.
     if (r.image_key) await clearImage(env, r.id, r.image_key);
   }
-  report.expiredPending = stale.results.length;
+  report.expiredPending = stale.length;
 
-  const leftovers = await env.UNIAUTH_DB.prepare(
-    "SELECT id, image_key FROM student_id_requests WHERE status != 'pending' AND image_key IS NOT NULL LIMIT 100",
-  ).all<{
-    id: string;
-    image_key: string;
-  }>();
-  for (const r of leftovers.results) if (await clearImage(env, r.id, r.image_key)) report.retriedImages++;
+  const leftovers = await db
+    .select({ id: q.id, image_key: q.imageKey })
+    .from(q)
+    .where(and(ne(q.status, 'pending'), isNotNull(q.imageKey)))
+    .limit(100);
+  for (const r of leftovers) if (r.image_key !== null && (await clearImage(env, r.id, r.image_key))) report.retriedImages++;
 
-  const gone = await env.UNIAUTH_DB.prepare(
-    "DELETE FROM student_id_requests WHERE status IN ('rejected', 'cancelled') AND image_key IS NULL AND updated_at < ?",
-  )
-    .bind(at - DECIDED_ROW_RETENTION)
+  const gone = await db
+    .delete(q)
+    .where(and(inArray(q.status, ['rejected', 'cancelled']), sql`${q.imageKey} IS NULL`, lt(q.updatedAt, at - DECIDED_ROW_RETENTION)))
     .run();
   report.deletedRows = gone.meta.changes;
 
@@ -545,25 +599,45 @@ async function clearInactivePii(
   at: number,
 ): Promise<{ clearedVerifications: number; clearedStudentNumbers: number; userIds: string[] }> {
   const cut = at - INACTIVE_PII_RETENTION;
-  const [verifications, numbers] = await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare(
-      `UPDATE school_verifications SET edu_email = NULL, student_number = NULL, revoked_reason = NULL
-       WHERE (edu_email IS NOT NULL OR student_number IS NOT NULL OR revoked_reason IS NOT NULL)
-         AND ((is_active = 0 AND COALESCE(revoked_at, updated_at) < ?1) OR (is_active = 1 AND expires_at IS NOT NULL AND expires_at < ?1))
-       RETURNING user_id`,
-    ).bind(cut),
-    env.UNIAUTH_DB.prepare(
-      `UPDATE student_id_requests SET student_number = '${CLEARED_NUMBER_PREFIX}' || id
-       WHERE status = 'approved' AND student_number NOT LIKE '${CLEARED_NUMBER_PREFIX}%' AND COALESCE(reviewed_at, updated_at) < ?1
-         AND NOT EXISTS (SELECT 1 FROM school_verifications v WHERE v.user_id = student_id_requests.user_id
-           AND v.region_code = student_id_requests.region_code AND v.student_number = student_id_requests.student_number)
-       RETURNING user_id`,
-    ).bind(cut),
+  const db = createDb(env.UNIAUTH_DB);
+  const v = schoolVerifications;
+  const q = studentIdRequests;
+  const [verifications, numbers] = await db.batch([
+    db
+      .update(schoolVerifications)
+      .set({ eduEmail: null, studentNumber: null, revokedReason: null })
+      .where(
+        and(
+          or(isNotNull(v.eduEmail), isNotNull(v.studentNumber), isNotNull(v.revokedReason)),
+          or(
+            and(eq(v.isActive, 0), sql`COALESCE(${v.revokedAt}, ${v.updatedAt}) < ${cut}`),
+            and(eq(v.isActive, 1), isNotNull(v.expiresAt), lt(v.expiresAt, cut)),
+          ),
+        ),
+      )
+      .returning({ user_id: v.userId }),
+    db
+      .update(q)
+      .set({ studentNumber: sql`${CLEARED_NUMBER_PREFIX} || ${q.id}` })
+      .where(
+        and(
+          eq(q.status, 'approved'),
+          notLike(q.studentNumber, `${CLEARED_NUMBER_PREFIX}%`),
+          sql`COALESCE(${q.reviewedAt}, ${q.updatedAt}) < ${cut}`,
+          notExists(
+            db
+              .select({ x: sql`1` })
+              .from(v)
+              .where(and(eq(v.userId, q.userId), eq(v.regionCode, q.regionCode), eq(v.studentNumber, q.studentNumber))),
+          ),
+        ),
+      )
+      .returning({ user_id: q.userId }),
   ]);
-  const rows = [...(verifications?.results ?? []), ...(numbers?.results ?? [])] as { user_id: string }[];
+  const rows = [...verifications, ...numbers];
   return {
-    clearedVerifications: verifications?.results.length ?? 0,
-    clearedStudentNumbers: numbers?.results.length ?? 0,
+    clearedVerifications: verifications.length,
+    clearedStudentNumbers: numbers.length,
     // One entry per person, however many rows were cleared.
     userIds: [...new Set(rows.map((r) => r.user_id))],
   };
@@ -576,7 +650,11 @@ async function clearImage(env: Env, id: string, key: string): Promise<boolean> {
   } catch {
     return false;
   }
-  await env.UNIAUTH_DB.prepare('UPDATE student_id_requests SET image_key = NULL WHERE id = ? AND image_key = ?').bind(id, key).run();
+  await createDb(env.UNIAUTH_DB)
+    .update(studentIdRequests)
+    .set({ imageKey: null })
+    .where(and(eq(studentIdRequests.id, id), eq(studentIdRequests.imageKey, key)))
+    .run();
   return true;
 }
 
@@ -588,7 +666,13 @@ async function sweepOrphans(env: Env, at: number): Promise<number> {
   const doomed: string[] = [];
   for (const o of page.objects) {
     if (at - o.uploaded.getTime() < ORPHAN_MIN_AGE) continue;
-    const row = await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM student_id_requests WHERE image_key = ?').bind(o.key).first();
+    const row = maybeRow(
+      await createDb(env.UNIAUTH_DB)
+        .select({ x: sql`1` })
+        .from(studentIdRequests)
+        .where(eq(studentIdRequests.imageKey, o.key))
+        .get(),
+    );
     if (!row) doomed.push(o.key);
   }
   if (doomed.length > 0) await env.UNIAUTH_STUDENT_IDS.delete(doomed);
@@ -598,21 +682,33 @@ async function sweepOrphans(env: Env, at: number): Promise<number> {
 }
 
 async function remindExpiring(env: Env, at: number): Promise<number> {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT v.id, v.user_id, v.school_id, v.expires_at FROM school_verifications v JOIN users u ON u.id = v.user_id
-     WHERE v.is_active = 1 AND v.expires_at > ?1 AND v.expires_at <= ?2
-       AND (v.expiry_reminded_for IS NULL OR v.expiry_reminded_for != v.expires_at)
-       AND u.is_active = 1 AND u.deleted_at IS NULL AND u.email != ''
-     ORDER BY v.expires_at LIMIT ?3`,
-  )
-    .bind(at, at + REMINDER_LEAD, MAX_REMINDERS_PER_RUN)
-    .all<{ id: string; user_id: string; school_id: string; expires_at: number }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const sv = schoolVerifications;
+  const results = await db
+    .select({ id: sv.id, user_id: sv.userId, school_id: sv.schoolId, expires_at: sql<number>`${outer(sv.expiresAt)}` })
+    .from(sv)
+    .innerJoin(users, eq(users.id, sv.userId))
+    .where(
+      and(
+        eq(sv.isActive, 1),
+        sql`${sv.expiresAt} > ${at}`,
+        sql`${sv.expiresAt} <= ${at + REMINDER_LEAD}`,
+        sql`(${sv.expiryRemindedFor} IS NULL OR ${sv.expiryRemindedFor} != ${sv.expiresAt})`,
+        sql`${users.isActive} = 1`,
+        sql`${users.deletedAt} IS NULL`,
+        ne(users.email, ''),
+      ),
+    )
+    .orderBy(sv.expiresAt)
+    .limit(MAX_REMINDERS_PER_RUN);
   let n = 0;
   for (const v of results) {
     await sendSchoolNotice(env, v.user_id, v.school_id, 'verificationExpiring', { expiresAt: v.expires_at });
     // Only while it is still the expiry reminded about: a renewal meanwhile is left due for its own cycle.
-    await env.UNIAUTH_DB.prepare('UPDATE school_verifications SET expiry_reminded_for = ?1 WHERE id = ?2 AND expires_at = ?1')
-      .bind(v.expires_at, v.id)
+    await db
+      .update(schoolVerifications)
+      .set({ expiryRemindedFor: v.expires_at })
+      .where(and(eq(sv.id, v.id), eq(sv.expiresAt, v.expires_at)))
       .run();
     n++;
   }

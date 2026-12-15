@@ -217,7 +217,7 @@ describe('write-site inventory', () => {
       'services/profile.ts': 14, // +1 setLocale: the locale is profile data, not standing (no standing_version bump) // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
       'services/sanctions.ts': 9, // the two lift paths share reopenStatement(); + reviewSanction's reviewed_at (a review is not a standing change: the trigger watches lifted_at / expires_at only)
       'services/school-review.ts': 8,
-      'services/school-verification.ts': 6,
+      'services/school-verification.ts': 5, // declareSchool and the e-mail verification share one user_schools upsert
       'services/signin.ts': 3,
       'services/sso.ts': 2,
       'services/staff.ts': 7,
