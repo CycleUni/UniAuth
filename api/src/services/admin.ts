@@ -1,5 +1,20 @@
 /** Platform administration (docs/02-rpc-api.md §6.4). Never returns password hashes, token hashes or sealed secrets. */
+import { and, count, desc, eq, gt, inArray, isNull, like as likeOp, lt, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
+import {
+  auditEvents,
+  authSessions,
+  clients,
+  createDb,
+  maybeRow,
+  passkeys,
+  platformSettings,
+  termsVersions,
+  userConsents,
+  userIdentities,
+  userProducts,
+  users,
+} from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
@@ -9,28 +24,34 @@ import { currentVersion, DOCUMENTS } from './consents';
 import { publishEvent } from './events';
 
 const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
+/** `column LIKE 'prefix%' ESCAPE '\'`, the prefix escaped. */
+const startsWith = (column: AnyColumn, prefix: string): SQL => sql`${likeOp(column, `${like(prefix)}%`)} ESCAPE '\\'`;
 
 export async function searchUsers(env: Env, q: string, limit = 50) {
   const term = q.trim();
   if (term.length < 2) throw new AppError('common.errValidation', { q: 'too_short' });
-  const email = like(normalizeEmail(term));
-  const name = like(term.replace(/^@/, '').toLowerCase());
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT id, email, email_verified_at, username, display_name, is_active, deleted_at, last_login_at, created_at FROM users
-     WHERE id = ? OR email LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
-  )
-    .bind(term, `${email}%`, `${name}%`, Math.min(limit, 100))
-    .all<{
-      id: string;
-      email: string;
-      email_verified_at: number | null;
-      username: string | null;
-      display_name: string;
-      is_active: number;
-      deleted_at: number | null;
-      last_login_at: number | null;
-      created_at: number;
-    }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({
+      id: users.id,
+      email: users.email,
+      email_verified_at: users.emailVerifiedAt,
+      username: users.username,
+      display_name: users.displayName,
+      is_active: users.isActive,
+      deleted_at: users.deletedAt,
+      last_login_at: users.lastLoginAt,
+      created_at: users.createdAt,
+    })
+    .from(users)
+    .where(
+      or(
+        eq(users.id, term),
+        startsWith(users.email, normalizeEmail(term)),
+        startsWith(users.username, term.replace(/^@/, '').toLowerCase()),
+      ),
+    )
+    .orderBy(desc(users.createdAt))
+    .limit(Math.min(limit, 100));
   return results.map((r) => ({
     id: r.id,
     email: r.email,
@@ -45,30 +66,84 @@ export async function searchUsers(env: Env, q: string, limit = 50) {
 }
 
 export async function getUserDetail(env: Env, id: string) {
-  const u = await env.UNIAUTH_DB.prepare(
-    'SELECT id, email, email_verified_at, username, display_name, given_name, family_name, avatar_url, locale, is_active, lock_reason, passkey_required, is_platform_admin, token_version, activated_at, invite_expires_at, last_login_at, created_at, updated_at, deleted_at, password_hash IS NOT NULL AS has_password FROM users WHERE id = ?',
-  )
-    .bind(id)
-    .first();
-  if (!u) throw new AppError('common.errNotFound');
-  const all = async (sql: string) => (await env.UNIAUTH_DB.prepare(sql).bind(id).all()).results;
-  const safe = Object.fromEntries(Object.entries(u).filter(([k]) => k !== 'password_hash'));
-  return {
-    user: safe,
-    identities: await all('SELECT provider, school_id, email, created_at, last_used_at FROM user_identities WHERE user_id = ?'),
-    passkeys: await all('SELECT id, name, device_type, created_at, last_used_at FROM passkeys WHERE user_id = ?'),
-    products: await all('SELECT client_id, first_seen_at, last_seen_at FROM user_products WHERE user_id = ?'),
-    consents: await all('SELECT document, version, accepted_at FROM user_consents WHERE user_id = ? ORDER BY accepted_at DESC'),
-    sessions:
-      (
-        await env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?')
-          .bind(id, now())
-          .first<{ n: number }>()
-      )?.n ?? 0,
-    audit: await all(
-      'SELECT id, at, action, actor_id, client_id, detail_json FROM audit_events WHERE actor_id = ?1 OR target_id = ?1 ORDER BY at DESC LIMIT 20',
-    ),
-  };
+  const db = createDb(env.UNIAUTH_DB);
+  const [account, identities, keys, products, consents, sessions, events] = await db.batch([
+    db
+      .select({
+        id: users.id,
+        email: users.email,
+        email_verified_at: users.emailVerifiedAt,
+        username: users.username,
+        display_name: users.displayName,
+        given_name: users.givenName,
+        family_name: users.familyName,
+        avatar_url: users.avatarUrl,
+        locale: users.locale,
+        is_active: users.isActive,
+        lock_reason: users.lockReason,
+        passkey_required: users.passkeyRequired,
+        is_platform_admin: users.isPlatformAdmin,
+        token_version: users.tokenVersion,
+        activated_at: users.activatedAt,
+        invite_expires_at: users.inviteExpiresAt,
+        last_login_at: users.lastLoginAt,
+        created_at: users.createdAt,
+        updated_at: users.updatedAt,
+        deleted_at: users.deletedAt,
+        has_password: sql<number>`${users.passwordHash} IS NOT NULL`,
+      })
+      .from(users)
+      .where(eq(users.id, id)),
+    db
+      .select({
+        provider: userIdentities.provider,
+        school_id: userIdentities.schoolId,
+        email: userIdentities.email,
+        created_at: userIdentities.createdAt,
+        last_used_at: userIdentities.lastUsedAt,
+      })
+      .from(userIdentities)
+      .where(eq(userIdentities.userId, id)),
+    db
+      .select({
+        id: passkeys.id,
+        name: passkeys.name,
+        device_type: passkeys.deviceType,
+        created_at: passkeys.createdAt,
+        last_used_at: passkeys.lastUsedAt,
+      })
+      .from(passkeys)
+      .where(eq(passkeys.userId, id)),
+    db
+      .select({ client_id: userProducts.clientId, first_seen_at: userProducts.firstSeenAt, last_seen_at: userProducts.lastSeenAt })
+      .from(userProducts)
+      .where(eq(userProducts.userId, id)),
+    db
+      .select({ document: userConsents.document, version: userConsents.version, accepted_at: userConsents.acceptedAt })
+      .from(userConsents)
+      .where(eq(userConsents.userId, id))
+      .orderBy(desc(userConsents.acceptedAt)),
+    db
+      .select({ n: count() })
+      .from(authSessions)
+      .where(and(eq(authSessions.userId, id), isNull(authSessions.revokedAt), gt(authSessions.expiresAt, now()))),
+    db
+      .select({
+        id: auditEvents.id,
+        at: auditEvents.at,
+        action: auditEvents.action,
+        actor_id: auditEvents.actorId,
+        client_id: auditEvents.clientId,
+        detail_json: auditEvents.detailJson,
+      })
+      .from(auditEvents)
+      .where(or(eq(auditEvents.actorId, id), eq(auditEvents.targetId, id)))
+      .orderBy(desc(auditEvents.at))
+      .limit(20),
+  ]);
+  const user = account[0];
+  if (!user) throw new AppError('common.errNotFound');
+  return { user, identities, passkeys: keys, products, consents, sessions: sessions[0]?.n ?? 0, audit: events };
 }
 
 // Locking, unlocking and the other sanctions: services/sanctions.ts (the old lock/unlock routes are its security_lock shortcut).
@@ -114,46 +189,34 @@ export const clientPatch = z
   })
   .partial();
 
-interface ClientRow {
-  id: string;
-  name: string;
-  redirect_uris: string;
-  allowed_origins: string;
-  google_audiences: string;
-  apple_audiences: string;
-  consent_document: string;
-  is_active: number;
-}
+type ClientRow = typeof clients.$inferSelect;
 const toClient = (r: ClientRow) => ({
   id: r.id,
   name: r.name,
-  redirectUris: JSON.parse(r.redirect_uris) as string[],
-  allowedOrigins: JSON.parse(r.allowed_origins) as string[],
-  googleAudiences: JSON.parse(r.google_audiences) as string[],
-  appleAudiences: JSON.parse(r.apple_audiences) as string[],
-  consentDocument: r.consent_document,
-  isActive: r.is_active === 1,
+  redirectUris: JSON.parse(r.redirectUris) as string[],
+  allowedOrigins: JSON.parse(r.allowedOrigins) as string[],
+  googleAudiences: JSON.parse(r.googleAudiences) as string[],
+  appleAudiences: JSON.parse(r.appleAudiences) as string[],
+  consentDocument: r.consentDocument,
+  isActive: r.isActive === 1,
 });
 
 export async function listClients(env: Env) {
-  return (await env.UNIAUTH_DB.prepare('SELECT * FROM clients ORDER BY id').all<ClientRow>()).results.map(toClient);
+  return (await createDb(env.UNIAUTH_DB).select().from(clients).orderBy(clients.id)).map(toClient);
 }
 
 export async function patchClient(env: Env, adminId: string, id: string, patch: z.infer<typeof clientPatch>) {
-  const row = await env.UNIAUTH_DB.prepare('SELECT * FROM clients WHERE id = ?').bind(id).first<ClientRow>();
+  const db = createDb(env.UNIAUTH_DB);
+  const row = maybeRow(await db.select().from(clients).where(eq(clients.id, id)).get());
   if (!row) throw new AppError('common.errNotFound');
   const next = {
-    redirect_uris: JSON.stringify(patch.redirectUris ?? JSON.parse(row.redirect_uris)),
-    allowed_origins: JSON.stringify(patch.allowedOrigins ?? JSON.parse(row.allowed_origins)),
-    google_audiences: JSON.stringify(patch.googleAudiences ?? JSON.parse(row.google_audiences)),
-    apple_audiences: JSON.stringify(patch.appleAudiences ?? JSON.parse(row.apple_audiences)),
-    is_active: patch.isActive === undefined ? row.is_active : patch.isActive ? 1 : 0,
+    redirectUris: JSON.stringify(patch.redirectUris ?? JSON.parse(row.redirectUris)),
+    allowedOrigins: JSON.stringify(patch.allowedOrigins ?? JSON.parse(row.allowedOrigins)),
+    googleAudiences: JSON.stringify(patch.googleAudiences ?? JSON.parse(row.googleAudiences)),
+    appleAudiences: JSON.stringify(patch.appleAudiences ?? JSON.parse(row.appleAudiences)),
+    isActive: patch.isActive === undefined ? row.isActive : patch.isActive ? 1 : 0,
   };
-  await env.UNIAUTH_DB.prepare(
-    'UPDATE clients SET redirect_uris = ?, allowed_origins = ?, google_audiences = ?, apple_audiences = ?, is_active = ? WHERE id = ?',
-  )
-    .bind(next.redirect_uris, next.allowed_origins, next.google_audiences, next.apple_audiences, next.is_active, id)
-    .run();
+  const updated = await db.update(clients).set(next).where(eq(clients.id, id)).returning().get();
   await audit(env, {
     actorId: adminId,
     actorKind: 'admin',
@@ -161,7 +224,7 @@ export async function patchClient(env: Env, adminId: string, id: string, patch: 
     targetId: id,
     detail: { fields: Object.keys(patch) },
   });
-  return toClient((await env.UNIAUTH_DB.prepare('SELECT * FROM clients WHERE id = ?').bind(id).first<ClientRow>()) as ClientRow);
+  return toClient(updated);
 }
 
 // ── audit and settings ──
@@ -176,38 +239,29 @@ export async function queryAudit(
     limit?: number | undefined;
   },
 ) {
-  const where: string[] = [];
-  const binds: (string | number)[] = [];
-  if (q.actorId) {
-    where.push('actor_id = ?');
-    binds.push(q.actorId);
-  }
-  if (q.targetId) {
-    where.push('target_id = ?');
-    binds.push(q.targetId);
-  }
-  if (q.action) {
-    where.push("action LIKE ? ESCAPE '\\'");
-    binds.push(`${like(q.action)}%`);
-  }
-  if (q.before !== undefined) {
-    where.push('at < ?');
-    binds.push(q.before);
-  }
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT id, at, actor_id, actor_kind, client_id, action, target_id, detail_json FROM audit_events ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY at DESC, id DESC LIMIT ?`,
-  )
-    .bind(...binds, Math.max(1, Math.min(q.limit ?? 50, 200)))
-    .all<{
-      id: string;
-      at: number;
-      actor_id: string | null;
-      actor_kind: string;
-      client_id: string | null;
-      action: string;
-      target_id: string | null;
-      detail_json: string | null;
-    }>();
+  const a = auditEvents;
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({
+      id: a.id,
+      at: a.at,
+      actor_id: a.actorId,
+      actor_kind: a.actorKind,
+      client_id: a.clientId,
+      action: a.action,
+      target_id: a.targetId,
+      detail_json: a.detailJson,
+    })
+    .from(a)
+    .where(
+      and(
+        q.actorId ? eq(a.actorId, q.actorId) : undefined,
+        q.targetId ? eq(a.targetId, q.targetId) : undefined,
+        q.action ? startsWith(a.action, q.action) : undefined,
+        q.before !== undefined ? lt(a.at, q.before) : undefined,
+      ),
+    )
+    .orderBy(desc(a.at), desc(a.id))
+    .limit(Math.max(1, Math.min(q.limit ?? 50, 200)));
   return results.map((r) => ({
     id: r.id,
     at: r.at,
@@ -226,29 +280,30 @@ const SETTINGS: Record<string, z.ZodType<string>> = {
 };
 
 export async function listSettings(env: Env) {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    'SELECT key, value, updated_at FROM platform_settings WHERE key IN (' +
-      Object.keys(SETTINGS)
-        .map(() => '?')
-        .join(',') +
-      ') ORDER BY key',
-  )
-    .bind(...Object.keys(SETTINGS))
-    .all<{ key: string; value: string; updated_at: number }>();
-  return results.map((r) => ({ key: r.key, value: r.value, updatedAt: r.updated_at }));
+  return await createDb(env.UNIAUTH_DB)
+    .select({ key: platformSettings.key, value: platformSettings.value, updatedAt: platformSettings.updatedAt })
+    .from(platformSettings)
+    .where(inArray(platformSettings.key, Object.keys(SETTINGS)))
+    .orderBy(platformSettings.key);
 }
 
 export async function putSetting(env: Env, adminId: string, key: string, value: string): Promise<void> {
   const rule = SETTINGS[key];
   if (!rule) throw new AppError('common.errNotFound');
   if (!rule.safeParse(value).success) throw new AppError('common.errValidation', { value: 'invalid' });
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO platform_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by',
-  )
-    .bind(key, value, now(), adminId)
-    .run();
+  await settingStatement(env, key, value, now(), adminId).run();
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.setting_changed', detail: { key, value } });
 }
+
+/** Insert or replace one platform setting. */
+const settingStatement = (env: Env, key: string, value: string, at: number, adminId: string) =>
+  createDb(env.UNIAUTH_DB)
+    .insert(platformSettings)
+    .values({ key, value, updatedAt: at, updatedBy: adminId })
+    .onConflictDoUpdate({
+      target: platformSettings.key,
+      set: { value: sql`excluded.value`, updatedAt: sql`excluded.updated_at`, updatedBy: sql`excluded.updated_by` },
+    });
 
 export const termsInput = z.object({
   version: z
@@ -260,22 +315,23 @@ export const termsInput = z.object({
 
 /** Per document: the current version, how many active people accepted it, and every version ever published. */
 export async function listTerms(env: Env) {
-  const active = await env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM users WHERE is_active = 1 AND deleted_at IS NULL').first<{
-    n: number;
-  }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const liveUser = and(eq(users.isActive, 1), isNull(users.deletedAt));
+  const [active] = await db.select({ n: count() }).from(users).where(liveUser);
   const out = [];
   for (const document of DOCUMENTS) {
     const current = await currentVersion(env, document);
-    const accepted = await env.UNIAUTH_DB.prepare(
-      'SELECT COUNT(*) AS n FROM user_consents c JOIN users u ON u.id = c.user_id WHERE c.document = ? AND c.version = ? AND u.is_active = 1 AND u.deleted_at IS NULL',
-    )
-      .bind(document, current)
-      .first<{ n: number }>();
-    const { results } = await env.UNIAUTH_DB.prepare(
-      'SELECT version, note, published_by, published_at FROM terms_versions WHERE document = ? ORDER BY published_at DESC, rowid DESC',
-    )
-      .bind(document)
-      .all<{ version: string; note: string | null; published_by: string | null; published_at: number }>();
+    const [accepted] = await db
+      .select({ n: count() })
+      .from(userConsents)
+      .innerJoin(users, eq(users.id, userConsents.userId))
+      .where(and(eq(userConsents.document, document), eq(userConsents.version, current), liveUser));
+    const t = termsVersions;
+    const results = await db
+      .select({ version: t.version, note: t.note, published_by: t.publishedBy, published_at: t.publishedAt })
+      .from(t)
+      .where(eq(t.document, document))
+      .orderBy(desc(t.publishedAt), desc(sql`rowid`));
     out.push({
       document,
       current,
@@ -288,24 +344,22 @@ export async function listTerms(env: Env) {
 }
 
 /** Publishing makes the version current: everyone is asked again at their next sign-in, and the products are told. */
-export async function publishTerms(env: Env, adminId: string, document: string, input: z.infer<typeof termsInput>): Promise<void> {
-  if (!(DOCUMENTS as readonly string[]).includes(document)) throw new AppError('common.errNotFound');
-  const exists = await env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM terms_versions WHERE document = ? AND version = ?')
-    .bind(document, input.version)
-    .first();
+export async function publishTerms(env: Env, adminId: string, name: string, input: z.infer<typeof termsInput>): Promise<void> {
+  const document = DOCUMENTS.find((d) => d === name);
+  if (!document) throw new AppError('common.errNotFound');
+  const db = createDb(env.UNIAUTH_DB);
+  const exists = maybeRow(
+    await db
+      .select({ ok: sql`1` })
+      .from(termsVersions)
+      .where(and(eq(termsVersions.document, document), eq(termsVersions.version, input.version)))
+      .get(),
+  );
   if (exists) throw new AppError('common.errConflict', { version: 'exists' });
   const at = now();
-  await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare('INSERT INTO terms_versions (document, version, note, published_by, published_at) VALUES (?, ?, ?, ?, ?)').bind(
-      document,
-      input.version,
-      input.note ?? null,
-      adminId,
-      at,
-    ),
-    env.UNIAUTH_DB.prepare(
-      'INSERT INTO platform_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by',
-    ).bind(`terms.${document}`, input.version, at, adminId),
+  await db.batch([
+    db.insert(termsVersions).values({ document, version: input.version, note: input.note ?? null, publishedBy: adminId, publishedAt: at }),
+    settingStatement(env, `terms.${document}`, input.version, at, adminId),
   ]);
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.terms_published', detail: { document, version: input.version } });
   // publishedAt is the order products compare: a late older event must not bring an older version back (docs/11 §4).

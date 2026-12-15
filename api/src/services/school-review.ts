@@ -2,7 +2,23 @@
  * Student-ID review, revocation, housekeeping and deletion of school data (docs/06-school-verification.md §5, §7).
  * Everything here is for platform administrators or the daily cron; products only see the results through events and `getSchoolStatus`.
  */
-import { and, count, desc, eq, exists, inArray, isNotNull, lt, ne, notExists, notLike, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  lt,
+  ne,
+  notExists,
+  notLike,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { createDb, maybeRow, outer, runBatch, schoolVerifications, studentIdRequests, users, userSchools, type Statement } from '../db';
 import type { Env } from '../env';
@@ -463,7 +479,13 @@ export async function revokeSchoolVerification(env: Env, adminId: string, id: st
       .get(),
   );
   if (!row) {
-    const found = maybeRow(await db.select({ x: sql`1` }).from(v).where(eq(v.id, id)).get());
+    const found = maybeRow(
+      await db
+        .select({ x: sql`1` })
+        .from(v)
+        .where(eq(v.id, id))
+        .get(),
+    );
     throw new AppError(found ? 'school.errNotVerified' : 'common.errNotFound');
   }
   await audit(env, {

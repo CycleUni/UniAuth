@@ -279,11 +279,7 @@ export async function getSchoolStatus(env: Env, userId: string, regionCode?: str
       .where(of(us))
       .orderBy(us.regionCode),
     db.select(VERIFICATION_COLUMNS).from(sv).where(of(sv)).orderBy(sv.regionCode),
-    db
-      .select(REQUEST_COLUMNS)
-      .from(sir)
-      .where(of(sir))
-      .orderBy(desc(sir.createdAt), desc(sir.id)),
+    db.select(REQUEST_COLUMNS).from(sir).where(of(sir)).orderBy(desc(sir.createdAt), desc(sir.id)),
   ]);
   const prompted = account[0];
   if (!prompted || prompted.deleted_at !== null) throw new AppError('common.errNotFound');

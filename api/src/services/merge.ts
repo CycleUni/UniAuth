@@ -101,9 +101,7 @@ export async function requestMerge(
     await db
       .select({ x: sql`1` })
       .from(m)
-      .where(
-        and(eq(m.status, 'pending'), or(inArray(m.fromUserId, pair), inArray(m.toUserId, pair)), gt(m.createdAt, now() - REQUEST_TTL)),
-      )
+      .where(and(eq(m.status, 'pending'), or(inArray(m.fromUserId, pair), inArray(m.toUserId, pair)), gt(m.createdAt, now() - REQUEST_TTL)))
       .get(),
   );
   if (open) throw new AppError('common.errConflict', { merge: 'pending' });
@@ -147,11 +145,7 @@ const loadRequest = async (env: Env, where: SQL | undefined) =>
   maybeRow(await createDb(env.UNIAUTH_DB).select(REQUEST).from(mergeRequests).where(where).get());
 
 const failRequest = (env: Env, id: string, reason: string) =>
-  createDb(env.UNIAUTH_DB)
-    .update(mergeRequests)
-    .set({ status: 'failed', reason, updatedAt: now() })
-    .where(eq(mergeRequests.id, id))
-    .run();
+  createDb(env.UNIAUTH_DB).update(mergeRequests).set({ status: 'failed', reason, updatedAt: now() }).where(eq(mergeRequests.id, id)).run();
 
 export async function getMergeRequest(env: Env, userId: string, id: string) {
   const r = await loadRequest(env, and(eq(mergeRequests.id, id), eq(mergeRequests.toUserId, userId)));
@@ -223,9 +217,7 @@ async function commit(env: Env, requestId: string): Promise<void> {
         ),
       ),
     db.update(userSchools).set({ userId: to }).where(eq(userSchools.userId, from)),
-    db
-      .delete(schoolVerifications)
-      .where(and(eq(sv.userId, to), sql`NOT (${live})`, sql`${sv.regionCode} IN ${regionsOf(from, live)}`)),
+    db.delete(schoolVerifications).where(and(eq(sv.userId, to), sql`NOT (${live})`, sql`${sv.regionCode} IN ${regionsOf(from, live)}`)),
     db.delete(schoolVerifications).where(and(eq(sv.userId, from), sql`${sv.regionCode} IN ${regionsOf(to)}`)),
     db.update(schoolVerifications).set({ userId: to }).where(eq(sv.userId, from)),
     db.update(studentIdRequests).set({ status: 'cancelled', imageKey: null, updatedAt: at }).where(doubled),

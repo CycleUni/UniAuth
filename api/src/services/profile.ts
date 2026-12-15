@@ -168,9 +168,7 @@ export async function setUsername(env: Env, userId: string, raw: string | null):
   }
   if (username === user.username) return toAuthUser(user);
   const db = createDb(env.UNIAUTH_DB);
-  const changedAt = maybeRow(
-    await db.select({ t: users.usernameChangedAt }).from(users).where(eq(users.id, userId)).get(),
-  )?.t;
+  const changedAt = maybeRow(await db.select({ t: users.usernameChangedAt }).from(users).where(eq(users.id, userId)).get())?.t;
   if (user.username !== null && changedAt) {
     const setting = maybeRow(
       await db
@@ -355,11 +353,7 @@ export async function reauthenticate(
 ): Promise<void> {
   const user = await requireLiveUser(env, session.userId);
   await proveOwner(env, user, proof, audiences);
-  await createDb(env.UNIAUTH_DB)
-    .update(authSessions)
-    .set({ authTime: now() })
-    .where(eq(authSessions.sidHash, session.sidHash))
-    .run();
+  await createDb(env.UNIAUTH_DB).update(authSessions).set({ authTime: now() }).where(eq(authSessions.sidHash, session.sidHash)).run();
 }
 
 type OwnerProof = { type: 'password'; password: string } | { type: Provider; credential: string; nonce?: string | undefined };

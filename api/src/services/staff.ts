@@ -327,8 +327,18 @@ export function enforcePasskeyStatement(env: Env, userId: string, at: number): S
         eq(users.id, userId),
         sql`${users.passkeyRequired} = 0`,
         sql`${staffPasskeyEnforced(env) ? 1 : 0} = 1`,
-        exists(db.select({ x: sql`1` }).from(passkeys).where(eq(passkeys.userId, userId))),
-        sql`(${users.isPlatformAdmin} = 1 OR ${exists(db.select({ x: sql`1` }).from(staffRoles).where(eq(staffRoles.userId, userId)))})`,
+        exists(
+          db
+            .select({ x: sql`1` })
+            .from(passkeys)
+            .where(eq(passkeys.userId, userId)),
+        ),
+        sql`(${users.isPlatformAdmin} = 1 OR ${exists(
+          db
+            .select({ x: sql`1` })
+            .from(staffRoles)
+            .where(eq(staffRoles.userId, userId)),
+        )})`,
       ),
     );
 }
@@ -344,11 +354,27 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
   let scopeValue = '';
   if (scopeType === 'region') {
     scopeValue = (input.scopeValue ?? '').trim().toUpperCase();
-    const ok = scopeValue && maybeRow(await db.select({ x: sql`1` }).from(regions).where(eq(regions.code, scopeValue)).get());
+    const ok =
+      scopeValue &&
+      maybeRow(
+        await db
+          .select({ x: sql`1` })
+          .from(regions)
+          .where(eq(regions.code, scopeValue))
+          .get(),
+      );
     if (!ok) throw new AppError('common.errValidation', { scopeValue: 'unknown_region' });
   } else if (scopeType === 'school') {
     scopeValue = (input.scopeValue ?? '').trim();
-    const ok = scopeValue && maybeRow(await db.select({ x: sql`1` }).from(schools).where(eq(schools.id, scopeValue)).get());
+    const ok =
+      scopeValue &&
+      maybeRow(
+        await db
+          .select({ x: sql`1` })
+          .from(schools)
+          .where(eq(schools.id, scopeValue))
+          .get(),
+      );
     if (!ok) throw new AppError('common.errValidation', { scopeValue: 'unknown_school' });
   } else if (input.scopeValue) {
     throw new AppError('common.errValidation', { scopeValue: 'not_allowed_for_global' });
@@ -422,14 +448,7 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
             db
               .select({ x: sql`1` })
               .from(others)
-              .where(
-                and(
-                  sql`${others.isPlatformAdmin} = 1`,
-                  sql`${others.isActive} = 1`,
-                  isNull(others.deletedAt),
-                  ne(others.id, userId),
-                ),
-              ),
+              .where(and(sql`${others.isPlatformAdmin} = 1`, sql`${others.isActive} = 1`, isNull(others.deletedAt), ne(others.id, userId))),
           ),
         ),
       )
@@ -474,7 +493,10 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
 /** Statements that drop a person's grants (account deletion, merge, stale-user cleanup). Returns the products to tell. */
 export function staffPurgeStatements(env: Env, userId: string): Statement[] {
   const db = createDb(env.UNIAUTH_DB);
-  return [db.delete(staffRoles).where(eq(staffRoles.userId, userId)), db.update(users).set({ isPlatformAdmin: 0 }).where(eq(users.id, userId))];
+  return [
+    db.delete(staffRoles).where(eq(staffRoles.userId, userId)),
+    db.update(users).set({ isPlatformAdmin: 0 }).where(eq(users.id, userId)),
+  ];
 }
 
 /** Products that had a role of this person (read BEFORE the purge) — to publish `staff.changed` after it. */
