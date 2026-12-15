@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, like, sql } from 'drizzle-orm';
 import { createDb, platformSettings, userConsents } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
@@ -6,6 +6,15 @@ import { now } from '../lib/time';
 
 export const DOCUMENTS = ['cycleuni', 'unibooks', 'unicou'] as const;
 export type ConsentDocument = (typeof DOCUMENTS)[number];
+
+/** Every document's current terms version, keyed by document (GET /config). */
+export async function termsVersions(env: Env): Promise<Record<string, string>> {
+  const rows = await createDb(env.UNIAUTH_DB)
+    .select({ key: platformSettings.key, value: platformSettings.value })
+    .from(platformSettings)
+    .where(like(platformSettings.key, 'terms.%'));
+  return Object.fromEntries(rows.map((r) => [r.key.slice(6), r.value]));
+}
 
 export async function currentVersion(env: Env, document: ConsentDocument): Promise<string> {
   const row = await createDb(env.UNIAUTH_DB)

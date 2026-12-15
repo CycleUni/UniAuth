@@ -33,3 +33,8 @@ export async function runBatch(db: Database, statements: readonly Statement[]): 
 export function outer(column: AnyColumn): SQL {
   return sql`${sql.identifier(getTableName(column.table))}.${sql.identifier(column.name)}`;
 }
+
+/** `.get()` (and `.returning().get()`) is typed as always returning a row, but returns undefined when nothing matched. */
+export function maybeRow<T>(row: T): T | undefined {
+  return row;
+}

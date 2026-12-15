@@ -1,8 +1,9 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { authSessions, createDb, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
+import { chunk } from '../lib/validate';
 import type { MailLang } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
 
@@ -147,4 +148,44 @@ export async function invalidateAllSessions(env: Env, userId: string): Promise<v
       .set({ revokedAt: at })
       .where(and(eq(authSessions.userId, userId), isNull(authSessions.revokedAt))),
   ]);
+}
+
+/** Live, active accounts only: what other people may see of someone (getProfiles, resolveUsername). */
+// `is_active = 1` as a literal: getProfiles binds up to D1_MAX_PARAMS ids and nothing else.
+const visible = and(isNull(users.deletedAt), sql`${users.isActive} = 1`);
+
+/** Public display rows of the given ids; deleted and locked accounts are absent. One query per D1_MAX_PARAMS ids. */
+export async function visibleProfiles(
+  env: Env,
+  ids: readonly string[],
+): Promise<{ id: string; display_name: string; username: string | null; avatar_url: string | null }[]> {
+  const db = createDb(env.UNIAUTH_DB);
+  const batches = await Promise.all(
+    chunk([...new Set(ids)]).map((part) =>
+      db
+        .select({ id: users.id, display_name: users.displayName, username: users.username, avatar_url: users.avatarUrl })
+        .from(users)
+        .where(and(inArray(users.id, part), visible)),
+    ),
+  );
+  return batches.flat();
+}
+
+export async function isVisible(env: Env, id: string): Promise<boolean> {
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, id), visible))
+    .get();
+  return row !== undefined;
+}
+
+/** The account a (normalized) username belongs to, if it is live and active. */
+export async function visibleIdByUsername(env: Env, username: string): Promise<string | null> {
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.username, username), visible))
+    .get();
+  return row?.id ?? null;
 }

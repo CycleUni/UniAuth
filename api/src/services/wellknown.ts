@@ -3,6 +3,8 @@
  * with RP ID cycleuni.com. Built from the `allowed_origins` of every active product, so a product's origin is published
  * by registering it (PATCH /admin/clients/:id), nothing else to keep in step.
  */
+import { asc, eq } from 'drizzle-orm';
+import { clients, createDb } from '../db';
 import type { Env } from '../env';
 
 /** Browsers read at most this many distinct registrable-domain labels (unibooks.app -> "unibooks"); extras are ignored by them. */
@@ -23,10 +25,11 @@ export function registrableLabel(host: string): string {
 }
 
 export async function relatedOrigins(env: Env): Promise<string[]> {
-  const { results } = await env.UNIAUTH_DB.prepare('SELECT id, allowed_origins FROM clients WHERE is_active = 1 ORDER BY id').all<{
-    id: string;
-    allowed_origins: string;
-  }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({ id: clients.id, allowed_origins: clients.allowedOrigins })
+    .from(clients)
+    .where(eq(clients.isActive, 1))
+    .orderBy(asc(clients.id));
   const labels = new Set<string>();
   const out = new Set<string>();
   for (const row of results) {

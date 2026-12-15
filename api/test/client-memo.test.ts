@@ -8,7 +8,7 @@ async function clientReads(fn: () => Promise<unknown>): Promise<number> {
   const original = db.prepare.bind(db);
   let n = 0;
   db.prepare = (sql: string) => {
-    if (/FROM clients\b/i.test(sql)) n++;
+    if (/FROM "?clients"?(?:\s|$)/i.test(sql)) n++;
     return original(sql);
   };
   try {
