@@ -138,7 +138,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 ```
  ┌ 頁首 ─────────────────────────────────────────────────────────┐
  │ [P]  Platform Admin                                            │  ← 頭像 44px 方塊（4px，墨底）＋名稱 26px
- │ Email                  │ 登入方式 │ Passkey │ 使用中的產品         │  ← 四個事實排成一列，底線 1px；沒有色帶
+ │ Email                  │ 登入方式 │ 通行密鑰 │ 使用的產品           │  ← 四個事實排成一列，底線 1px；沒有色帶
  ├──────────────────────────────────────────────────────────────┤
  │ 總覽        │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2px 墨線              │
  │ 個人資料     │ 個人資料                                          │  ← 標題 17px，區塊內沒有面板
@@ -170,7 +170,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 ```
 
 - **導覽列**：左側 224px，白底、右線 1px，群組標題 12px muted，項目 34px、13px；目前項＝左側 2px 墨線＋`--sunken` 底＋700。待審數＝7px 番茄紅圓點＋墨色數字。< 800px 收成頁首的「選單」按鈕。選左側導覽列而不是頂部導覽：項目有 10 個以上並依權限增減，側欄不會換行也不會與 ADMIN 標籤爭位置。
-- **頁首**：56px，28px 字標＋`ADMIN` 標籤；右側為名稱（muted）、我的帳號、語言。手機 52px、字標 26px；語言下拉縮到 100px，選單按鈕 36px 高，375px 寬塞得下。
+- **頁首**：56px，28px 字標＋`ADMIN` 標籤；右側為名稱（muted，最寬 16rem，過長以省略號截斷，完整 Email 放在 title）、我的帳號、登出、語言。手機 52px、字標 26px；語言下拉縮到 100px，觸控裝置上按鈕一律 44px；420px 以下「我的帳號」與「登出」移出頁首，「登出」放在選單最下方。
 - **表格**：白底、1px `--line`、4px；表頭 `--sunken` 底、12px／700 muted、下線 `--line-strong`；儲存格 13px、上下 7px；列間 1px `--line`；hover 列 `--sunken`；識別碼用等寬字。狀態＝圓點加文字（§6.3）；次要行（Email、地區）12px muted。
 - **篩選**：一條平的列，標籤 12px muted 在控制項上方，控制項 32px（觸控 44px），沒有底色。
 - **抽屜**：從右側滑出的對話框，560px，白底、左線 1px；標題列貼頂，區塊標題 12px／700 muted。
@@ -218,7 +218,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 ## 10. 逐頁行為
 
-畫面規格在 §6–§8；這裡只記行為。登入、註冊、忘記密碼、重設密碼都是同一張認證卡片（§6.4）：標題、（可選的）產品情境行、欄位（密碼規則寫在標籤上）、Turnstile（需要時才佔高度）、滿版主要按鈕、訊息、底部連結（登入頁：忘記密碼／建立帳號，其後以「或」分隔社群與 passkey 按鈕）。重設密碼只有新密碼一欄。
+畫面規格在 §6–§8；這裡只記行為。登入、註冊、忘記密碼、重設密碼都是同一張認證卡片（§6.4）：標題、（可選的）產品情境行、欄位（密碼規則寫在標籤上）、Turnstile（需要時才佔高度）、滿版主要按鈕、訊息、底部連結（登入頁：忘記密碼／建立帳號，其後以「或」分隔社群與通行密鑰按鈕）。送出時按鈕進入處理中；註冊與忘記密碼成功後表單換成「請查看信箱」結果（§14）。重設密碼只有新密碼一欄，成功後換成結果與「登入」。
 
 ### 10.1 單一目的頁（確認 Email／確認新 Email）
 
@@ -231,11 +231,14 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 ### 10.2 授權與同意（`authorize`）
 
-大多數情況只看到「處理中」並跳回產品（卡片＋產品情境行＋載入訊息條）。需要同意時：
+大多數情況只看到「處理中」並跳回產品（卡片＋產品標誌＋載入訊息條），不多打 `/me`。頁面停下來時（要同意條款、要通行密鑰、或出錯），才讀一次 `GET /me`，顯示目前登入的帳號，並提供「切換帳號」與「取消，回到 {product}」：
 
 ```
-  [UB] 登入以繼續使用 UniBooks                  ← 產品情境行（20px 標誌＋13px muted）
-  繼續                                        ← h1（key: continueAs）
+  [UB] UniBooks 想使用你的 CycleUni 帳號        ← h1（authorizeHeading；不明的 client 仍是「繼續」）
+  ┌──────────────────────────────────────────────┐
+  │ [王] 王小明                       切換帳號     │ ← 目前登入的帳號（sunken 底）；切換＝POST /auth/logout 後回登入頁
+  │      wang@example.com                         │
+  └──────────────────────────────────────────────┘
   使用 UniBooks 前，請先閱讀並同意以下條款。      ← 說明（consentIntro）
   ┌──────────────────────────────────────────────────────┐
   │ ☐ 條款 CycleUni                    版本 2026-12-01      │
@@ -245,8 +248,9 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
   │    [服務條款] [隱私權聲明]                              │
   └──────────────────────────────────────────────────────┘
   [        同意並繼續        ]
+  [     取消，回到 UniBooks    ]                 ← 次要按鈕；POST /authorize/cancel 取得帶 error=access_denied 的登記網址
 ```
-一份文件一列：核取方塊整列可點（≥ 36px，文字 600）、版本 12px muted、兩個小型次要按鈕（開啟閱讀對話框：標題列＋iframe，手機近全螢幕，傳 `theme=light|dark`）。列表為 4px 面板，列間 1px `--line`。
+一份文件一列：核取方塊整列可點（≥ 44px，文字 600）、版本 12px muted、兩個小型次要按鈕（開啟閱讀對話框：標題列＋iframe，手機近全螢幕，傳 `theme=light|dark`）。列表為 4px 面板，列間 1px `--line`。
 
 ### 10.3 學校信箱確認（`verify-school-email`）
 
@@ -318,7 +322,20 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 ### 13.2 語氣規則
 
-承襲產品：短、平實、不責怪、不洩漏帳號是否存在；按鈕用動詞（儲存、登入、同意並繼續）；「你」不用「您」；Email 不寫「電子郵件」（香港版用「電郵」）；Passkey 保留英文；同一概念同一詞（登入／裝置／帳號（HK 帳戶））；不雙語並列；不放行銷句；錯誤＝發生什麼＋怎麼辦；句末句號，按鈕不加。
+承襲產品：短、平實、不責怪、不洩漏帳號是否存在；按鈕用動詞（儲存、登入、同意並繼續）；「你」不用「您」；同一概念同一詞（見下表）；不雙語並列；不放行銷句；錯誤＝發生什麼＋怎麼辦；句末句號，按鈕不加；稱呼使用者用「對方」，不用「它」。
+
+中文句子裡不用英文標點串接：清單用「、」，同一句的子句用「，」（`joinList`／`joinClauses`，`web/src/i18n/format.ts`）；英文用 “, ”。時間只到分鐘（`dateStyle: medium`、`timeStyle: short`），帳號首頁 7 天內的過去時間寫成相對時間（「3 小時前」）；沒有值時用獨立的句子（「建立於 …，尚未使用」），不拼成「最近使用 尚未」。
+
+**術語表**（2026-12-16 統一；網頁與管理後台相同）：
+
+| 概念 | zh-TW | zh-HK | en | 說明 |
+| --- | --- | --- | --- | --- |
+| passkey | 通行密鑰 | 通行密鑰 | passkey | iOS 與 Android 系統視窗在同一刻顯示的詞；不再保留英文 |
+| 帳號的電子郵件地址 | Email | 電郵 | email | 不寫 e-mail、電子郵件、信箱 |
+| 學校給的信箱 | 校園信箱 | 校園電郵 | school email／campus email | 不再混用「學校信箱」 |
+| 用學校登入的帳號 | 校園帳號 | 校園帳戶 | school account | 不顯示學校的內部代碼 |
+| 一個登入中的瀏覽器 | 登入裝置 | 登入裝置 | device | 後台也用這個詞，不寫「使用中的登入」；移除＝「登出」 |
+| 帳號 | 帳號 | 帳戶 | account | |
 
 ### 13.3 各頁文案（zh-TW ／ zh-HK ／ en）
 
@@ -333,16 +350,19 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 重設密碼 h1／按鈕 | 重設密碼／儲存 | 重設密碼／儲存 | Reset password / Save |
 | 確認 Email h1 | 確認 Email | 確認電郵 | Confirm email |
 | 處理中／完成 | 處理中…／完成。 | 處理中…／完成。 | Working…／Done. |
-| 授權 h1 | 繼續 | 繼續 | Continue |
+| 授權 h1 | {product} 想使用你的 CycleUni 帳號（不明的 client：繼續） | {product} 想使用你的 CycleUni 帳戶 | {product} wants to use your CycleUni account |
+| 授權：帳號列／取消 | 切換帳號／取消，回到 {product} | 切換帳戶／取消，回到 {product} | Use another account / Cancel and go back to {product} |
 | 同意列 | 我已閱讀並同意 {name} ／ 版本 {version} | 同上 | I have read and agree to {name} / Version {version} |
 | 同意按鈕 | 同意並繼續 | 同意並繼續 | Agree and continue |
-| 帳號首頁 | 總覽、個人資料、登入方式、Passkey、登入裝置、使用的產品與條款、刪除帳號 | 帳戶…（同義） | Overview, Profile, Sign-in methods, Passkeys, Devices, Products and terms, Delete account |
-| 空狀態 | 尚未新增 passkey。／尚未使用任何產品。 | 同 | No passkeys yet. / You have not used any product yet. |
-| 刪除 | 會匿名處理你在各產品的資料，無法復原。 | 同 | This anonymises your data in every product and cannot be undone. |
+| 帳號首頁 | 總覽、個人資料、登入方式、通行密鑰、登入裝置、使用的產品與條款、刪除帳號 | 帳戶…（同義） | Overview, Profile, Sign-in methods, Passkeys, Devices, Products and terms, Delete account |
+| 頁首（已登入） | 名稱＋登出 | 同 | name + Sign out |
+| 空狀態 | 尚未新增通行密鑰。／尚未使用任何產品。 | 同 | No passkeys yet. / You have not used any product yet. |
+| 刪除 | 刪除後，你在各產品的資料會匿名處理，無法復原。 | 同 | Once deleted, your data in every product is anonymised. This cannot be undone. |
+| 寄出信件 | 請查看信箱／我們寄了一封信到 {email}，請依信裡的說明完成註冊。／重寄 | 請查看收件箱／…／重新發送 | Check your email / We sent an email to {email}. … / Resend |
 | 頁尾 | 服務條款、隱私權聲明 | 服務條款、私隱政策 | Terms of Service, Privacy Policy |
-| 學校信箱確認 h1 | 確認學校信箱 | 確認學校電郵 | Confirm school email |
-| 學校信箱成功 | 學校信箱驗證完成：{school}（{region}），有效至 {expires}。 | 學校電郵驗證完成：…（同） | School email verified: {school} ({region}), valid until {expires}. |
-| 已驗證過 | 這個學校信箱已經驗證過了：{school}（{region}）。 | 這個學校電郵已經驗證過了：… | This school email is already verified: … |
+| 校園信箱確認 h1 | 確認校園信箱 | 確認校園電郵 | Confirm school email |
+| 校園信箱成功 | 校園信箱驗證完成：{school}（{region}），有效至 {expires}。 | 校園電郵驗證完成：…（同） | School email verified: {school} ({region}), valid until {expires}. |
+| 已驗證過 | 這個校園信箱已經驗證過了：{school}（{region}）。 | 這個校園電郵已經驗證過了：… | This school email is already verified: … |
 | 回產品 | 你可以回到 UniBooks 繼續使用。 | 同 | You can return to UniBooks. |
 | 管理頁籤 | 條款版本／學生證審核／學校驗證 | 同 | Terms versions / Student ID review / School verifications |
 | 審核動作 | 核准／拒絕／拒絕原因（必填，最多 500 字） | 同 | Approve / Reject / Reason for rejecting (required, 500 characters at most) |
@@ -361,6 +381,10 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 成功 | `--ok-bg` 訊息條（含 `✓`）；首頁貼頂；單一目的頁並附下一步連結 |
 | 空 | 一行 muted 說明（見 §13.3），不留空白 |
 | 停用 | opacity .5，`cursor: not-allowed` |
+| 處理中（按鈕） | 送出後按鈕停用、`aria-busy="true"`、文字換成「處理中…」，完成或失敗後還原；處理中再按不會重送（`busy()`，`web/src/lib/dom.ts`） |
+| 寄出信件 | 註冊與忘記密碼成功後，表單換成結果：標題「請查看信箱」、寄到哪裡（遮罩後的 Email）、提示、「重寄」（60 秒後可用，送的是同一個請求，伺服器另有每小時寄信上限）、「回到登入」。忘記密碼保留「如果 {email} 有註冊帳號」的寫法，不洩漏帳號是否存在 |
+| 確認 | 不用瀏覽器的 `confirm()`。破壞性操作用自己的對話框（`confirmDialog()`，`web/src/lib/confirm.ts`）：標題寫出動作與對象（「移除通行密鑰「iPhone」？」），確認鈕寫動詞（移除／登出／刪除帳號），焦點預設在「取消」。刪除帳號要先輸入自己的 Email 或「刪除」二字。管理後台同一個元件 |
+| 第二步驗證 | 帳號設定「登入時一律要求通行密鑰」時，登入卡換成第二步：標題「用通行密鑰確認」、說明、「使用通行密鑰」（使用者按了才跳出系統視窗）、「用不了通行密鑰？聯絡客服」。使用者在系統視窗按取消時顯示「已取消，可再試一次。」，不是錯誤 |
 | 離線／服務不可用 | 沿用 `errUnavailable`／`errInternal` 訊息條 |
 
 ## 15. 共用方式、產品樣式與換皮

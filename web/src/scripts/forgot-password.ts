@@ -1,20 +1,27 @@
 import { t } from "../i18n/runtime";
-import { $, show } from "../lib/dom";
+import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
+import { showSent } from "../lib/sent";
 import { startTurnstile } from "../lib/turnstile";
 
 const msg = $("#msg");
+// Keep the sign-in's way back to the product (return) on the links back to sign-in.
+const ret = new URLSearchParams(location.search).get("return");
+if (ret) for (const id of ["#login", "#back"]) $<HTMLAnchorElement>(id).href = `/account/login?return=${encodeURIComponent(ret)}`;
 // Wired before the Turnstile script loads, so an early or failed load never falls back to a plain form submit.
 const token = startTurnstile($("#ts"));
-$("#form").addEventListener("submit", async (ev) => {
+$("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  try {
-    await api("POST", "/auth/password/forgot", {
-      email: $<HTMLInputElement>("#email").value,
-      turnstile: token(),
-    });
-    show(msg, t("pending"), "ok");
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
+  const email = $<HTMLInputElement>("#email").value.trim();
+  // The answer is the same whether the address has an account, so the text says "if" (no account is revealed).
+  const send = () => api("POST", "/auth/password/forgot", { email, turnstile: token() });
+  void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
+    try {
+      show(msg, "");
+      await send();
+      showSent({ textKey: "forgotSent", email, resend: send });
+    } catch (e) {
+      show(msg, errorText(e), "error");
+    }
+  });
 });

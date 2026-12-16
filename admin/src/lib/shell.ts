@@ -2,6 +2,7 @@
 // allowed, and either show the page or say why not. Returns the profile, or undefined when the page must not run (the state is
 // already on screen, or the browser is on its way to the sign-in page).
 import { onLangChange, t } from "../i18n/runtime";
+import { busy } from "@web/lib/dom";
 import { $, el, show } from "./dom";
 import { ApiError, api, errorText } from "./api";
 import { can, type Me } from "./perm";
@@ -29,6 +30,15 @@ function state(titleKey: string, textKey: string | undefined, actions: { key: st
   onLangChange(draw);
 }
 
+// Sign out of this browser only (the UniAuth session); every other device stays signed in.
+for (const b of document.querySelectorAll<HTMLButtonElement>("button.sign-out"))
+  b.addEventListener("click", () =>
+    busy(b, t("working"), async () => {
+      await api("POST", "/auth/logout").catch(() => undefined);
+      location.assign("/account/login");
+    }),
+  );
+
 let me: Promise<Me> | undefined;
 /** The signed-in staff member (cached for the page; the server re-checks every route anyway). */
 export const profile = (): Promise<Me> => (me ??= api<Me>("GET", "/admin/me"));
@@ -44,6 +54,7 @@ function drawNav(profileOf: Me): void {
   }
   $("#sidebar").hidden = false;
   $("#who-name").textContent = profileOf.user.displayName || profileOf.user.email;
+  $("#who-name").title = profileOf.user.email; // the whole address, when the header cuts a long name
   const menu = $<HTMLButtonElement>("#menu");
   menu.addEventListener("click", () => {
     const open = $("#sidebar").classList.toggle("open");

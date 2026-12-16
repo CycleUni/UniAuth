@@ -251,6 +251,7 @@ interface SchoolBrief {                         // 批次、給別人看的徽�
 - `redirect_uri` 必須**精確**等於 `clients.redirect_uris` 其中之一，否則 `auth.errInvalidRedirect`（client 不存在或停用也是這個代碼）；`state` 由產品綁瀏覽器（cookie）驗證；`nonce` 帶回 `ctx.nonce`。
 - **code**：單次、**60 秒**、存在 Durable Object（`CodeStore`）內原子消耗，只存 code 的雜湊；綁 `client_id`、`redirect_uri`、PKCE challenge。
 - **新鮮度**：`prompt=login` 要求 session 的 `authTime` 在 **2 分鐘**內（頁面會讓使用者重登）；`max_age=N` 要求在 N 秒內；兩者並用取較小值。不符回 401 `auth.errRecentSignInRequired`。
+- `POST /authorize/cancel`（不需要 session）：使用者在託管頁按「取消，回到 {product}」時呼叫。欄位：`client_id`、`redirect_uri`、`state`。`redirect_uri` 必須與登記的完全相同（同 `POST /authorize`，所以頁面不會變成開放轉址），回 `{redirect}`，帶 `error=access_denied` 與原本的 `state`（RFC 6749 §4.1.2.1）。產品的 callback 要把它當成「使用者取消」，回到登入前的畫面，不顯示錯誤。成本：一次 D1 讀取（`clients`），沒有寫入；只用平台的 IP 計數器限流，不呼叫 DO。
 - **條款同意在核發 code 之前（已決定）**：`POST /authorize` 檢查 `cycleuni` 與該產品文件的最新版本，缺的回 403 `auth.errConsentRequired`，`documents` 列出缺哪些；頁面顯示後以 `POST /consents` 同意，再重送 `POST /authorize`。正常情況下產品拿到 code 時已同意，所以 `exchangeCode` 的 `consentsRequired` 通常是空陣列（但 code 核發後、兌換前若條款改版，仍可能非空；`signInWith*` 路徑也會用到，產品導向 `/account/authorize` 或用 `getTerms`／`acceptConsents` 補同意）。條款改版時既有使用者在下次 `/authorize` 補同意；已發出的本地 session 不受影響，到 refresh 時 `checkSession` 回 `consentsOutdated` 才強制重新導向。
 - `login_hint`、`school` 等其他網址參數**目前沒有實作**（規劃中）；校園 SSO 從登入頁選校進入。
 

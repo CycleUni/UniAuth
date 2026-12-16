@@ -136,7 +136,7 @@ main.narrow {
   border-top: 0;
 }
 .doc-row .check {
-  min-height: 36px;
+  min-height: var(--tap-min);
   font-weight: 600;
 }
 .doc-version {
@@ -150,12 +150,12 @@ main.narrow {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding-left: 30px;
+  padding-left: calc(18px + var(--space-3)); /* under the label text: the checkbox (18px) and its gap */
   margin-top: var(--space-1);
 }
 dialog#reader {
   max-width: 720px;
-  width: calc(100% - 24px);
+  width: calc(100% - 32px);
   height: min(86vh, 760px);
   height: min(86dvh, 760px);
   padding: 0;
@@ -447,4 +447,75 @@ main.wide {
   .msg-dock {
     top: calc(var(--header-h) + var(--tap-min) + var(--space-2));
   }
+}
+
+/* Remove password: apart from the save button, at the end of the password group, drawn as danger */
+.drop-password {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.stack > button + .drop-password {
+  margin-left: 0;
+}
+
+/* ---------- Results that replace a form (mail sent, password reset) and the passkey second step ---------- */
+.result {
+  margin-top: var(--space-2);
+}
+.result .lead {
+  color: var(--ink-2);
+}
+.result .actions {
+  margin-top: var(--space-5);
+}
+.result .hint {
+  margin-top: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.help-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+/* ---------- Authorize: who is signed in, switch, cancel ---------- */
+.signed-in {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+.signed-in .avatar {
+  width: 36px;
+  height: 36px;
+  font-size: var(--text-base);
+}
+.signed-in .who-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.signed-in .who-text strong,
+.signed-in .who-text span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.signed-in .who-text span {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.signed-in button.link {
+  flex: none;
+}
+.cancel-back {
+  margin-top: var(--space-3);
 }

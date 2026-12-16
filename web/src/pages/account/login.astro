@@ -17,11 +17,20 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <TurnstileSlot />
       <button class="full" id="submit" data-t="signIn">{zh.signIn}</button>
     </form>
-    <Msg />
-    <div class="links">
-      <a href="/account/forgot-password" data-t="forgot">{zh.forgot}</a><a id="reg" href="/account/register" data-t="register">{zh.register}</a>
+    <div id="second-step" class="result" hidden>
+      <p class="lead" data-t="secondStepText">{zh.secondStepText}</p>
+      <div class="actions">
+        <button class="full" id="use-passkey" type="button" data-t="usePasskey">{zh.usePasskey}</button>
+      </div>
+      <div class="links">
+        <a id="passkey-help" class="help-link" href="mailto:support@cycleuni.com" data-t="passkeyHelp">{zh.passkeyHelp}</a><a id="step-back" href="/account/login" data-t="backToSignIn">{zh.backToSignIn}</a>
+      </div>
     </div>
-    <div class="or" role="separator"><span data-t="or">{zh.or}</span></div>
+    <Msg />
+    <div class="links" id="links">
+      <a id="forgot" href="/account/forgot-password" data-t="forgot">{zh.forgot}</a><a id="reg" href="/account/register" data-t="register">{zh.register}</a>
+    </div>
+    <div class="or" id="or" role="separator"><span data-t="or">{zh.or}</span></div>
     <SocialButtons />
   </Card>
   <script>

@@ -118,7 +118,7 @@ export const adminEn: Record<AdminKey, string> = {
   userEmailState: "Email",
   userSecurity: "Sign-in",
   userPasskeys: "{count} passkeys",
-  userSessions: "Active sessions",
+  userSessions: "Devices",
   userStaff: "Staff",
   userIdentities: "Linked identities",
   userProducts: "Products used",
@@ -286,4 +286,9 @@ export const adminEn: Record<AdminKey, string> = {
   role_unicou_school_admin: "UniCou school admin",
   staffGrantedDone: "Granted.",
   staffGrantedCol: "Granted",
+  settingPauseTitle: "Pause sign-ups",
+  clientOffTitle: "Turn off {name}",
+  clientOff: "Turn off",
+  clientRedirectsTitle: "Remove redirect URIs",
+  staffRevokeTitle: "Revoke staff role",
 };

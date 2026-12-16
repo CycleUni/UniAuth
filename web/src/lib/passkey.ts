@@ -18,3 +18,7 @@ export async function createCredential(options: unknown): Promise<unknown> {
   const cred = await navigator.credentials.create({ publicKey: pkc().parseCreationOptionsFromJSON(options) });
   return toJSON(cred);
 }
+
+/** The person closed or cancelled the browser's passkey prompt (or it timed out): not an error, they can simply try again. */
+export const isCancelled = (e: unknown): boolean =>
+  typeof DOMException !== "undefined" && e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError");

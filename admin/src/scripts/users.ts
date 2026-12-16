@@ -1,5 +1,6 @@
-import { fmtTime, onLangChange, t } from "../i18n/runtime";
-import { $, badge, button, code, drawer, el, emptyNote, fact, reasonDialog, show, table, who } from "../lib/dom";
+import { fmtTime, lang, onLangChange, t } from "../i18n/runtime";
+import { joinClauses, joinList } from "@web/i18n/format";
+import { $, ask, badge, button, code, drawer, el, emptyNote, fact, reasonDialog, show, table, who } from "../lib/dom";
 import { ApiError, api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
@@ -156,7 +157,7 @@ function renderDetail(): void {
   fact(facts, t("userEmailState"), u.email_verified_at ? t("emailVerified") : t("emailUnverified"));
   if (u.username) fact(facts, t("username"), `@${u.username}`);
   fact(facts, t("language"), String(u.locale ?? ""));
-  fact(facts, t("userSecurity"), [u.has_password ? t("password") : "", t("userPasskeys", { count: passkeys.length }), u.passkey_required ? t("passkeyRequired") : ""].filter(Boolean).join(", "));
+  fact(facts, t("userSecurity"), joinList(lang, [u.has_password ? t("password") : "", t("userPasskeys", { count: passkeys.length }), u.passkey_required ? t("passkeyRequired") : ""]));
   fact(facts, t("userSessions"), String(sessions));
   fact(facts, t("colLastLogin"), fmtTime(u.last_login_at as number | null));
   fact(facts, t("colCreated"), fmtTime(u.created_at as number));
@@ -175,8 +176,8 @@ function renderDetail(): void {
   };
   if (!deleted) body.append(el("h3", t("sanctionsTitle")), sanctionsPanel(u, open.sanctions));
   section("userIdentities", list(identities.map((i) => [i.provider, i.school_id, i.email].filter(Boolean).join(", "))));
-  section("userProducts", list(products.map((p) => `${p.client_id}, ${t("lastActive", { time: fmtTime(p.last_seen_at) })}`)));
-  section("userConsents", list(consents.map((c) => `${c.document} ${c.version}, ${fmtTime(c.accepted_at)}`)));
+  section("userProducts", list(products.map((p) => joinClauses(lang, [p.client_id, t("lastActive", { time: fmtTime(p.last_seen_at) })]))));
+  section("userConsents", list(consents.map((c) => joinClauses(lang, [`${c.document} ${c.version}`, fmtTime(c.accepted_at)]))));
   section("userAudit", auditTable(audit.map((a) => ({ id: a.id, at: a.at, actorId: a.actor_id, actorKind: "", clientId: null, action: a.action, targetId: null, detail: a.detail_json ? JSON.parse(a.detail_json) : null }) satisfies AuditEvent)));
 
   if (can(me, "users.lock") && !deleted && u.id !== me.user.id) {
@@ -199,7 +200,7 @@ function sanctionCard(x: Sanction, u: Record<string, string | number | null>): H
   const card = el("section", undefined, "sanction");
   const head = el("div", undefined, "sanction-head");
   const st = stateOfSanction(x);
-  head.append(el("strong", `${kindText(x.kind)}, ${reasonText(x.reasonCode)}`), badge(st.text, st.tone));
+  head.append(el("strong", joinClauses(lang, [kindText(x.kind), reasonText(x.reasonCode)])), badge(st.text, st.tone));
   card.append(head);
   const facts = el("dl", undefined, "facts");
   if (x.kind !== "security_lock") fact(facts, t("sanctionPublic"), x.publicNote ?? t("sanctionNoNote"));
@@ -215,7 +216,7 @@ function sanctionCard(x: Sanction, u: Record<string, string | number | null>): H
   fact(facts, t("sanctionStarts"), fmtTime(x.startsAt));
   fact(facts, t("sanctionEnds"), x.expiresAt ? fmtTime(x.expiresAt) : t("sanctionNoEnd"));
   if (x.createdBy) fact(facts, t("sanctionBy"), code(x.createdBy));
-  if (x.liftedAt !== null) fact(facts, t("sanctionLiftedAt"), [fmtTime(x.liftedAt), x.liftReason && x.liftReason !== "expired" ? x.liftReason : ""].filter(Boolean).join(", "));
+  if (x.liftedAt !== null) fact(facts, t("sanctionLiftedAt"), joinClauses(lang, [fmtTime(x.liftedAt), x.liftReason && x.liftReason !== "expired" ? x.liftReason : ""]));
   if (x.kind === "ban" && x.liftedAt === null) fact(facts, t("sanctionReviewedAt"), x.reviewedAt ? fmtTime(x.reviewedAt) : t("sanctionNeverReviewed"));
   card.append(facts);
   if (x.liftedAt === null && x.inForce && mayImpose(x.kind) && u.id !== me.user.id) {
@@ -305,7 +306,7 @@ function sanctionForm(u: Record<string, string | number | null>, kinds: readonly
   appeal.value = saved.appeal ?? "";
   const keep = () => (draft = { kind: kind.value, reason: reason.value, note: note.value, internal: internal.value, expires: expires.value, appeal: appeal.value });
   form.addEventListener("input", keep);
-  form.addEventListener("submit", (ev) => {
+  form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const k = kind.value as Sanction["kind"];
     const body: Record<string, unknown> = { kind: k, reasonCode: reason.value };
@@ -320,7 +321,7 @@ function sanctionForm(u: Record<string, string | number | null>, kinds: readonly
       if (Number.isNaN(end)) return show(fail, t("sanctionExpiryRequired"), "error");
       body.expiresAt = end;
     }
-    if (!confirm(t("sanctionConfirm", { user: String(u.email), kind: kindText(k) }))) return;
+    if (!(await ask(t("sanctionCreate"), t("sanctionConfirm", { user: String(u.email), kind: kindText(k) }), t("sanctionCreate")))) return;
     submit.disabled = true;
     api("POST", `/admin/users/${encodeURIComponent(String(u.id))}/sanctions`, body)
       .then(() => {
@@ -374,7 +375,7 @@ const lift = reasonDialog(
 );
 
 async function unlockUser(id: string): Promise<void> {
-  if (!confirm(t("unlockConfirm"))) return;
+  if (!(await ask(t("unlock"), t("unlockConfirm"), t("unlock"), false))) return;
   try {
     await api("POST", `/admin/users/${encodeURIComponent(id)}/unlock`);
     await refresh(t("unlockedDone"));

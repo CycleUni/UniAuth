@@ -1,7 +1,16 @@
 // DOM helpers: web's `$` and `show` plus the small element builders the admin lists use.
-import { t } from "../i18n/runtime";
+import { lang, t } from "../i18n/runtime";
+import { joinClauses } from "@web/i18n/format";
 import { $, show } from "@web/lib/dom";
 export { $, show } from "@web/lib/dom";
+import { confirmDialog } from "@web/lib/confirm";
+
+/**
+ * Ask before a consequential act, in the page's own dialog (not the browser's confirm()): a title and a confirm button that name
+ * the act. `danger` (default) draws the confirm button as destructive and puts the focus on Cancel.
+ */
+export const ask = (title: string, text: string, ok: string, danger = true): Promise<boolean> =>
+  confirmDialog({ title, text, ok, cancel: t("cancel"), danger });
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -27,7 +36,7 @@ export function badge(text: string, tone?: Tone): HTMLSpanElement {
 }
 
 /** The person as the list shows them: name and email, whichever exist. */
-export const who = (u: { displayName?: string | null; email?: string | null }): string => [u.displayName, u.email].filter(Boolean).join(", ");
+export const who = (u: { displayName?: string | null; email?: string | null }): string => joinClauses(lang, [u.displayName ?? "", u.email ?? ""]);
 
 /** A "label | value" row of a definition list. */
 export function fact(dl: HTMLElement, label: string, ...values: (string | Node)[]): void {

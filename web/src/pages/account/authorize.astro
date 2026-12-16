@@ -8,6 +8,11 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 <Layout titleKey="authorizeTitle">
   <Card tkey="continueAs" titleId="title">
     <p id="context" class="kicker hidden" slot="kicker"></p>
+    <div id="signed-in" class="signed-in" role="group" data-tl="signedInAs" aria-label={zh.signedInAs} hidden>
+      <div class="avatar" id="az-avatar" aria-hidden="true"></div>
+      <div class="who-text"><strong id="az-name"></strong><span id="az-email"></span></div>
+      <button type="button" class="link" id="switch" data-t="switchAccount">{zh.switchAccount}</button>
+    </div>
     <div id="consents" class="hidden">
       <p id="intro" class="lead"></p>
       <div id="docs" class="panel"></div>
@@ -18,6 +23,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <button class="full" id="passkey-go" type="button" data-t="authorizePasskeyContinue">{zh.authorizePasskeyContinue}</button>
     </div>
     <Msg role="status" loading />
+    <button type="button" class="secondary full cancel-back hidden" id="cancel"></button>
   </Card>
   <dialog id="reader" slot="after" aria-labelledby="reader-title">
     <header class="reader-head">

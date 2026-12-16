@@ -1,12 +1,16 @@
 import { t } from "../i18n/runtime";
-import { $, show } from "../lib/dom";
+import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
+import { showSent } from "../lib/sent";
 import { startTurnstile } from "../lib/turnstile";
 
 const msg = $("#msg");
 const ret = new URLSearchParams(location.search).get("return");
-if (ret) $<HTMLAnchorElement>("#login").href = `/account/login?return=${encodeURIComponent(ret)}`;
+if (ret) {
+  $<HTMLAnchorElement>("#login").href = `/account/login?return=${encodeURIComponent(ret)}`;
+  $<HTMLAnchorElement>("#back").href = `/account/login?return=${encodeURIComponent(ret)}`;
+}
 applyProduct(ret ? clientOfReturn(ret) : undefined);
 const product = ret ? productOfReturn(ret) : undefined;
 if (product) {
@@ -15,17 +19,22 @@ if (product) {
 }
 // Wired before the Turnstile script loads, so an early or failed load never falls back to a plain form submit.
 const token = startTurnstile($("#ts"));
-$("#form").addEventListener("submit", async (ev) => {
+$("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  try {
-    await api("POST", "/auth/register", {
-      email: $<HTMLInputElement>("#email").value,
-      password: $<HTMLInputElement>("#password").value,
-      display_name: $<HTMLInputElement>("#name").value,
-      turnstile: token(),
-    });
-    show(msg, t("pending"), "ok");
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
+  // The same request again is the resend: the server answers alike for every address and sends a fresh link (docs/00 §9).
+  const body = {
+    email: $<HTMLInputElement>("#email").value.trim(),
+    password: $<HTMLInputElement>("#password").value,
+    display_name: $<HTMLInputElement>("#name").value,
+  };
+  const send = () => api("POST", "/auth/register", { ...body, turnstile: token() });
+  void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
+    try {
+      show(msg, "");
+      await send();
+      showSent({ textKey: "registerSent", email: body.email, resend: send });
+    } catch (e) {
+      show(msg, errorText(e), "error");
+    }
+  });
 });

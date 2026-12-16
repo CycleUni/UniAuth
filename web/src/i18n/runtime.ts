@@ -2,6 +2,7 @@
 // elements and the document title once, and wires the header language switcher.
 // Importing this module is what applies the translation, so it must be the first import of a page script.
 import { LANG_STORAGE_KEY, asLang, errorTextFor, resolveLang, ssoErrorText, translate, type Lang } from "./index";
+import { formatTime } from "./format";
 
 const saved = (): string | null => {
   try {
@@ -15,8 +16,8 @@ export let lang: Lang = resolveLang({ query: new URLSearchParams(location.search
 export const t = (key: string, vars?: Record<string, string | number>): string => translate(lang, key, vars);
 export const errorTextOf = (code: string | undefined): string => errorTextFor(lang, code);
 export const ssoError = (param: string): string => ssoErrorText(lang, param);
-/** Date and time in the active language; a missing time reads "never". */
-export const fmtTime = (ms?: number | null): string => (ms ? new Date(ms).toLocaleString(lang) : t("never"));
+/** Date and time to the minute in the active language ("2026年12月15日 下午3:04"); a missing time reads "never". */
+export const fmtTime = (ms?: number | null): string => (ms ? formatTime(lang, ms) : t("never"));
 
 function apply(): void {
   const root = document.documentElement;

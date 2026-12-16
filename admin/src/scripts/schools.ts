@@ -1,6 +1,7 @@
 import { onLangChange, t } from "../i18n/runtime";
 import {
   $,
+  ask,
   badge,
   button,
   drawer,
@@ -522,7 +523,7 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
       button(
         t("schoolSsoRemove"),
         async () => {
-          if (!confirm(t("schoolSsoRemoveConfirm"))) return;
+          if (!(await ask(t("schoolSsoRemove"), t("schoolSsoRemoveConfirm"), t("remove")))) return;
           try {
             await api(
               "DELETE",

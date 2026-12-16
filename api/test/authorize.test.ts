@@ -125,6 +125,24 @@ describe('authorization code flow', () => {
     expect((await post('/authorize', authorizeBody(challenge), cookie)).status).toBe(401);
   });
 
+  it('cancel sends the person back to a registered redirect URI with access_denied and the state', async () => {
+    const res = await post('/authorize/cancel', { client_id: 'unibooks', redirect_uri: REDIRECT, state: 'st-9' });
+    expect(res.status).toBe(200);
+    const url = new URL((await res.json<{ redirect: string }>()).redirect);
+    expect(`${url.origin}${url.pathname}`).toBe(REDIRECT);
+    expect(url.searchParams.get('error')).toBe('access_denied');
+    expect(url.searchParams.get('state')).toBe('st-9');
+    expect(url.searchParams.has('code')).toBe(false);
+  });
+
+  it('cancel refuses an unregistered redirect URI and an unknown client', async () => {
+    const other = await post('/authorize/cancel', { client_id: 'unibooks', redirect_uri: 'https://evil.example/cb', state: 's' });
+    expect(other.status).toBe(400);
+    expect(await other.json()).toEqual({ error: { code: 'auth.errInvalidRedirect' } });
+    const unknown = await post('/authorize/cancel', { client_id: 'nope', redirect_uri: REDIRECT, state: 's' });
+    expect(await unknown.json()).toEqual({ error: { code: 'auth.errInvalidRedirect' } });
+  });
+
   it('refuses writes from another origin', async () => {
     const res = await post('/auth/login', { email: 'a@example.com', password: 'x' }, undefined, { Origin: 'https://evil.example' });
     expect(res.status).toBe(403);

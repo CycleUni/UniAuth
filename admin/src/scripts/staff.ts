@@ -1,5 +1,5 @@
 import { fmtTime, onLangChange, t } from "../i18n/runtime";
-import { $, badge, button, el, emptyNote, show, table, val, who } from "../lib/dom";
+import { $, ask, badge, button, el, emptyNote, show, table, val, who } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
@@ -111,7 +111,8 @@ async function load(): Promise<void> {
 
 async function revoke(g: Grant): Promise<void> {
   const self = g.user.id === me.user.id;
-  if (!confirm(t(self ? "staffRevokeSelfConfirm" : "staffRevokeConfirm", { user: who(g.user), role: roleLabel(g.role), scope: scopeLabel(g) }))) return;
+  const text = t(self ? "staffRevokeSelfConfirm" : "staffRevokeConfirm", { user: who(g.user), role: roleLabel(g.role), scope: scopeLabel(g) });
+  if (!(await ask(t("staffRevokeTitle"), text, t("staffRevoke")))) return;
   try {
     await api("DELETE", `/admin/staff/${encodeURIComponent(g.id)}`);
     await load();
