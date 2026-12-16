@@ -1,3 +1,4 @@
+import { createDb, runBatch, type Statement } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -125,13 +126,13 @@ export async function recordProductVisit(
   env: Env,
   v: { userId: string; clientId: ClientId; consentDocument: ConsentDocument; at: number; audit?: AuditInput },
 ): Promise<{ isNewToProduct: boolean; consentsRequired: ConsentDocument[]; standing: Standing }> {
-  const statements = [touchProductStatement(env, v.userId, v.clientId, v.at)];
-  if (v.audit) statements.push(await auditStatement(env, v.audit));
+  const statements: Statement[] = [touchProductStatement(env, v.userId, v.clientId, v.at)];
+  if (v.audit) statements.push((await auditStatement(env, v.audit)).statement);
   statements.push(missingConsentsStatement(env, v.userId, v.consentDocument));
   const read = standingStatements(env, v.userId, v.at);
-  const results = await env.UNIAUTH_DB.batch([...statements, ...read.statements]);
-  const touched = (results[0]?.results[0] as { first_seen_at: number } | undefined)?.first_seen_at;
-  const terms = (results[statements.length - 1]?.results ?? []) as { accepted: number }[];
+  const results = await runBatch(createDb(env.UNIAUTH_DB), [...statements, ...read.statements]);
+  const touched = (results[0] as { first_seen_at: number }[] | undefined)?.[0]?.first_seen_at;
+  const terms = (results[statements.length - 1] ?? []) as { accepted: number }[];
   return {
     isNewToProduct: touched === v.at,
     consentsRequired: missingFromRows(terms, v.consentDocument),

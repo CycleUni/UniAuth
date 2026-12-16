@@ -1,3 +1,5 @@
+import { and, eq, gt, isNull } from 'drizzle-orm';
+import { createDb, maybeRow, oneTimeTokens } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { uuidv7 } from '../lib/ids';
@@ -26,11 +28,17 @@ export async function issueToken(
   const token = randomToken();
   const id = uuidv7();
   const at = now();
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, payload, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(id, userId, purpose, await sha256Hex(token), payload ? JSON.stringify(payload) : null, at + TTL[purpose], at)
-    .run();
+  await createDb(env.UNIAUTH_DB)
+    .insert(oneTimeTokens)
+    .values({
+      id,
+      userId,
+      purpose,
+      tokenHash: await sha256Hex(token),
+      payload: payload ? JSON.stringify(payload) : null,
+      expiresAt: at + TTL[purpose],
+      createdAt: at,
+    });
   return { id, token };
 }
 
@@ -42,22 +50,29 @@ export async function consumeToken(
   token: string,
 ): Promise<{ userId: string; payload: Record<string, string> } | null> {
   if (!id || !token || token.length > 256) return null;
-  const row = await env.UNIAUTH_DB.prepare(
-    'UPDATE one_time_tokens SET consumed_at = ? WHERE id = ? AND token_hash = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > ? RETURNING user_id, payload',
-  )
-    .bind(now(), id, await sha256Hex(token), purpose, now())
-    .first<{ user_id: string; payload: string | null }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const t = oneTimeTokens;
+  const row = maybeRow(
+    await db
+      .update(t)
+      .set({ consumedAt: now() })
+      .where(
+        and(eq(t.id, id), eq(t.tokenHash, await sha256Hex(token)), eq(t.purpose, purpose), isNull(t.consumedAt), gt(t.expiresAt, now())),
+      )
+      .returning({ user_id: t.userId, payload: t.payload })
+      .get(),
+  );
   if (!row) return null;
   // The payload can carry a password hash (registration): do not keep a second copy once the link is spent.
-  if (row.payload) await env.UNIAUTH_DB.prepare('UPDATE one_time_tokens SET payload = NULL WHERE id = ?').bind(id).run();
+  if (row.payload) await db.update(t).set({ payload: null }).where(eq(t.id, id));
   return { userId: row.user_id, payload: row.payload ? (JSON.parse(row.payload) as Record<string, string>) : {} };
 }
 
 /** Make every unused link of this purpose for the user unusable: only the newest one counts. */
 export async function voidTokens(env: Env, purpose: TokenPurpose, userId: string): Promise<void> {
-  await env.UNIAUTH_DB.prepare(
-    'UPDATE one_time_tokens SET consumed_at = ?, payload = NULL WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL',
-  )
-    .bind(now(), userId, purpose)
-    .run();
+  const t = oneTimeTokens;
+  await createDb(env.UNIAUTH_DB)
+    .update(t)
+    .set({ consumedAt: now(), payload: null })
+    .where(and(eq(t.userId, userId), eq(t.purpose, purpose), isNull(t.consumedAt)));
 }

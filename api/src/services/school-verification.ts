@@ -4,6 +4,18 @@
  * product's own trust policy (which schools require verification, which allow a student ID) stays out of here.
  * Review, housekeeping and cleanup of this data: services/school-review.ts.
  */
+import { and, desc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import {
+  createDb,
+  maybeRow,
+  oneTimeTokens,
+  regions,
+  schoolVerifications,
+  studentIdRequests,
+  userIdentities,
+  userSchools,
+  users,
+} from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
@@ -90,8 +102,22 @@ interface VerificationRow {
   expires_at: number | null;
   is_active: number;
 }
-const VERIFICATION_COLUMNS =
-  'id, user_id, region_code, school_id, edu_email, method, student_number, verified_at, last_reverified_at, expires_at, is_active';
+const sv = schoolVerifications;
+const VERIFICATION_COLUMNS = {
+  id: sv.id,
+  user_id: sv.userId,
+  region_code: sv.regionCode,
+  school_id: sv.schoolId,
+  edu_email: sv.eduEmail,
+  method: sv.method,
+  student_number: sv.studentNumber,
+  verified_at: sv.verifiedAt,
+  last_reverified_at: sv.lastReverifiedAt,
+  expires_at: sv.expiresAt,
+  is_active: sv.isActive,
+};
+/** A verification row that counts at `at`: active and not past its expiry. */
+const liveAt = (at: number): SQL => and(eq(sv.isActive, 1), or(isNull(sv.expiresAt), gt(sv.expiresAt, at))) as SQL;
 
 export const isLive = (r: { is_active: number; expires_at: number | null }, at = now()) =>
   r.is_active === 1 && (r.expires_at === null || r.expires_at > at);
@@ -124,6 +150,21 @@ export interface RequestRow {
   created_at: number;
   updated_at: number;
 }
+/** The select object for a whole `student_id_requests` row, as RequestRow. */
+export const REQUEST_COLUMNS = {
+  id: studentIdRequests.id,
+  user_id: studentIdRequests.userId,
+  region_code: studentIdRequests.regionCode,
+  school_id: studentIdRequests.schoolId,
+  student_number: studentIdRequests.studentNumber,
+  image_key: studentIdRequests.imageKey,
+  status: studentIdRequests.status,
+  reject_reason: studentIdRequests.rejectReason,
+  reviewed_by: studentIdRequests.reviewedBy,
+  reviewed_at: studentIdRequests.reviewedAt,
+  created_at: studentIdRequests.createdAt,
+  updated_at: studentIdRequests.updatedAt,
+};
 export const toRequest = (r: RequestRow): StudentIdRequestView => ({
   id: r.id,
   regionCode: r.region_code,
@@ -148,7 +189,9 @@ async function requireUser(env: Env, userId: string): Promise<UserRow> {
 
 async function requireRegion(env: Env, code: string): Promise<string> {
   const region = code.trim().toUpperCase();
-  const row = await env.UNIAUTH_DB.prepare('SELECT is_active FROM regions WHERE code = ?').bind(region).first<{ is_active: number }>();
+  const row = maybeRow(
+    await createDb(env.UNIAUTH_DB).select({ is_active: regions.isActive }).from(regions).where(eq(regions.code, region)).get(),
+  );
   if (!row || row.is_active !== 1) throw new AppError('common.errValidation', { regionCode: 'unknown_region' });
   return region;
 }
@@ -169,47 +212,77 @@ export function schoolDisplayName(school: Pick<SchoolRecord, 'name' | 'translati
 
 /** Another account holds `email`: as its (live) sign-in address, or on any verification row, active or not. */
 export async function emailTaken(env: Env, email: string, exceptUserId: string): Promise<boolean> {
-  const row = await env.UNIAUTH_DB.prepare(
-    `SELECT 1 AS hit FROM users WHERE email = ?1 AND id != ?2 AND deleted_at IS NULL
-     UNION ALL
-     SELECT 1 FROM school_verifications WHERE edu_email = ?1 AND user_id != ?2
-     LIMIT 1`,
-  )
-    .bind(email, exceptUserId)
-    .first();
-  return row !== null;
+  const row = maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .select({
+        hit: sql<number>`EXISTS (SELECT 1 FROM ${users} WHERE ${users.email} = ${email} AND ${users.id} != ${exceptUserId} AND ${users.deletedAt} IS NULL)
+          OR EXISTS (SELECT 1 FROM ${sv} WHERE ${sv.eduEmail} = ${email} AND ${sv.userId} != ${exceptUserId})`,
+      })
+      .from(sql`(SELECT 1)`)
+      .get(),
+  );
+  return row?.hit === 1;
 }
 
 const stampPrompted = (env: Env, userId: string, at: number) =>
-  env.UNIAUTH_DB.prepare('UPDATE users SET school_prompted_at = COALESCE(school_prompted_at, ?) WHERE id = ?').bind(at, userId);
+  createDb(env.UNIAUTH_DB)
+    .update(users)
+    .set({ schoolPromptedAt: sql`COALESCE(${users.schoolPromptedAt}, ${at})` })
+    .where(eq(users.id, userId));
 
-async function liveVerificationOf(env: Env, userId: string, regionCode: string): Promise<VerificationRow | null> {
-  return env.UNIAUTH_DB.prepare(
-    `SELECT ${VERIFICATION_COLUMNS} FROM school_verifications WHERE user_id = ? AND region_code = ? AND is_active = 1 AND (expires_at IS NULL OR expires_at > ?)`,
-  )
-    .bind(userId, regionCode, now())
-    .first<VerificationRow>();
+/** The school the user declared in a region. */
+const declaredAt = async (env: Env, userId: string, regionCode: string) =>
+  maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .select({ school_id: userSchools.schoolId })
+      .from(userSchools)
+      .where(and(eq(userSchools.userId, userId), eq(userSchools.regionCode, regionCode)))
+      .get(),
+  );
+
+async function liveVerificationOf(env: Env, userId: string, regionCode: string): Promise<VerificationRow | undefined> {
+  return maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .select(VERIFICATION_COLUMNS)
+      .from(sv)
+      .where(and(eq(sv.userId, userId), eq(sv.regionCode, regionCode), liveAt(now())))
+      .get(),
+  );
 }
+
+/** Declare `schoolId` in the region: insert, or replace the school declared there before. */
+const declareStatement = (env: Env, userId: string, regionCode: string, schoolId: string, at: number) =>
+  createDb(env.UNIAUTH_DB)
+    .insert(userSchools)
+    .values({ userId, regionCode, schoolId, createdAt: at, updatedAt: at })
+    .onConflictDoUpdate({
+      target: [userSchools.userId, userSchools.regionCode],
+      set: { schoolId: sql`excluded.school_id`, updatedAt: sql`excluded.updated_at` },
+    });
 
 // ── reading ──
 
 export async function getSchoolStatus(env: Env, userId: string, regionCode?: string): Promise<SchoolStatus> {
   const region = regionCode?.trim().toUpperCase();
-  const where = region ? 'user_id = ?1 AND region_code = ?2' : 'user_id = ?1';
-  const bind = region ? [userId, region] : [userId];
+  const of = (t: typeof userSchools | typeof schoolVerifications | typeof studentIdRequests) =>
+    region ? and(eq(t.userId, userId), eq(t.regionCode, region)) : eq(t.userId, userId);
   const at = now();
+  const db = createDb(env.UNIAUTH_DB);
+  const us = userSchools;
+  const sir = studentIdRequests;
   // One batch (one round trip): the account row (existence and `school_prompted_at` in a single read) and the three lists.
-  const [account, declared, verifications, requests] = await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare('SELECT deleted_at, school_prompted_at FROM users WHERE id = ?').bind(userId),
-    env.UNIAUTH_DB.prepare(`SELECT region_code, school_id, updated_at FROM user_schools WHERE ${where} ORDER BY region_code`).bind(...bind),
-    env.UNIAUTH_DB.prepare(`SELECT ${VERIFICATION_COLUMNS} FROM school_verifications WHERE ${where} ORDER BY region_code`).bind(...bind),
-    env.UNIAUTH_DB.prepare(`SELECT * FROM student_id_requests WHERE ${where} ORDER BY created_at DESC, id DESC`).bind(...bind),
+  const [account, declaredRows, verificationRows, requestRows] = await db.batch([
+    db.select({ deleted_at: users.deletedAt, school_prompted_at: users.schoolPromptedAt }).from(users).where(eq(users.id, userId)),
+    db
+      .select({ region_code: us.regionCode, school_id: us.schoolId, updated_at: us.updatedAt })
+      .from(us)
+      .where(of(us))
+      .orderBy(us.regionCode),
+    db.select(VERIFICATION_COLUMNS).from(sv).where(of(sv)).orderBy(sv.regionCode),
+    db.select(REQUEST_COLUMNS).from(sir).where(of(sir)).orderBy(desc(sir.createdAt), desc(sir.id)),
   ]);
-  const prompted = (account?.results as { deleted_at: number | null; school_prompted_at: number | null }[])[0];
+  const prompted = account[0];
   if (!prompted || prompted.deleted_at !== null) throw new AppError('common.errNotFound');
-  const declaredRows = (declared?.results ?? []) as { region_code: string; school_id: string; updated_at: number }[];
-  const verificationRows = (verifications?.results ?? []) as VerificationRow[];
-  const requestRows = (requests?.results ?? []) as RequestRow[];
   const newest = new Map<string, RequestRow>();
   for (const r of requestRows) if (!newest.has(r.region_code)) newest.set(r.region_code, r);
   return {
@@ -250,22 +323,20 @@ export async function getSchoolStatuses(env: Env, userIds: string[], regionCode?
   const brief = (id: string) => (out[id] ??= { declared: [], verifications: [] });
   const at = now();
   for (const ids of chunk([...new Set(userIds)], 90)) {
-    const marks = ids.map(() => '?').join(',');
-    const regionSql = region ? ' AND region_code = ?' : '';
-    const extra = region ? [region] : [];
+    const db = createDb(env.UNIAUTH_DB);
+    const us = userSchools;
     const [declared, verified] = await Promise.all([
-      env.UNIAUTH_DB.prepare(`SELECT user_id, region_code, school_id FROM user_schools WHERE user_id IN (${marks})${regionSql}`)
-        .bind(...ids, ...extra)
-        .all<{ user_id: string; region_code: string; school_id: string }>(),
-      env.UNIAUTH_DB.prepare(
-        `SELECT user_id, region_code, school_id, method, expires_at FROM school_verifications
-         WHERE user_id IN (${marks})${regionSql} AND is_active = 1 AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-        .bind(...ids, ...extra, at)
-        .all<{ user_id: string; region_code: string; school_id: string; method: SchoolMethod; expires_at: number | null }>(),
+      db
+        .select({ user_id: us.userId, region_code: us.regionCode, school_id: us.schoolId })
+        .from(us)
+        .where(and(inArray(us.userId, ids), region ? eq(us.regionCode, region) : undefined)),
+      db
+        .select({ user_id: sv.userId, region_code: sv.regionCode, school_id: sv.schoolId, method: sv.method, expires_at: sv.expiresAt })
+        .from(sv)
+        .where(and(inArray(sv.userId, ids), region ? eq(sv.regionCode, region) : undefined, liveAt(at))),
     ]);
-    for (const d of declared.results) brief(d.user_id).declared.push({ regionCode: d.region_code, schoolId: d.school_id });
-    for (const v of verified.results) {
+    for (const d of declared) brief(d.user_id).declared.push({ regionCode: d.region_code, schoolId: d.school_id });
+    for (const v of verified) {
       brief(v.user_id).verifications.push({ regionCode: v.region_code, schoolId: v.school_id, method: v.method, expiresAt: v.expires_at });
     }
   }
@@ -282,16 +353,10 @@ export async function declareSchool(
   await requireUser(env, input.userId);
   const regionCode = await requireRegion(env, input.regionCode);
   const at = now();
+  const db = createDb(env.UNIAUTH_DB);
   const prompted = async () =>
-    (
-      await env.UNIAUTH_DB.prepare('SELECT school_prompted_at FROM users WHERE id = ?')
-        .bind(input.userId)
-        .first<{ school_prompted_at: number | null }>()
-    )?.school_prompted_at ?? null;
-  const current = async () =>
-    env.UNIAUTH_DB.prepare('SELECT school_id FROM user_schools WHERE user_id = ? AND region_code = ?')
-      .bind(input.userId, regionCode)
-      .first<{ school_id: string }>();
+    maybeRow(await db.select({ t: users.schoolPromptedAt }).from(users).where(eq(users.id, input.userId)).get())?.t ?? null;
+  const current = () => declaredAt(env, input.userId, regionCode);
 
   if (input.skip === true) {
     await stampPrompted(env, input.userId, at).run();
@@ -303,8 +368,8 @@ export async function declareSchool(
   const before = (await current())?.school_id ?? null;
   if (input.schoolId === null) {
     if (live) throw new AppError('school.errLockedByVerification');
-    await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare('DELETE FROM user_schools WHERE user_id = ? AND region_code = ?').bind(input.userId, regionCode),
+    await db.batch([
+      db.delete(userSchools).where(and(eq(userSchools.userId, input.userId), eq(userSchools.regionCode, regionCode))),
       stampPrompted(env, input.userId, at),
     ]);
     if (before !== null) await publishEvent(env, { type: 'school.declared', userId: input.userId, regionCode, schoolId: null });
@@ -320,13 +385,7 @@ export async function declareSchool(
 
   const school = await requireActiveSchool(env, input.schoolId, regionCode);
   if (live && live.school_id !== school.id) throw new AppError('school.errLockedByVerification');
-  await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare(
-      `INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (user_id, region_code) DO UPDATE SET school_id = excluded.school_id, updated_at = excluded.updated_at`,
-    ).bind(input.userId, regionCode, school.id, at, at),
-    stampPrompted(env, input.userId, at),
-  ]);
+  await db.batch([declareStatement(env, input.userId, regionCode, school.id, at), stampPrompted(env, input.userId, at)]);
   if (before !== school.id) {
     await publishEvent(env, { type: 'school.declared', userId: input.userId, regionCode, schoolId: school.id });
   }
@@ -356,36 +415,60 @@ async function applyEmailVerification(
   method: 'email' | 'google',
 ): Promise<VerificationView> {
   const at = now();
-  const before = await env.UNIAUTH_DB.prepare('SELECT school_id FROM user_schools WHERE user_id = ? AND region_code = ?')
-    .bind(userId, school.regionCode)
-    .first<{ school_id: string }>();
-  const same = 'is_active = 1 AND edu_email = excluded.edu_email';
+  const db = createDb(env.UNIAUTH_DB);
+  const before = await declaredAt(env, userId, school.regionCode);
+  // In ON CONFLICT DO UPDATE a bare column is the existing row's, `excluded.*` the new one's.
+  const same = sql.raw('is_active = 1 AND edu_email = excluded.edu_email');
   try {
-    await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare(
-        `INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, is_manual, verified_at, expires_at, is_active, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, 1, ?7, ?7)
-         ON CONFLICT (user_id, region_code) DO UPDATE SET
-           school_id = excluded.school_id,
-           verified_at = CASE WHEN ${same} THEN verified_at ELSE excluded.verified_at END,
-           last_reverified_at = CASE WHEN ${same} THEN excluded.verified_at ELSE NULL END,
-           edu_email = excluded.edu_email, method = excluded.method, student_number = NULL, is_manual = 0,
-           expires_at = excluded.expires_at, is_active = 1, revoked_at = NULL, revoked_by = NULL, revoked_reason = NULL,
-           updated_at = excluded.updated_at`,
-      ).bind(uuidv7(at), userId, school.regionCode, school.id, email, method, at, verificationExpiry(at)),
-      env.UNIAUTH_DB.prepare(
-        `INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (user_id, region_code) DO UPDATE SET school_id = excluded.school_id, updated_at = excluded.updated_at`,
-      ).bind(userId, school.regionCode, school.id, at, at),
+    await db.batch([
+      db
+        .insert(schoolVerifications)
+        .values({
+          id: uuidv7(at),
+          userId,
+          regionCode: school.regionCode,
+          schoolId: school.id,
+          eduEmail: email,
+          method,
+          isManual: 0,
+          verifiedAt: at,
+          expiresAt: verificationExpiry(at),
+          isActive: 1,
+          createdAt: at,
+          updatedAt: at,
+        })
+        .onConflictDoUpdate({
+          target: [sv.userId, sv.regionCode],
+          set: {
+            schoolId: sql`excluded.school_id`,
+            verifiedAt: sql`CASE WHEN ${same} THEN verified_at ELSE excluded.verified_at END`,
+            lastReverifiedAt: sql`CASE WHEN ${same} THEN excluded.verified_at ELSE NULL END`,
+            eduEmail: sql`excluded.edu_email`,
+            method: sql`excluded.method`,
+            studentNumber: null,
+            isManual: 0,
+            expiresAt: sql`excluded.expires_at`,
+            isActive: 1,
+            revokedAt: null,
+            revokedBy: null,
+            revokedReason: null,
+            updatedAt: sql`excluded.updated_at`,
+          },
+        }),
+      declareStatement(env, userId, school.regionCode, school.id, at),
       stampPrompted(env, userId, at),
     ]);
   } catch (e) {
     if (isUnique(e)) throw new AppError('school.errEmailTaken');
     throw e;
   }
-  const row = await env.UNIAUTH_DB.prepare(`SELECT ${VERIFICATION_COLUMNS} FROM school_verifications WHERE user_id = ? AND region_code = ?`)
-    .bind(userId, school.regionCode)
-    .first<VerificationRow>();
+  const row = maybeRow(
+    await db
+      .select(VERIFICATION_COLUMNS)
+      .from(sv)
+      .where(and(eq(sv.userId, userId), eq(sv.regionCode, school.regionCode)))
+      .get(),
+  );
   if (!row) throw new Error('verification row missing after write');
   await audit(env, {
     actorId: userId,
@@ -433,11 +516,13 @@ export async function startSchoolEmailVerification(env: Env, clientId: string, i
   } else {
     if (!input.regionCode) throw new AppError('common.errValidation', { regionCode: 'required' });
     renewRegion = await requireRegion(env, input.regionCode);
-    const bound = await env.UNIAUTH_DB.prepare(
-      'SELECT edu_email FROM school_verifications WHERE user_id = ? AND region_code = ? AND is_active = 1',
-    )
-      .bind(user.id, renewRegion)
-      .first<{ edu_email: string | null }>();
+    const bound = maybeRow(
+      await createDb(env.UNIAUTH_DB)
+        .select({ edu_email: sv.eduEmail })
+        .from(sv)
+        .where(and(eq(sv.userId, user.id), eq(sv.regionCode, renewRegion), eq(sv.isActive, 1)))
+        .get(),
+    );
     if (!bound?.edu_email) throw new AppError('school.errNoEmailToRenew');
     email = bound.edu_email;
   }
@@ -491,22 +576,36 @@ export type ConfirmResult = {
 export async function confirmSchoolEmail(env: Env, input: { id: string; token: string }): Promise<ConfirmResult> {
   const spent = await consumeToken(env, 'school_email', input.id, input.token);
   if (!spent) {
+    const db = createDb(env.UNIAUTH_DB);
+    const t = oneTimeTokens;
     const old =
       input.id && input.token.length <= 256
-        ? await env.UNIAUTH_DB.prepare(
-            "SELECT user_id FROM one_time_tokens WHERE id = ? AND token_hash = ? AND purpose = 'school_email' AND consumed_at IS NOT NULL",
+        ? maybeRow(
+            await db
+              .select({ user_id: t.userId })
+              .from(t)
+              .where(
+                and(
+                  eq(t.id, input.id),
+                  eq(t.tokenHash, await sha256Hex(input.token)),
+                  eq(t.purpose, 'school_email'),
+                  sql`${t.consumedAt} IS NOT NULL`,
+                ),
+              )
+              .get(),
           )
-            .bind(input.id, await sha256Hex(input.token))
-            .first<{ user_id: string }>()
-        : null;
+        : undefined;
     const live = old
-      ? await env.UNIAUTH_DB.prepare(
-          `SELECT ${VERIFICATION_COLUMNS} FROM school_verifications WHERE user_id = ? AND is_active = 1 AND (expires_at IS NULL OR expires_at > ?)
-           ORDER BY COALESCE(last_reverified_at, verified_at) DESC LIMIT 1`,
+      ? maybeRow(
+          await db
+            .select(VERIFICATION_COLUMNS)
+            .from(sv)
+            .where(and(eq(sv.userId, old.user_id), liveAt(now())))
+            .orderBy(desc(sql`COALESCE(${sv.lastReverifiedAt}, ${sv.verifiedAt})`))
+            .limit(1)
+            .get(),
         )
-          .bind(old.user_id, now())
-          .first<VerificationRow>()
-      : null;
+      : undefined;
     if (!old || !live) throw new AppError('auth.errTokenInvalid');
     return { status: 'already', userId: live.user_id, regionCode: live.region_code, schoolId: live.school_id, expiresAt: live.expires_at };
   }
@@ -538,9 +637,13 @@ export async function verifySchoolEmailWithGoogle(
   // A personal Google account can carry a non-Gmail address without a hosted domain, so `hd` is required, not optional.
   const hdOk = hd !== null && (domain === hd || (domain.endsWith(`.${hd}`) && accepted.includes(hd)));
   if (!school.googleDomains.includes(domain) || !hdOk) throw new AppError('school.errGoogleDomain');
-  const owner = await env.UNIAUTH_DB.prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND subject = ?")
-    .bind(v.sub)
-    .first<{ user_id: string }>();
+  const owner = maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .select({ user_id: userIdentities.userId })
+      .from(userIdentities)
+      .where(and(eq(userIdentities.provider, 'google'), eq(userIdentities.subject, v.sub)))
+      .get(),
+  );
   if (owner && owner.user_id !== user.id) throw new AppError('school.errEmailTaken');
   if (await emailTaken(env, v.email, user.id)) throw new AppError('school.errEmailTaken');
   return applyEmailVerification(env, clientId, user.id, school, v.email, 'google');
@@ -550,12 +653,14 @@ export async function unbindSchoolVerification(env: Env, clientId: string, input
   await requireUser(env, input.userId);
   const regionCode = input.regionCode.trim().toUpperCase();
   const at = now();
-  const row = await env.UNIAUTH_DB.prepare(
-    `UPDATE school_verifications SET is_active = 0, revoked_at = ?, revoked_by = NULL, revoked_reason = 'unbound', updated_at = ?
-     WHERE user_id = ? AND region_code = ? AND is_active = 1 RETURNING school_id`,
-  )
-    .bind(at, at, input.userId, regionCode)
-    .first<{ school_id: string }>();
+  const row = maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .update(schoolVerifications)
+      .set({ isActive: 0, revokedAt: at, revokedBy: null, revokedReason: 'unbound', updatedAt: at })
+      .where(and(eq(sv.userId, input.userId), eq(sv.regionCode, regionCode), eq(sv.isActive, 1)))
+      .returning({ school_id: sv.schoolId })
+      .get(),
+  );
   if (!row) throw new AppError('school.errNotVerified');
   await audit(env, {
     actorId: input.userId,
@@ -582,8 +687,10 @@ export async function deleteRequestImage(env: Env, requestId: string, key: strin
     await env.UNIAUTH_STUDENT_IDS.delete(key);
   } catch (e) {
     console.error('could not delete a student ID photo; left for the daily job', e instanceof Error ? e.message : 'unknown');
-    await env.UNIAUTH_DB.prepare('UPDATE student_id_requests SET image_key = ? WHERE id = ?')
-      .bind(key, requestId)
+    await createDb(env.UNIAUTH_DB)
+      .update(studentIdRequests)
+      .set({ imageKey: key })
+      .where(eq(studentIdRequests.id, requestId))
       .run()
       .catch(() => undefined);
   }
@@ -608,11 +715,16 @@ export async function submitStudentIdVerification(env: Env, clientId: string, in
   const studentNumber = normalizeStudentNumber(input.studentNumber);
   if (!studentNumber) throw new AppError('school.errInvalidStudentNumber');
   if (await liveVerificationOf(env, user.id, school.regionCode)) throw new AppError('school.errAlreadyVerified');
-  const pending = () =>
-    env.UNIAUTH_DB.prepare("SELECT 1 AS x FROM student_id_requests WHERE user_id = ? AND region_code = ? AND status = 'pending'")
-      .bind(user.id, school.regionCode)
-      .first();
-  if (await pending()) throw new AppError('school.errPending');
+  const db = createDb(env.UNIAUTH_DB);
+  const sir = studentIdRequests;
+  const pending = maybeRow(
+    await db
+      .select({ x: sql`1` })
+      .from(sir)
+      .where(and(eq(sir.userId, user.id), eq(sir.regionCode, school.regionCode), eq(sir.status, 'pending')))
+      .get(),
+  );
+  if (pending) throw new AppError('school.errPending');
   await windowCap(env, `studentid:${user.id}`, STUDENT_ID_SUBMISSIONS_PER_DAY, DAY / 1000);
 
   const ext = IMAGE_TYPES[input.contentType];
@@ -632,11 +744,20 @@ export async function submitStudentIdVerification(env: Env, clientId: string, in
   });
   if (stored === null) throw new AppError('common.errConflict');
   try {
-    await env.UNIAUTH_DB.prepare(
-      `INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, image_key, status, reject_reason, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`,
-    )
-      .bind(id, user.id, school.regionCode, school.id, studentNumber, key, at, at)
+    await db
+      .insert(studentIdRequests)
+      .values({
+        id,
+        userId: user.id,
+        regionCode: school.regionCode,
+        schoolId: school.id,
+        studentNumber,
+        imageKey: key,
+        status: 'pending',
+        rejectReason: '',
+        createdAt: at,
+        updatedAt: at,
+      })
       .run();
   } catch (e) {
     await env.UNIAUTH_STUDENT_IDS.delete(key).catch(() => undefined);
@@ -671,16 +792,20 @@ export async function cancelStudentIdVerification(
 ): Promise<void> {
   await requireUser(env, input.userId);
   const regionCode = input.regionCode.trim().toUpperCase();
-  const row = await env.UNIAUTH_DB.prepare(
-    "SELECT id, image_key FROM student_id_requests WHERE user_id = ? AND region_code = ? AND status = 'pending'",
-  )
-    .bind(input.userId, regionCode)
-    .first<{ id: string; image_key: string | null }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const sir = studentIdRequests;
+  const row = maybeRow(
+    await db
+      .select({ id: sir.id, image_key: sir.imageKey })
+      .from(sir)
+      .where(and(eq(sir.userId, input.userId), eq(sir.regionCode, regionCode), eq(sir.status, 'pending')))
+      .get(),
+  );
   if (!row) throw new AppError('school.errNoPending');
-  const res = await env.UNIAUTH_DB.prepare(
-    "UPDATE student_id_requests SET status = 'cancelled', image_key = NULL, updated_at = ? WHERE id = ? AND status = 'pending'",
-  )
-    .bind(now(), row.id)
+  const res = await db
+    .update(studentIdRequests)
+    .set({ status: 'cancelled', imageKey: null, updatedAt: now() })
+    .where(and(eq(sir.id, row.id), eq(sir.status, 'pending')))
     .run();
   if (res.meta.changes === 0) throw new AppError('school.errNoPending');
   await deleteRequestImage(env, row.id, row.image_key);

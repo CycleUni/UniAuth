@@ -196,8 +196,9 @@ describe('a batch of writes raises it once per write (monotonic; jumps are fine)
  */
 describe('write-site inventory', () => {
   const sources = import.meta.glob('../src/**/*.ts', { query: '?raw', import: 'default', eager: true });
+  // Raw SQL and drizzle builders both count; a drizzle write names the table by its schema export (no local alias), so it shows here.
   const WRITE =
-    /(?:INSERT(?: OR \w+)? INTO|UPDATE|DELETE FROM)\s+(users|staff_roles|user_schools|school_verifications|user_consents|passkeys|account_sanctions)\b/g;
+    /(?:INSERT(?: OR \w+)? INTO|UPDATE|DELETE FROM)\s+(users|staff_roles|user_schools|school_verifications|user_consents|passkeys|account_sanctions)\b|\.(?:insert|update|delete)\(\s*(users|staffRoles|userSchools|schoolVerifications|userConsents|passkeys|accountSanctions)\b/g;
 
   it('matches the list', () => {
     const found: Record<string, number> = {};
@@ -214,9 +215,9 @@ describe('write-site inventory', () => {
       'services/merge.ts': 12, // + the sanction carry-over (insert on the survivor, switch it off); the final standing_version bump covers both
       'services/passkeys.ts': 6,
       'services/profile.ts': 14, // +1 setLocale: the locale is profile data, not standing (no standing_version bump) // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
-      'services/sanctions.ts': 10, // + reviewSanction's reviewed_at (a review is not a standing change: the trigger watches lifted_at / expires_at only)
+      'services/sanctions.ts': 9, // the two lift paths share reopenStatement(); + reviewSanction's reviewed_at (a review is not a standing change: the trigger watches lifted_at / expires_at only)
       'services/school-review.ts': 8,
-      'services/school-verification.ts': 6,
+      'services/school-verification.ts': 5, // declareSchool and the e-mail verification share one user_schools upsert
       'services/signin.ts': 3,
       'services/sso.ts': 2,
       'services/staff.ts': 7,

@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { Env } from '../env';
 import { AppError, ok, toResult, type Result } from '../lib/errors';
 import { now } from '../lib/time';
-import { chunk, normalizeEmail, parse } from '../lib/validate';
+import { normalizeEmail, parse } from '../lib/validate';
 import { exchangeCode, recordProductVisit, type ExchangeResult } from '../services/authorize';
 import { readClient, type ClientRow } from '../services/clients';
 import { acceptConsent, currentVersion, DOCUMENTS, missingConsents, type ConsentDocument } from '../services/consents';
@@ -53,7 +53,7 @@ import type { UserRow } from '../services/users';
 import type { Amr } from './types';
 import { checkSession } from '../services/sessions';
 import { authStateForProduct, changePasswordForProduct, reauthForProduct, setLocaleForProduct } from '../services/profile';
-import { toAuthUser } from '../services/users';
+import { isVisible, toAuthUser, visibleIdByUsername, visibleProfiles } from '../services/users';
 import type { AuthUser, ClientId, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
 
 const passwordInput = z.object({
@@ -516,17 +516,8 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       const { userIds } = parse(profilesInput, input);
       const out: Record<string, PublicProfile> = {};
       if (userIds.length === 0) return out;
-      const batches = await Promise.all(
-        chunk([...new Set(userIds)]).map((ids) =>
-          this.env.UNIAUTH_DB.prepare(
-            `SELECT id, display_name, username, avatar_url FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND deleted_at IS NULL AND is_active = 1`,
-          )
-            .bind(...ids)
-            .all<{ id: string; display_name: string; username: string | null; avatar_url: string | null }>(),
-        ),
-      );
-      for (const { results } of batches) {
-        for (const r of results) out[r.id] = { displayName: r.display_name, username: r.username, avatarUrl: r.avatar_url };
+      for (const r of await visibleProfiles(this.env, userIds)) {
+        out[r.id] = { displayName: r.display_name, username: r.username, avatarUrl: r.avatar_url };
       }
       return out;
     });
@@ -552,10 +543,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       const i = parse(consentsInput, input);
       const allowed = this.requiredDocuments(client);
       if (i.documents.some((d) => !allowed.includes(d.document))) throw new AppError('common.errForbidden');
-      const user = await this.env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM users WHERE id = ? AND deleted_at IS NULL AND is_active = 1')
-        .bind(i.userId)
-        .first();
-      if (!user) throw new AppError('common.errNotFound');
+      if (!(await isVisible(this.env, i.userId))) throw new AppError('common.errNotFound');
       for (const d of i.documents) await acceptConsent(this.env, i.userId, d.document, d.version);
       return this.withStanding(client, i.userId, { missing: await missingConsents(this.env, i.userId, allowed[1]) });
     });
@@ -648,10 +636,8 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   resolveUsername(input: unknown): Promise<Result<{ userId: string } | null>> {
     return this.run(async () => {
       const { username } = parse(usernameInput, input);
-      const row = await this.env.UNIAUTH_DB.prepare('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL AND is_active = 1')
-        .bind(username.trim().replace(/^@/, '').toLowerCase())
-        .first<{ id: string }>();
-      return row ? { userId: row.id } : null;
+      const id = await visibleIdByUsername(this.env, username.trim().replace(/^@/, '').toLowerCase());
+      return id === null ? null : { userId: id };
     });
   }
 }

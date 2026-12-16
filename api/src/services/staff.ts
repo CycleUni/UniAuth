@@ -3,6 +3,9 @@
  * `platform_admin` pseudo-role = `users.is_platform_admin`), always read from D1 at the moment of use: no cache here, so a
  * revocation takes effect on the very next request. Products read their own roles through RPC (`getStaffScopes`, `checkStaff`).
  */
+import { and, asc, desc, eq, exists, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
+import { createDb, maybeRow, outer, passkeys, regions, runBatch, schools, staffRoles, users, type Statement } from '../db';
 import type { Env } from '../env';
 import { staffPasskeyEnforced } from '../lib/environment';
 import { AppError } from '../lib/errors';
@@ -116,20 +119,29 @@ export const platformAdminId = (userId: string) => `platform_admin:${userId}`;
 /** A live account's grants plus whether the person has any passkey (a product's roles are dormant without one). Not live: no grants. */
 export async function loadGrantsWithPasskey(env: Env, userId: string): Promise<{ grants: Grant[]; hasPasskey: boolean }> {
   // One round trip for both reads. The role rows are simply ignored when the account is not live.
-  const [userRows, roleRows] = await env.UNIAUTH_DB.batch<
-    | { is_platform_admin: number; has_passkey: number }
-    | { id: string; user_id: string; role: string; scope_type: ScopeType; scope_value: string }
-  >([
-    env.UNIAUTH_DB.prepare(
-      'SELECT is_platform_admin, EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = users.id) AS has_passkey FROM users WHERE id = ? AND is_active = 1 AND deleted_at IS NULL',
-    ).bind(userId),
-    env.UNIAUTH_DB.prepare(
-      'SELECT id, user_id, role, scope_type, scope_value FROM staff_roles WHERE user_id = ? ORDER BY created_at, id',
-    ).bind(userId),
+  const db = createDb(env.UNIAUTH_DB);
+  const [userRows, results] = await db.batch([
+    db
+      .select({
+        is_platform_admin: users.isPlatformAdmin,
+        has_passkey: sql<number>`EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${outer(users.id)})`,
+      })
+      .from(users)
+      .where(and(eq(users.id, userId), sql`${users.isActive} = 1`, isNull(users.deletedAt))),
+    db
+      .select({
+        id: staffRoles.id,
+        user_id: staffRoles.userId,
+        role: staffRoles.role,
+        scope_type: staffRoles.scopeType,
+        scope_value: staffRoles.scopeValue,
+      })
+      .from(staffRoles)
+      .where(eq(staffRoles.userId, userId))
+      .orderBy(asc(staffRoles.createdAt), asc(staffRoles.id)),
   ]);
-  const user = userRows?.results[0] as { is_platform_admin: number; has_passkey: number } | undefined;
+  const user = userRows[0];
   if (!user) return { grants: [], hasPasskey: false };
-  const results = (roleRows?.results ?? []) as { id: string; user_id: string; role: string; scope_type: ScopeType; scope_value: string }[];
   const grants: Grant[] = results
     // A role removed from the catalogue grants nothing.
     .filter((r) => roleDef(r.role))
@@ -177,9 +189,13 @@ const toGrantJson = (g: Grant) => ({ id: g.id, role: g.role, scopeType: g.scopeT
 /** What the admin app needs to draw only what is allowed. */
 export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]; perms: Map<Permission, Scope> }) {
   const { grants, perms } = staff; // already loaded by requireStaff for this very request
-  const user = await env.UNIAUTH_DB.prepare('SELECT id, email, display_name FROM users WHERE id = ?')
-    .bind(userId)
-    .first<{ id: string; email: string; display_name: string }>();
+  const user = maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .select({ email: users.email, display_name: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId))
+      .get(),
+  );
   return {
     user: { id: userId, email: user?.email ?? '', displayName: user?.display_name ?? '' },
     roles: grants.map(toGrantJson),
@@ -225,30 +241,29 @@ export async function checkProductStaff(
 // ── listing and changing grants (platform admin) ──
 
 export async function listStaff(env: Env, q: { user?: string | undefined; role?: string | undefined }) {
-  const where: string[] = ['u.deleted_at IS NULL'];
-  const binds: string[] = [];
-  if (q.user) {
-    where.push('u.id = ?');
-    binds.push(q.user);
-  }
+  const db = createDb(env.UNIAUTH_DB);
+  const where: SQL[] = [isNull(users.deletedAt)];
+  if (q.user) where.push(eq(users.id, q.user));
+  if (q.role) where.push(eq(staffRoles.role, q.role));
   const rows = (
-    await env.UNIAUTH_DB.prepare(
-      `SELECT r.id, r.user_id, r.role, r.scope_type, r.scope_value, r.granted_by, r.created_at, u.email, u.display_name
-       FROM staff_roles r JOIN users u ON u.id = r.user_id WHERE ${where.join(' AND ')} ${q.role ? 'AND r.role = ?' : ''} ORDER BY r.created_at DESC, r.id LIMIT 500`,
-    )
-      .bind(...binds, ...(q.role ? [q.role] : []))
-      .all<{
-        id: string;
-        user_id: string;
-        role: string;
-        scope_type: ScopeType;
-        scope_value: string;
-        granted_by: string | null;
-        created_at: number;
-        email: string;
-        display_name: string;
-      }>()
-  ).results.map((r) => ({
+    await db
+      .select({
+        id: staffRoles.id,
+        user_id: staffRoles.userId,
+        role: staffRoles.role,
+        scope_type: staffRoles.scopeType,
+        scope_value: staffRoles.scopeValue,
+        granted_by: staffRoles.grantedBy,
+        created_at: staffRoles.createdAt,
+        email: users.email,
+        display_name: users.displayName,
+      })
+      .from(staffRoles)
+      .innerJoin(users, eq(users.id, staffRoles.userId))
+      .where(and(...where))
+      .orderBy(desc(staffRoles.createdAt), asc(staffRoles.id))
+      .limit(500)
+  ).map((r) => ({
     id: r.id,
     role: r.role,
     scopeType: r.scope_type,
@@ -259,12 +274,18 @@ export async function listStaff(env: Env, q: { user?: string | undefined; role?:
   }));
   if (q.role && q.role !== 'platform_admin') return rows;
   const admins = (
-    await env.UNIAUTH_DB.prepare(
-      `SELECT id, email, display_name FROM users u WHERE is_platform_admin = 1 AND is_active = 1 AND deleted_at IS NULL ${q.user ? 'AND id = ?' : ''}`,
-    )
-      .bind(...(q.user ? [q.user] : []))
-      .all<{ id: string; email: string; display_name: string }>()
-  ).results.map((u) => ({
+    await db
+      .select({ id: users.id, email: users.email, display_name: users.displayName })
+      .from(users)
+      .where(
+        and(
+          sql`${users.isPlatformAdmin} = 1`,
+          sql`${users.isActive} = 1`,
+          isNull(users.deletedAt),
+          q.user ? eq(users.id, q.user) : undefined,
+        ),
+      )
+  ).map((u) => ({
     id: platformAdminId(u.id),
     role: 'platform_admin',
     scopeType: 'global' as const,
@@ -296,13 +317,30 @@ export interface GrantInput {
  * Production only (no-op statement elsewhere): the account holds a staff role and has a passkey → `passkey_required = 1` and a new
  * `token_version`. Written as ONE statement that does nothing when the conditions are not met, so it can sit in any batch.
  */
-export function enforcePasskeyStatement(env: Env, userId: string, at: number): D1PreparedStatement {
-  return env.UNIAUTH_DB.prepare(
-    `UPDATE users SET passkey_required = 1, token_version = token_version + 1, updated_at = ?2
-     WHERE id = ?1 AND passkey_required = 0 AND ?3 = 1
-       AND EXISTS (SELECT 1 FROM passkeys WHERE user_id = ?1)
-       AND (is_platform_admin = 1 OR EXISTS (SELECT 1 FROM staff_roles WHERE user_id = ?1))`,
-  ).bind(userId, at, staffPasskeyEnforced(env) ? 1 : 0);
+export function enforcePasskeyStatement(env: Env, userId: string, at: number): Statement {
+  const db = createDb(env.UNIAUTH_DB);
+  return db
+    .update(users)
+    .set({ passkeyRequired: 1, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
+    .where(
+      and(
+        eq(users.id, userId),
+        sql`${users.passkeyRequired} = 0`,
+        sql`${staffPasskeyEnforced(env) ? 1 : 0} = 1`,
+        exists(
+          db
+            .select({ x: sql`1` })
+            .from(passkeys)
+            .where(eq(passkeys.userId, userId)),
+        ),
+        sql`(${users.isPlatformAdmin} = 1 OR ${exists(
+          db
+            .select({ x: sql`1` })
+            .from(staffRoles)
+            .where(eq(staffRoles.userId, userId)),
+        )})`,
+      ),
+    );
 }
 
 const touchesProduct = (role: string): Product | null => roleDef(role)?.product ?? null;
@@ -312,21 +350,42 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
   if (!def) throw new AppError('common.errValidation', { role: 'unknown' });
   const scopeType: ScopeType = input.scopeType ?? (def.scopes[0] as ScopeType);
   if (!def.scopes.includes(scopeType)) throw new AppError('common.errValidation', { scopeType: 'not_allowed_for_role' });
+  const db = createDb(env.UNIAUTH_DB);
   let scopeValue = '';
   if (scopeType === 'region') {
     scopeValue = (input.scopeValue ?? '').trim().toUpperCase();
-    const ok = scopeValue && (await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM regions WHERE code = ?').bind(scopeValue).first());
+    const ok =
+      scopeValue &&
+      maybeRow(
+        await db
+          .select({ x: sql`1` })
+          .from(regions)
+          .where(eq(regions.code, scopeValue))
+          .get(),
+      );
     if (!ok) throw new AppError('common.errValidation', { scopeValue: 'unknown_region' });
   } else if (scopeType === 'school') {
     scopeValue = (input.scopeValue ?? '').trim();
-    const ok = scopeValue && (await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM schools WHERE id = ?').bind(scopeValue).first());
+    const ok =
+      scopeValue &&
+      maybeRow(
+        await db
+          .select({ x: sql`1` })
+          .from(schools)
+          .where(eq(schools.id, scopeValue))
+          .get(),
+      );
     if (!ok) throw new AppError('common.errValidation', { scopeValue: 'unknown_school' });
   } else if (input.scopeValue) {
     throw new AppError('common.errValidation', { scopeValue: 'not_allowed_for_global' });
   }
-  const target = await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM users WHERE id = ? AND is_active = 1 AND deleted_at IS NULL')
-    .bind(input.userId)
-    .first();
+  const target = maybeRow(
+    await db
+      .select({ x: sql`1` })
+      .from(users)
+      .where(and(eq(users.id, input.userId), sql`${users.isActive} = 1`, isNull(users.deletedAt)))
+      .get(),
+  );
   if (!target) throw new AppError('common.errNotFound');
 
   const at = now();
@@ -335,24 +394,25 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
   // has one gets `passkey_required` now and every earlier session of theirs ends (it was not backed by the passkey).
   const enforce = enforcePasskeyStatement(env, input.userId, at);
   if (input.role === 'platform_admin') {
-    const [res] = await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1, updated_at = ? WHERE id = ? AND is_platform_admin = 0').bind(
-        at,
-        input.userId,
-      ),
+    const [res] = (await runBatch(db, [
+      db
+        .update(users)
+        .set({ isPlatformAdmin: 1, updatedAt: at })
+        .where(and(eq(users.id, input.userId), sql`${users.isPlatformAdmin} = 0`)),
       enforce,
-    ]);
-    if (res?.meta.changes === 0) throw new AppError('common.errConflict');
+    ])) as [D1Result, D1Result];
+    if (res.meta.changes === 0) throw new AppError('common.errConflict');
     id = platformAdminId(input.userId);
   } else {
     id = uuidv7(at);
-    const [res] = await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare(
-        'INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
-      ).bind(id, input.userId, input.role, scopeType, scopeValue, actorId, at),
+    const [res] = (await runBatch(db, [
+      db
+        .insert(staffRoles)
+        .values({ id, userId: input.userId, role: input.role, scopeType, scopeValue, grantedBy: actorId, createdAt: at })
+        .onConflictDoNothing(),
       enforce,
-    ]);
-    if (res?.meta.changes === 0) throw new AppError('common.errConflict');
+    ])) as [D1Result, D1Result];
+    if (res.meta.changes === 0) throw new AppError('common.errConflict');
   }
   await audit(env, {
     actorId,
@@ -367,6 +427,7 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
 }
 
 export async function revokeGrant(env: Env, actorId: string, grantId: string): Promise<void> {
+  const db = createDb(env.UNIAUTH_DB);
   let role: string;
   let userId: string;
   let scopeType: ScopeType = 'global';
@@ -375,20 +436,46 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
     userId = grantId.slice('platform_admin:'.length);
     role = 'platform_admin';
     // Never leave UniAuth without an administrator: the break-glass is a SQL statement on the database, not something to need.
-    const res = await env.UNIAUTH_DB.prepare(
-      `UPDATE users SET is_platform_admin = 0, updated_at = ?2 WHERE id = ?1 AND is_platform_admin = 1
-         AND (SELECT COUNT(*) FROM users WHERE is_platform_admin = 1 AND is_active = 1 AND deleted_at IS NULL AND id != ?1) > 0`,
-    )
-      .bind(userId, now())
+    const others = alias(users, 'others');
+    const res = await db
+      .update(users)
+      .set({ isPlatformAdmin: 0, updatedAt: now() })
+      .where(
+        and(
+          eq(users.id, userId),
+          sql`${users.isPlatformAdmin} = 1`,
+          exists(
+            db
+              .select({ x: sql`1` })
+              .from(others)
+              .where(and(sql`${others.isPlatformAdmin} = 1`, sql`${others.isActive} = 1`, isNull(others.deletedAt), ne(others.id, userId))),
+          ),
+        ),
+      )
       .run();
     if (res.meta.changes === 0) {
-      const exists = await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM users WHERE id = ? AND is_platform_admin = 1').bind(userId).first();
-      throw new AppError(exists ? 'admin.errLastPlatformAdmin' : 'common.errNotFound');
+      const found = maybeRow(
+        await db
+          .select({ x: sql`1` })
+          .from(users)
+          .where(and(eq(users.id, userId), sql`${users.isPlatformAdmin} = 1`))
+          .get(),
+      );
+      throw new AppError(found ? 'admin.errLastPlatformAdmin' : 'common.errNotFound');
     }
   } else {
-    const row = await env.UNIAUTH_DB.prepare('DELETE FROM staff_roles WHERE id = ? RETURNING user_id, role, scope_type, scope_value')
-      .bind(grantId)
-      .first<{ user_id: string; role: string; scope_type: ScopeType; scope_value: string }>();
+    const row = maybeRow(
+      await db
+        .delete(staffRoles)
+        .where(eq(staffRoles.id, grantId))
+        .returning({
+          user_id: staffRoles.userId,
+          role: staffRoles.role,
+          scope_type: staffRoles.scopeType,
+          scope_value: staffRoles.scopeValue,
+        })
+        .get(),
+    );
     if (!row) throw new AppError('common.errNotFound');
     ({ user_id: userId, role, scope_type: scopeType, scope_value: scopeValue } = row);
   }
@@ -404,27 +491,31 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
 }
 
 /** Statements that drop a person's grants (account deletion, merge, stale-user cleanup). Returns the products to tell. */
-export function staffPurgeStatements(env: Env, userId: string): D1PreparedStatement[] {
+export function staffPurgeStatements(env: Env, userId: string): Statement[] {
+  const db = createDb(env.UNIAUTH_DB);
   return [
-    env.UNIAUTH_DB.prepare('DELETE FROM staff_roles WHERE user_id = ?').bind(userId),
-    env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 0 WHERE id = ?').bind(userId),
+    db.delete(staffRoles).where(eq(staffRoles.userId, userId)),
+    db.update(users).set({ isPlatformAdmin: 0 }).where(eq(users.id, userId)),
   ];
 }
 
 /** Products that had a role of this person (read BEFORE the purge) — to publish `staff.changed` after it. */
 export async function productsWithRoles(env: Env, userId: string): Promise<Product[]> {
-  const { results } = await env.UNIAUTH_DB.prepare('SELECT DISTINCT role FROM staff_roles WHERE user_id = ?')
-    .bind(userId)
-    .all<{ role: string }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .selectDistinct({ role: staffRoles.role })
+    .from(staffRoles)
+    .where(eq(staffRoles.userId, userId));
   return [...new Set(results.map((r) => touchesProduct(r.role)).filter((p): p is Product => p !== null))];
 }
 
 /** Whether the account holds any staff role at all (even if locked now): only a platform administrator may lock or unlock such accounts. */
 export async function holdsStaffRole(env: Env, userId: string): Promise<boolean> {
-  const row = await env.UNIAUTH_DB.prepare(
-    'SELECT (SELECT COUNT(*) FROM staff_roles WHERE user_id = ?1) + (SELECT COUNT(*) FROM users WHERE id = ?1 AND is_platform_admin = 1) AS n',
-  )
-    .bind(userId)
-    .first<{ n: number }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const [row] = await db
+    .select({
+      n: sql<number>`(SELECT COUNT(*) FROM ${staffRoles} WHERE ${staffRoles.userId} = ${userId})
+        + (SELECT COUNT(*) FROM ${users} WHERE ${users.id} = ${userId} AND ${users.isPlatformAdmin} = 1)`,
+    })
+    .from(sql`(SELECT 1)`);
   return (row?.n ?? 0) > 0;
 }

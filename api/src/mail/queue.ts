@@ -2,6 +2,8 @@
  * MAIL_QUEUE consumer (design after UniBooks queues/email.ts): at-least-once delivery made idempotent with `mail_sent`,
  * a permanent Mailjet refusal acked (retrying cannot help), a transient failure retried, and nothing sensitive logged.
  */
+import { eq } from 'drizzle-orm';
+import { createDb, mailSent } from '../db';
 import type { Env } from '../env';
 import { now } from '../lib/time';
 import { buildMail, type RenderedMail } from './render';
@@ -73,7 +75,8 @@ export async function processMailMessage(msg: MailMessage, env: Env): Promise<vo
 
 async function alreadySent(env: Env, id: string): Promise<boolean> {
   try {
-    return (await env.UNIAUTH_DB.prepare('SELECT 1 AS ok FROM mail_sent WHERE message_id = ?').bind(id).first()) !== null;
+    const row = await createDb(env.UNIAUTH_DB).select({ ok: mailSent.messageId }).from(mailSent).where(eq(mailSent.messageId, id)).get();
+    return row !== undefined;
   } catch {
     return false; // Bookkeeping only: a failed lookup never blocks a send.
   }
@@ -81,7 +84,7 @@ async function alreadySent(env: Env, id: string): Promise<boolean> {
 
 async function markSent(env: Env, id: string): Promise<void> {
   try {
-    await env.UNIAUTH_DB.prepare('INSERT OR IGNORE INTO mail_sent (message_id, sent_at) VALUES (?, ?)').bind(id, now()).run();
+    await createDb(env.UNIAUTH_DB).insert(mailSent).values({ messageId: id, sentAt: now() }).onConflictDoNothing();
   } catch (e) {
     console.warn('[mail] could not record a sent message', e);
   }

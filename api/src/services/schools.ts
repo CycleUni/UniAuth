@@ -3,7 +3,9 @@
  * email domains in `school_domains` (one domain, one school), and a counter in platform_settings that moves on every change so
  * products can cache and ask "what changed since N".
  */
+import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { cities, createDb, maybeRow, platformSettings, regions, runBatch, schoolDomains, schools, type Statement } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
@@ -40,8 +42,20 @@ interface SchoolRow {
   version: number;
 }
 
-const COLUMNS =
-  'id, region_code, code, name, translations, email_domain, email_domains, student_email_domain, google_domains, city_code, is_active, version';
+const COLUMNS = {
+  id: schools.id,
+  region_code: schools.regionCode,
+  code: schools.code,
+  name: schools.name,
+  translations: schools.translations,
+  email_domain: schools.emailDomain,
+  email_domains: schools.emailDomains,
+  student_email_domain: schools.studentEmailDomain,
+  google_domains: schools.googleDomains,
+  city_code: schools.cityCode,
+  is_active: schools.isActive,
+  version: schools.version,
+};
 
 const toRecord = (r: SchoolRow): SchoolRecord => ({
   id: r.id,
@@ -59,29 +73,28 @@ const toRecord = (r: SchoolRow): SchoolRecord => ({
 });
 
 export async function schoolsVersion(env: Env): Promise<number> {
-  const row = await env.UNIAUTH_DB.prepare("SELECT value FROM platform_settings WHERE key = 'schools.version'").first<{ value: string }>();
+  const row = maybeRow(
+    await createDb(env.UNIAUTH_DB)
+      .select({ value: platformSettings.value })
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'schools.version'))
+      .get(),
+  );
   return Number(row?.value ?? '0');
 }
 
 /** `since`: only schools changed after that version (a product refreshing its cache). Inactive ones are included so it can drop them. */
 export async function listSchools(env: Env, opts: { regionCode?: string | undefined; since?: number | undefined }) {
-  const where: string[] = [];
-  const binds: (string | number)[] = [];
-  if (opts.regionCode) {
-    where.push('region_code = ?');
-    binds.push(opts.regionCode);
-  }
-  if (opts.since !== undefined) {
-    where.push('version > ?');
-    binds.push(opts.since);
-  } else {
-    where.push('is_active = 1');
-  }
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT ${COLUMNS} FROM schools ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY region_code, code`,
-  )
-    .bind(...binds)
-    .all<SchoolRow>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select(COLUMNS)
+    .from(schools)
+    .where(
+      and(
+        opts.regionCode ? eq(schools.regionCode, opts.regionCode) : undefined,
+        opts.since !== undefined ? gt(schools.version, opts.since) : eq(schools.isActive, 1),
+      ),
+    )
+    .orderBy(schools.regionCode, schools.code);
   return { version: await schoolsVersion(env), schools: results.map(toRecord) };
 }
 
@@ -110,7 +123,7 @@ export async function listPublicSchools(env: Env, regionCode?: string) {
 }
 
 export async function getSchool(env: Env, id: string): Promise<SchoolRecord | null> {
-  const row = await env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM schools WHERE id = ?`).bind(id).first<SchoolRow>();
+  const row = maybeRow(await createDb(env.UNIAUTH_DB).select(COLUMNS).from(schools).where(eq(schools.id, id)).get());
   return row ? toRecord(row) : null;
 }
 
@@ -119,28 +132,28 @@ export async function matchSchoolByEmail(env: Env, email: string): Promise<Schoo
   const domain = normalizeEmail(email).split('@')[1];
   if (!domain) return null;
   const labels = domain.split('.');
+  const db = createDb(env.UNIAUTH_DB);
   for (let i = 0; i < labels.length - 1; i++) {
     const candidate = labels.slice(i).join('.');
-    const hit = await env.UNIAUTH_DB.prepare(
-      `SELECT ${COLUMNS.split(', ')
-        .map((c) => `s.${c}`)
-        .join(', ')} FROM school_domains d JOIN schools s ON s.id = d.school_id WHERE d.domain = ? AND s.is_active = 1`,
-    )
-      .bind(candidate)
-      .first<SchoolRow>();
+    const hit = maybeRow(
+      await db
+        .select(COLUMNS)
+        .from(schoolDomains)
+        .innerJoin(schools, eq(schools.id, schoolDomains.schoolId))
+        .where(and(eq(schoolDomains.domain, candidate), eq(schools.isActive, 1)))
+        .get(),
+    );
     if (hit) return toRecord(hit);
   }
   return null;
 }
 
 export async function listRegions(env: Env) {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    'SELECT code, name, translations FROM regions WHERE is_active = 1 ORDER BY sort_order, code',
-  ).all<{
-    code: string;
-    name: string;
-    translations: string;
-  }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({ code: regions.code, name: regions.name, translations: regions.translations })
+    .from(regions)
+    .where(eq(regions.isActive, 1))
+    .orderBy(asc(regions.sortOrder), asc(regions.code));
   return results.map((r) => ({
     code: r.code,
     name: r.name,
@@ -149,11 +162,11 @@ export async function listRegions(env: Env) {
 }
 
 export async function listCities(env: Env, regionCode: string) {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    'SELECT code, name, translations FROM cities WHERE region_code = ? ORDER BY sort_order, code',
-  )
-    .bind(regionCode)
-    .all<{ code: string; name: string; translations: string }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({ code: cities.code, name: cities.name, translations: cities.translations })
+    .from(cities)
+    .where(eq(cities.regionCode, regionCode))
+    .orderBy(asc(cities.sortOrder), asc(cities.code));
   return results.map((r) => ({
     code: r.code,
     name: r.name,
@@ -208,17 +221,16 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  */
 export async function importSchools(env: Env, rawItems: unknown[], apply: boolean): Promise<ImportReport> {
   const report: ImportReport = { applied: false, created: [], modified: [], unchanged: [], errors: [] };
-  const regions = new Set((await env.UNIAUTH_DB.prepare('SELECT code FROM regions').all<{ code: string }>()).results.map((r) => r.code));
-  const cities = new Set(
-    (await env.UNIAUTH_DB.prepare("SELECT region_code || '/' || code AS k FROM cities").all<{ k: string }>()).results.map((r) => r.k),
+  const db = createDb(env.UNIAUTH_DB);
+  const knownRegions = new Set((await db.select({ code: regions.code }).from(regions)).map((r) => r.code));
+  const knownCities = new Set(
+    (await db.select({ k: sql<string>`${cities.regionCode} || '/' || ${cities.code}` }).from(cities)).map((r) => r.k),
   );
-  const existing = (await env.UNIAUTH_DB.prepare(`SELECT ${COLUMNS} FROM schools`).all<SchoolRow>()).results.map(toRecord);
+  const existing = (await db.select(COLUMNS).from(schools)).map(toRecord);
   const byDomain = new Map(existing.map((s) => [s.emailDomain, s]));
   const domainOwner = new Map<string, string>();
-  for (const { results } of [
-    await env.UNIAUTH_DB.prepare('SELECT domain, school_id FROM school_domains').all<{ domain: string; school_id: string }>(),
-  ]) {
-    for (const r of results) domainOwner.set(r.domain, r.school_id);
+  for (const r of await db.select({ domain: schoolDomains.domain, school_id: schoolDomains.schoolId }).from(schoolDomains)) {
+    domainOwner.set(r.domain, r.school_id);
   }
   const takenCodes = new Set(existing.map((s) => s.id));
 
@@ -235,11 +247,11 @@ export async function importSchools(env: Env, rawItems: unknown[], apply: boolea
       continue items;
     }
     const item = parsed.data;
-    if (!regions.has(item.region)) {
+    if (!knownRegions.has(item.region)) {
       fail(index, item.email_domain, 'unknown region');
       continue items;
     }
-    if (item.city && !cities.has(`${item.region}/${item.city}`)) {
+    if (item.city && !knownCities.has(`${item.region}/${item.city}`)) {
       fail(index, item.email_domain, 'unknown city');
       continue items;
     }
@@ -305,48 +317,60 @@ export async function importSchools(env: Env, rawItems: unknown[], apply: boolea
   if (!apply || report.errors.length > 0 || plans.every((p) => !p.isNew && p.changes.length === 0)) return report;
 
   const changed = plans.filter((p) => p.isNew || p.changes.length > 0);
-  const [{ value }] = [
-    (await env.UNIAUTH_DB.prepare(
-      "UPDATE platform_settings SET value = CAST(value AS INTEGER) + 1, updated_at = ? WHERE key = 'schools.version' RETURNING value",
-    )
-      .bind(now())
-      .first<{ value: string }>()) ?? { value: '1' },
-  ];
-  const version = Number(value);
+  const bumped = maybeRow(
+    await db
+      .update(platformSettings)
+      .set({ value: sql`CAST(${platformSettings.value} AS INTEGER) + 1`, updatedAt: now() })
+      .where(eq(platformSettings.key, 'schools.version'))
+      .returning({ value: platformSettings.value })
+      .get(),
+  );
+  const version = Number(bumped?.value ?? '1');
   const at = now();
-  const statements = changed.flatMap(({ next: s }) => [
-    env.UNIAUTH_DB.prepare(
-      `INSERT INTO schools (id, region_code, code, name, translations, email_domain, email_domains, student_email_domain, google_domains, city_code, is_active, version, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET name = excluded.name, translations = excluded.translations, email_domains = excluded.email_domains,
-         student_email_domain = excluded.student_email_domain, google_domains = excluded.google_domains, city_code = excluded.city_code,
-         is_active = excluded.is_active, version = excluded.version, updated_at = excluded.updated_at`,
-    ).bind(
-      s.id,
-      s.regionCode,
-      s.code,
-      s.name,
-      JSON.stringify(s.translations),
-      s.emailDomain,
-      JSON.stringify(s.emailDomains),
-      s.studentEmailDomain,
-      JSON.stringify(s.googleDomains),
-      s.cityCode,
-      s.isActive ? 1 : 0,
-      version,
-      at,
-      at,
-    ),
-    env.UNIAUTH_DB.prepare('DELETE FROM school_domains WHERE school_id = ?').bind(s.id),
-    ...[...new Set([s.emailDomain, ...s.emailDomains, ...(s.studentEmailDomain ? [s.studentEmailDomain] : [])])].map((d) =>
-      env.UNIAUTH_DB.prepare('INSERT INTO school_domains (domain, school_id) VALUES (?, ?)').bind(d, s.id),
+  const excluded = (column: string) => sql.raw(`excluded.${column}`);
+  const statements: Statement[] = changed.flatMap(({ next: s }) => [
+    db
+      .insert(schools)
+      .values({
+        id: s.id,
+        regionCode: s.regionCode,
+        code: s.code,
+        name: s.name,
+        translations: JSON.stringify(s.translations),
+        emailDomain: s.emailDomain,
+        emailDomains: JSON.stringify(s.emailDomains),
+        studentEmailDomain: s.studentEmailDomain,
+        googleDomains: JSON.stringify(s.googleDomains),
+        cityCode: s.cityCode,
+        isActive: s.isActive ? 1 : 0,
+        version,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .onConflictDoUpdate({
+        target: schools.id,
+        set: {
+          name: excluded('name'),
+          translations: excluded('translations'),
+          emailDomains: excluded('email_domains'),
+          studentEmailDomain: excluded('student_email_domain'),
+          googleDomains: excluded('google_domains'),
+          cityCode: excluded('city_code'),
+          isActive: excluded('is_active'),
+          version: excluded('version'),
+          updatedAt: excluded('updated_at'),
+        },
+      }),
+    db.delete(schoolDomains).where(eq(schoolDomains.schoolId, s.id)),
+    ...[...new Set([s.emailDomain, ...s.emailDomains, ...(s.studentEmailDomain ? [s.studentEmailDomain] : [])])].map((domain) =>
+      db.insert(schoolDomains).values({ domain, schoolId: s.id }),
     ),
   ]);
   // Slices of 90 statements (D1 limits one batch); each is atomic, the whole import is not. The version was raised first, so
   // whatever was written is already what "changed since N" returns: the products are told even when a later slice fails,
   // and running the same import again finishes it (the writes are upserts).
   try {
-    for (let i = 0; i < statements.length; i += 90) await env.UNIAUTH_DB.batch(statements.slice(i, i + 90));
+    for (let i = 0; i < statements.length; i += 90) await runBatch(db, statements.slice(i, i + 90));
     report.applied = true;
   } finally {
     await publishEvent(env, { type: 'school.changed', version });
@@ -374,7 +398,13 @@ export async function saveSchool(env: Env, input: { id: string; edit: SchoolEdit
     item = input.create;
     const d = (item as { email_domain?: unknown } | null)?.email_domain;
     if (typeof d === 'string') {
-      const hit = await env.UNIAUTH_DB.prepare('SELECT id FROM schools WHERE email_domain = ?').bind(d.trim().toLowerCase()).first();
+      const hit = maybeRow(
+        await createDb(env.UNIAUTH_DB)
+          .select({ id: schools.id })
+          .from(schools)
+          .where(eq(schools.emailDomain, d.trim().toLowerCase()))
+          .get(),
+      );
       if (hit) {
         const report: ImportReport = { applied: false, created: [], modified: [], unchanged: [], errors: [] };
         report.errors.push({ index: 0, email_domain: d, error: 'a school with this main domain already exists' });

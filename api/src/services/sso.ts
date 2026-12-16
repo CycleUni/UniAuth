@@ -4,7 +4,9 @@
  * that started it by a cookie and can be consumed once. The person is read from a verified ID token and/or the userinfo
  * endpoint; an existing account is matched by e-mail only for the school's own mailbox domains.
  */
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { createDb, maybeRow, runBatch, schoolSso, schools, userIdentities, users, type Statement } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -49,40 +51,29 @@ export interface SsoConfig {
   emailDomains: string[];
 }
 
-interface SsoRow {
-  school_id: string;
-  enabled: number;
-  button_label: string | null;
-  issuer: string | null;
-  authorization_endpoint: string;
-  token_endpoint: string;
-  userinfo_endpoint: string | null;
-  jwks_uri: string | null;
-  client_id: string;
-  client_secret_sealed: string | null;
-  scopes: string;
-  claims_json: string;
-  email_domains_json: string;
-}
+type SsoRow = typeof schoolSso.$inferSelect;
 
 const toConfig = (r: SsoRow): SsoConfig => ({
-  schoolId: r.school_id,
+  schoolId: r.schoolId,
   enabled: r.enabled === 1,
-  buttonLabel: r.button_label,
+  buttonLabel: r.buttonLabel,
   issuer: r.issuer,
-  authorizationEndpoint: r.authorization_endpoint,
-  tokenEndpoint: r.token_endpoint,
-  userinfoEndpoint: r.userinfo_endpoint,
-  jwksUri: r.jwks_uri,
-  clientId: r.client_id,
-  hasSecret: r.client_secret_sealed !== null,
+  authorizationEndpoint: r.authorizationEndpoint,
+  tokenEndpoint: r.tokenEndpoint,
+  userinfoEndpoint: r.userinfoEndpoint,
+  jwksUri: r.jwksUri,
+  clientId: r.clientId,
+  hasSecret: r.clientSecretSealed !== null,
   scopes: r.scopes,
-  claims: claimMap.parse(JSON.parse(r.claims_json)),
-  emailDomains: JSON.parse(r.email_domains_json) as string[],
+  claims: claimMap.parse(JSON.parse(r.claimsJson)),
+  emailDomains: JSON.parse(r.emailDomainsJson) as string[],
 });
 
-const loadRow = (env: Env, schoolId: string) =>
-  env.UNIAUTH_DB.prepare('SELECT * FROM school_sso WHERE school_id = ?').bind(schoolId).first<SsoRow>();
+const loadRow = async (env: Env, schoolId: string) =>
+  maybeRow(await createDb(env.UNIAUTH_DB).select().from(schoolSso).where(eq(schoolSso.schoolId, schoolId)).get());
+
+const schoolState = async (env: Env, schoolId: string) =>
+  maybeRow(await createDb(env.UNIAUTH_DB).select({ is_active: schools.isActive }).from(schools).where(eq(schools.id, schoolId)).get());
 
 export async function getSso(env: Env, schoolId: string): Promise<SsoConfig | null> {
   const row = await loadRow(env, schoolId);
@@ -91,16 +82,25 @@ export async function getSso(env: Env, schoolId: string): Promise<SsoConfig | nu
 
 async function loadEnabled(env: Env, schoolId: string): Promise<{ config: SsoConfig; secret: string | null }> {
   const row = await loadRow(env, schoolId);
-  const school = await env.UNIAUTH_DB.prepare('SELECT is_active FROM schools WHERE id = ?').bind(schoolId).first<{ is_active: number }>();
+  const school = await schoolState(env, schoolId);
   if (!row || row.enabled !== 1 || school?.is_active !== 1) throw new AppError('auth.errSchoolSsoUnavailable');
-  return { config: toConfig(row), secret: row.client_secret_sealed ? await unseal(env, row.client_secret_sealed) : null };
+  return { config: toConfig(row), secret: row.clientSecretSealed ? await unseal(env, row.clientSecretSealed) : null };
 }
 
 /** Schools whose sign-in is on: the sign-in page's buttons. */
 export async function listSsoSchools(env: Env) {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    'SELECT s.id, s.name, s.translations, s.region_code, o.button_label FROM school_sso o JOIN schools s ON s.id = o.school_id WHERE o.enabled = 1 AND s.is_active = 1 ORDER BY s.region_code, s.code',
-  ).all<{ id: string; name: string; translations: string; region_code: string; button_label: string | null }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({
+      id: schools.id,
+      name: schools.name,
+      translations: schools.translations,
+      region_code: schools.regionCode,
+      button_label: schoolSso.buttonLabel,
+    })
+    .from(schoolSso)
+    .innerJoin(schools, eq(schools.id, schoolSso.schoolId))
+    .where(and(eq(schoolSso.enabled, 1), eq(schools.isActive, 1)))
+    .orderBy(schools.regionCode, schools.code);
   return results.map((r) => ({
     id: r.id,
     name: r.name,
@@ -138,43 +138,37 @@ export const ssoInput = z.object({
 });
 
 export async function putSso(env: Env, schoolId: string, input: z.infer<typeof ssoInput>, adminId: string): Promise<SsoConfig> {
-  if (!(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM schools WHERE id = ?').bind(schoolId).first()))
-    throw new AppError('common.errNotFound');
+  if (!(await schoolState(env, schoolId))) throw new AppError('common.errNotFound');
   const current = await loadRow(env, schoolId);
   if (input.enabled && !input.jwksUri && !input.userinfoEndpoint)
     throw new AppError('common.errValidation', { jwksUri: 'needs jwksUri or userinfoEndpoint' });
   if (input.jwksUri && !input.issuer) throw new AppError('common.errValidation', { issuer: 'required with jwksUri' });
   const secret =
     input.clientSecret === undefined
-      ? (current?.client_secret_sealed ?? null)
+      ? (current?.clientSecretSealed ?? null)
       : input.clientSecret === null
         ? null
         : await seal(env, input.clientSecret);
-  await env.UNIAUTH_DB.prepare(
-    `INSERT INTO school_sso (school_id, enabled, button_label, issuer, authorization_endpoint, token_endpoint, userinfo_endpoint, jwks_uri, client_id, client_secret_sealed, scopes, claims_json, email_domains_json, updated_at, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (school_id) DO UPDATE SET enabled = excluded.enabled, button_label = excluded.button_label, issuer = excluded.issuer,
-       authorization_endpoint = excluded.authorization_endpoint, token_endpoint = excluded.token_endpoint, userinfo_endpoint = excluded.userinfo_endpoint,
-       jwks_uri = excluded.jwks_uri, client_id = excluded.client_id, client_secret_sealed = excluded.client_secret_sealed, scopes = excluded.scopes,
-       claims_json = excluded.claims_json, email_domains_json = excluded.email_domains_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-  )
-    .bind(
-      schoolId,
-      input.enabled ? 1 : 0,
-      input.buttonLabel ?? null,
-      input.issuer ?? null,
-      input.authorizationEndpoint,
-      input.tokenEndpoint,
-      input.userinfoEndpoint ?? null,
-      input.jwksUri ?? null,
-      input.clientId,
-      secret,
-      input.scopes,
-      JSON.stringify(input.claims),
-      JSON.stringify(input.emailDomains),
-      now(),
-      adminId,
-    )
+  const row = {
+    enabled: input.enabled ? 1 : 0,
+    buttonLabel: input.buttonLabel ?? null,
+    issuer: input.issuer ?? null,
+    authorizationEndpoint: input.authorizationEndpoint,
+    tokenEndpoint: input.tokenEndpoint,
+    userinfoEndpoint: input.userinfoEndpoint ?? null,
+    jwksUri: input.jwksUri ?? null,
+    clientId: input.clientId,
+    clientSecretSealed: secret,
+    scopes: input.scopes,
+    claimsJson: JSON.stringify(input.claims),
+    emailDomainsJson: JSON.stringify(input.emailDomains),
+    updatedAt: now(),
+    updatedBy: adminId,
+  };
+  await createDb(env.UNIAUTH_DB)
+    .insert(schoolSso)
+    .values({ schoolId, ...row })
+    .onConflictDoUpdate({ target: schoolSso.schoolId, set: row })
     .run();
   await audit(env, {
     actorId: adminId,
@@ -186,7 +180,7 @@ export async function putSso(env: Env, schoolId: string, input: z.infer<typeof s
 }
 
 export async function deleteSso(env: Env, schoolId: string, adminId: string): Promise<void> {
-  await env.UNIAUTH_DB.prepare('DELETE FROM school_sso WHERE school_id = ?').bind(schoolId).run();
+  await createDb(env.UNIAUTH_DB).delete(schoolSso).where(eq(schoolSso.schoolId, schoolId)).run();
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.school_sso_deleted', detail: { schoolId } });
 }
 
@@ -336,31 +330,34 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
 /** The account for this school identity: the one already linked, else the same-domain e-mail's account, else a new one. */
 async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserRow; created: boolean }> {
   const at = now();
-  const owner = await env.UNIAUTH_DB.prepare("SELECT user_id FROM user_identities WHERE provider = 'sso' AND subject = ?")
-    .bind(p.subject)
-    .first<{ user_id: string }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const i = userIdentities;
+  const ssoSubject = and(eq(i.provider, 'sso'), eq(i.subject, p.subject));
+  const owner = maybeRow(await db.select({ user_id: i.userId }).from(i).where(ssoSubject).get());
   if (owner) {
     const user = await findById(env, owner.user_id);
     if (!user || user.deleted_at !== null) throw failed();
-    await env.UNIAUTH_DB.prepare("UPDATE user_identities SET last_used_at = ? WHERE provider = 'sso' AND subject = ?")
-      .bind(at, p.subject)
-      .run();
+    await db.update(userIdentities).set({ lastUsedAt: at }).where(ssoSubject).run();
     return { user, created: false };
   }
   const existing = await findLiveByEmail(env, p.email);
   if (existing) {
     // An address outside the school's own domains proves nothing about who owns the account here.
     if (!p.linkByEmail) throw failed();
-    const other = await env.UNIAUTH_DB.prepare("SELECT 1 AS x FROM user_identities WHERE user_id = ? AND provider = 'sso'")
-      .bind(existing.id)
-      .first();
+    const other = maybeRow(
+      await db
+        .select({ x: sql`1` })
+        .from(i)
+        .where(and(eq(i.userId, existing.id), eq(i.provider, 'sso')))
+        .get(),
+    );
     if (other) throw new AppError('auth.errIdentityTaken');
     if (existing.email_verified_at === null) {
       // The school vouches for the mailbox: whoever registered it first (and set a password) loses that password.
-      await env.UNIAUTH_DB.prepare(
-        'UPDATE users SET password_hash = NULL, email_verified_at = ?, activated_at = COALESCE(activated_at, ?), updated_at = ? WHERE id = ?',
-      )
-        .bind(at, at, at, existing.id)
+      await db
+        .update(users)
+        .set({ passwordHash: null, emailVerifiedAt: at, activatedAt: sql`COALESCE(${users.activatedAt}, ${at})`, updatedAt: at })
+        .where(eq(users.id, existing.id))
         .run();
       await invalidateAllSessions(env, existing.id);
     }
@@ -374,10 +371,18 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
     return { user: (await findById(env, existing.id)) as UserRow, created: false };
   }
   const id = uuidv7();
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO users (id, email, email_verified_at, display_name, locale, activated_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(id, p.email, at, p.displayName || 'User', 'zh-TW', at, at, at)
+  await db
+    .insert(users)
+    .values({
+      id,
+      email: p.email,
+      emailVerifiedAt: at,
+      displayName: p.displayName || 'User',
+      locale: 'zh-TW',
+      activatedAt: at,
+      createdAt: at,
+      updatedAt: at,
+    })
     .run();
   await link(env, id, p);
   await audit(env, {
@@ -390,10 +395,18 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
 }
 
 const link = (env: Env, userId: string, p: SchoolProfile) =>
-  env.UNIAUTH_DB.prepare(
-    "INSERT INTO user_identities (provider, subject, user_id, school_id, email, email_verified, created_at, last_used_at) VALUES ('sso', ?, ?, ?, ?, 1, ?, ?)",
-  )
-    .bind(p.subject, userId, p.school.schoolId, p.email, now(), now())
+  createDb(env.UNIAUTH_DB)
+    .insert(userIdentities)
+    .values({
+      provider: 'sso',
+      subject: p.subject,
+      userId,
+      schoolId: p.school.schoolId,
+      email: p.email,
+      emailVerified: 1,
+      createdAt: now(),
+      lastUsedAt: now(),
+    })
     .run();
 
 export interface SsoResult {
@@ -443,20 +456,23 @@ export async function finishSchoolSignIn(
  * key id and seal it again, in one batch. Compare-and-set on the old value, so an administrator's edit in between wins. Daily job.
  */
 export async function resealSchoolSecrets(env: Env): Promise<number> {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    'SELECT school_id, client_secret_sealed FROM school_sso WHERE client_secret_sealed IS NOT NULL',
-  ).all<{ school_id: string; client_secret_sealed: string }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const o = schoolSso;
+  const results = await db
+    .select({ school_id: o.schoolId, client_secret_sealed: sql<string>`${o.clientSecretSealed}` })
+    .from(o)
+    .where(isNotNull(o.clientSecretSealed));
   const stale = results.filter((r) => !isCurrentSeal(env, r.client_secret_sealed));
   if (stale.length === 0) return 0;
-  const statements: D1PreparedStatement[] = [];
+  const statements: Statement[] = [];
   for (const r of stale) {
     try {
+      const clientSecretSealed = await seal(env, await unseal(env, r.client_secret_sealed));
       statements.push(
-        env.UNIAUTH_DB.prepare('UPDATE school_sso SET client_secret_sealed = ? WHERE school_id = ? AND client_secret_sealed = ?').bind(
-          await seal(env, await unseal(env, r.client_secret_sealed)),
-          r.school_id,
-          r.client_secret_sealed,
-        ),
+        db
+          .update(schoolSso)
+          .set({ clientSecretSealed })
+          .where(and(eq(o.schoolId, r.school_id), eq(o.clientSecretSealed, r.client_secret_sealed))),
       );
     } catch (e) {
       // One value that no configured key opens must not keep the others from moving.
@@ -464,6 +480,6 @@ export async function resealSchoolSecrets(env: Env): Promise<number> {
     }
   }
   if (statements.length === 0) return 0;
-  await env.UNIAUTH_DB.batch(statements);
+  await runBatch(db, statements);
   return statements.length;
 }

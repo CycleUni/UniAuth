@@ -8,6 +8,8 @@
  * path, not the only one. A send the queue refuses is kept in `event_outbox` and sent again by the cron (`drainOutbox`) with the
  * same eventId and the same (older) snapshot — its version is then simply not newer, and the mirror never goes backwards.
  */
+import { and, asc, eq, inArray, lt, sql } from 'drizzle-orm';
+import { createDb, eventOutbox, runBatch, userProducts } from '../db';
 import type { Env } from '../env';
 import { uuidv7 } from '../lib/ids';
 import { DAY, now } from '../lib/time';
@@ -120,10 +122,7 @@ async function publish(env: Env, event: PublishedDraft, opts: PublishOptions): P
       sent.push(product);
     } catch (e) {
       console.error(`event ${event.type} to ${product} failed`, e instanceof Error ? e.message : 'unknown');
-      await env.UNIAUTH_DB.prepare('INSERT OR IGNORE INTO event_outbox (id, product, payload, created_at) VALUES (?, ?, ?, ?)')
-        .bind(eventId, product, JSON.stringify(message), at)
-        .run()
-        .catch(() => undefined); // nothing more to try here; the products still reconcile at refresh
+      await outboxInsert(env, eventId, product, JSON.stringify(message), at).catch(() => undefined); // nothing more to try here; the products still reconcile at refresh
     }
   };
 
@@ -166,14 +165,18 @@ export async function publishPiiCleared(env: Env, userIds: readonly string[], cl
     for (const product of PII_MIRROR_PRODUCTS) {
       const chunks: string[][] = [];
       for (let i = 0; i < userIds.length; i += LOOKUP_CHUNK) chunks.push(userIds.slice(i, i + LOOKUP_CHUNK));
-      const lookups = await env.UNIAUTH_DB.batch(
+      const db = createDb(env.UNIAUTH_DB);
+      const p = userProducts;
+      const lookups = (await runBatch(
+        db,
         chunks.map((ids) =>
-          env.UNIAUTH_DB.prepare(
-            'SELECT user_id FROM user_products WHERE client_id = ?1 AND user_id IN (SELECT value FROM json_each(?2))',
-          ).bind(product, JSON.stringify(ids)),
+          db
+            .select({ user_id: p.userId })
+            .from(p)
+            .where(and(eq(p.clientId, product), sql`${p.userId} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`)),
         ),
-      );
-      const known = lookups.flatMap((r) => (r.results as { user_id: string }[]).map((x) => x.user_id));
+      )) as { user_id: string }[][];
+      const known = lookups.flatMap((rows) => rows.map((x) => x.user_id));
       for (let i = 0; i < known.length; i += QUEUE_BATCH) {
         const messages = known
           .slice(i, i + QUEUE_BATCH)
@@ -183,15 +186,9 @@ export async function publishPiiCleared(env: Env, userIds: readonly string[], cl
           sent += messages.length;
         } catch (e) {
           console.error(`event school.pii_cleared to ${product} failed`, e instanceof Error ? e.message : 'unknown');
-          await env.UNIAUTH_DB.batch(
-            messages.map((m) =>
-              env.UNIAUTH_DB.prepare('INSERT OR IGNORE INTO event_outbox (id, product, payload, created_at) VALUES (?, ?, ?, ?)').bind(
-                m.eventId,
-                product,
-                JSON.stringify(m),
-                at,
-              ),
-            ),
+          await runBatch(
+            db,
+            messages.map((m) => outboxInsert(env, m.eventId, product, JSON.stringify(m), at)),
           ).catch(() => undefined);
         }
       }
@@ -202,12 +199,17 @@ export async function publishPiiCleared(env: Env, userIds: readonly string[], cl
   return sent;
 }
 
+/** INSERT OR IGNORE: the same event to the same product is kept once. */
+function outboxInsert(env: Env, id: string, product: Product, payload: string, at: number) {
+  return createDb(env.UNIAUTH_DB).insert(eventOutbox).values({ id, product, payload, createdAt: at }).onConflictDoNothing();
+}
+
 async function productsOf(env: Env, userIds: string[]): Promise<string[]> {
-  const marks = userIds.map(() => '?').join(',');
-  const { results } = await env.UNIAUTH_DB.prepare(`SELECT DISTINCT client_id FROM user_products WHERE user_id IN (${marks})`)
-    .bind(...userIds)
-    .all<{ client_id: string }>();
-  return results.map((r) => r.client_id);
+  const rows = await createDb(env.UNIAUTH_DB)
+    .selectDistinct({ client_id: userProducts.clientId })
+    .from(userProducts)
+    .where(inArray(userProducts.userId, userIds));
+  return rows.map((r) => r.client_id);
 }
 
 const OUTBOX_MAX_AGE = 7 * DAY;
@@ -215,24 +217,21 @@ const OUTBOX_MAX_AGE = 7 * DAY;
 /** Cron: send what the queues refused earlier. Returns how many went out. */
 export async function drainOutbox(env: Env): Promise<number> {
   const at = now();
-  await env.UNIAUTH_DB.prepare('DELETE FROM event_outbox WHERE created_at < ?')
-    .bind(at - OUTBOX_MAX_AGE)
-    .run();
-  const { results } = await env.UNIAUTH_DB.prepare('SELECT id, product, payload FROM event_outbox ORDER BY created_at LIMIT 100').all<{
-    id: string;
-    product: keyof typeof QUEUES;
-    payload: string;
-  }>();
+  const db = createDb(env.UNIAUTH_DB);
+  const o = eventOutbox;
+  await db.delete(o).where(lt(o.createdAt, at - OUTBOX_MAX_AGE));
+  const results = await db.select({ id: o.id, product: o.product, payload: o.payload }).from(o).orderBy(asc(o.createdAt)).limit(100);
   let sent = 0;
   for (const row of results) {
     try {
       await env[QUEUES[row.product]].send(JSON.parse(row.payload) as AuthEventMessage);
-      await env.UNIAUTH_DB.prepare('DELETE FROM event_outbox WHERE id = ? AND product = ?').bind(row.id, row.product).run();
+      await db.delete(o).where(and(eq(o.id, row.id), eq(o.product, row.product)));
       sent++;
     } catch {
-      await env.UNIAUTH_DB.prepare('UPDATE event_outbox SET attempts = attempts + 1 WHERE id = ? AND product = ?')
-        .bind(row.id, row.product)
-        .run();
+      await db
+        .update(o)
+        .set({ attempts: sql`${o.attempts} + 1` })
+        .where(and(eq(o.id, row.id), eq(o.product, row.product)));
     }
   }
   return sent;

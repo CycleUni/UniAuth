@@ -1,4 +1,26 @@
 /** Pre-created accounts for a product's roster (UniCou §6.7): no password, unverified, claimed by whoever proves the mailbox. */
+import { and, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import {
+  accountSanctions,
+  auditEvents,
+  authSessions,
+  createDb,
+  mailSent,
+  maybeRow,
+  mergeRequests,
+  oneTimeTokens,
+  outer,
+  passkeys,
+  runBatch,
+  schoolVerifications,
+  staffRoles,
+  studentIdRequests,
+  userConsents,
+  userIdentities,
+  userProducts,
+  userSchools,
+  users,
+} from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
@@ -11,7 +33,13 @@ export const INVITE_TTL = 14 * DAY;
 export const INVITE_MAX = 180 * DAY;
 
 /** A pending account: made by an invite, never claimed (no sign-in, no confirmed address, no password). */
-const PENDING = 'activated_at IS NULL AND email_verified_at IS NULL AND password_hash IS NULL';
+const PENDING = and(isNull(users.activatedAt), isNull(users.emailVerifiedAt), isNull(users.passwordHash)) as SQL;
+
+/** `ids` as one bound JSON array (D1 caps a statement at 100 parameters; a roster can be longer). */
+const inJson = (column: SQL | typeof users.id, ids: string) => sql`${column} IN (SELECT value FROM json_each(${ids}))`;
+
+/** An invite is never shortened: the later of the stored date and `target`. */
+const extended = (target: number) => sql`MAX(COALESCE(${users.inviteExpiresAt}, 0), ${target})`;
 
 /** The date a product asked for, capped at INVITE_MAX from now; 14 days when it asked for none. */
 const inviteTarget = (at: number, expiresAt: number | undefined) => Math.min(expiresAt ?? at + INVITE_TTL, at + INVITE_MAX);
@@ -27,22 +55,30 @@ export async function createInvite(
   const existing = await findLiveByEmail(env, email);
   if (existing) {
     // A pending invite is extended, never shortened; a real account is left alone (the product just learns it exists).
-    const row = await env.UNIAUTH_DB.prepare(
-      'UPDATE users SET invite_expires_at = MAX(COALESCE(invite_expires_at, 0), ?), updated_at = ? WHERE id = ? AND ' +
-        PENDING +
-        ' RETURNING invite_expires_at',
-    )
-      .bind(target, at, existing.id)
-      .first<{ invite_expires_at: number }>();
+    // A real (non-pending) account matches nothing.
+    const row = maybeRow(
+      await createDb(env.UNIAUTH_DB)
+        .update(users)
+        .set({ inviteExpiresAt: extended(target), updatedAt: at })
+        .where(and(eq(users.id, existing.id), PENDING))
+        .returning({ invite_expires_at: users.inviteExpiresAt })
+        .get(),
+    );
     await touchProduct(env, existing.id, input.clientId, at);
-    return { userId: existing.id, created: false, activated: row === null, expiresAt: row?.invite_expires_at ?? null };
+    return { userId: existing.id, created: false, activated: row === undefined, expiresAt: row?.invite_expires_at ?? null };
   }
   const id = uuidv7();
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO users (id, email, display_name, locale, invite_expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(id, email, (input.displayName?.trim() || email.split('@')[0] || 'User').slice(0, 50), 'zh-TW', target, at, at)
-    .run();
+  await createDb(env.UNIAUTH_DB)
+    .insert(users)
+    .values({
+      id,
+      email,
+      displayName: (input.displayName?.trim() || email.split('@')[0] || 'User').slice(0, 50),
+      locale: 'zh-TW',
+      inviteExpiresAt: target,
+      createdAt: at,
+      updatedAt: at,
+    });
   await touchProduct(env, id, input.clientId, at);
   return { userId: id, created: true, activated: false, expiresAt: target };
 }
@@ -59,22 +95,26 @@ export async function extendInvites(
 ): Promise<{ invites: { userId: string; expiresAt: number }[]; activated: string[] }> {
   const at = now();
   const ids = JSON.stringify(input.userIds);
+  const db = createDb(env.UNIAUTH_DB);
+  const p = userProducts;
   if (input.expiresAt > at) {
-    await env.UNIAUTH_DB.prepare(
-      'UPDATE users SET invite_expires_at = MAX(COALESCE(invite_expires_at, 0), ?1), updated_at = ?2 ' +
-        `WHERE id IN (SELECT value FROM json_each(?3)) AND deleted_at IS NULL AND ${PENDING} ` +
-        'AND EXISTS (SELECT 1 FROM user_products p WHERE p.user_id = users.id AND p.client_id = ?4)',
-    )
-      .bind(inviteTarget(at, input.expiresAt), at, ids, clientId)
-      .run();
+    await db
+      .update(users)
+      .set({ inviteExpiresAt: extended(inviteTarget(at, input.expiresAt)), updatedAt: at })
+      .where(
+        and(
+          inJson(users.id, ids),
+          isNull(users.deletedAt),
+          PENDING,
+          sql`EXISTS (SELECT 1 FROM ${p} WHERE ${p.userId} = ${outer(users.id)} AND ${p.clientId} = ${clientId})`,
+        ),
+      );
   }
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT u.id, u.invite_expires_at, (${PENDING}) AS pending FROM users u ` +
-      'JOIN user_products p ON p.user_id = u.id AND p.client_id = ?2 ' +
-      'WHERE u.id IN (SELECT value FROM json_each(?1)) AND u.deleted_at IS NULL',
-  )
-    .bind(ids, clientId)
-    .all<{ id: string; invite_expires_at: number | null; pending: number }>();
+  const results = await db
+    .select({ id: users.id, invite_expires_at: users.inviteExpiresAt, pending: sql<number>`(${PENDING})` })
+    .from(users)
+    .innerJoin(p, and(eq(p.userId, users.id), eq(p.clientId, clientId)))
+    .where(and(inJson(users.id, ids), isNull(users.deletedAt)));
   const byId = new Map(results.map((r) => [r.id, r]));
   const invites: { userId: string; expiresAt: number }[] = [];
   const activated: string[] = [];
@@ -98,30 +138,42 @@ export const AUDIT_RETENTION = 365 * DAY;
  */
 export async function cleanup(env: Env): Promise<{ invites: number }> {
   const at = now();
-  const stale =
-    'deleted_at IS NULL AND ((activated_at IS NULL AND invite_expires_at IS NOT NULL AND invite_expires_at < ?1) OR ' +
-    '(activated_at IS NULL AND invite_expires_at IS NULL AND email_verified_at IS NULL AND last_login_at IS NULL AND created_at < ?2 ' +
-    'AND id NOT IN (SELECT user_id FROM user_identities) AND id NOT IN (SELECT user_id FROM passkeys)))';
-  const ids = `SELECT id FROM users WHERE ${stale}`;
-  const mine = (sql: string) => env.UNIAUTH_DB.prepare(sql).bind(at, at - INVITE_TTL);
-  const [, , , , , , , , , , users] = await env.UNIAUTH_DB.batch([
-    mine(`DELETE FROM staff_roles WHERE user_id IN (${ids})`),
-    mine(`DELETE FROM user_schools WHERE user_id IN (${ids})`),
-    mine(`DELETE FROM school_verifications WHERE user_id IN (${ids})`),
-    mine(`DELETE FROM student_id_requests WHERE user_id IN (${ids})`),
-    mine(`DELETE FROM user_products WHERE user_id IN (${ids})`),
-    mine(`DELETE FROM one_time_tokens WHERE user_id IN (${ids})`),
-    mine(`DELETE FROM auth_sessions WHERE user_id IN (${ids})`),
-    mine(`DELETE FROM user_consents WHERE user_id IN (${ids})`),
+  const db = createDb(env.UNIAUTH_DB);
+  const u = users;
+  const stale = and(
+    isNull(u.deletedAt),
+    or(
+      and(isNull(u.activatedAt), isNotNull(u.inviteExpiresAt), lt(u.inviteExpiresAt, at)),
+      and(
+        isNull(u.activatedAt),
+        isNull(u.inviteExpiresAt),
+        isNull(u.emailVerifiedAt),
+        isNull(u.lastLoginAt),
+        lt(u.createdAt, at - INVITE_TTL),
+        notInArray(u.id, db.select({ id: userIdentities.userId }).from(userIdentities)),
+        notInArray(u.id, db.select({ id: passkeys.userId }).from(passkeys)),
+      ),
+    ),
+  );
+  const ids = db.select({ id: u.id }).from(u).where(stale);
+  const results = await runBatch(db, [
+    db.delete(staffRoles).where(inArray(staffRoles.userId, ids)),
+    db.delete(userSchools).where(inArray(userSchools.userId, ids)),
+    db.delete(schoolVerifications).where(inArray(schoolVerifications.userId, ids)),
+    db.delete(studentIdRequests).where(inArray(studentIdRequests.userId, ids)),
+    db.delete(userProducts).where(inArray(userProducts.userId, ids)),
+    db.delete(oneTimeTokens).where(inArray(oneTimeTokens.userId, ids)),
+    db.delete(authSessions).where(inArray(authSessions.userId, ids)),
+    db.delete(userConsents).where(inArray(userConsents.userId, ids)),
     // account_sanctions.user_id REFERENCES users (migration 0012): a staff-imposed lock on a never-used account must not block the delete.
-    mine(`DELETE FROM account_sanctions WHERE user_id IN (${ids})`),
-    mine(`DELETE FROM merge_requests WHERE from_user_id IN (${ids}) OR to_user_id IN (${ids})`),
-    mine(`DELETE FROM users WHERE ${stale}`),
-    env.UNIAUTH_DB.prepare('DELETE FROM one_time_tokens WHERE expires_at < ?').bind(at - DAY),
-    env.UNIAUTH_DB.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').bind(at - DAY),
-    env.UNIAUTH_DB.prepare('DELETE FROM audit_events WHERE at < ?').bind(at - AUDIT_RETENTION),
-    env.UNIAUTH_DB.prepare('DELETE FROM mail_sent WHERE sent_at < ?').bind(at - 7 * DAY),
-    env.UNIAUTH_DB.prepare("DELETE FROM merge_requests WHERE status != 'pending' AND updated_at < ?").bind(at - 30 * DAY),
+    db.delete(accountSanctions).where(inArray(accountSanctions.userId, ids)),
+    db.delete(mergeRequests).where(or(inArray(mergeRequests.fromUserId, ids), inArray(mergeRequests.toUserId, ids))),
+    db.delete(users).where(stale),
+    db.delete(oneTimeTokens).where(lt(oneTimeTokens.expiresAt, at - DAY)),
+    db.delete(authSessions).where(lt(authSessions.expiresAt, at - DAY)),
+    db.delete(auditEvents).where(lt(auditEvents.at, at - AUDIT_RETENTION)),
+    db.delete(mailSent).where(lt(mailSent.sentAt, at - 7 * DAY)),
+    db.delete(mergeRequests).where(and(ne(mergeRequests.status, 'pending'), lt(mergeRequests.updatedAt, at - 30 * DAY))),
   ]);
-  return { invites: users?.meta.changes ?? 0 };
+  return { invites: (results[10] as D1Result | undefined)?.meta.changes ?? 0 };
 }

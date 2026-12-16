@@ -1,4 +1,6 @@
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { createDb, platformSettings, users } from '../db';
 import type { Env } from '../env';
 import { hashPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -38,8 +40,13 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   const email = normalizeEmail(input.email);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   if (
-    (await env.UNIAUTH_DB.prepare("SELECT value FROM platform_settings WHERE key = 'signup.paused'").first<{ value: string }>())?.value ===
-    '1'
+    (
+      await createDb(env.UNIAUTH_DB)
+        .select({ value: platformSettings.value })
+        .from(platformSettings)
+        .where(eq(platformSettings.key, 'signup.paused'))
+        .get()
+    )?.value === '1'
   ) {
     throw new AppError('common.errUnavailable');
   }
@@ -90,11 +97,16 @@ export async function verifyEmail(env: Env, input: { id: string; token: string }
   if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
   const chosen = spent.payload.passwordHash;
   const replaced = chosen !== undefined && chosen !== user.password_hash;
-  await env.UNIAUTH_DB.prepare(
-    'UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), activated_at = COALESCE(activated_at, ?), password_hash = COALESCE(?, password_hash), updated_at = ? WHERE id = ?',
-  )
-    .bind(Date.now(), Date.now(), replaced ? chosen : null, Date.now(), user.id)
-    .run();
+  const at = Date.now();
+  await createDb(env.UNIAUTH_DB)
+    .update(users)
+    .set({
+      emailVerifiedAt: sql`COALESCE(${users.emailVerifiedAt}, ${at})`,
+      activatedAt: sql`COALESCE(${users.activatedAt}, ${at})`,
+      ...(replaced ? { passwordHash: chosen } : {}),
+      updatedAt: at,
+    })
+    .where(eq(users.id, user.id));
   if (replaced) await invalidateAllSessions(env, user.id);
   await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
 }
@@ -138,11 +150,15 @@ export async function resetPassword(env: Env, input: { id: string; token: string
   if (!spent) throw new AppError('auth.errTokenInvalid');
   const user = await findById(env, spent.userId);
   if (!user || user.deleted_at !== null || user.is_active !== 1) throw new AppError('auth.errTokenInvalid');
-  await env.UNIAUTH_DB.prepare(
-    'UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?',
-  )
-    .bind(await hashPassword(input.password), Date.now(), Date.now(), user.id)
-    .run();
+  const at = Date.now();
+  await createDb(env.UNIAUTH_DB)
+    .update(users)
+    .set({
+      passwordHash: await hashPassword(input.password),
+      emailVerifiedAt: sql`COALESCE(${users.emailVerifiedAt}, ${at})`,
+      updatedAt: at,
+    })
+    .where(eq(users.id, user.id));
   await invalidateAllSessions(env, user.id);
   await clearFailures(env, user.email); // they just proved the mailbox: a lockout from forgetting the old password ends here
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_reset' });

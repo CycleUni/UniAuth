@@ -6,7 +6,10 @@
  * Expiry (suspension) never sends an event: the snapshot carries `restriction.expiresAt` and products lift by their own clock.
  * UniAuth settles it lazily (when a person tries to sign in) and by cron (`settleExpired`), which only marks rows and flips the flag.
  */
+import { and, count, desc, eq, exists, gt, isNotNull, isNull, lte, ne, notExists, or, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
+import { accountSanctions, auditEvents, authSessions, createDb, users } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
@@ -82,7 +85,10 @@ interface ActiveRow {
   starts_at: number;
   expires_at: number | null;
 }
-const IN_FORCE = 'lifted_at IS NULL AND starts_at <= ?2 AND (expires_at IS NULL OR expires_at > ?2)';
+const S = accountSanctions;
+/** In force at `at`: not lifted, started, not yet ended. */
+const inForce = (at: number): SQL => and(isNull(S.liftedAt), lte(S.startsAt, at), or(isNull(S.expiresAt), gt(S.expiresAt, at))) as SQL;
+const one = { x: sql`1` };
 
 /**
  * Called where a sign-in meets `is_active = 0`. Throws what the person may be told: `auth.errAccountRestricted` with the public
@@ -93,11 +99,18 @@ const IN_FORCE = 'lifted_at IS NULL AND starts_at <= ?2 AND (expires_at IS NULL 
 export async function refuseIfRestricted(env: Env, user: { id: string; is_active: number }): Promise<void> {
   if (user.is_active === 1) return;
   const at = now();
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT kind, reason_code, public_note, appeal_url, starts_at, expires_at FROM account_sanctions WHERE user_id = ?1 AND ${IN_FORCE}`,
-  )
-    .bind(user.id, at)
-    .all<ActiveRow>();
+  const results: ActiveRow[] = await createDb(env.UNIAUTH_DB)
+    .select({
+      kind: S.kind,
+      reason_code: S.reasonCode,
+      public_note: S.publicNote,
+      appeal_url: S.appealUrl,
+      starts_at: S.startsAt,
+      expires_at: S.expiresAt,
+    })
+    .from(S)
+    .where(and(eq(S.userId, user.id), inForce(at)))
+    .all();
   const restriction = restrictionOf(results);
   if (restriction) throw new AppError('auth.errAccountRestricted', undefined, restrictionExtra(restriction));
   if (await settleUser(env, user.id, at)) {
@@ -112,32 +125,53 @@ export async function refuseIfRestricted(env: Env, user: { id: string; is_active
  * written only when something ended. No event (docs/11 S5). Returns whether the account was switched back on.
  */
 export async function settleUser(env: Env, userId: string, at: number = now()): Promise<boolean> {
-  const ended = 'user_id = ?1 AND lifted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?2';
-  const results = await env.UNIAUTH_DB.batch([
-    // The audit row first: it looks at the rows the next statement marks.
-    env.UNIAUTH_DB.prepare(
-      `INSERT INTO audit_events (id, at, actor_id, actor_kind, action, target_id, detail_json)
-       SELECT ?3, ?2, NULL, 'system', 'admin.sanction_expired', ?1, '{"kind":"suspension"}'
-       WHERE EXISTS (SELECT 1 FROM account_sanctions WHERE ${ended})`,
-    ).bind(userId, at, uuidv7(at)),
-    env.UNIAUTH_DB.prepare(`UPDATE account_sanctions SET lifted_at = expires_at, lift_reason = 'expired' WHERE ${ended}`).bind(userId, at),
-    env.UNIAUTH_DB.prepare(
-      `UPDATE users SET is_active = 1, lock_reason = NULL, updated_at = ?2
-       WHERE id = ?1 AND is_active = 0 AND deleted_at IS NULL
-         AND NOT EXISTS (SELECT 1 FROM account_sanctions WHERE user_id = ?1 AND lifted_at IS NULL)
-         AND EXISTS (SELECT 1 FROM account_sanctions WHERE user_id = ?1 AND lift_reason = 'expired')`,
-    ).bind(userId, at),
+  const db = createDb(env.UNIAUTH_DB);
+  const ended = and(eq(S.userId, userId), isNull(S.liftedAt), isNotNull(S.expiresAt), lte(S.expiresAt, at));
+  const a = auditEvents;
+  const results = await db.batch([
+    // The audit row first: it looks at the rows the next statement marks. INSERT … SELECT (every audit_events column, schema order).
+    db.insert(a).select(
+      sql`SELECT ${uuidv7(at)}, ${at}, NULL, 'system', NULL, 'admin.sanction_expired', ${userId}, NULL, '{"kind":"suspension"}'
+          WHERE ${exists(db.select(one).from(S).where(ended))}`,
+    ),
+    db
+      .update(accountSanctions)
+      .set({ liftedAt: sql`${S.expiresAt}`, liftReason: 'expired' })
+      .where(ended),
+    db
+      .update(users)
+      .set({ isActive: 1, lockReason: null, updatedAt: at })
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(users.isActive, 0),
+          isNull(users.deletedAt),
+          notExists(
+            db
+              .select(one)
+              .from(S)
+              .where(and(eq(S.userId, userId), isNull(S.liftedAt))),
+          ),
+          exists(
+            db
+              .select(one)
+              .from(S)
+              .where(and(eq(S.userId, userId), eq(S.liftReason, 'expired'))),
+          ),
+        ),
+      ),
   ]);
-  return (results[2]?.meta.changes ?? 0) > 0;
+  return results[2].meta.changes > 0;
 }
 
 /** Cron (every 10 minutes): settle everyone whose suspension has ended. Returns how many people. */
 export async function settleExpired(env: Env, at: number = now()): Promise<number> {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    'SELECT DISTINCT user_id FROM account_sanctions WHERE lifted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ? LIMIT 100',
-  )
-    .bind(at)
-    .all<{ user_id: string }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .selectDistinct({ user_id: S.userId })
+    .from(S)
+    .where(and(isNull(S.liftedAt), isNotNull(S.expiresAt), lte(S.expiresAt, at)))
+    .limit(100)
+    .all();
   for (const r of results) await settleUser(env, r.user_id, at);
   return results.length;
 }
@@ -148,28 +182,49 @@ export async function settleExpired(env: Env, at: number = now()): Promise<numbe
  * A sanction still in force (lifted_at IS NULL) is never deleted here. No audit row, no event, no standing change (the row is not in force).
  */
 export async function purgeEndedSanctions(env: Env, at: number = now()): Promise<number> {
-  const res = await env.UNIAUTH_DB.prepare(
-    `DELETE FROM account_sanctions WHERE lifted_at IS NOT NULL AND id IN (
-       SELECT s.id FROM account_sanctions s JOIN users u ON u.id = s.user_id
-       WHERE s.lifted_at IS NOT NULL
-         AND (u.deleted_at IS NULL AND s.lifted_at < ?1
-              OR u.deleted_at IS NOT NULL AND MAX(s.lifted_at, u.deleted_at) < ?2))`,
-  )
-    .bind(at - SANCTION_RETENTION, at - DELETED_ACCOUNT_SANCTION_RETENTION)
+  const db = createDb(env.UNIAUTH_DB);
+  const s = alias(accountSanctions, 's');
+  const u = alias(users, 'u');
+  const res = await db
+    .delete(accountSanctions)
+    .where(
+      and(
+        isNotNull(S.liftedAt),
+        sql`${S.id} IN ${db
+          .select({ id: s.id })
+          .from(s)
+          .innerJoin(u, eq(u.id, s.userId))
+          .where(
+            and(
+              isNotNull(s.liftedAt),
+              sql`(${u.deletedAt} IS NULL AND ${s.liftedAt} < ${at - SANCTION_RETENTION}
+                   OR ${u.deletedAt} IS NOT NULL AND MAX(${s.liftedAt}, ${u.deletedAt}) < ${at - DELETED_ACCOUNT_SANCTION_RETENTION})`,
+            ),
+          )}`,
+      ),
+    )
     .run();
   return res.meta.changes;
 }
 
 /** Permanent bans in force whose last review (or start, when never reviewed) is older than BAN_REVIEW_INTERVAL. Staff only. */
 export async function listBansDueForReview(env: Env, at: number = now()) {
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT s.id, s.user_id, u.email, s.reason_code, s.starts_at, s.reviewed_at
-     FROM account_sanctions s JOIN users u ON u.id = s.user_id
-     WHERE s.kind = 'ban' AND s.lifted_at IS NULL AND u.deleted_at IS NULL AND COALESCE(s.reviewed_at, s.starts_at) < ?
-     ORDER BY COALESCE(s.reviewed_at, s.starts_at), s.id LIMIT 200`,
-  )
-    .bind(at - BAN_REVIEW_INTERVAL)
-    .all<{ id: string; user_id: string; email: string; reason_code: string; starts_at: number; reviewed_at: number | null }>();
+  const lastLook = sql`COALESCE(${S.reviewedAt}, ${S.startsAt})`;
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({
+      id: S.id,
+      user_id: S.userId,
+      email: users.email,
+      reason_code: S.reasonCode,
+      starts_at: S.startsAt,
+      reviewed_at: S.reviewedAt,
+    })
+    .from(S)
+    .innerJoin(users, eq(users.id, S.userId))
+    .where(and(eq(S.kind, 'ban'), isNull(S.liftedAt), isNull(users.deletedAt), sql`${lastLook} < ${at - BAN_REVIEW_INTERVAL}`))
+    .orderBy(lastLook, S.id)
+    .limit(200)
+    .all();
   return results.map((r) => ({
     id: r.id,
     userId: r.user_id,
@@ -186,25 +241,26 @@ export async function listBansDueForReview(env: Env, at: number = now()) {
  */
 export async function reviewSanction(env: Env, actorId: string, sanctionId: string): Promise<void> {
   const at = now();
-  const row = await env.UNIAUTH_DB.prepare('SELECT user_id, kind, lifted_at FROM account_sanctions WHERE id = ?')
-    .bind(sanctionId)
-    .first<{ user_id: string; kind: SanctionKind; lifted_at: number | null }>();
+  const row = await sanctionRow(env, sanctionId);
   if (!row) throw new AppError('common.errNotFound');
   if (row.kind !== 'ban' || row.lifted_at !== null) throw new AppError('common.errConflict', { sanction: 'not_a_ban_in_force' });
-  const results = await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare("UPDATE account_sanctions SET reviewed_at = ? WHERE id = ? AND kind = 'ban' AND lifted_at IS NULL").bind(
-      at,
-      sanctionId,
-    ),
-    await auditStatement(env, {
-      actorId,
-      actorKind: 'admin',
-      action: 'admin.sanction_reviewed',
-      targetId: row.user_id,
-      detail: { sanctionId, kind: row.kind },
-    }),
+  const db = createDb(env.UNIAUTH_DB);
+  const results = await db.batch([
+    db
+      .update(accountSanctions)
+      .set({ reviewedAt: at })
+      .where(and(eq(S.id, sanctionId), eq(S.kind, 'ban'), isNull(S.liftedAt))),
+    (
+      await auditStatement(env, {
+        actorId,
+        actorKind: 'admin',
+        action: 'admin.sanction_reviewed',
+        targetId: row.user_id,
+        detail: { sanctionId, kind: row.kind },
+      })
+    ).statement,
   ]);
-  if ((results[0]?.meta.changes ?? 0) === 0) throw new AppError('common.errConflict', { sanction: 'not_a_ban_in_force' });
+  if (results[0].meta.changes === 0) throw new AppError('common.errConflict', { sanction: 'not_a_ban_in_force' });
 }
 
 // ── staff actions ──
@@ -215,14 +271,30 @@ interface TargetRow {
   is_platform_admin: number;
   other_admins: number;
 }
+/** One sanction's owner, kind and whether it was lifted. */
+async function sanctionRow(env: Env, sanctionId: string) {
+  return createDb(env.UNIAUTH_DB)
+    .select({ user_id: S.userId, kind: S.kind, lifted_at: S.liftedAt })
+    .from(S)
+    .where(eq(S.id, sanctionId))
+    .get();
+}
+
 async function readTarget(env: Env, id: string): Promise<TargetRow> {
-  const row = await env.UNIAUTH_DB.prepare(
-    `SELECT is_active, deleted_at, is_platform_admin,
-            (SELECT COUNT(*) FROM users o WHERE o.is_platform_admin = 1 AND o.is_active = 1 AND o.deleted_at IS NULL AND o.id != ?1) AS other_admins
-     FROM users WHERE id = ?1`,
-  )
-    .bind(id)
-    .first<TargetRow>();
+  const o = alias(users, 'o');
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({
+      is_active: users.isActive,
+      deleted_at: users.deletedAt,
+      is_platform_admin: users.isPlatformAdmin,
+      other_admins: sql<number>`${createDb(env.UNIAUTH_DB)
+        .select({ n: count() })
+        .from(o)
+        .where(and(eq(o.isPlatformAdmin, 1), eq(o.isActive, 1), isNull(o.deletedAt), ne(o.id, id)))}`,
+    })
+    .from(users)
+    .where(eq(users.id, id))
+    .get();
   if (!row || row.deleted_at !== null) throw new AppError('common.errNotFound');
   return row;
 }
@@ -249,36 +321,40 @@ export async function createSanction(env: Env, actorId: string, userId: string, 
   }
   const id = uuidv7(at);
   const wasLocked = target.is_active !== 1;
-  await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare(
-      `INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, expires_at, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
+  const db = createDb(env.UNIAUTH_DB);
+  await db.batch([
+    db.insert(accountSanctions).values({
       id,
       userId,
-      input.kind,
-      input.reasonCode,
-      input.kind === 'security_lock' ? null : (input.publicNote ?? null),
-      input.internalNote ?? null,
-      input.appealUrl ?? null,
-      at,
-      input.expiresAt ?? null,
-      actorId,
-      at,
-    ),
-    env.UNIAUTH_DB.prepare(
-      // lock_reason holds the enumerated reason code only; the internal note lives in account_sanctions (users.ban / users.lock see it).
-      'UPDATE users SET is_active = 0, lock_reason = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?',
-    ).bind(input.reasonCode, at, userId),
-    env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(at, userId),
-    // Neither note is written: the row has them.
-    await auditStatement(env, {
-      actorId,
-      actorKind: 'admin',
-      action: opts.auditAction ?? 'admin.sanction_created',
-      targetId: userId,
-      detail: { sanctionId: id, kind: input.kind, reasonCode: input.reasonCode, expiresAt: input.expiresAt ?? null },
+      kind: input.kind,
+      reasonCode: input.reasonCode,
+      publicNote: input.kind === 'security_lock' ? null : (input.publicNote ?? null),
+      internalNote: input.internalNote ?? null,
+      appealUrl: input.appealUrl ?? null,
+      startsAt: at,
+      expiresAt: input.expiresAt ?? null,
+      createdBy: actorId,
+      createdAt: at,
     }),
+    // lock_reason holds the enumerated reason code only; the internal note lives in account_sanctions (users.ban / users.lock see it).
+    db
+      .update(users)
+      .set({ isActive: 0, lockReason: input.reasonCode, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
+      .where(eq(users.id, userId)),
+    db
+      .update(authSessions)
+      .set({ revokedAt: at })
+      .where(and(eq(authSessions.userId, userId), isNull(authSessions.revokedAt))),
+    // Neither note is written: the row has them.
+    (
+      await auditStatement(env, {
+        actorId,
+        actorKind: 'admin',
+        action: opts.auditAction ?? 'admin.sanction_created',
+        targetId: userId,
+        detail: { sanctionId: id, kind: input.kind, reasonCode: input.reasonCode, expiresAt: input.expiresAt ?? null },
+      })
+    ).statement,
   ]);
   await publishEvent(
     env,
@@ -293,10 +369,7 @@ export interface LiftOptions {
 
 /** What the lift routes need to know before they check the right permission for the kind. */
 export async function sanctionKindOf(env: Env, sanctionId: string): Promise<{ kind: SanctionKind; userId: string }> {
-  const row = await env.UNIAUTH_DB.prepare('SELECT kind, user_id FROM account_sanctions WHERE id = ?').bind(sanctionId).first<{
-    kind: SanctionKind;
-    user_id: string;
-  }>();
+  const row = await createDb(env.UNIAUTH_DB).select({ kind: S.kind, user_id: S.userId }).from(S).where(eq(S.id, sanctionId)).get();
   if (!row) throw new AppError('common.errNotFound');
   return { kind: row.kind, userId: row.user_id };
 }
@@ -306,31 +379,29 @@ export async function sanctionKindOf(env: Env, sanctionId: string): Promise<{ ki
  * active suspension leaves it locked). Event: `account.unlocked` when it opened, `sanction.lifted` when others remain.
  */
 export async function liftSanction(env: Env, actorId: string, sanctionId: string, reason: string, opts: LiftOptions = {}): Promise<void> {
-  const row = await env.UNIAUTH_DB.prepare('SELECT user_id, kind, lifted_at FROM account_sanctions WHERE id = ?')
-    .bind(sanctionId)
-    .first<{ user_id: string; kind: SanctionKind; lifted_at: number | null }>();
+  const row = await sanctionRow(env, sanctionId);
   if (!row) throw new AppError('common.errNotFound');
   if (row.lifted_at !== null) throw new AppError('common.errConflict', { sanction: 'already_lifted' });
   const at = now();
-  const results = await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare(
-      'UPDATE account_sanctions SET lifted_at = ?2, lifted_by = ?3, lift_reason = ?4 WHERE id = ?1 AND lifted_at IS NULL',
-    ).bind(sanctionId, at, actorId, reason.slice(0, 300)),
-    env.UNIAUTH_DB.prepare(
-      `UPDATE users SET is_active = 1, lock_reason = NULL, token_version = token_version + 1, updated_at = ?2
-       WHERE id = ?1 AND is_active = 0 AND deleted_at IS NULL
-         AND NOT EXISTS (SELECT 1 FROM account_sanctions WHERE user_id = ?1 AND ${IN_FORCE})`,
-    ).bind(row.user_id, at),
-    await auditStatement(env, {
-      actorId,
-      actorKind: 'admin',
-      action: opts.auditAction ?? 'admin.sanction_lifted',
-      targetId: row.user_id,
-      detail: { sanctionId, kind: row.kind },
-    }),
+  const db = createDb(env.UNIAUTH_DB);
+  const results = await db.batch([
+    db
+      .update(accountSanctions)
+      .set({ liftedAt: at, liftedBy: actorId, liftReason: reason.slice(0, 300) })
+      .where(and(eq(S.id, sanctionId), isNull(S.liftedAt))),
+    reopenStatement(env, row.user_id, at),
+    (
+      await auditStatement(env, {
+        actorId,
+        actorKind: 'admin',
+        action: opts.auditAction ?? 'admin.sanction_lifted',
+        targetId: row.user_id,
+        detail: { sanctionId, kind: row.kind },
+      })
+    ).statement,
   ]);
-  if ((results[0]?.meta.changes ?? 0) === 0) throw new AppError('common.errConflict', { sanction: 'already_lifted' });
-  const opened = (results[1]?.meta.changes ?? 0) > 0;
+  if (results[0].meta.changes === 0) throw new AppError('common.errConflict', { sanction: 'already_lifted' });
+  const opened = results[1].meta.changes > 0;
   await publishEvent(
     env,
     opened ? { type: 'account.unlocked', userId: row.user_id } : { type: 'sanction.lifted', userId: row.user_id, sanctionId },
@@ -345,23 +416,42 @@ export async function unlockUser(env: Env, adminId: string, userId: string): Pro
   const user = await findById(env, userId);
   if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
   const at = now();
-  const results = await env.UNIAUTH_DB.batch([
-    env.UNIAUTH_DB.prepare(
-      `UPDATE account_sanctions SET lifted_at = ?2, lifted_by = ?3, lift_reason = 'unlocked'
-       WHERE user_id = ?1 AND kind = 'security_lock' AND lifted_at IS NULL RETURNING id`,
-    ).bind(userId, at, adminId),
-    env.UNIAUTH_DB.prepare(
-      `UPDATE users SET is_active = 1, lock_reason = NULL, token_version = token_version + 1, updated_at = ?2
-       WHERE id = ?1 AND is_active = 0 AND deleted_at IS NULL
-         AND NOT EXISTS (SELECT 1 FROM account_sanctions WHERE user_id = ?1 AND ${IN_FORCE})`,
-    ).bind(userId, at),
-    await auditStatement(env, { actorId: adminId, actorKind: 'admin', action: 'admin.user_unlocked', targetId: userId }),
+  const db = createDb(env.UNIAUTH_DB);
+  const results = await db.batch([
+    db
+      .update(accountSanctions)
+      .set({ liftedAt: at, liftedBy: adminId, liftReason: 'unlocked' })
+      .where(and(eq(S.userId, userId), eq(S.kind, 'security_lock'), isNull(S.liftedAt)))
+      .returning({ id: S.id }),
+    reopenStatement(env, userId, at),
+    (await auditStatement(env, { actorId: adminId, actorKind: 'admin', action: 'admin.user_unlocked', targetId: userId })).statement,
   ]);
-  const lifted = (results[0]?.results[0] as { id: string } | undefined)?.id;
-  if ((results[1]?.meta.changes ?? 0) > 0) return publishEvent(env, { type: 'account.unlocked', userId }).then(() => undefined);
+  const lifted = results[0][0]?.id;
+  if (results[1].meta.changes > 0) return publishEvent(env, { type: 'account.unlocked', userId }).then(() => undefined);
   if (lifted) return publishEvent(env, { type: 'sanction.lifted', userId, sanctionId: lifted }).then(() => undefined);
   // Nothing here could lift it. Still locked means a ban or suspension is in force: say so instead of answering "done".
   if ((await findById(env, userId))?.is_active !== 1) throw new AppError('common.errConflict', { user: 'locked_by_other_sanction' });
+}
+
+/** Switch the account back on (and end its product sessions) when no sanction is left in force; for a lift's batch. */
+function reopenStatement(env: Env, userId: string, at: number) {
+  const db = createDb(env.UNIAUTH_DB);
+  return db
+    .update(users)
+    .set({ isActive: 1, lockReason: null, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
+    .where(
+      and(
+        eq(users.id, userId),
+        eq(users.isActive, 0),
+        isNull(users.deletedAt),
+        notExists(
+          db
+            .select(one)
+            .from(S)
+            .where(and(eq(S.userId, userId), inForce(at))),
+        ),
+      ),
+    );
 }
 
 export async function lockUser(env: Env, adminId: string, userId: string, reason: string): Promise<void> {
@@ -377,27 +467,27 @@ export async function lockUser(env: Env, adminId: string, userId: string, reason
 /** Everything about a person's sanctions for staff (`users.read`): internal notes included, they are staff-only. */
 export async function listSanctions(env: Env, userId: string) {
   const at = now();
-  const { results } = await env.UNIAUTH_DB.prepare(
-    `SELECT id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, expires_at, created_by, lifted_at, lifted_by, lift_reason, created_at, reviewed_at
-     FROM account_sanctions WHERE user_id = ? ORDER BY created_at DESC, id DESC`,
-  )
-    .bind(userId)
-    .all<{
-      id: string;
-      kind: SanctionKind;
-      reason_code: string;
-      public_note: string | null;
-      internal_note: string | null;
-      appeal_url: string | null;
-      starts_at: number;
-      expires_at: number | null;
-      created_by: string | null;
-      lifted_at: number | null;
-      lifted_by: string | null;
-      lift_reason: string | null;
-      created_at: number;
-      reviewed_at: number | null;
-    }>();
+  const results = await createDb(env.UNIAUTH_DB)
+    .select({
+      id: S.id,
+      kind: S.kind,
+      reason_code: S.reasonCode,
+      public_note: S.publicNote,
+      internal_note: S.internalNote,
+      appeal_url: S.appealUrl,
+      starts_at: S.startsAt,
+      expires_at: S.expiresAt,
+      created_by: S.createdBy,
+      lifted_at: S.liftedAt,
+      lifted_by: S.liftedBy,
+      lift_reason: S.liftReason,
+      created_at: S.createdAt,
+      reviewed_at: S.reviewedAt,
+    })
+    .from(S)
+    .where(eq(S.userId, userId))
+    .orderBy(desc(S.createdAt), desc(S.id))
+    .all();
   return results.map((r) => ({
     id: r.id,
     kind: r.kind,

@@ -1,3 +1,5 @@
+import { eq } from 'drizzle-orm';
+import { clients, createDb } from '../db';
 import type { Env } from '../env';
 import type { ConsentDocument } from './consents';
 
@@ -14,9 +16,18 @@ export interface ClientRow {
 
 /** The whole row (active or not); null when there is no such client. Never cached across calls: a deactivation applies at once. */
 export async function readClient(env: Env, id: string): Promise<ClientRow | null> {
-  return env.UNIAUTH_DB.prepare(
-    'SELECT id, redirect_uris, allowed_origins, google_audiences, apple_audiences, consent_document, is_active FROM clients WHERE id = ?',
-  )
-    .bind(id)
-    .first<ClientRow>();
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({
+      id: clients.id,
+      redirect_uris: clients.redirectUris,
+      allowed_origins: clients.allowedOrigins,
+      google_audiences: clients.googleAudiences,
+      apple_audiences: clients.appleAudiences,
+      consent_document: clients.consentDocument,
+      is_active: clients.isActive,
+    })
+    .from(clients)
+    .where(eq(clients.id, id))
+    .get();
+  return row ?? null;
 }
