@@ -91,6 +91,23 @@ export async function authorize(env: Env, session: AuthSession, input: Authorize
   return { redirect: url.toString() };
 }
 
+/**
+ * The person declined on the hosted page ("Cancel, back to the product"): the address to send them back to, with
+ * `error=access_denied` and the product's `state` (RFC 6749 §4.1.2.1). The redirect URI must be a registered one, as for a code,
+ * so the page is never an open redirect. One read, no write: nothing is issued or recorded.
+ */
+export async function cancelAuthorize(
+  env: Env,
+  input: { clientId: string; redirectUri: string; state: string },
+): Promise<{ redirect: string }> {
+  const client = await loadClient(env, input.clientId);
+  if (!(JSON.parse(client.redirect_uris) as string[]).includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
+  const url = new URL(input.redirectUri);
+  url.searchParams.set('error', 'access_denied');
+  url.searchParams.set('state', input.state);
+  return { redirect: url.toString() };
+}
+
 export interface ExchangeResult {
   user: AuthUser;
   ctx: AuthContext & { nonce?: string };
