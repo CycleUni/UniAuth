@@ -1,9 +1,11 @@
 import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
-import { $, show } from "../lib/dom";
+import { formatAgo, joinClauses, joinList } from "../i18n/format";
+import { $, busy, show } from "../lib/dom";
+import { confirmDialog } from "../lib/confirm";
 import { ApiError, api, publicConfig } from "../lib/api";
 import { showError } from "../lib/restriction";
 import { goto } from "../lib/session";
-import { createCredential, passkeysSupported } from "../lib/passkey";
+import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
 import { productMark } from "../lib/products";
 import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
@@ -36,6 +38,9 @@ const REQUEST_KEY = { pending: "statusPending", approved: "statusApproved", reje
 
 const msg = $("#msg");
 let me: Me;
+let schoolView: SchoolView | undefined;
+/** Recent times read "3 hours ago"; older ones and missing ones go through fmtTime. */
+const ago = (ms?: number | null): string => (ms ? formatAgo(lang, ms) : fmtTime(ms));
 
 function row(title: string, detail: string, ...buttons: HTMLElement[]): HTMLElement {
   const r = document.createElement("div");
@@ -56,14 +61,18 @@ function emptyNote(text: string): HTMLElement {
   p.textContent = text;
   return p;
 }
-function button(label: string, onClick: () => unknown, cls = "secondary"): HTMLButtonElement {
+/** A row button. `aria` names the act and its object for screen readers ("Remove passkey iPhone"), where the visible label is short. */
+function button(label: string, onClick: (b: HTMLButtonElement) => unknown, cls = "secondary", aria?: string): HTMLButtonElement {
   const b = document.createElement("button");
   b.className = cls;
   b.type = "button";
   b.textContent = label;
-  b.addEventListener("click", onClick);
+  if (aria) b.setAttribute("aria-label", aria);
+  b.addEventListener("click", () => onClick(b));
   return b;
 }
+/** Ask first, in the page's own dialog, for an act that cannot be taken back with one press. */
+const sure = (title: string, text: string, ok: string): Promise<boolean> => confirmDialog({ title, text, ok, cancel: t("cancel") });
 
 /** Ask for the password again and retry once when the server says the sign-in is not recent enough. */
 async function withReauth<T>(fn: () => Promise<T>): Promise<T | void> {
@@ -84,16 +93,27 @@ async function withReauth<T>(fn: () => Promise<T>): Promise<T | void> {
     return fn();
   }
 }
-const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done")) => {
-  try {
-    show(msg, "");
-    await withReauth(fn);
-    show(msg, ok(), "ok");
-    await load();
-  } catch (e) {
-    showError(msg, e);
-  }
+/** Run an account change: the pressed button is busy meanwhile (no second submit), then the result shows and the page reloads its data. */
+const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"), trigger?: HTMLButtonElement | null) => {
+  const run = async () => {
+    try {
+      show(msg, "");
+      await withReauth(fn);
+      show(msg, ok(), "ok");
+      await load();
+    } catch (e) {
+      if (isCancelled(e)) show(msg, t("passkeyCancelled"));
+      else showError(msg, e);
+    }
+  };
+  await (trigger ? busy(trigger, t("working"), run) : run());
 };
+const submitter = (ev: Event): HTMLButtonElement | null => ((ev as SubmitEvent).submitter as HTMLButtonElement | null) ?? null;
+
+async function signOutHere(): Promise<void> {
+  await api("POST", "/auth/logout").catch(() => undefined); // the cookie is cleared either way on the next page
+  goto("/account/login");
+}
 
 function line(label: string, ...parts: (string | Node)[]): HTMLElement {
   const d = document.createElement("div");
@@ -140,12 +160,12 @@ function renderSchools(view: SchoolView | undefined): void {
       const detail = [t("schoolVerifiedVia", { method: t(METHOD_KEY[ver.method]), time: fmtTime(ver.verifiedAt) }), ver.expiresAt ? t("schoolExpiresAt", { time: fmtTime(ver.expiresAt) }) : t("schoolNoExpiry")];
       const campus = maskEmail(ver.eduEmail);
       if (campus) detail.push(t("schoolCampusEmail", { email: campus }));
-      card.append(line(t("schoolVerification"), stateBadge(state, ver.live ? "ok" : "bad"), " ", detail.join(". ")));
+      card.append(line(t("schoolVerification"), stateBadge(state, ver.live ? "ok" : "bad"), " ", joinClauses(lang, detail)));
     } else card.append(line(t("schoolVerification"), t("schoolNotVerified")));
     if (req) {
       const text = [t("schoolIdRequestAt", { status: t(REQUEST_KEY[req.status]), time: fmtTime(req.createdAt) })];
       if (req.status === "rejected" && req.rejectReason) text.push(t("schoolIdRejected", { reason: req.rejectReason }));
-      card.append(line(t("schoolIdRequest"), stateBadge(t(REQUEST_KEY[req.status]), req.status === "approved" ? "ok" : req.status === "rejected" ? "bad" : undefined), " ", text.join(". ")));
+      card.append(line(t("schoolIdRequest"), stateBadge(t(REQUEST_KEY[req.status]), req.status === "approved" ? "ok" : req.status === "rejected" ? "bad" : undefined), " ", joinClauses(lang, text)));
     }
     list.append(card);
   }
@@ -167,10 +187,14 @@ async function load(): Promise<void> {
   verified.textContent = me.emailVerified ? t("emailVerified") : t("emailUnverified");
   verified.classList.toggle("ok", me.emailVerified);
   $("#who-name").textContent = me.displayName;
+  $("#header-name").textContent = me.displayName;
+  $("#header-name").title = me.email;
+  $("#account-menu").hidden = false;
   $("#avatar").textContent = [...me.displayName.trim()][0]?.toUpperCase() ?? "";
   $<HTMLInputElement>("#required").checked = me.passkeyRequired;
   $("#current-wrap").classList.toggle("hidden", !me.hasPassword);
-  $("#drop-password").classList.toggle("hidden", !me.hasPassword);
+  $("#drop-password-wrap").classList.toggle("hidden", !me.hasPassword);
+  schoolView = await api<SchoolView>("GET", "/me/school").catch(() => undefined);
 
   const methods = $("#method-list");
   methods.replaceChildren();
@@ -180,20 +204,34 @@ async function load(): Promise<void> {
     names.push(t("password"));
   }
   for (const i of me.identities) {
-    names.push(i.provider === "sso" ? t("school") : (PROVIDERS[i.provider] ?? i.provider));
+    // A school sign-in shows the school's name (never its internal id); the generic word when the name is not known here.
+    const known = i.provider === "sso" && i.schoolId ? schoolView?.schools[i.schoolId] : undefined;
+    const name = i.provider === "sso" ? (known ? schoolName(known, lang, t("ssoAccount")) : t("ssoAccount")) : (PROVIDERS[i.provider] ?? i.provider);
+    names.push(name);
     methods.append(
       row(
-        i.provider === "sso" ? `${t("school")} (${i.schoolId})` : (PROVIDERS[i.provider] ?? i.provider),
+        name,
         i.email ?? "",
-        button(t("remove"), () => act(() => api("DELETE", `/me/identities/${i.provider}`))),
+        button(
+          t("remove"),
+          async (b) => {
+            if (await sure(t("removeMethodTitle", { name }), t("removeMethodText", { name }), t("remove")))
+              await act(() => api("DELETE", `/me/identities/${i.provider}`), undefined, b);
+          },
+          "secondary",
+          t("removeMethod", { name }),
+        ),
       ),
     );
   }
-  $("#ov-methods").textContent = names.join(", ") || t("noneYet");
+  $("#ov-methods").textContent = joinList(lang, names) || t("noneYet");
   const link = $("#google-link");
   link.replaceChildren();
+  const linkWrap = $("#google-link-wrap");
+  linkWrap.classList.add("hidden");
   if (!me.identities.some((i) => i.provider === "google")) {
-    await googleButton(link, (credential, nonce) => act(() => api("POST", "/me/identities/google", { credential, nonce })));
+    const shown = await googleButton(link, (credential, nonce) => act(() => api("POST", "/me/identities/google", { credential, nonce })), "continue_with").catch(() => false);
+    linkWrap.classList.toggle("hidden", !shown);
   }
 
   const keys = await api<{ passkeys: { id: string; name: string; createdAt?: number; lastUsedAt?: number }[] }>("GET", "/me/passkeys");
@@ -205,8 +243,16 @@ async function load(): Promise<void> {
     list.append(
       row(
         k.name,
-        t("passkeyMeta", { created: fmtTime(k.createdAt), used: fmtTime(k.lastUsedAt) }),
-        button(t("remove"), () => act(() => api("DELETE", `/me/passkeys/${encodeURIComponent(k.id)}`))),
+        k.lastUsedAt ? t("passkeyMeta", { created: ago(k.createdAt), used: ago(k.lastUsedAt) }) : t("passkeyMetaUnused", { created: ago(k.createdAt) }),
+        button(
+          t("remove"),
+          async (b) => {
+            if (await sure(t("removePasskeyTitle", { name: k.name }), t("removePasskeyText"), t("remove")))
+              await act(() => api("DELETE", `/me/passkeys/${encodeURIComponent(k.id)}`), undefined, b);
+          },
+          "secondary",
+          t("removePasskey", { name: k.name }),
+        ),
       ),
     );
   $("#add-passkey").classList.toggle("hidden", !passkeysSupported());
@@ -215,16 +261,29 @@ async function load(): Promise<void> {
   devices.replaceChildren();
   const sessions = (await api<{ sessions: { id: string; label?: string; lastSeenAt?: number; current?: boolean }[] }>("GET", "/me/sessions")).sessions;
   for (const s of sessions) {
+    const name = s.label || t("unknownDevice");
+    const active = s.lastSeenAt ? t("lastActive", { time: ago(s.lastSeenAt) }) : "";
     devices.append(
       row(
-        s.label ?? t("devices"),
-        s.current ? `${t("thisDevice")}, ${t("lastActive", { time: fmtTime(s.lastSeenAt) })}` : t("lastActive", { time: fmtTime(s.lastSeenAt) }),
-        ...(s.current ? [] : [button(t("remove"), () => act(() => api("DELETE", `/me/sessions/${s.id}`)))]),
+        name,
+        joinClauses(lang, [s.current ? t("thisDevice") : "", active]),
+        // Signing a session out is what removing it means, so the button says so. This device: a plain sign-out, no question.
+        s.current
+          ? button(t("signOut"), (b) => busy(b, t("working"), signOutHere), "secondary", t("signOutDevice", { name: t("thisDevice") }))
+          : button(
+              t("signOut"),
+              async (b) => {
+                if (await sure(t("signOutDeviceTitle", { name }), t("signOutDeviceText"), t("signOut")))
+                  await act(() => api("DELETE", `/me/sessions/${s.id}`), undefined, b);
+              },
+              "secondary",
+              t("signOutDevice", { name }),
+            ),
       ),
     );
   }
 
-  renderSchools(await api<SchoolView>("GET", "/me/school").catch(() => undefined));
+  renderSchools(schoolView);
 
   const products = (await api<{ products: { name: string }[] }>("GET", "/me/products")).products;
   const used = $("#product-list");
@@ -236,7 +295,7 @@ async function load(): Promise<void> {
     if (mark) r.firstElementChild?.prepend(mark);
     used.append(r);
   }
-  $("#ov-products").textContent = products.map((p) => p.name).join(", ") || t("noneYet");
+  $("#ov-products").textContent = joinList(lang, products.map((p) => p.name)) || t("noneYet");
 }
 
 $("#profile-form").addEventListener("submit", (ev) => {
@@ -250,7 +309,7 @@ $("#profile-form").addEventListener("submit", (ev) => {
       locale: chosen,
     });
     setLang(chosen); // the pages follow the saved choice at once
-  });
+  }, undefined, submitter(ev));
 });
 $("#username-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
@@ -258,11 +317,14 @@ $("#username-form").addEventListener("submit", (ev) => {
     api("PUT", "/me/username", {
       username: $<HTMLInputElement>("#username").value.trim() || null,
     }),
+    undefined,
+    submitter(ev),
   );
 });
 $("#email-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  act(() => api("POST", "/me/email", { email: $<HTMLInputElement>("#new-email").value }), () => t("pending"));
+  const email = $<HTMLInputElement>("#new-email").value.trim();
+  act(() => api("POST", "/me/email", { email }), () => t("emailChangeSent", { email }), submitter(ev));
 });
 $("#password-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
@@ -271,10 +333,15 @@ $("#password-form").addEventListener("submit", (ev) => {
       password: $<HTMLInputElement>("#newpw").value,
       ...(me.hasPassword ? { current_password: $<HTMLInputElement>("#current").value } : {}),
     }),
+    undefined,
+    submitter(ev),
   );
 });
-$("#drop-password").addEventListener("click", () => act(() => api("DELETE", "/me/password", { current_password: $<HTMLInputElement>("#current").value })));
-$("#add-passkey").addEventListener("click", () =>
+$("#drop-password").addEventListener("click", async (ev) => {
+  if (!(await sure(t("removePasswordTitle"), t("removePasswordText"), t("removePassword")))) return;
+  await act(() => api("DELETE", "/me/password", { current_password: $<HTMLInputElement>("#current").value }), undefined, ev.currentTarget as HTMLButtonElement);
+});
+$("#add-passkey").addEventListener("click", (ev) =>
   act(async () => {
     const { challengeId, options } = await api("POST", "/me/passkeys/register/options", {});
     const response = await createCredential(options);
@@ -283,20 +350,73 @@ $("#add-passkey").addEventListener("click", () =>
       response,
       name: undefined,
     });
-  }),
+  }, undefined, ev.currentTarget as HTMLButtonElement),
 );
 $("#required").addEventListener("change", (ev) => act(() => api("PUT", "/me/passkey-required", { required: (ev.target as HTMLInputElement).checked })));
-$("#logout-all").addEventListener("click", async () => {
-  await api("POST", "/auth/logout-all");
-  goto("/account/login");
+$("#logout-all").addEventListener("click", async (ev) => {
+  if (!(await sure(t("signOutAllTitle"), t("signOutAllText"), t("signOutAll")))) return;
+  await act(
+    async () => {
+      await api("POST", "/auth/logout-all");
+      goto("/account/login");
+    },
+    undefined,
+    ev.currentTarget as HTMLButtonElement,
+  );
 });
-$("#delete").addEventListener("click", () => {
-  if (!confirm(t("deleteConfirm"))) return;
-  act(async () => {
-    await api("DELETE", "/me");
-    goto("/account/login");
+$("#sign-out").addEventListener("click", (ev) => busy(ev.currentTarget as HTMLButtonElement, t("working"), signOutHere));
+$("#delete").addEventListener("click", async (ev) => {
+  const ok = await confirmDialog({
+    title: t("deleteTitle"),
+    text: `${t("deleteNote")} ${t("deleteConfirm")}`,
+    ok: t("deleteAccount"),
+    cancel: t("cancel"),
+    phrase: { label: t("deleteTypeLabel"), accepted: [me.email, t("deleteWord")] },
   });
+  if (!ok) return;
+  await act(
+    async () => {
+      await api("DELETE", "/me");
+      goto("/account/login");
+    },
+    undefined,
+    ev.currentTarget as HTMLButtonElement,
+  );
 });
+
+// The School note names the products inside its sentence; each name links to the product's own site once the server's
+// configuration gives the address (never written into the page), and stays plain text until then.
+let about: Record<string, string> = {};
+function schoolNote(): void {
+  const note = $("#school-manage");
+  note.replaceChildren();
+  for (const part of t("schoolManage").split(/(\{\w+\})/)) {
+    const id = /^\{(unibooks|unicou)\}$/.exec(part)?.[1];
+    if (!id) {
+      if (part) note.append(part);
+      continue;
+    }
+    const name = id === "unibooks" ? "UniBooks" : "UniCou";
+    if (!about[id]) {
+      note.append(name);
+      continue;
+    }
+    const a = document.createElement("a");
+    a.href = about[id]!;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = name;
+    note.append(a);
+  }
+}
+schoolNote();
+onLangChange(schoolNote);
+publicConfig()
+  .then((c) => {
+    about = c.about;
+    schoolNote();
+  })
+  .catch(() => undefined);
 
 onLangChange(() => load());
 await load();
@@ -314,18 +434,3 @@ const spy = new IntersectionObserver(
   { rootMargin: "-10% 0px -70% 0px" },
 );
 for (const s of sections) spy.observe(s);
-
-// The School note links to the products' own sites (from the server's configuration, never written into the page).
-publicConfig()
-  .then((c) => {
-    for (const [id, name] of [["unibooks", "UniBooks"], ["unicou", "UniCou"]] as const) {
-      const a = document.querySelector<HTMLAnchorElement>(`#school-link-${id}`);
-      const href = c.about[id];
-      if (a && href) {
-        a.href = href;
-        a.textContent = name;
-        a.hidden = false;
-      }
-    }
-  })
-  .catch(() => undefined);

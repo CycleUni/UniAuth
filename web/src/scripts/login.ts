@@ -1,10 +1,10 @@
 import { ssoError, t } from "../i18n/runtime";
-import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
-import { $, show } from "../lib/dom";
+import { applyProduct, clientOfReturn, productOfReturn, supportOf } from "../lib/products";
+import { $, busy, show } from "../lib/dom";
 import { api } from "../lib/api";
 import { showError } from "../lib/restriction";
-import { finishSignIn, goto, returnTarget, type SignInResult } from "../lib/session";
-import { getAssertion, passkeysSupported } from "../lib/passkey";
+import { answerSecondFactor, finishSignIn, goto, returnTarget, type SecondFactor, type SignInResult } from "../lib/session";
+import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { appleButton, googleButton } from "../lib/social";
 import { startTurnstile } from "../lib/turnstile";
 
@@ -18,45 +18,76 @@ if (product) {
   $("#context").classList.remove("hidden");
 }
 $<HTMLAnchorElement>("#reg").href = `/account/register?return=${ret}`;
+$<HTMLAnchorElement>("#forgot").href = `/account/forgot-password?return=${ret}`;
 if (qs.get("sso_error")) show(msg, ssoError(qs.get("sso_error")!), "error");
 
 // A failed third-party script (blocked, offline) must not stop the form, which is wired first below.
 const soft = (fn: () => Promise<unknown>) => fn().catch(() => undefined);
 const token = startTurnstile($("#ts"));
 const done = () => goto(returnTarget());
-const run = async (fn: () => Promise<unknown>) => {
-  try {
-    show(msg, "");
-    await fn();
-  } catch (e) {
-    showError(msg, e, clientOfReturn(returnTarget()));
-  }
+/** Run a sign-in step; `trigger` (the pressed button) is busy meanwhile. A cancelled passkey prompt is not an error. */
+const run = async (fn: () => Promise<unknown>, trigger?: HTMLButtonElement) => {
+  const go = async () => {
+    try {
+      show(msg, "");
+      await fn();
+    } catch (e) {
+      if (isCancelled(e)) show(msg, t("passkeyCancelled"));
+      else showError(msg, e, clientOfReturn(returnTarget()));
+    }
+  };
+  await (trigger ? busy(trigger, t("working"), go) : go());
 };
+
+/**
+ * The account always asks for a passkey: the card turns into its second step (title, why, one button). The browser's prompt opens
+ * only when the person presses the button, and "can't use it" leads to the product's support mailbox.
+ */
+function secondStep(sf: SecondFactor): void {
+  const title = document.querySelector<HTMLElement>(".auth-card h1");
+  if (title) {
+    title.dataset.t = "secondStepTitle";
+    title.textContent = t("secondStepTitle");
+    title.tabIndex = -1;
+  }
+  for (const id of ["#form", "#links", "#or", "#social"]) $(id).classList.add("hidden");
+  $<HTMLAnchorElement>("#passkey-help").href = `mailto:${supportOf(clientOfReturn(returnTarget()))}`;
+  $<HTMLAnchorElement>("#step-back").href = location.pathname + location.search;
+  $("#second-step").hidden = false;
+  show(msg, "");
+  const go = $<HTMLButtonElement>("#use-passkey");
+  go.onclick = () => run(async () => {
+    await answerSecondFactor(sf);
+    done();
+  }, go);
+  title?.focus();
+}
+const signedIn = (result: SignInResult | null) => finishSignIn(result, done, secondStep);
 
 $("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  run(async () =>
-    finishSignIn(
-      await api<SignInResult>("POST", "/auth/login", {
-        email: $<HTMLInputElement>("#email").value,
-        password: $<HTMLInputElement>("#password").value,
-        turnstile: token(),
-      }),
-      done,
-    ),
+  void run(
+    async () =>
+      signedIn(
+        await api<SignInResult>("POST", "/auth/login", {
+          email: $<HTMLInputElement>("#email").value,
+          password: $<HTMLInputElement>("#password").value,
+          turnstile: token(),
+        }),
+      ),
+    $<HTMLButtonElement>("#submit"),
   );
 });
 
 await soft(() =>
   appleButton($("#apple"), (credential, nonce, name) =>
     run(async () =>
-      finishSignIn(
+      signedIn(
         await api<SignInResult>("POST", "/auth/apple", {
           credential,
           nonce,
           ...(name ? { name } : {}),
         }),
-        done,
       ),
     ),
   ),
@@ -64,12 +95,12 @@ await soft(() =>
 
 await soft(() =>
   googleButton($("#google"), (credential, nonce) =>
-    run(async () => finishSignIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce }), done)),
+    run(async () => signedIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce }))),
   ),
 );
 
 if (passkeysSupported()) {
-  const b = $("#passkey");
+  const b = $<HTMLButtonElement>("#passkey");
   b.classList.remove("hidden");
   b.addEventListener("click", () =>
     run(async () => {
@@ -79,7 +110,7 @@ if (passkeysSupported()) {
         response: await getAssertion(options),
       });
       done();
-    }),
+    }, b),
   );
 }
 

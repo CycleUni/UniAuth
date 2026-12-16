@@ -1,5 +1,5 @@
 import { publicConfig } from "./api";
-import { loadScript } from "./dom";
+import { googleWidth, loadScript } from "./dom";
 
 async function nonceHash(): Promise<{ raw: string; hashed: string }> {
   const raw = crypto.randomUUID();
@@ -10,8 +10,16 @@ async function nonceHash(): Promise<{ raw: string; hashed: string }> {
   };
 }
 
-/** Render the Google button (GIS). `onCredential(credential, nonce)`. Returns false when Google sign-in is off. */
-export async function googleButton(container: HTMLElement, onCredential: (credential: string, nonce: string) => unknown): Promise<boolean> {
+/**
+ * Render the Google button (GIS). `onCredential(credential, nonce)`. Returns false when Google sign-in is off. `text` is the GIS
+ * label: "signin_with" on the sign-in page, "continue_with" where an account links Google. The button follows the page's language
+ * and color scheme (GIS does not follow either by itself).
+ */
+export async function googleButton(
+  container: HTMLElement,
+  onCredential: (credential: string, nonce: string) => unknown,
+  text: "signin_with" | "continue_with" = "signin_with",
+): Promise<boolean> {
   const { google_client_ids: ids } = await publicConfig();
   if (!ids.length) return false;
   if (!window.google?.accounts) await loadScript("https://accounts.google.com/gsi/client");
@@ -22,10 +30,11 @@ export async function googleButton(container: HTMLElement, onCredential: (creden
     callback: (r: { credential: string }) => onCredential(r.credential, n.raw),
   });
   window.google!.accounts.id.renderButton(container, {
-    theme: "outline",
+    theme: matchMedia("(prefers-color-scheme: dark)").matches ? "filled_black" : "outline",
     size: "large",
-    text: "signin_with",
-    width: 340,
+    text,
+    width: googleWidth(container.clientWidth || container.parentElement?.clientWidth || 320),
+    locale: document.documentElement.lang, // the page language the runtime applied
   });
   return true;
 }

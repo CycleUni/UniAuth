@@ -1,8 +1,8 @@
 // The browser entry products send people to: GET /account/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256[&nonce][&prompt=login][&max_age]
 import { t } from "../i18n/runtime";
-import { $, show } from "../lib/dom";
+import { $, busy, show } from "../lib/dom";
 import { ApiError, api, config } from "../lib/api";
-import { getAssertion, passkeysSupported } from "../lib/passkey";
+import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { showError } from "../lib/restriction";
 import { goto } from "../lib/session";
 import { PRODUCT_NAMES, applyProduct } from "../lib/products";
@@ -21,11 +21,55 @@ const body = {
   ...(q.get("require") === "passkey" ? { require: "passkey" } : {}),
 };
 applyProduct(body.client_id);
-if (body.client_id in PRODUCT_NAMES) {
-  $("#context").textContent = t("signInToProduct", { product: PRODUCT_NAMES[body.client_id]! });
-  $("#context").classList.remove("hidden");
+const productName = Object.hasOwn(PRODUCT_NAMES, body.client_id) ? PRODUCT_NAMES[body.client_id] : undefined;
+if (productName) {
+  // The title names who is asking ("UniCou wants to use your CycleUni account"); an unknown client keeps the plain "Continue".
+  const title = $("#title");
+  title.removeAttribute("data-t");
+  title.textContent = t("authorizeHeading", { product: productName });
 }
 const here = () => `/account/login?return=${encodeURIComponent(location.pathname + location.search)}`;
+
+/**
+ * The page stopped before going back (terms, a passkey, an error): show which account is signed in, with a way to switch, and a
+ * way back to the product without agreeing. Costs one GET /me, only on these paths: a plain sign-in redirects without it.
+ */
+let paused = false;
+async function pause(canCancel = true): Promise<void> {
+  if (canCancel && productName) $("#cancel").classList.remove("hidden");
+  if (paused) return;
+  paused = true;
+  try {
+    const me = await api<{ displayName: string; email: string }>("GET", "/me");
+    $("#az-name").textContent = me.displayName;
+    $("#az-email").textContent = me.email;
+    $("#az-avatar").textContent = [...me.displayName.trim()][0]?.toUpperCase() ?? "";
+    $("#signed-in").hidden = false;
+  } catch {
+    paused = false; // no row; the switch would only lead to the sign-in page anyway
+  }
+}
+$("#cancel").textContent = t("cancelBack", { product: productName ?? "CycleUni" });
+$("#cancel").addEventListener("click", (ev) =>
+  busy(ev.currentTarget as HTMLButtonElement, t("working"), async () => {
+    try {
+      const { redirect } = await api<{ redirect: string }>("POST", "/authorize/cancel", {
+        client_id: body.client_id,
+        redirect_uri: body.redirect_uri,
+        state: body.state,
+      });
+      location.replace(redirect);
+    } catch (e) {
+      showError(msg, e, body.client_id);
+    }
+  }),
+);
+$("#switch").addEventListener("click", (ev) =>
+  busy(ev.currentTarget as HTMLButtonElement, t("working"), async () => {
+    await api("POST", "/auth/logout").catch(() => undefined);
+    goto(here());
+  }),
+);
 
 // The documents are published on each product's About site (VitePress; Chinese at the root, English under en/). They are
 // read in a frame with ?embed, the way the apps embed them: the site hides its own navigation and posts link clicks
@@ -78,6 +122,7 @@ async function attempt(): Promise<void> {
     // require=passkey and the session was not proven with one: ask for it once, then continue. A second refusal is shown, not looped.
     if (e.code === "auth.errSecondFactorRequired" && body.require === "passkey" && !passkeyTried) return askPasskey();
     showError(msg, e, body.client_id);
+    void pause(e.code !== "auth.errInvalidRedirect");
   }
 }
 
@@ -85,6 +130,7 @@ let passkeyTried = false;
 /** The product asked for `require=passkey` (docs/08 §D.1): sign in with a passkey on this site's own origin, then run the authorization again. */
 function askPasskey(): void {
   show(msg, "");
+  void pause();
   $("#passkey-intro").textContent = t("authorizePasskeyIntro", { product: PRODUCT_NAMES[body.client_id] ?? "CycleUni" });
   const go = $<HTMLButtonElement>("#passkey-go");
   $("#passkey-step").classList.remove("hidden");
@@ -92,28 +138,28 @@ function askPasskey(): void {
     go.classList.add("hidden");
     return show(msg, t("authorizePasskeyUnsupported"), "error");
   }
-  go.onclick = async () => {
-    go.disabled = true;
-    show(msg, "");
-    try {
-      const { challengeId, options } = await api("POST", "/auth/passkey/options", {});
-      await api("POST", "/auth/passkey/verify", { challenge_id: challengeId, response: await getAssertion(options) });
-      passkeyTried = true;
-      $("#passkey-step").classList.add("hidden");
-      show(msg, t("working"), "loading");
-      await attempt();
-    } catch (e) {
-      // A cancelled or failed browser prompt is a DOMException, not an ApiError.
-      if (e instanceof ApiError) showError(msg, e, body.client_id);
-      else show(msg, t("errPasskeyFailed"), "error");
-    } finally {
-      go.disabled = false;
-    }
-  };
+  go.onclick = () =>
+    busy(go, t("working"), async () => {
+      show(msg, "");
+      try {
+        const { challengeId, options } = await api("POST", "/auth/passkey/options", {});
+        await api("POST", "/auth/passkey/verify", { challenge_id: challengeId, response: await getAssertion(options) });
+        passkeyTried = true;
+        $("#passkey-step").classList.add("hidden");
+        show(msg, t("working"), "loading");
+        await attempt();
+      } catch (e) {
+        // A cancelled browser prompt is a DOMException, not an ApiError: say so plainly, it is not a failure.
+        if (e instanceof ApiError) showError(msg, e, body.client_id);
+        else if (isCancelled(e)) show(msg, t("passkeyCancelled"));
+        else show(msg, t("errPasskeyFailed"), "error");
+      }
+    });
 }
 
 async function askConsent(documents: string[]): Promise<void> {
   show(msg, "");
+  void pause();
   const { terms, about: bases } = await config();
   about = bases;
   $("#intro").textContent = t("consentIntro", { product: NAMES[body.client_id] ?? "CycleUni" });
@@ -152,21 +198,23 @@ async function askConsent(documents: string[]): Promise<void> {
     box.append(row);
   }
   $("#consents").classList.remove("hidden");
-  $("#agree").onclick = async () => {
-    const boxes = [...box.querySelectorAll("input")];
-    if (!boxes.every((b) => b.checked)) return show(msg, t("errConsentRequired"), "error");
-    try {
-      for (const b of boxes)
-        await api("POST", "/consents", {
-          document: b.dataset.doc,
-          version: terms[b.dataset.doc!],
-        });
-      $("#consents").classList.add("hidden");
-      await attempt();
-    } catch (e) {
-      showError(msg, e, body.client_id);
-    }
-  };
+  const agree = $<HTMLButtonElement>("#agree");
+  agree.onclick = () =>
+    busy(agree, t("working"), async () => {
+      const boxes = [...box.querySelectorAll("input")];
+      if (!boxes.every((b) => b.checked)) return show(msg, t("errConsentRequired"), "error");
+      try {
+        for (const b of boxes)
+          await api("POST", "/consents", {
+            document: b.dataset.doc,
+            version: terms[b.dataset.doc!],
+          });
+        $("#consents").classList.add("hidden");
+        await attempt();
+      } catch (e) {
+        showError(msg, e, body.client_id);
+      }
+    });
 }
 
 show(msg, t("working"), "loading");

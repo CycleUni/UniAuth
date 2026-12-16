@@ -32,6 +32,12 @@ const { titleKey, wide = false, noindex = false } = Astro.props;
     <header class="site">
       <div class="column">
         <a class="brand" href="/account"><picture class="logo"><source media="(prefers-color-scheme: dark)" srcset="/account/brand/cycleuni/cycleuni-wordmark-transparent-dark.svg" /><img src="/account/brand/cycleuni/cycleuni-wordmark-transparent-light.svg" alt={zh.brand} /></picture><span class="scope" data-t="accountTitle">{zh.accountTitle}</span></a>
+        <div class="header-end">
+        <!-- Shown by the account home once it knows who is signed in: the name and a plain sign-out (this device only). -->
+        <div class="account-menu" id="account-menu" hidden>
+          <span class="who-name" id="header-name"></span>
+          <button type="button" class="secondary small" id="sign-out" data-t="signOut">{zh.signOut}</button>
+        </div>
         <div class="lang">
           <label for="lang-switch" class="sr-only" data-t="language">{zh.language}</label>
           <select id="lang-switch">
@@ -39,6 +45,7 @@ const { titleKey, wide = false, noindex = false } = Astro.props;
             <option value="zh-HK" data-t="langZhHK">{zh.langZhHK}</option>
             <option value="en" data-t="langEn">{zh.langEn}</option>
           </select>
+        </div>
         </div>
       </div>
     </header>

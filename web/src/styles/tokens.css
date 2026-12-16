@@ -51,6 +51,7 @@
   /* Type: Plus Jakarta Sans for Latin, the system CJK faces for Chinese. Sizes in px, a short scale. */
   --font: "Plus Jakarta Sans", ui-sans-serif, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-3xl: 30px; /* the admin dashboard's figures */
   --text-2xl: 26px; /* the person's name on the account home */
   --text-xl: 22px; /* page and card titles */
   --text-lg: 17px; /* section titles */

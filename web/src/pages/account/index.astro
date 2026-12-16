@@ -88,7 +88,10 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         <h2 id="methods-h" class="section-heading" data-t="methods">{zh.methods}</h2>
         <div class="panel">
         <div id="method-list" class="list"></div>
-        <div id="google-link" class="social"></div>
+        <div id="google-link-wrap" class="stack group hidden">
+          <h3 data-t="linkGoogle">{zh.linkGoogle}</h3>
+          <div id="google-link" class="social"></div>
+        </div>
         <form id="password-form" class="stack group">
           <h3 data-t="passwordSettings">{zh.passwordSettings}</h3>
           <div id="current-wrap">
@@ -96,7 +99,9 @@ import { zhTW as zh } from "../../i18n/zh-TW";
           </div>
           <Field id="newpw" tkey="newPassword" type="password" minlength={8} autocomplete="new-password" />
           <button data-t="setPassword">{zh.setPassword}</button>
-          <button type="button" class="secondary" id="drop-password" data-t="removePassword">{zh.removePassword}</button>
+          <div id="drop-password-wrap" class="drop-password">
+            <button type="button" class="danger" id="drop-password" data-t="removePassword">{zh.removePassword}</button>
+          </div>
         </form>
       </div>
       </section>
@@ -123,7 +128,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         <div class="panel">
           <p class="muted" data-t="schoolIntro">{zh.schoolIntro}</p>
           <div id="school-list" class="schools"></div>
-          <p class="note"><span data-t="schoolManage">{zh.schoolManage}</span> <a id="school-link-unibooks" href="/account" target="_blank" rel="noopener noreferrer" hidden></a> <a id="school-link-unicou" href="/account" target="_blank" rel="noopener noreferrer" hidden></a></p>
+          <p class="note" id="school-manage"></p>
         </div>
       </section>
 

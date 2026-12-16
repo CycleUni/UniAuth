@@ -4,21 +4,25 @@ import Card from "../../components/Card.astro";
 import Field from "../../components/Field.astro";
 import Msg from "../../components/Msg.astro";
 import TurnstileSlot from "../../components/TurnstileSlot.astro";
+import SentState from "../../components/SentState.astro";
 import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
 <Layout titleKey="register">
   <Card tkey="register">
     <p id="context" class="kicker hidden" slot="kicker"></p>
+    <SentState />
     <form id="form" class="stack" method="post" novalidate>
-      <Field id="name" tkey="displayName" autocomplete="name" maxlength={50} required />
-      <Field id="email" tkey="email" type="email" autocomplete="email" required />
-      <Field id="password" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
+      <div id="fields" class="stack">
+        <Field id="name" tkey="displayName" autocomplete="name" maxlength={50} required />
+        <Field id="email" tkey="email" type="email" autocomplete="email" required />
+        <Field id="password" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
+      </div>
       <TurnstileSlot />
-      <button class="full" data-t="register">{zh.register}</button>
+      <button class="full" id="submit" data-t="register">{zh.register}</button>
     </form>
     <Msg />
-    <div class="links">
+    <div class="links" id="links">
       <a id="login" href="/account/login" data-t="signIn">{zh.signIn}</a>
     </div>
   </Card>

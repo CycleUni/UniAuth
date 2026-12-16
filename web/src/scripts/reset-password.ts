@@ -1,21 +1,25 @@
 import { t } from "../i18n/runtime";
-import { $, show } from "../lib/dom";
+import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
-import { goto } from "../lib/session";
 
 const msg = $("#msg");
 const q = new URLSearchParams(location.search);
-$("#form").addEventListener("submit", async (ev) => {
+$("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  try {
-    await api("POST", "/auth/password/reset", {
-      id: q.get("id") ?? "",
-      token: q.get("token") ?? "",
-      password: $<HTMLInputElement>("#password").value,
-    });
-    show(msg, t("done"), "ok");
-    setTimeout(() => goto("/account/login"), 1200);
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
+  void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
+    try {
+      show(msg, "");
+      await api("POST", "/auth/password/reset", {
+        id: q.get("id") ?? "",
+        token: q.get("token") ?? "",
+        password: $<HTMLInputElement>("#password").value,
+      });
+      // The result replaces the form: the link is spent, so there is nothing left to submit. Every session ended (server side).
+      $("#form").hidden = true;
+      $("#done").hidden = false;
+      $("#done-title").focus();
+    } catch (e) {
+      show(msg, errorText(e), "error");
+    }
+  });
 });

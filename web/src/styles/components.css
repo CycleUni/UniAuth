@@ -47,16 +47,49 @@ a.brand:hover {
 /* A small label that says which area this is (the admin app's ADMIN). Same pattern as UniCou's admin header: a letter-spaced
    capital chip after the wordmark. Ours is neutral, so it looks the same whichever product the visitor came from. */
 .tag {
-  padding: 5px 8px;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-s);
   background: var(--ink);
   color: var(--on-ink);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.14em;
 }
 
+/* Right end of the header: who is signed in, sign out, language */
+.header-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.account-menu {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.account-menu .who-name {
+  max-width: 14rem;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .account-menu .who-name {
+    display: none; /* the overview right under the header names the person; the sign-out stays */
+  }
+}
+@media (max-width: 420px) {
+  /* Room for sign-out and the language menu beside the wordmark on a phone */
+  header.site:has(.account-menu:not([hidden])) .scope {
+    display: none;
+  }
+}
 .lang select {
   width: auto;
   min-height: 32px;
@@ -65,7 +98,7 @@ a.brand:hover {
 }
 @media (pointer: coarse) {
   .lang select {
-    min-height: 40px;
+    min-height: var(--tap-min);
     font-size: var(--text-md);
   }
 }
@@ -122,13 +155,14 @@ footer.site a {
 }
 label {
   display: block;
-  margin: 0 0 6px;
+  margin: 0 0 var(--space-2);
   font-size: var(--text-sm);
   font-weight: 600;
 }
 input[type="text"],
 input[type="email"],
 input[type="password"],
+input[type="search"],
 input:not([type]),
 select,
 textarea {
@@ -143,11 +177,20 @@ textarea {
   font: inherit;
   transition: border-color var(--motion);
 }
+/* Search fields look like every other field (Safari draws its own rounded box otherwise); the clear button stays. */
+input[type="search"] {
+  appearance: none;
+  -webkit-appearance: none;
+}
+input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+}
 textarea {
   min-height: 84px;
   resize: vertical;
 }
-select {
+/* The arrow belongs to a one-line dropdown only; a list box (size, multiple) shows its own rows. */
+select:not([size]):not([multiple]) {
   padding-right: 30px;
   background-image: linear-gradient(45deg, transparent 50%, var(--ink-2) 50%), linear-gradient(135deg, var(--ink-2) 50%, transparent 50%);
   background-position:
@@ -172,6 +215,7 @@ textarea:focus-visible {
   input[type="text"],
   input[type="email"],
   input[type="password"],
+  input[type="search"],
   input:not([type]),
   select,
   textarea {
@@ -265,6 +309,21 @@ button.danger:hover {
   border-color: var(--danger);
   color: var(--danger);
 }
+/* A text button: an action that reads like a link (switch account) */
+button.link {
+  min-height: var(--tap-min);
+  padding: 0 var(--space-2);
+  border-color: transparent;
+  background: none;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+button.link:hover {
+  border-color: transparent;
+  background: var(--sunken);
+  color: var(--ink);
+}
 button.small {
   min-height: 30px;
   padding: 2px var(--space-3);
@@ -272,7 +331,7 @@ button.small {
 }
 @media (pointer: coarse) {
   button.small {
-    min-height: 36px;
+    min-height: var(--tap-min);
   }
 }
 button.full,
@@ -288,6 +347,19 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+/* A field and its button on one line (find a person, then Search) */
+.inline-field {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-end;
+}
+.inline-field > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.inline-field > button {
+  flex: none;
 }
 
 /* ---------- Messages: a tinted line with a mark, so the tint is never the only signal ---------- */
@@ -467,6 +539,9 @@ dialog::backdrop {
 }
 dialog h2 {
   font-size: var(--text-lg);
+}
+dialog.confirm p {
+  color: var(--ink-2);
 }
 dialog.wide {
   max-width: 640px;
