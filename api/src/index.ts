@@ -11,27 +11,24 @@ import { resealSchoolSecrets } from './services/sso';
 import { purgeEndedSanctions, settleExpired } from './services/sanctions';
 
 export { CodeStore } from './durable-objects/CodeStore';
+export { OutboxRetry } from './durable-objects/OutboxRetry';
 export { UniBooksClient, UniCouClient } from './rpc';
-
-const DAILY_CRON = '17 3 * * *';
 
 export default {
   fetch: app.fetch,
-  async scheduled(controller, env, ctx) {
+  // One cron, once a day (wrangler.jsonc). Nothing here needs to run sooner: see the comments on each job.
+  async scheduled(_controller, env, ctx) {
     await withDb(ctx, () =>
       runJobs([
+        // The safety net for refused events; the OutboxRetry alarm normally sends them within minutes.
         ['drainOutbox', () => drainOutbox(env)],
-        // Suspensions that ended: switch the accounts back on (no event: products lift by their own clock, docs/11 S5).
+        // Suspensions that ended: settled at sign-in already; this switches the rest back on (no event: products lift by their own
+        // clock, docs/11 S5).
         ['settleExpired', () => settleExpired(env)],
-        // The daily run also does the housekeeping; the frequent one only retries events.
-        ...(controller.cron === DAILY_CRON
-          ? ([
-              ['cleanup', () => cleanup(env)],
-              ['purgeEndedSanctions', () => purgeEndedSanctions(env)],
-              ['schoolHousekeeping', () => schoolHousekeeping(env)],
-              ['resealSchoolSecrets', () => resealSchoolSecrets(env)],
-            ] as const)
-          : []),
+        ['cleanup', () => cleanup(env)],
+        ['purgeEndedSanctions', () => purgeEndedSanctions(env)],
+        ['schoolHousekeeping', () => schoolHousekeeping(env)],
+        ['resealSchoolSecrets', () => resealSchoolSecrets(env)],
       ]),
     );
   },

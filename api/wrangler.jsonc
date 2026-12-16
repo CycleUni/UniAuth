@@ -65,8 +65,14 @@
   "kv_namespaces": [{ "binding": "UNIAUTH_KV" }],
   // Student-ID photos (docs/06-school-verification.md §5): private, no public domain, read only through the admin image endpoint.
   "r2_buckets": [{ "binding": "UNIAUTH_STUDENT_IDS", "bucket_name": "uniauth-student-ids" }],
-  "durable_objects": { "bindings": [{ "name": "UNIAUTH_CODE_STORE", "class_name": "CodeStore" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CodeStore"] }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "UNIAUTH_CODE_STORE", "class_name": "CodeStore" },
+      // Retries the events the queues refused, by alarm, only while there are any (no polling cron).
+      { "name": "UNIAUTH_OUTBOX_RETRY", "class_name": "OutboxRetry" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CodeStore", "OutboxRetry"] }],
   "queues": {
     "producers": [
       { "binding": "UNIAUTH_MAIL_QUEUE", "queue": "uniauth-mail" },
@@ -90,6 +96,8 @@
     { "name": "UNIAUTH_LIMIT_60_PER_MIN", "namespace_id": "3005", "simple": { "limit": 60, "period": 60 } },
   ],
   "observability": { "enabled": true, "head_sampling_rate": 1 },
-  "triggers": { "crons": ["17 3 * * *", "*/10 * * * *"] }, // daily: housekeeping; every 10 minutes: events the queues refused
+  // Once a day, housekeeping only. Refused events are retried by the OutboxRetry alarm; ended suspensions are settled at sign-in, so
+  // the daily sweep only tidies the rows of people who did not come back.
+  "triggers": { "crons": ["17 3 * * *"] },
   // Added later: r2 (uniauth-assets, public avatars), analytics_engine_datasets (uniauth_activity).
 }

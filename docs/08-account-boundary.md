@@ -267,7 +267,7 @@ checkSession({ userId, ref?, wantStaff?: boolean }) → {
 | --- | --- | --- |
 | 事件 | `queues/uniauthEvents.ts`：`dropStaffCache`＋`revokeAllTokensForUser`（**只刪 refresh token**）| `queues/uniauthEvents.ts`：`revokeAllForUser`（遞增 `token_version`＋撤銷 refresh）|
 | 已發的 access token | **仍有效到 15 分鐘到期**（`resolveUser` 只讀本地 `isActive／isBanned`）| **立即失效**（`tv` 不符 → `errSessionRevoked`）|
-| 事件延遲或遺失 | 事件走 Queue，失敗進 `event_outbox` 每 10 分鐘重送、最長 7 天；**期間 refresh 仍照常輪替**（`rotateRefreshToken` 不問 UniAuth）| 同樣依賴事件（`rotateRefresh` 不問 UniAuth；未驗證其內部是否檢查 `token_version`——access 路徑有）|
+| 事件延遲或遺失 | 事件走 Queue，失敗進 `event_outbox`，由 `OutboxRetry` alarm 退避重送（第一次 1 分鐘後）、每日 cron 兜底，最長 7 天；**期間 refresh 仍照常輪替**（`rotateRefreshToken` 不問 UniAuth）| 同樣依賴事件（`rotateRefresh` 不問 UniAuth；未驗證其內部是否檢查 `token_version`——access 路徑有）|
 | `checkSession` | 只在條款閘呼叫，**忽略 `status`**；`checkSession` 對鎖定帳號回 `consentsOutdated:false`，所以被鎖的人**通過**條款閘 | **完全不呼叫** |
 | 下一次登入 | 被 UniAuth RPC 拒絕（`errAccountDisabled`）| 同 |
 | 本地列 | **不變**（鎖定不寫本地 `isActive`），所以靠本地旗標判斷的功能（刊登可見、推播、排程信件、`/users/:id`）**照常把此人當正常使用者** | 同 |

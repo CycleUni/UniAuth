@@ -39,14 +39,10 @@ describe('scheduled jobs', () => {
     for (const job of ['drainOutbox', 'settleExpired', 'cleanup', 'purgeEndedSanctions', 'schoolHousekeeping', 'resealSchoolSecrets']) {
       expect(tags).toContain(`[cron] job=${job} failed`);
     }
-    error.mockClear();
-    await worker.scheduled(controller('*/10 * * * *'), broken, ctx);
-    expect(error.mock.calls.map((c) => c[0] as unknown)).toEqual(['[cron] job=drainOutbox failed', '[cron] job=settleExpired failed']);
   });
 
-  it('the frequent run only retries events and settles suspensions; the daily one also cleans up', async () => {
+  it('the daily run works against a healthy database', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await worker.scheduled(controller('*/10 * * * *'), env, ctx);
     await worker.scheduled(controller('17 3 * * *'), env, ctx);
     expect(error).not.toHaveBeenCalled();
   });

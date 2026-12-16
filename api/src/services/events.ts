@@ -8,6 +8,7 @@
  * path, not the only one. A send the queue refuses is kept in `event_outbox` and sent again by the cron (`drainOutbox`) with the
  * same eventId and the same (older) snapshot — its version is then simply not newer, and the mirror never goes backwards.
  */
+import { armOutboxRetry } from '../durable-objects/OutboxRetry';
 import { and, asc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { createDb, eventOutbox, runBatch, userProducts } from '../db';
 import type { Env } from '../env';
@@ -122,7 +123,11 @@ async function publish(env: Env, event: PublishedDraft, opts: PublishOptions): P
       sent.push(product);
     } catch (e) {
       console.error(`event ${event.type} to ${product} failed`, e instanceof Error ? e.message : 'unknown');
-      await outboxInsert(env, eventId, product, JSON.stringify(message), at).catch(() => undefined); // nothing more to try here; the products still reconcile at refresh
+      // Kept for a retry (a few minutes later, then backing off; the daily cron as the last resort). If even that fails there is
+      // nothing more to try here; the products still reconcile at refresh.
+      await outboxInsert(env, eventId, product, JSON.stringify(message), at)
+        .then(() => armOutboxRetry(env))
+        .catch(() => undefined);
     }
   };
 
@@ -189,7 +194,9 @@ export async function publishPiiCleared(env: Env, userIds: readonly string[], cl
           await runBatch(
             db,
             messages.map((m) => outboxInsert(env, m.eventId, product, JSON.stringify(m), at)),
-          ).catch(() => undefined);
+          )
+            .then(() => armOutboxRetry(env))
+            .catch(() => undefined);
         }
       }
     }
@@ -214,13 +221,22 @@ async function productsOf(env: Env, userIds: string[]): Promise<string[]> {
 
 const OUTBOX_MAX_AGE = 7 * DAY;
 
-/** Cron: send what the queues refused earlier. Returns how many went out. */
+/** Send what the queues refused earlier (daily cron, and the OutboxRetry alarm). Returns how many went out. */
 export async function drainOutbox(env: Env): Promise<number> {
+  return (await drainOutboxRound(env)).sent;
+}
+
+/** One round of `drainOutbox`; `pending` says whether anything is left to send (a send failed, or more than one round's worth). */
+export async function drainOutboxRound(env: Env): Promise<{ sent: number; pending: boolean }> {
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
   const o = eventOutbox;
   await db.delete(o).where(lt(o.createdAt, at - OUTBOX_MAX_AGE));
-  const results = await db.select({ id: o.id, product: o.product, payload: o.payload }).from(o).orderBy(asc(o.createdAt)).limit(100);
+  const results = await db
+    .select({ id: o.id, product: o.product, payload: o.payload })
+    .from(o)
+    .orderBy(asc(o.createdAt))
+    .limit(OUTBOX_ROUND);
   let sent = 0;
   for (const row of results) {
     try {
@@ -234,5 +250,7 @@ export async function drainOutbox(env: Env): Promise<number> {
         .where(and(eq(o.id, row.id), eq(o.product, row.product)));
     }
   }
-  return sent;
+  return { sent, pending: sent < results.length || results.length === OUTBOX_ROUND };
 }
+
+const OUTBOX_ROUND = 100;

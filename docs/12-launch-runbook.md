@@ -81,7 +81,7 @@
 - [ ] 事件端到端：對一位已在兩產品登入過的測試帳號，在 UniAuth 後台 (a) 授予／撤銷 `unibooks_admin` → UniBooks 收到 `staff.changed`（consumer log），鏡像的 `ua_staff` 更新；(b) 建立 `suspension` 制裁 → 產品鏡像 `ua_status='locked'`，產品請求回 403 `auth.errAccountDisabled` 且帶 `restriction`；(c) 解除 → 恢復。每一步都在秒級內反映（11 §2）。
 - [ ] **隱私修正檢查（docs/14、08 P1–P3）**：(a) 先部署新程式再套 migration `0015`（`npm run deploy` 是先 migrate 後 deploy，所以套完後再跑一次 `UPDATE auth_sessions SET student_no = NULL WHERE student_no IS NOT NULL`，或等 31 天自然過期）；`SELECT COUNT(*) FROM auth_sessions WHERE student_no IS NOT NULL` 預期 0。(b) 用測試帳號刪帳：`SELECT COUNT(*) FROM auth_sessions／user_consents／user_products WHERE user_id = '<id>'` 預期各 0，`account_sanctions` 與 `audit_events` 仍在，兩個產品都收到 `account.deleted`。(c) **UniBooks 消費者（已實作，UniBooks `d7b6c8a`）**：先部署 UniBooks 消費者再讓 UniAuth 發事件；部署前送出的事件會被忽略，部署後照 UniBooks `docs/uniauth-school-data.md` 跑一次補清 SQL；`drive_claims.student_number` 在活動結束 30 天後由清理工作清除。
 - [ ] 去重與重送：對同一事件重送兩次（或 `wrangler queues` 重新投遞），產品鏡像版本不倒退、不重複副作用。
-- [ ] `event_outbox` 重送：暫時讓某 events queue 的 consumer 不存在或拒收（**破壞性，只在 §8 關卡之前**；做完恢復 consumer），觸發事件 → `SELECT COUNT(*) FROM event_outbox` 增加；恢復後 ≤ 10 分鐘（cron `*/10`）降回 0。
+- [ ] `event_outbox` 重送：暫時讓某 events queue 的 consumer 不存在或拒收（**破壞性，只在 §8 關卡之前**；做完恢復 consumer），觸發事件 → `SELECT COUNT(*) FROM event_outbox` 增加；恢復後依 `OutboxRetry` 的退避（第一次 1 分鐘後，之後 5、30、120、360 分鐘）降回 0。
 
 ### 3.3 Passkey 與 Related Origins
 
@@ -206,7 +206,7 @@
 | 項目 | 看哪裡／怎麼查 | 門檻（建議，非文件規定） | 現況 |
 | --- | --- | --- | --- |
 | 三個 DLQ 深度：`uniauth-mail-dlq`、`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq` | Dashboard → Queues，或 `wrangler queues list` | > 0 即查 | **手動** |
-| `event_outbox` 累積 | `SELECT COUNT(*) FROM event_outbox`（04 §7） | 持續 > 100 或 10 分鐘 cron 後不降 | **手動**；cron 每 10 分鐘重送，超過 7 天丟棄 |
+| `event_outbox` 累積 | `SELECT COUNT(*) FROM event_outbox`（04 §7） | 持續 > 100 或 6 小時後不降 | **手動**；`OutboxRetry` alarm 退避重送、每日 cron 兜底，超過 7 天丟棄 |
 | 5xx 比例 | Workers 的 Metrics／Logs（`uniauth` 與兩個產品） | 明顯高於基準 | **手動** |
 | `auth.login_failed` 激增 | `SELECT COUNT(*) FROM audit_events WHERE action='auth.login_failed' AND at > <epoch-ms>`（`at` 為毫秒時間戳，欄位見 `0001_init.sql`） | 與 `auth.login` 的比例明顯上升 | **手動** |
 | cron 工作失敗 | 日誌搜 `[cron] job=` ＋ `failed`（`lib/jobs.ts` 輸出 `[cron] job=<name> failed`；工作名：`drainOutbox`、`settleExpired`、`cleanup`、`purgeEndedSanctions`、`schoolHousekeeping`、`resealSchoolSecrets`） | 出現一次就查 | **手動**（程式已輸出可比對的字串，**沒有設定警報規則**） |
