@@ -163,16 +163,23 @@ export async function settleUser(env: Env, userId: string, at: number = now()): 
   return writtenRows(results[2]) > 0;
 }
 
-/** Cron (every 10 minutes): settle everyone whose suspension has ended. Returns how many people. */
+/** Cron (daily): settle everyone whose suspension has ended, 100 people per round, at most SETTLE_ROUNDS rounds. Returns how many people. */
 export async function settleExpired(env: Env, at: number = now()): Promise<number> {
-  const results = await createDb(env.UNIAUTH_DB)
-    .selectDistinct({ user_id: S.userId })
-    .from(S)
-    .where(and(isNull(S.liftedAt), isNotNull(S.expiresAt), lte(S.expiresAt, at)))
-    .limit(100);
-  for (const r of results) await settleUser(env, r.user_id, at);
-  return results.length;
+  let settled = 0;
+  for (let round = 0; round < SETTLE_ROUNDS; round++) {
+    const results = await createDb(env.UNIAUTH_DB)
+      .selectDistinct({ user_id: S.userId })
+      .from(S)
+      .where(and(isNull(S.liftedAt), isNotNull(S.expiresAt), lte(S.expiresAt, at)))
+      .limit(100);
+    for (const r of results) await settleUser(env, r.user_id, at);
+    settled += results.length;
+    if (results.length < 100) break;
+  }
+  return settled;
 }
+/** 2,000 people a day; anyone left is settled the next day or when they sign in. */
+const SETTLE_ROUNDS = 20;
 
 /**
  * Cron (daily): ended sanctions are deleted. Account still exists: SANCTION_RETENTION after the end. Account deleted (the deletion

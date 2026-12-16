@@ -1,4 +1,5 @@
 import type { CodeStore } from './durable-objects/CodeStore';
+import type { OutboxRetry } from './durable-objects/OutboxRetry';
 import type { MailMessage } from './mail/types';
 import type { AuthEventMessage } from './services/events';
 import type { AuthSession } from './services/sessions';
@@ -48,6 +49,8 @@ export interface Env {
   /** Private bucket for student-ID photos (never public; docs/06-school-verification.md §5). */
   UNIAUTH_STUDENT_IDS: R2Bucket;
   UNIAUTH_CODE_STORE: DurableObjectNamespace<CodeStore>;
+  /** One object: retries the events the queues refused (durable-objects/OutboxRetry.ts). */
+  UNIAUTH_OUTBOX_RETRY: DurableObjectNamespace<OutboxRetry>;
   UNIAUTH_MAIL_QUEUE: Queue<MailMessage>;
   UNIAUTH_EVENTS_UNIBOOKS: Queue<AuthEventMessage>;
   UNIAUTH_EVENTS_UNICOU: Queue<AuthEventMessage>;

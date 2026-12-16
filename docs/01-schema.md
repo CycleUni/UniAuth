@@ -99,7 +99,7 @@ CREATE TABLE account_sanctions (
 );
 ```
 
-- **生效**＝`lifted_at IS NULL` 且（`expires_at IS NULL` 或尚未到）。到期**不發事件**；以 `expires_at` 過期的列由登入時（惰性）與每 10 分鐘 cron 結算（`is_active` 轉回 1、寫稽核 `admin.sanction_expired`），結束滿 2 年的列每日 cron 刪除（帳號已刪除者：刪帳與結束較晚者之後 1 年）。**0016** 加 `reviewed_at INTEGER`（永久 `ban` 的最近複審時間；NULL＝從未，從 `starts_at` 起算；`ADD COLUMN`，觸發器不動，複審不改 `standing_version`）。0012 把既有 `is_active=0` 的帳號回填成 `security_lock`（`internal_note` = 原 `lock_reason`）。
+- **生效**＝`lifted_at IS NULL` 且（`expires_at IS NULL` 或尚未到）。到期**不發事件**；以 `expires_at` 過期的列由登入時（惰性）與每日 cron 結算（`is_active` 轉回 1、寫稽核 `admin.sanction_expired`），結束滿 2 年的列每日 cron 刪除（帳號已刪除者：刪帳與結束較晚者之後 1 年）。**0016** 加 `reviewed_at INTEGER`（永久 `ban` 的最近複審時間；NULL＝從未，從 `starts_at` 起算；`ADD COLUMN`，觸發器不動，複審不改 `standing_version`）。0012 把既有 `is_active=0` 的帳號回填成 `security_lock`（`internal_note` = 原 `lock_reason`）。
 - **`standing_version`**：版本由 **15 個 `trg_standing_*` 觸發器**遞增（`AFTER UPDATE OF … WHEN` 只在受監看欄位真的改變時觸發；INSERT／DELETE 於 `staff_roles`、`user_schools`、`school_verifications`、`user_consents`、`account_sanctions`、員工的 `passkeys`）。`edu_email`、`student_number`、`expiry_reminded_for`、`last_login_at`、密碼、profile 等**不在**監看欄位內。版本在同一個 statement／batch 內提交，因此任何寫入點（含 SQL 手動修正）都自動帶版本。
 - **重建表會連觸發器一起丟**（SQLite 的 create／copy／drop／rename 會刪掉觸發器）：日後若重建上述任一表，須在同一個 migration 重建它的觸發器；`test/standing-version.test.ts` 會檢查 15 個觸發器都在。0008 那種「欄位換新再改名」不會丟（`test/migration-copy.test.ts` 驗過）。
 - **0008（locale）**：SQLite 無法就地改 CHECK，所以 migration 以「加新欄位 `locale_new`（CHECK 含 `zh-HK`）→ 複製 → 刪舊欄位 → 改名」處理；結果是 `users.locale` 在實體欄位順序上移到最後面（只影響 `SELECT *` 的欄位順序，不影響名稱）。上面的 DDL 寫的是效果，不是 0001 的原文。

@@ -52,7 +52,7 @@
 
 ### (c) 遺失事件
 
-三道兜底，由快到慢：(1) outbox cron（既有，每 10 分鐘重送，最長 7 天，同 eventId）；(2) refresh 時 `getStanding`（≤15 分鐘）；(3) 請求路徑的 `STANDING_MAX_AGE`（30 分鐘，只處理「從沒同步過」與「refresh 沒走到」的列）。因此**最壞的撤銷延遲**＝一個 access token 的壽命（15 分鐘），與事件完全遺失無關。
+三道兜底，由快到慢：(1) outbox 重送（2026-12-16 起由 `OutboxRetry` DO alarm 退避重送、每日 cron 兜底，最長 7 天，同 eventId）；(2) refresh 時 `getStanding`（≤15 分鐘）；(3) 請求路徑的 `STANDING_MAX_AGE`（30 分鐘，只處理「從沒同步過」與「refresh 沒走到」的列）。因此**最壞的撤銷延遲**＝一個 access token 的壽命（15 分鐘），與事件完全遺失無關。
 
 ### (d) 條款改版怎麼判斷
 

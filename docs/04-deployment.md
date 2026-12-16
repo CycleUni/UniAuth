@@ -27,7 +27,7 @@
 | Queue | `uniauth-mail` ＋ `uniauth-mail-dlq` | 寄信，失敗退避重試，最後進 DLQ。DLQ 先建：`wrangler queues create uniauth-mail-dlq` |
 | Queue | `uniauth-events-unibooks`、`uniauth-events-unicou` | 事件給產品；**消費端在產品的 Worker**（各自的 `wrangler.jsonc` 已列為 consumer，重試 5 次後進各自的 DLQ：`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq`） |
 | Queue | `uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq` | 上述兩個事件佇列的 DLQ；**必須先建立**，否則綁了 `dead_letter_queue` 的產品 Worker 部署會失敗：`wrangler queues create uniauth-events-unibooks-dlq`、`wrangler queues create uniauth-events-unicou-dlq`（每個帳號一次） |
-| Cron | `17 3 * * *`、`*/10 * * * *` | 每日清理（含學校資料維護：失效驗證滿 90 天清除信箱與學號，06 §5.1）；每 10 分鐘重送被佇列拒收的事件 |
+| Cron | `17 3 * * *` | 每日清理（含學校資料維護：失效驗證滿 90 天清除信箱與學號，06 §5.1）、結算到期的 suspension、重送 outbox 的保險。被佇列拒收的事件平常由 `OutboxRetry` DO 的 alarm 在幾分鐘內重送（1、5、30、120、360 分鐘退避），不靠 cron |
 
 ### 2.1 資料庫：Neon Postgres，經 Hyperdrive
 
@@ -128,7 +128,7 @@ WHERE passkey_required = 0
   AND id IN (SELECT user_id FROM passkeys);
 ```
 
-**變數與 cron：** `UA_STANDING`（`mirror` 預設／`legacy`：舊形狀事件、不送新事件型別，部署期間回退用）；`*/10 * * * *` 另外結算到期的 suspension，每日 cron 另外刪除結束滿 2 年的制裁列（帳號已刪除者：刪帳與結束較晚者之後 1 年）。
+**變數與 cron：** `UA_STANDING`（`mirror` 預設／`legacy`：舊形狀事件、不送新事件型別，部署期間回退用）；每日 cron 也結算到期的 suspension（登入時本來就即時結算），並刪除結束滿 2 年的制裁列（帳號已刪除者：刪帳與結束較晚者之後 1 年）。
 
 ### 5.3 Turnstile 必須共用同一組
 
