@@ -63,13 +63,18 @@ header.site .column {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 var(--space-3);
   border-left: 2px solid transparent;
   color: var(--ink-2);
   font-size: var(--text-sm);
   font-weight: 500;
   text-decoration: none;
+}
+@media (pointer: coarse) {
+  .nav-group a {
+    min-height: var(--tap-min);
+  }
 }
 .nav-group a:hover {
   background: var(--sunken);
@@ -110,7 +115,11 @@ header.site .column {
   font-size: var(--text-sm);
 }
 .who .name {
+  max-width: 16rem;
+  overflow: hidden;
   color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .who a {
   white-space: nowrap;
@@ -155,19 +164,28 @@ header.site .column {
       calc(100% - 8px) 52%;
   }
   #menu {
-    min-height: 36px;
     padding-inline: var(--space-3);
   }
   header.site .column {
     gap: var(--space-2);
   }
   header.site .tag {
-    padding: 4px 6px;
+    padding: var(--space-1);
   }
 }
+.nav-signout {
+  display: none;
+  margin-top: var(--space-5);
+  padding: var(--space-4) var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
 @media (max-width: 420px) {
-  .who > a[href="/account"] {
+  .who > a[href="/account"],
+  .who > #sign-out {
     display: none;
+  }
+  .nav-signout {
+    display: block;
   }
 }
 
@@ -183,7 +201,7 @@ header.site .column {
   border-bottom: 1px solid var(--line);
 }
 .page-head h1 {
-  font-size: 20px;
+  font-size: var(--text-xl);
 }
 .page-head .actions {
   margin: 0;
@@ -233,7 +251,7 @@ header.site .column {
   flex: 2 1 14rem;
 }
 .filters label {
-  margin-bottom: 3px;
+  margin-bottom: var(--space-1);
   color: var(--muted);
   font-size: var(--text-xs);
 }
@@ -271,7 +289,7 @@ header.site .column {
 }
 .admin-table th,
 .admin-table td {
-  padding: 7px 12px;
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
   vertical-align: top;
@@ -472,8 +490,23 @@ fieldset legend {
   font-weight: 700;
   letter-spacing: 0.04em;
 }
+/* A figure still loading: a quiet bar in its place, the same as the account overview's */
+.card .big:empty::before {
+  content: "";
+  display: block;
+  width: 3rem;
+  height: 1em;
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+  animation: pulse 1.5s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
 .card .big {
-  font-size: 30px;
+  font-size: var(--text-3xl);
   font-weight: 700;
   line-height: 1.1;
 }

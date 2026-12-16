@@ -1,5 +1,6 @@
-import { fmtTime, onLangChange, t } from "../i18n/runtime";
-import { $, drawer, el, emptyNote, fact, show, table, who } from "../lib/dom";
+import { fmtTime, lang, onLangChange, t } from "../i18n/runtime";
+import { joinClauses } from "@web/i18n/format";
+import { $, ask, drawer, el, emptyNote, fact, show, table, who } from "../lib/dom";
 import { ApiError, api, apiBlob, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { regionsFor } from "../lib/perm";
@@ -118,9 +119,9 @@ function renderDetail(): void {
   fact(facts, t("detailSubmitted"), fmtTime(d.createdAt));
   if (d.reviewedAt) fact(facts, t("detailReviewed"), fmtTime(d.reviewedAt));
   if (d.rejectReason) fact(facts, t("detailRejectReason"), d.rejectReason);
-  const prev = d.previousRequests.map((p) => el("div", `${t(STATUS_KEY[p.status])}, ${p.student_number}, ${p.school_id}, ${fmtTime(p.created_at)}`));
+  const prev = d.previousRequests.map((p) => el("div", joinClauses(lang, [t(STATUS_KEY[p.status]), p.student_number, p.school_id, fmtTime(p.created_at)])));
   fact(facts, t("detailPrevious"), ...(prev.length ? prev : [t("detailNone")]));
-  const others = d.otherAccountsSameStudentNumber.map((o) => el("div", `${who({ displayName: o.display_name, email: o.email })}, ${t(STATUS_KEY[o.status])}, ${fmtTime(o.created_at)}`));
+  const others = d.otherAccountsSameStudentNumber.map((o) => el("div", joinClauses(lang, [who({ displayName: o.display_name, email: o.email }), t(STATUS_KEY[o.status]), fmtTime(o.created_at)])));
   fact(facts, t("detailOthers"), ...(others.length ? others : [t("detailNone")]));
   form.hidden = d.status !== "pending";
   renderPhoto();
@@ -200,8 +201,8 @@ async function decide(run: () => Promise<unknown>, done: string): Promise<void> 
   }
 }
 
-$("#d-approve").addEventListener("click", () => {
-  if (!detail || !confirm(t("approveConfirm"))) return;
+$("#d-approve").addEventListener("click", async () => {
+  if (!detail || !(await ask(t("approve"), t("approveConfirm"), t("approve"), false))) return;
   const id = detail.id;
   void decide(() => api("POST", `/admin/student-id-requests/${encodeURIComponent(id)}/approve`), t("approvedDone"));
 });

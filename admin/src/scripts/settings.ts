@@ -1,5 +1,6 @@
-import { fmtTime, onLangChange, t } from "../i18n/runtime";
-import { $, el, show } from "../lib/dom";
+import { fmtTime, lang, onLangChange, t } from "../i18n/runtime";
+import { joinClauses } from "@web/i18n/format";
+import { $, ask, el, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
@@ -27,7 +28,7 @@ async function load(): Promise<void> {
   box.replaceChildren();
   for (const s of settings) {
     const card = el("form", undefined, "card stack");
-    card.append(el("h2", t(LABEL[s.key] ?? s.key)), el("p", `${s.key}, ${t("settingUpdated", { time: fmtTime(s.updatedAt) })}`, "muted"));
+    card.append(el("h2", t(LABEL[s.key] ?? s.key)), el("p", joinClauses(lang, [s.key, t("settingUpdated", { time: fmtTime(s.updatedAt) })]), "muted"));
     let input: HTMLInputElement | HTMLSelectElement;
     if (s.key === "signup.paused") {
       input = el("select");
@@ -49,7 +50,7 @@ async function load(): Promise<void> {
       card.append(el("button", t("save")));
       card.addEventListener("submit", async (ev) => {
         ev.preventDefault();
-        if (s.key === "signup.paused" && input.value === "1" && !confirm(t("settingPauseConfirm"))) return;
+        if (s.key === "signup.paused" && input.value === "1" && !(await ask(t("settingPauseTitle"), t("settingPauseConfirm"), t("settingPauseTitle")))) return;
         try {
           await api("PUT", `/admin/settings/${encodeURIComponent(s.key)}`, { value: input.value });
           await load();

@@ -1,5 +1,5 @@
 import { fmtTime, onLangChange, t } from "../i18n/runtime";
-import { $, el, show } from "../lib/dom";
+import { $, ask, el, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
@@ -44,7 +44,7 @@ async function load(): Promise<void> {
       form.append(version, note, el("button", t("adminPublish")));
       form.addEventListener("submit", async (ev) => {
         ev.preventDefault();
-        if (!confirm(t("adminConfirm", { name }))) return;
+        if (!(await ask(t("adminPublish"), t("adminConfirm", { name }), t("adminPublish"), false))) return;
         try {
           await api("POST", `/admin/terms/${d.document}`, { version: version.value.trim(), note: note.value.trim() || undefined });
           await load();

@@ -39,6 +39,7 @@ const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
         <div class="who">
           <span class="name" id="who-name"></span>
           <a href="/account" data-t="navAccount">{zh.navAccount}</a>
+          <button id="sign-out" type="button" class="secondary small sign-out" data-t="signOut">{zh.signOut}</button>
           <div class="lang">
             <label for="lang-switch" class="sr-only" data-t="language">{zh.language}</label>
             <select id="lang-switch">
@@ -70,6 +71,8 @@ const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
             </div>
           ))
         }
+        <!-- On a phone the header has no room for it: sign-out moves to the end of the menu. -->
+        <div class="nav-signout"><button type="button" class="secondary full sign-out" data-t="signOut">{zh.signOut}</button></div>
       </nav>
       <main id="main" class="content" tabindex="-1">
         <p id="boot-msg" class="msg loading" role="status" data-t="working">{zh.working}</p>

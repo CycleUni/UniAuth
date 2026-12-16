@@ -1,5 +1,5 @@
 import { onLangChange, t } from "../i18n/runtime";
-import { $, badge, drawer, el, emptyNote, lines, show, table } from "../lib/dom";
+import { $, ask, badge, drawer, el, emptyNote, lines, show, table } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
@@ -114,8 +114,8 @@ async function save(c: Client, form: HTMLElement, err: HTMLElement): Promise<voi
   if (active !== c.isActive) patch.isActive = active;
   if (!Object.keys(patch).length) return show(err, t("nothingChanged"), "info");
   // The dangerous changes ask first: turning a product off signs everyone out of it, a removed redirect breaks its sign-in.
-  if (patch.isActive === false && !confirm(t("clientConfirmOff", { name: c.name }))) return;
-  if (removedRedirects.length && !confirm(t("clientConfirmRedirects", { count: removedRedirects.length, name: c.name }))) return;
+  if (patch.isActive === false && !(await ask(t("clientOffTitle", { name: c.name }), t("clientConfirmOff", { name: c.name }), t("clientOff")))) return;
+  if (removedRedirects.length && !(await ask(t("clientRedirectsTitle"), t("clientConfirmRedirects", { count: removedRedirects.length, name: c.name }), t("save")))) return;
   try {
     const { client } = await api<{ client: Client }>("PATCH", `/admin/clients/${encodeURIComponent(c.id)}`, patch);
     clients = clients.map((x) => (x.id === client.id ? client : x));
