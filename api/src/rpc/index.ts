@@ -30,7 +30,8 @@ import {
 } from '../services/passkeys';
 import { ipLimit, keyLimit } from '../services/limits';
 import { ackMerge } from '../services/merge';
-import { createInvite } from '../services/invites';
+import { createInvite, extendInvites } from '../services/invites';
+import { listSsoSchools } from '../services/sso';
 import {
   cancelStudentIdVerification,
   confirmSchoolEmail,
@@ -51,7 +52,7 @@ import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
 import type { UserRow } from '../services/users';
 import type { Amr } from './types';
 import { checkSession } from '../services/sessions';
-import { changePasswordForProduct, setLocaleForProduct } from '../services/profile';
+import { authStateForProduct, changePasswordForProduct, reauthForProduct, setLocaleForProduct } from '../services/profile';
 import { toAuthUser } from '../services/users';
 import type { AuthUser, ClientId, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
 
@@ -104,6 +105,18 @@ const passkeySignInInput = z.object({
   clientIp: z.string().max(64).optional(),
   turnstileToken: z.string().max(2048).optional(), // accepted, not required: a passkey is not guessable, like the HTTP route
 });
+const reauthProofInput = z.object({
+  userId: z.string().min(1).max(64),
+  proof: z.discriminatedUnion('type', [
+    ...proofSchema.options,
+    z.object({
+      type: z.literal('passkey'),
+      challengeId: z.string().min(1).max(128),
+      response: authenticationResponse,
+      origin: originField,
+    }),
+  ]),
+});
 const userIdField = z.string().min(1).max(64);
 const passkeyIdField = z.string().min(1).max(1024);
 const passkeyRegOptionsInput = z.object({ userId: userIdField, origin: originField });
@@ -120,7 +133,12 @@ const passkeyDeleteInput = z.object({ userId: userIdField, id: passkeyIdField })
 const exchangeInput = z.object({ code: z.string().min(1).max(256), codeVerifier: z.string(), redirectUri: z.url() });
 const idInput = z.object({ userId: z.string().min(1).max(64) });
 const profilesInput = z.object({ userIds: z.array(z.string().min(1).max(64)).max(200) });
-const inviteInput = z.object({ email: z.string().min(3).max(254), displayName: z.string().max(50).optional() });
+const inviteInput = z.object({
+  email: z.string().min(3).max(254),
+  displayName: z.string().max(50).optional(),
+  expiresAt: z.number().int().positive().optional(),
+});
+const extendInvitesInput = z.object({ userIds: z.array(userIdField).max(500), expiresAt: z.number().int() });
 const consentsInput = z.object({
   userId: z.string().min(1).max(64),
   documents: z
@@ -570,8 +588,48 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   createInvite(input: unknown) {
     return this.run(async () => {
       const i = parse(inviteInput, input);
-      return createInvite(this.env, { email: i.email, displayName: i.displayName, clientId: this.clientId });
+      return createInvite(this.env, { email: i.email, displayName: i.displayName, expiresAt: i.expiresAt, clientId: this.clientId });
     });
+  }
+
+  /**
+   * Extend up to 500 of this product's pending invites (never shortened, capped at 180 days) and learn which ids were
+   * claimed meanwhile. A date not in the future extends nothing, so a product can ask who has activated before it deletes.
+   */
+  extendInvites(input: unknown) {
+    return this.run(async () => extendInvites(this.env, this.clientId, parse(extendInvitesInput, input)));
+  }
+
+  /**
+   * The account and its linked identities (provider, email, createdAt), for the product's "how I sign in" page. Unknown or deleted:
+   * `common.errNotFound`; locked: `auth.errAccountDisabled`.
+   */
+  getAuthState(input: unknown) {
+    return this.run(async () => authStateForProduct(this.env, parse(idInput, input).userId));
+  }
+
+  /**
+   * Prove again inside the product before a sensitive action: the password (counts toward the sign-in lockout), a Google / Apple
+   * ID token of an identity already linked to the account, verified against this product's audiences, or one of the account's
+   * passkeys (options from `passkeyLoginOptions`). Wrong password or another account's token: `auth.errInvalidCredentials`; bad
+   * token: `auth.errIdTokenInvalid`; another account's passkey: `auth.errPasskeyFailed`; an account that requires a passkey
+   * proving with anything else: `auth.errSecondFactorRequired`; a sanction in force: `auth.errAccountRestricted`. Never links or
+   * creates anything, and UniAuth's own sessions keep their auth_time: the product records the new time on its own session.
+   */
+  reauthProof(input: unknown) {
+    return this.run(async (client) => {
+      const i = parse(reauthProofInput, input);
+      const proof = i.proof.type === 'passkey' ? { ...i.proof, response: asAuthentication(i.proof.response) } : i.proof;
+      return reauthForProduct(this.env, i.userId, proof, this.audiences(client), {
+        clientId: this.clientId,
+        allowedOrigins: client.allowed_origins,
+      });
+    });
+  }
+
+  /** Schools whose school sign-in is on: the products' "sign in with your school" buttons. */
+  listSsoSchools() {
+    return this.run(async () => (await listSsoSchools(this.env)).map((s) => ({ id: s.id, buttonLabel: s.buttonLabel })));
   }
 
   /** A product reports that it moved its data for an `account.merged` event (or could not). Idempotent. */

@@ -16,7 +16,7 @@
 | S4 | 事件型別依**狀態轉移**挑一個發送：`account.locked`（ok→locked）、`account.unlocked`（locked→ok）、`sanction.created`／`sanction.lifted`（仍鎖定中的增減）、`standing.changed`（其餘，如 passkey 休眠變化）；既有 `staff.changed`、`school.*`、`account.deleted` 保留並**同樣帶快照** | 一個動作只發一則（不是兩則）；舊型別名保留，舊消費端忽略多出欄位，可漸進上線 |
 | S5 | 到期的 `suspension` **不發事件**：快照帶 `restriction.expiresAt`，產品以本地時間判斷；UniAuth 惰性／cron 解除 `is_active` 時只遞增版本 | 與委託決定一致；省一則事件，且避免到期時刻的事件風暴 |
 | S6 | 產品重驗的**唯一**入口是 `getStanding`：**refresh-token 輪替時必打 1 次**，以及鏡像列「不存在或 `ua_checked_at` 超過 `STANDING_MAX_AGE`（30 分鐘）」時打 1 次（isolate 內 single-flight）。請求路徑平常 0 次 | access token 壽命 15 分鐘（UniBooks `lib/jwt.ts` `TOKEN_LIFETIMES.access='15m'`、UniCou `POLICY.ACCESS_TTL`），所以 refresh 每活躍使用者約每 15 分鐘一次，天然就是重驗節拍 |
-| S7 | 停機寬限 `STANDING_GRACE`＝**6 小時**（與 [02-rpc-api.md](02-rpc-api.md) §3.2 `CHECK_GRACE` 一致）。超過 6 小時沒有任何一次成功重驗：**員工權限歸零**；已知的鎖定**絕不因為失敗或過期而解除**（只會因它自己的 `expiresAt` 或新快照而結束）；一般使用者功能永遠不受影響 | 「fail closed」只適用於「權力」與「已知的處分」；「未知」不等於「鎖定」，否則 UniAuth 掛 6 小時就會把全部人登出 |
+| S7 | 停機寬限 `STANDING_GRACE`＝**6 小時**（與 [02-rpc-api.md](02-rpc-api.md) §3.2 `CHECK_GRACE` 一致）。6 小時內 refresh 照常輪替（fail open）；超過 6 小時沒有任何一次成功重驗：**拒絕 refresh，使用者要重新登入**（UniCou、UniBooks 現行做法，2026-12-14 決定），員工權限也隨之歸零；已知的鎖定**絕不因為失敗或過期而解除**（只會因它自己的 `expiresAt` 或新快照而結束） | fail open 有上限：與 [02-rpc-api.md](02-rpc-api.md) §3.2 一致，避免 UniAuth 長時間故障時，已在 UniAuth 鎖定或全部登出的 session 一直續用；代價是故障超過 6 小時的使用者要重新登入（新登入仍需 UniAuth 正常） |
 | S8 | 條款「過期」的判斷在**本地**：`ua_terms`（本人已接受版本）對照 `ua_state.terms`（現行版本）。本地判定為過期時，**先以 `getStanding` 確認一次再擋**（避免使用者在 UniAuth 帳號中心接受後，產品仍擋）；本地判定為正常則不問 | 條款改版後尚未接受的人必然被擋在條款頁，那幾個請求才多 1 次 RPC；其餘 0 次 |
 | S9 | 改變 standing 的 RPC（`acceptConsents`、`declareSchool`、校園信箱／學生證／解除綁定、passkey 註冊）**把新的 standing 快照放在回應裡**（write-through），產品用同一個版本閘門寫入 | 否則「接受條款後要等事件才解鎖」；回應多帶一份快照只需多 1 次 UniAuth D1 往返（寫入動作本來就稀少）|
 | S10 | `school_rev`（[09](09-performance.md) T13／T14）**併入 `standing_version`**，不另設 | 同一個機制涵蓋；少一份 schema 與一組測試 |
@@ -343,7 +343,7 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 | `ua_status='locked'` 但 `ua_restricted_until` ≤ now | 視為正常（本地時間判斷到期，S5），員工權限仍要等下一次 refresh 的快照才恢復 |
 | `ua_staff.dormant` 或 roles 空 | 無員工權限 |
 | roles 非空，且 `now - ua_checked_at ≤ 6h` | 員工權限＝`authorityFromScopes(ua_staff)` |
-| roles 非空，且 `ua_checked_at` 為 NULL 或 > 6h | **無員工權限**（S7，fail closed）；其他功能照常 |
+| roles 非空，且 `ua_checked_at` 為 NULL 或 > 6h | **無員工權限**（S7，fail closed）；該 session 下一次 refresh 會被拒、需重新登入 |
 | `ua_terms` 與 `ua_state.terms`：現行版本已知且 `accepted[doc] !== current[doc].version` | 本地判定過期 → 先 `getStanding` 確認（S8）；現行版本未知（`ua_state` 無列）→ 當作未過期（fail open，首次同步前） |
 | 其他 | 一般使用者 |
 
@@ -358,7 +358,7 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 
 1. 讀本地列（現行就有）。
 2. `getStanding({userId})`（**1 RPC＝UniAuth 1 次 D1 往返**）。成功：`applyStanding(…, 'rpc')` 併入「新 refresh row＋舊 row 退役」那個既有 `db.batch`（0 額外往返）；`status!=='ok'` 或 `tokenRaised` → 撤銷 family，403。
-3. 失敗（例外、`!r.ok`、binding 缺）：用鏡像判斷。鎖定中→拒絕；否則照常輪替（一般使用者功能不受影響），**不更新 `ua_checked_at`**；超過 6 小時後員工權限自然歸零（§7.2）。
+3. 失敗（例外、`!r.ok`、binding 缺）：用鏡像判斷。鎖定中→拒絕；最後一次成功重驗在 6 小時內→照常輪替，**不更新 `ua_checked_at`**；超過 6 小時→拒絕 refresh（401），使用者需重新登入（S7）。
 4. 同時順手更新顯示資料：`StandingResult.user.profileVersion` 與鏡像不同時，更新 `name`／`avatar_url`／`email`／`locale`（B1：顯示名稱與頭像全域，產品不再改它們）。語言是例外：產品用 RPC `setLocale` 寫回 UniAuth（`users.locale`＋`updated_at`，不發事件、不動 `standing_version`），另一個產品靠這一步的 `profileVersion` 比對看到新語言。
 
 ### 7.4 登入時
@@ -429,7 +429,7 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 - **亂序**：先套 v6 再套 v5 → 鎖定仍在（v6 快照含鎖定）；v5、v6 順序顛倒結果相同。
 - **重複**：同一事件套兩次＝第二次 0 列寫入（用 D1 spy 斷言）；outbox 的舊事件不倒退。
 - **遺失事件**：不送事件，只做 refresh → `getStanding` 後鏡像正確、被鎖者 refresh 被拒；`ua_checked_at` 超過 `STANDING_MAX_AGE` 的列在請求路徑重驗 1 次（single-flight：10 個並行請求只 1 次 RPC）。
-- **停機寬限**：`getStanding` 一律失敗：5 小時內員工權限保留；6 小時後員工權限歸零但一般 API 仍 200；已鎖定的使用者**仍被拒**（不因失敗解除）；新登入（登入結果自帶 standing）不受影響。
+- **停機寬限**：`getStanding` 一律失敗：5 小時內 refresh 照常、員工權限保留；超過 6 小時 refresh 被拒（401）、需重新登入；已鎖定的使用者**仍被拒**（不因失敗解除）。
 - **撤銷延遲**：事件到達後下一個請求即拒（所有 isolate，因為存在 D1）；事件完全遺失時，最久到該使用者下一次 refresh（用 fake timers 推進 15 分鐘）。
 - **請求路徑零 RPC**：假的 `env.AUTH`（`vi.fn`）：非員工、員工、匿名各 100 個請求 → `getStanding`／`getStaffScopes`／`checkSession` 呼叫數為 0。
 - **條款**：改版（`consent.changed`）後本地判定過期 → 先 RPC 確認 → 在 UniAuth 帳號中心接受後（無事件）仍能放行；`acceptConsents` 的 write-through 讓下一個請求 0 RPC 放行；晚到的舊 `consent.changed`（較小 `publishedAt`）不會蓋回新版本。

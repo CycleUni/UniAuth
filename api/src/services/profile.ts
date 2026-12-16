@@ -1,4 +1,5 @@
 /** Account center (docs/02-rpc-api.md §6.3): everything a signed-in person does to their own CycleUni account. */
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { z } from 'zod';
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
@@ -13,6 +14,8 @@ import { publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, recordFailure } from './limits';
+import { loginWithPasskey, type Caller } from './passkeys';
+import { refuseIfRestricted } from './sanctions';
 import type { AuthSession } from './sessions';
 import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from './school-review';
 import { isProduct } from './standing';
@@ -313,16 +316,84 @@ export async function reauthenticate(
   audiences: Record<Provider, readonly string[]>,
 ): Promise<void> {
   const user = await requireLiveUser(env, session.userId);
+  await proveOwner(env, user, proof, audiences);
+  await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET auth_time = ? WHERE sid_hash = ?').bind(now(), session.sidHash).run();
+}
+
+type OwnerProof = { type: 'password'; password: string } | { type: Provider; credential: string; nonce?: string | undefined };
+
+/**
+ * The password (same lockout as sign-in) or a Google / Apple ID token of an identity already linked to this account. A token of
+ * another account, or of none, is refused as wrong credentials; nothing is linked or created.
+ */
+async function proveOwner(env: Env, user: UserRow, proof: OwnerProof, audiences: Record<Provider, readonly string[]>): Promise<void> {
   if (proof.type === 'password') {
     await verifyOwnPassword(env, user, proof.password);
-  } else {
-    const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type]);
-    const owner = await env.UNIAUTH_DB.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
-      .bind(proof.type, v.sub)
-      .first<{ user_id: string }>();
-    if (owner?.user_id !== user.id) throw new AppError('auth.errInvalidCredentials');
+    return;
   }
-  await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET auth_time = ? WHERE sid_hash = ?').bind(now(), session.sidHash).run();
+  const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type]);
+  const owner = await env.UNIAUTH_DB.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
+    .bind(proof.type, v.sub)
+    .first<{ user_id: string }>();
+  if (owner?.user_id !== user.id) throw new AppError('auth.errInvalidCredentials');
+}
+
+/** A product asks about one of its people: unknown or deleted is not found. */
+async function productUser(env: Env, userId: string): Promise<UserRow> {
+  const user = await findById(env, userId);
+  if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
+  return user;
+}
+
+/** As [productUser], and a locked account is disabled. */
+async function productAccount(env: Env, userId: string): Promise<UserRow> {
+  const user = await productUser(env, userId);
+  if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
+  return user;
+}
+
+/** RPC `getAuthState`: the account and its linked Google / Apple / school identities, for the product's "how I sign in" page. */
+export async function authStateForProduct(
+  env: Env,
+  userId: string,
+): Promise<{ user: AuthUser; identities: { provider: string; email: string | null; createdAt: number }[] }> {
+  const user = await productAccount(env, userId);
+  const identities = await identitiesOf(env, userId);
+  return { user: toAuthUser(user), identities: identities.map((i) => ({ provider: i.provider, email: i.email, createdAt: i.createdAt })) };
+}
+
+type ReauthProof = OwnerProof | { type: 'passkey'; challengeId: string; response: AuthenticationResponseJSON; origin: string };
+
+/**
+ * RPC `reauthProof`: the product's own session is about to do something sensitive and the person proved again inside the product.
+ * The same proof as `POST /me/reauth`, checked against this product's audiences, or one of the account's own passkeys. Restricted
+ * and passkey-required accounts are refused as at sign-in. UniAuth's own sessions are not touched: the product records the new
+ * time on its session.
+ */
+export async function reauthForProduct(
+  env: Env,
+  userId: string,
+  proof: ReauthProof,
+  audiences: Record<Provider, readonly string[]>,
+  caller: Caller & { clientId: string },
+): Promise<{ user: AuthUser }> {
+  const user = await productUser(env, userId);
+  await refuseIfRestricted(env, user);
+  if (proof.type === 'passkey') {
+    await loginWithPasskey(env, proof, { ...caller, origin: proof.origin }, user.id);
+  } else {
+    await proveOwner(env, user, proof, audiences);
+    // A first factor alone does not confirm an account that requires a passkey.
+    if (user.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
+  }
+  await audit(env, {
+    actorId: user.id,
+    actorKind: 'user',
+    clientId: caller.clientId,
+    action: 'account.reauth',
+    detail: { method: proof.type === 'password' ? 'pwd' : proof.type },
+  });
+  return { user: toAuthUser(user) };
 }
 
 /** Tell the address the account had (the queue being down never fails the action). */

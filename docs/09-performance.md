@@ -14,7 +14,7 @@
 | **Q1**（鎖定在產品生效的時限）| 事件遞送時間（Queue 5 秒批次內，**所有 isolate 同時**，因為寫進產品 D1 的使用者列）；事件完全遺失時上限＝下一次 refresh（≤15 分鐘）。產品本地停權維持每請求即時 | 請求路徑 0 RPC；比現況（其他 isolate 要等 60 秒 TTL）更快 |
 | **Q2**（新授權延遲）| 同 Q1：事件秒級；登入與 refresh 時強制重驗＝實務上即時 | 同上 |
 | **Q3**（條款「過期」能否快取）| **不快取答案**，改為本地比對：使用者已接受版本（鏡像）對現行版本（`ua_state`）。本地判定過期時**先打 1 次 `getStanding` 確認再擋**；接受後走 write-through 回應即時解鎖 | 平常 0 RPC；只有真被擋的使用者才多 1 次；保留「接受後下一個請求即解鎖」的體驗 |
-| **Q4**（UniAuth 故障 fail-open／closed）| 請求路徑不受影響（不打 RPC）。只在 refresh 與鏡像過舊時才受影響：**員工權限與已知鎖定在最後一次成功重驗後 6 小時內沿用鏡像，超過 6 小時員工權限歸零（fail closed）；已知鎖定絕不因失敗而解除；一般使用者功能永遠不受影響** | 與 [02](02-rpc-api.md) 的 `CHECK_GRACE` 一致；「未知」不等於「鎖定」 |
+| **Q4**（UniAuth 故障 fail-open／closed）| 請求路徑不受影響（不打 RPC）。只在 refresh 與鏡像過舊時才受影響：**最後一次成功重驗後 6 小時內沿用鏡像、refresh 照常；超過 6 小時拒絕 refresh，使用者需重新登入（員工權限一併歸零）；已知鎖定絕不因失敗而解除** | 與 [02](02-rpc-api.md) 的 `CHECK_GRACE` 一致；「未知」不等於「鎖定」 |
 | **Q5（委託稱 Q6）**（學校 e-mail 確認後 `/me` 是否等事件）| `/me` 的學校狀態：使用者**行動當下**用該 RPC 回應裡的快照寫入鏡像（write-through），其餘靠 `school.*` 事件（事件自帶快照，不再回頭打 `getSchoolStatus`）；不再每次 `/me` 呼叫 `getSchoolStatus`，`probeSchoolMirror` 退為只在鏡像過舊時才用 | 無變更時 `/me` 0 RPC、0 寫列 |
 | **Q6（委託稱 Q9 之一）**（取樣率、`allowed_origins`）| `observability.head_sampling_rate` 取 **0.25**；`allowed_origins` 移除的生效延遲 **30 秒可接受**（isolate 內 client 記憶 TTL＝30 秒） | 兩者都是低風險的降負載；錯誤改由 Sentry／Analytics 補 |
 | **Q7（委託稱 Q8）**（audit 完整度）| 資訊性 audit（`auth.login`、`login_failed`）可用 `waitUntil`（偶爾遺失可接受）；`auth.code_issued`／`auth.code_exchanged` **併成單筆 `auth.login`**（`detail.client` 帶產品）；封鎖、員工授權變更、鎖定／解鎖、條款發布、管理員動作**維持同步**寫入（與動作同一個 batch）；檢視學生證照片等敏感存取維持同步 | 每次 SSO 少 2 筆 audit（約 12 寫列）；安全相關仍原子 |
@@ -426,7 +426,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 1. **Q1 鎖定帳號多久內必須在產品生效？** 現況實際 ≤60 秒（isolate 快取）。選項 A 維持 60 秒；選項 C 變成事件遞送時間（數秒）、事件遺失時 ≤5 分鐘（可調）。UniBooks 的本地 `is_banned` 已刪（C7：改為 UniAuth ban 處分，走 60 秒／事件路徑）；仍有產品本地停權的 UniCou 維持**即時**（每請求讀本地 D1），除非另行決定。
 2. **Q2 新授權員工權限可以延後多久？** 現況即時（但代價是每請求一次 RPC）。建議 ≤60 秒（登入／refresh 時強制重驗＝即時，所以實際人感受不到）。
 3. **Q3 「條款過期」的答案可以快取嗎？** 現況**不快取**（接受條款後下一個請求即解鎖，這個體驗很重要）。建議維持不快取「過期」、只快取「ok」（本計畫預設如此）；「ok」可延後 ≤TTL 才發現新條款。
-4. **Q4 UniAuth 故障時 fail-open 還是 fail-closed？** 現況：standing fail-open、員工權限 fail-closed。快取變長後，「保留上一個已知狀態」是否可接受（本計畫建議：是，上限 6 小時，與 `docs/02` 的 `CHECK_GRACE` 一致）。
+4. **Q4 UniAuth 故障時 fail-open 還是 fail-closed？** 已決定（2026-12-14）：fail open 上限 6 小時（與 `docs/02` 的 `CHECK_GRACE` 一致），超過即拒絕 refresh、需重新登入；UniCou、UniBooks 皆如此實作。
 5. **Q5 在 UniAuth 頁面確認學校 e-mail 後，UniBooks `/me` 是否可以等事件（數秒）而不是同步再問 UniAuth？** 可改成「事件為主、`?fresh=1` 為輔」。
 6. **Q6 可觀測性取樣率與 `allowed_origins` 移除的生效延遲**（0.1–0.25 取樣？30 秒 client 快取可接受？）。
 7. **Q7 audit 完整度**：資訊性 audit 可否 `waitUntil`（偶爾遺失）？`code_issued`／`code_exchanged` 是否可併入單筆 `auth.login`？

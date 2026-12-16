@@ -348,15 +348,19 @@ async function checkAssertion(
   return { user };
 }
 
-/** A passkey on its own signs in (it is already two factors: possession and the user verification). */
+/**
+ * A passkey on its own signs in (it is already two factors: possession and the user verification). With [userId], only that
+ * account's passkeys count (a product's `reauthProof`).
+ */
 export async function loginWithPasskey(
   env: Env,
   input: { challengeId: string; response: AuthenticationResponseJSON },
   caller: Caller = {},
+  userId?: string,
 ): Promise<UserRow> {
   const expectedOrigin = await resolveOrigin(env, caller); // before the challenge is spent
   const c = await takeChallenge(env, input.challengeId, 'auth');
-  return (await checkAssertion(env, input.response, c.challenge, expectedOrigin)).user;
+  return (await checkAssertion(env, input.response, c.challenge, expectedOrigin, userId)).user;
 }
 
 /** After a first factor for an account with `passkey_required`: the options limited to the account's own passkeys. */

@@ -109,10 +109,12 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `getStanding({userId})` → `Result<StandingResult>`（**新**，一次 `db.batch`＝一趟 D1）| 單一入口：`{userId, status:'ok'\|'locked'\|'deleted'\|'not_found', version, tokenVersion, restriction:{kind,reasonCode,publicNote,expiresAt,appealUrl}\|null, user?, staff:{roles,permissions,dormant}, school:{promptedAt,declared,verifications(無 eduEmail／studentNumber)}, terms:{current,accepted}, readAt}`，已依呼叫的產品過濾（看不到別的產品的角色，也看不到 `platform_admin`）。`version` ＝ `users.standing_version`；`tokenVersion` 另以 MAX 套用。`restriction.expiresAt`：任一生效制裁沒有結束時間則為 null，否則取最大者；到期**以本地時鐘為準**，到期後 `status` 已回 `ok`（由 UniAuth 惰性／cron 結算，不發事件）。登入結果（`ExchangeResult.standing`）與寫入類 RPC（`acceptConsents`、`declareSchool`、`startSchoolEmailVerification`（已驗證時）、`verifySchoolEmailWithGoogle`、`unbindSchoolVerification`、`verifyPasskeyRegistration`）的回應都帶同一份 `standing`（同一趟 batch，不多一次往返）。細節與消費端規則見 [11](11-standing-sync.md) |
 | `checkSession({userId})` → `Result<{status:'ok'\|'locked'\|'deleted'\|'not_found', tokenVersion, consentsOutdated: boolean, user?}>` | 產品在 **refresh 輪替時**呼叫。輸入只有 `userId`（**不帶** tokenVersion）；產品自己比對回傳的 `tokenVersion` 與本地記錄，不同＝已改密碼／登出所有裝置，應撤銷整個 refresh family。`status='ok'` 時一併回最新 `user`（更新鏡像）|
 | `setLocale({userId, locale})` → `Result<SetLocaleResult>`（`{locale, profileVersion}`）| 使用者在產品內選了語言：寫入 `users.locale`（**一句 UPDATE**，同時把 `updated_at` 設為現在，即 `profileVersion`）。`locale` 只能是 `zh-TW`／`zh-HK`／`en`，否則 `common.errValidation`；使用者不存在或已刪除 → `common.errNotFound`；產品被停用 → `common.errForbidden`。稽核 `account.locale_changed`（`actorKind='client'`、`client_id`＝呼叫的 binding、`detail={locale}`，不含個資）。**不發事件、不動 `standing_version`**（語言不屬於 standing）：另一個產品在下一次 `getStanding`／`checkSession` 的 `user.locale`（`profileVersion` 變大）看到新值，見 [11](11-standing-sync.md) §7 |
+| `getAuthState({userId})` → `Result<{user, identities:[{provider, email, createdAt}]}>` | 產品的「我的登入方式」頁：帳號（`user.hasPassword` 看有沒有密碼）與已連結的 Google／Apple／學校身分，依連結時間排序。不存在或已刪除 → `common.errNotFound`；停用 → `auth.errAccountDisabled` |
+| `reauthProof({userId, proof})` → `Result<{user}>` | 產品內敏感操作前重新證明：`proof` 與 `POST /me/reauth` 相同（`{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`），另可用這個帳號自己的通行密鑰 `{type:'passkey', challengeId, response, origin}`（選項取自 `passkeyLoginOptions`）。ID token 以**本產品**的 audiences 驗證，且必須是這個帳號已連結的身分。密碼錯或別人的 token → `auth.errInvalidCredentials`（密碼錯計入登入鎖定）；token 無效 → `auth.errIdTokenInvalid`；別人的通行密鑰 → `auth.errPasskeyFailed`；`passkey_required` 的帳號只用密碼或 token → `auth.errSecondFactorRequired`（同登入）；不存在或已刪除 → `common.errNotFound`；有制裁生效 → `auth.errAccountRestricted`；停用 → `auth.errAccountDisabled`。成功時寫稽核 `account.reauth`。**不連結、不建立任何東西，也不改 UniAuth 自己 session 的 `auth_time`**：新的時間由產品記在自己的 session |
 
 **失敗策略（fail-open 有上限）**：`checkSession` 因 UniAuth 故障而丟例外時，產品最多沿用「上次成功檢查」`CHECK_GRACE`（建議 6 小時）；超過才拒絕 refresh。產品在 refresh 資料列記 `auth_checked_at`。這是產品端的責任，UniAuth 沒有對應程式。
 
-> **規劃中（尚未實作）**：`checkSessions`（批次版）、`revokeAll`（產品端登出所有裝置）、`reauthProof`／`getAuthState`。敏感操作改以導向 `/account/authorize?prompt=login&max_age=…` 取得新的 `authTime`（§4.3）。
+> **規劃中（尚未實作）**：`checkSessions`（批次版）、`revokeAll`（產品端登出所有裝置）。產品也可以導向 `/account/authorize?prompt=login&max_age=…` 取得新的 `authTime`（§4.3），原生 App 則用上面的 `reauthProof`。
 
 ### 3.3 資料讀取
 
@@ -123,6 +125,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `listSchools({regionCode?, since?})` → `{version, schools[]}` | 學校主檔。不帶 `since` 只回啟用中的；帶 `since`（先前回答的 `version`）只回有異動的，**含已停用**。產品放 KV |
 | `getSchool({id})` → 學校或 `null`；`matchSchoolByEmail({email})` | 學校查詢與以信箱網域比對（母網域也算）|
 | `listRegions()`、`listCities({regionCode})` | 主檔輔助 |
+| `listSsoSchools()` → `[{id, buttonLabel}]` | 已啟用校園 SSO、且學校仍啟用的學校，給產品畫「用學校帳號登入」按鈕（與 HTTP `GET /sso/schools` 同一份清單，只回 id 與按鈕文字；名稱等由產品從 `listSchools` 鏡像取得）|
 
 > **規劃中（尚未實作）**：`getUser`（完整 `AuthUser`）。產品需要自己的 `AuthUser` 時用 `checkSession`。
 
@@ -132,7 +135,8 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | --- | --- |
 | `getTerms()` → `{documents:[{document, version}]}` | 這個產品需要同意的文件（`cycleuni` 加上該產品自己的）與目前版本，先給使用者看再呼叫 `acceptConsents` |
 | `acceptConsents({userId, documents:[{document, version}]})` → `{missing}` | 使用者在產品自己的畫面同意條款（1～3 筆）。只能同意 `cycleuni` 與本產品的文件，否則 `common.errForbidden`；版本必須是目前版本，否則 409 `common.errConflict`（`fields.version='outdated'`）；使用者不存在 `common.errNotFound`。回傳仍缺的文件 |
-| `createInvite({email, displayName?})` → `{userId, created, activated}` | UniCou 名冊／TA 邀請：建立或延長待啟用帳號（14 天）。地址已有正式帳號時不動它（`created=false, activated=true`），只記下產品使用關係。邀請者不是參數，產品身分取自 binding |
+| `createInvite({email, displayName?, expiresAt?})` → `{userId, created, activated, expiresAt}` | UniCou 名冊／TA 邀請：建立或延長待啟用帳號。`expiresAt`（毫秒）是到期日，沒給是 14 天，最多 180 天，不在未來 → `common.errValidation`；已有的較晚日期不會被縮短，回傳實際存下的日期。地址已有正式帳號時不動它（`created=false, activated=true, expiresAt=null`），只記下產品使用關係。邀請者不是參數，產品身分取自 binding |
+| `extendInvites({userIds, expiresAt})` → `{invites:[{userId, expiresAt}], activated}` | 延長本產品的待啟用帳號（最多 500 個 id；同樣最多 180 天、不縮短），`invites` 是實際存下的日期，`activated` 是期間已認領的帳號。別的產品的、已刪除的或不存在的 id 兩邊都不列。`expiresAt` 不在未來時不延長任何帳號，產品清理過期邀請前用這個方式先問誰已認領 |
 | `ackMerge({requestId, ok, reason?})` → `{status}` | 產品回報已搬完 `account.merged` 事件對應的資料（`ok=true`）或做不到（`ok=false`，附原因）。冪等；只有請求中列出的產品可回報，否則 `common.errNotFound`（§5）|
 
 ### 3.5 Passkey（Related Origin Requests）
@@ -523,13 +527,13 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | 學校主檔（匯入沿用 SchoolList 格式、依 email 網域比對學校、地區與城市）| `listSchools`（`since` 增量）、`getSchool`、`matchSchoolByEmail`、`listRegions`、`listCities` | `GET /admin/schools`、`POST /admin/schools/import`（preview／apply，僅平台管理員）|
 
 | 產品事件 Queue（`uniauth-events-unibooks／unicou`）：`account.deleted`、`account.locked`、`account.merged`、`school.changed`、`consent.changed` 皆已有發送點；Queue 拒收的事件進 `event_outbox`，每 10 分鐘 cron 以同一 `eventId` 重送 | — | — |
-| 名冊邀請（14 天，Google／Apple／Email 確認時認領）與每日清理 cron（保留期見 §5.2）| `createInvite` | — |
+| 名冊邀請（預設 14 天，產品可指定到 180 天並延長；Google／Apple／Email 確認時認領）與每日清理 cron（保留期見 §5.2）| `createInvite`、`extendInvites` | — |
 
-| 帳號中心：資料與使用者名稱、重新驗證 `POST /me/reauth`（10 分鐘內算「最近登入」）、連結／解除 Google／Apple、設定／修改／移除密碼（其他瀏覽器登出，本機保留）、改 Email（確認連結寄到新信箱，完成後全部重新登入）、登入裝置、使用過的產品、條款同意、`logout-all`、刪除帳號（軟刪除並發 `account.deleted`）| — | `/me*`、`/auth/email/change`、`/auth/logout-all` |
+| 帳號中心：資料與使用者名稱、重新驗證 `POST /me/reauth`（10 分鐘內算「最近登入」；產品端用 `reauthProof`、`getAuthState`）、連結／解除 Google／Apple、設定／修改／移除密碼（其他瀏覽器登出，本機保留）、改 Email（確認連結寄到新信箱，完成後全部重新登入）、登入裝置、使用過的產品、條款同意、`logout-all`、刪除帳號（軟刪除並發 `account.deleted`）| — | `/me*`、`/auth/email/change`、`/auth/logout-all` |
 
 | Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
 
-| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號導回登入頁）| — | `/sso/*`、`/admin/schools/{id}/sso` |
+| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號導回登入頁）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時；提交為單一 D1 batch，原子；passkey 保護的帳號不可被併入 `errPasskeyNeeded`）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
 | 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences、啟用狀態；只有列表與修改）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |
@@ -542,6 +546,6 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 | 產品端整合：UniCou 分支 `feat/uniauth-integration`（自 main）已加 `UNICOU_AUTH` service binding 與型別化 client（`api/src/lib/uniauth.ts`），`AUTH_BACKEND=uniauth` 時 UniCou 的密碼與 Google/Apple 登入走 UniAuth（鏡像使用者列、同 id；預設 `local` 不變）；UniBooks 分支 `feat/uniauth-integration` 同樣以 `AUTH_BACKEND=uniauth` 切換密碼與 Google 登入；兩個產品都已消費事件佇列（`account.deleted`、`account.locked`；`account.merged` 兩個產品都會搬移自己的資料並回報（遇到規則拒絕時回報失敗與原因，UniAuth 保留兩個帳號）；UniCou 的 rebind 也走 UniAuth；同意畫面（`/account/authorize`）以 `?embed` 框架嵌入各 About 站的服務條款與隱私權聲明（網址由 vars `ABOUT_*` 設定；UniBooks-About 已加 embed 模式，分支 `feat/embed-mode`，CycleUni 自己的 About 站與 UniCou 網域尚未上線）；條款同意由產品畫面透過 RPC `getTerms`／`acceptConsents` 記錄到 UniAuth（UniCou 的 `POST /me/terms`；UniBooks 登入回 `terms_required`，`GET/POST /auth/terms`，Angular 畫面還沒做）），UniCou 的邀請改由 `createInvite` 取 id | — | — |
 
-尚未實作：§3 與 §6 以「規劃中（尚未實作）」標示的項目（`startSso`、`checkSessions`、`revokeAll`、`reauthProof`／`getAuthState`、`getUser`、`updateProfile`／`setUsername` RPC、RPC 版 `deleteAccount`、`GET /authorize/context`、`/me/avatar`、`/me/identities/sso`、`POST／PATCH /admin/schools`、`POST /admin/clients`、`sso/test`、跨產品合併、code 重放偵測、RPC 讀取限流、Analytics Engine）；另有產品端帳號中心功能（passkey、學校 SSO、改密碼等）改走 UniAuth、SSO 帳號要 passkey 時的第二步頁面、SSO 帳號中心連結、頭像上傳、管理後台畫面（`admin/`，[07](07-admin-roles.md) §10；現有只有條款等三頁）、頁面的自動化測試。
+尚未實作：§3 與 §6 以「規劃中（尚未實作）」標示的項目（`startSso`、`checkSessions`、`revokeAll`、`getUser`、`updateProfile`／`setUsername` RPC、RPC 版 `deleteAccount`、`GET /authorize/context`、`/me/avatar`、`/me/identities/sso`、`POST／PATCH /admin/schools`、`POST /admin/clients`、`sso/test`、跨產品合併、code 重放偵測、RPC 讀取限流、Analytics Engine）；另有產品端帳號中心功能（passkey、學校 SSO、改密碼等）改走 UniAuth、SSO 帳號要 passkey 時的第二步頁面、SSO 帳號中心連結、頭像上傳、管理後台畫面（`admin/`，[07](07-admin-roles.md) §10；現有只有條款等三頁）、頁面的自動化測試。
 
 | 員工角色（[07](07-admin-roles.md)）：`staff_roles`（migration `0010`）、每個 `/admin/*` 路由的權限檢查、地區範圍的學生證審核與驗證撤銷、`GET /admin/me`、授予／撤銷 API、產品 RPC、`staff.changed` 事件、帳號刪除／合併的處理、既有管理員的遷移工具（`api/src/migrate/staff-roles.ts`）、公開 `GET /schools` 與 `GET /me/school`、失效驗證的 90 天清除 | `getStaffScopes`、`checkStaff` | `/admin/me`、`/admin/staff*`、`/schools`、`/me/school` |
