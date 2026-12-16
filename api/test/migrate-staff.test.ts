@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildStaffImport, type StaffImportInput } from '../src/migrate/staff-roles';
 import { importSchools } from '../src/services/schools';
 import { books, cou, seedUser } from './helpers';
+import { d1 } from './pg';
 
 beforeAll(async () => {
   await importSchools(env, [{ name: 'MS', email_domain: 'ms-stf.edu.tw', region: 'TW', code: 'MSTF', city: 'TPE' }], true);
@@ -51,11 +52,13 @@ describe('staff role migration', () => {
   it('maps product admins to product roles, never to platform admin, and lists the candidates', async () => {
     const plan = buildStaffImport(base());
     expect(plan.conflicts).toEqual([]);
-    for (const s of plan.statements) await env.UNIAUTH_DB.prepare(s).run();
-    for (const s of plan.statements) await env.UNIAUTH_DB.prepare(s).run(); // re-run: nothing changes, nothing fails
-    const rows = await env.UNIAUTH_DB.prepare(
-      "SELECT user_id, role, scope_type, scope_value FROM staff_roles WHERE granted_by = 'migration' ORDER BY user_id, role, scope_value",
-    ).all();
+    for (const s of plan.statements) await d1.prepare(s).run();
+    for (const s of plan.statements) await d1.prepare(s).run(); // re-run: nothing changes, nothing fails
+    const rows = await d1
+      .prepare(
+        "SELECT user_id, role, scope_type, scope_value FROM staff_roles WHERE granted_by = 'migration' ORDER BY user_id, role, scope_value",
+      )
+      .all();
     expect(rows.results).toEqual([
       { user_id: 'st-admin', role: 'student_id_reviewer', scope_type: 'global', scope_value: '' },
       { user_id: 'st-admin', role: 'unibooks_admin', scope_type: 'global', scope_value: '' },
@@ -66,7 +69,8 @@ describe('staff role migration', () => {
       { user_id: 'st-staff', role: 'unibooks_staff', scope_type: 'region', scope_value: 'HK' },
       { user_id: 'st-staff', role: 'unibooks_staff', scope_type: 'region', scope_value: 'TW' },
     ]);
-    const pa = await env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM users WHERE is_platform_admin = 1 AND id LIKE ?')
+    const pa = await d1
+      .prepare('SELECT COUNT(*) AS n FROM users WHERE is_platform_admin = 1 AND id LIKE ?')
       .bind('st-%')
       .first<{ n: number }>();
     expect(pa?.n).toBe(0);

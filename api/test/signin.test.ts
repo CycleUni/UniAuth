@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PBKDF2_ITERATIONS } from '../src/lib/crypto';
 import { app } from '../src/app';
 import { API, books, post, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const input = (email: string, password: string, turnstileToken = 'ok') => ({ email, password, turnstileToken, clientIp: '203.0.113.9' });
 
@@ -22,9 +23,7 @@ describe('signInWithPassword', () => {
 
     const again = await books().signInWithPassword(input('ann@example.com', 'correct horse'));
     expect(again.ok && again.data.isNewToProduct).toBe(false);
-    const audits = await env.UNIAUTH_DB.prepare("SELECT action FROM audit_events WHERE actor_id = ? AND action = 'auth.login'")
-      .bind(id)
-      .all();
+    const audits = await d1.prepare("SELECT action FROM audit_events WHERE actor_id = ? AND action = 'auth.login'").bind(id).all();
     expect(audits.results).toHaveLength(2);
   });
 
@@ -69,9 +68,9 @@ describe('signInWithPassword', () => {
       256,
     );
     const legacy = `pbkdf2_sha256$1000$${salt}$${btoa(String.fromCharCode(...new Uint8Array(bits)))}`;
-    await env.UNIAUTH_DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(legacy, id).run();
+    await d1.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(legacy, id).run();
     expect((await books().signInWithPassword(input('old@example.com', 'pw-old-hash'))).ok).toBe(true);
-    const row = await env.UNIAUTH_DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(id).first<{ password_hash: string }>();
+    const row = await d1.prepare('SELECT password_hash FROM users WHERE id = ?').bind(id).first<{ password_hash: string }>();
     expect(row?.password_hash.startsWith(`pbkdf2_sha256$${PBKDF2_ITERATIONS}$`)).toBe(true);
   });
 });
@@ -100,7 +99,7 @@ describe('sign-in guards', () => {
 
   it('fails closed for an account that requires a passkey, on both paths', async () => {
     const id = await seedUser({ email: 'pk@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
     expect(await books().signInWithPassword(input('pk@example.com', 'right-password'))).toMatchObject({
       code: 'auth.errSecondFactorRequired',
     });

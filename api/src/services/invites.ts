@@ -5,8 +5,9 @@ import {
   auditEvents,
   authSessions,
   createDb,
+  writtenRows,
+  firstRow,
   mailSent,
-  maybeRow,
   mergeRequests,
   oneTimeTokens,
   outer,
@@ -18,8 +19,8 @@ import {
   userConsents,
   userIdentities,
   userProducts,
-  userSchools,
   users,
+  userSchools,
 } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
@@ -35,11 +36,11 @@ export const INVITE_MAX = 180 * DAY;
 /** A pending account: made by an invite, never claimed (no sign-in, no confirmed address, no password). */
 const PENDING = and(isNull(users.activatedAt), isNull(users.emailVerifiedAt), isNull(users.passwordHash)) as SQL;
 
-/** `ids` as one bound JSON array (D1 caps a statement at 100 parameters; a roster can be longer). */
-const inJson = (column: SQL | typeof users.id, ids: string) => sql`${column} IN (SELECT value FROM json_each(${ids}))`;
+/** `ids` as one bound JSON array (a roster can be long; one parameter keeps the statement small). */
+const inJson = (column: SQL | typeof users.id, ids: string) => sql`${column} IN (SELECT jsonb_array_elements_text(${ids}::jsonb))`;
 
 /** An invite is never shortened: the later of the stored date and `target`. */
-const extended = (target: number) => sql`MAX(COALESCE(${users.inviteExpiresAt}, 0), ${target})`;
+const extended = (target: number) => sql`GREATEST(COALESCE(${users.inviteExpiresAt}, 0), ${target})`;
 
 /** The date a product asked for, capped at INVITE_MAX from now; 14 days when it asked for none. */
 const inviteTarget = (at: number, expiresAt: number | undefined) => Math.min(expiresAt ?? at + INVITE_TTL, at + INVITE_MAX);
@@ -56,14 +57,12 @@ export async function createInvite(
   if (existing) {
     // A pending invite is extended, never shortened; a real account is left alone (the product just learns it exists).
     // A real (non-pending) account matches nothing.
-    const row = maybeRow(
-      await createDb(env.UNIAUTH_DB)
-        .update(users)
-        .set({ inviteExpiresAt: extended(target), updatedAt: at })
-        .where(and(eq(users.id, existing.id), PENDING))
-        .returning({ invite_expires_at: users.inviteExpiresAt })
-        .get(),
-    );
+    const row = await createDb(env.UNIAUTH_DB)
+      .update(users)
+      .set({ inviteExpiresAt: extended(target), updatedAt: at })
+      .where(and(eq(users.id, existing.id), PENDING))
+      .returning({ invite_expires_at: users.inviteExpiresAt })
+      .then(firstRow);
     await touchProduct(env, existing.id, input.clientId, at);
     return { userId: existing.id, created: false, activated: row === undefined, expiresAt: row?.invite_expires_at ?? null };
   }
@@ -111,7 +110,7 @@ export async function extendInvites(
       );
   }
   const results = await db
-    .select({ id: users.id, invite_expires_at: users.inviteExpiresAt, pending: sql<number>`(${PENDING})` })
+    .select({ id: users.id, invite_expires_at: users.inviteExpiresAt, pending: sql<number>`((${PENDING}))::int` })
     .from(users)
     .innerJoin(p, and(eq(p.userId, users.id), eq(p.clientId, clientId)))
     .where(and(inJson(users.id, ids), isNull(users.deletedAt)));
@@ -175,5 +174,5 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
     db.delete(mailSent).where(lt(mailSent.sentAt, at - 7 * DAY)),
     db.delete(mergeRequests).where(and(ne(mergeRequests.status, 'pending'), lt(mergeRequests.updatedAt, at - 30 * DAY))),
   ]);
-  return { invites: (results[10] as D1Result | undefined)?.meta.changes ?? 0 };
+  return { invites: writtenRows(results[10]) };
 }

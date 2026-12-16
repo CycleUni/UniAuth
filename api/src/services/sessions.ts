@@ -1,5 +1,5 @@
 import { and, eq, gt, isNull } from 'drizzle-orm';
-import { authSessions, createDb, runBatch, users, type Statement } from '../db';
+import { authSessions, createDb, firstRow, runBatch, type Statement, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { DAY, now } from '../lib/time';
@@ -35,7 +35,7 @@ export async function sessionStatement(
   userId: string,
   amr: Amr[],
   meta: SessionMeta,
-): Promise<{ sid: string; statement: Statement & { run(): Promise<unknown> } }> {
+): Promise<{ sid: string; statement: Statement }> {
   const sid = randomToken();
   const at = now();
   const statement = createDb(env.UNIAUTH_DB)
@@ -58,7 +58,7 @@ export async function sessionStatement(
 
 export async function createSession(env: Env, userId: string, amr: Amr[], meta: SessionMeta): Promise<string> {
   const { sid, statement } = await sessionStatement(env, userId, amr, meta);
-  await statement.run();
+  await statement;
   return sid;
 }
 
@@ -81,15 +81,14 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
     .where(
       and(eq(s.sidHash, await sha256Hex(sid)), isNull(s.revokedAt), gt(s.expiresAt, at), eq(users.isActive, 1), isNull(users.deletedAt)),
     )
-    .get();
+    .then(firstRow);
   if (!row || at - row.last_seen_at > SESSION_IDLE) return null;
   // The idle window is days: touching the row at most every 5 minutes keeps a read from costing a write.
   if (at - row.last_seen_at > 5 * 60_000) {
     await db
       .update(s)
       .set({ lastSeenAt: at })
-      .where(eq(s.sidHash, await sha256Hex(sid)))
-      .run();
+      .where(eq(s.sidHash, await sha256Hex(sid)));
   }
   return {
     userId: row.user_id,
@@ -104,14 +103,13 @@ export async function revokeSession(env: Env, sid: string): Promise<void> {
   await createDb(env.UNIAUTH_DB)
     .update(authSessions)
     .set({ revokedAt: now() })
-    .where(and(eq(authSessions.sidHash, await sha256Hex(sid)), isNull(authSessions.revokedAt)))
-    .run();
+    .where(and(eq(authSessions.sidHash, await sha256Hex(sid)), isNull(authSessions.revokedAt)));
 }
 
 /** Products call this when they rotate a refresh token (docs/02-rpc-api.md §3.2). */
 export async function checkSession(env: Env, userId: string, clientDocument: ConsentDocument): Promise<SessionCheck> {
   // The account row and the terms check in one round trip; the terms are simply not looked at for a missing, deleted or locked account.
-  const [account, terms] = await createDb(env.UNIAUTH_DB).batch([
+  const [account, terms] = await runBatch(createDb(env.UNIAUTH_DB), [
     findByIdStatement(env, userId),
     missingConsentsStatement(env, userId, clientDocument),
   ]);

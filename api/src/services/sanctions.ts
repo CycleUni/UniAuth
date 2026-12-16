@@ -7,9 +7,9 @@
  * UniAuth settles it lazily (when a person tries to sign in) and by cron (`settleExpired`), which only marks rows and flips the flag.
  */
 import { and, count, desc, eq, exists, gt, isNotNull, isNull, lte, ne, notExists, or, sql, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
-import { accountSanctions, auditEvents, authSessions, createDb, users } from '../db';
+import { accountSanctions, auditEvents, authSessions, createDb, firstRow, runBatch, users, writtenRows } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
@@ -109,8 +109,7 @@ export async function refuseIfRestricted(env: Env, user: { id: string; is_active
       expires_at: S.expiresAt,
     })
     .from(S)
-    .where(and(eq(S.userId, user.id), inForce(at)))
-    .all();
+    .where(and(eq(S.userId, user.id), inForce(at)));
   const restriction = restrictionOf(results);
   if (restriction) throw new AppError('auth.errAccountRestricted', undefined, restrictionExtra(restriction));
   if (await settleUser(env, user.id, at)) {
@@ -128,7 +127,7 @@ export async function settleUser(env: Env, userId: string, at: number = now()): 
   const db = createDb(env.UNIAUTH_DB);
   const ended = and(eq(S.userId, userId), isNull(S.liftedAt), isNotNull(S.expiresAt), lte(S.expiresAt, at));
   const a = auditEvents;
-  const results = await db.batch([
+  const results = await runBatch(db, [
     // The audit row first: it looks at the rows the next statement marks. INSERT … SELECT (every audit_events column, schema order).
     db.insert(a).select(
       sql`SELECT ${uuidv7(at)}, ${at}, NULL, 'system', NULL, 'admin.sanction_expired', ${userId}, NULL, '{"kind":"suspension"}'
@@ -161,7 +160,7 @@ export async function settleUser(env: Env, userId: string, at: number = now()): 
         ),
       ),
   ]);
-  return results[2].meta.changes > 0;
+  return writtenRows(results[2]) > 0;
 }
 
 /** Cron (every 10 minutes): settle everyone whose suspension has ended. Returns how many people. */
@@ -170,8 +169,7 @@ export async function settleExpired(env: Env, at: number = now()): Promise<numbe
     .selectDistinct({ user_id: S.userId })
     .from(S)
     .where(and(isNull(S.liftedAt), isNotNull(S.expiresAt), lte(S.expiresAt, at)))
-    .limit(100)
-    .all();
+    .limit(100);
   for (const r of results) await settleUser(env, r.user_id, at);
   return results.length;
 }
@@ -185,26 +183,23 @@ export async function purgeEndedSanctions(env: Env, at: number = now()): Promise
   const db = createDb(env.UNIAUTH_DB);
   const s = alias(accountSanctions, 's');
   const u = alias(users, 'u');
-  const res = await db
-    .delete(accountSanctions)
-    .where(
-      and(
-        isNotNull(S.liftedAt),
-        sql`${S.id} IN ${db
-          .select({ id: s.id })
-          .from(s)
-          .innerJoin(u, eq(u.id, s.userId))
-          .where(
-            and(
-              isNotNull(s.liftedAt),
-              sql`(${u.deletedAt} IS NULL AND ${s.liftedAt} < ${at - SANCTION_RETENTION}
-                   OR ${u.deletedAt} IS NOT NULL AND MAX(${s.liftedAt}, ${u.deletedAt}) < ${at - DELETED_ACCOUNT_SANCTION_RETENTION})`,
-            ),
-          )}`,
-      ),
-    )
-    .run();
-  return res.meta.changes;
+  const res = await db.delete(accountSanctions).where(
+    and(
+      isNotNull(S.liftedAt),
+      sql`${S.id} IN ${db
+        .select({ id: s.id })
+        .from(s)
+        .innerJoin(u, eq(u.id, s.userId))
+        .where(
+          and(
+            isNotNull(s.liftedAt),
+            sql`(${u.deletedAt} IS NULL AND ${s.liftedAt} < ${at - SANCTION_RETENTION}
+                   OR ${u.deletedAt} IS NOT NULL AND GREATEST(${s.liftedAt}, ${u.deletedAt}) < ${at - DELETED_ACCOUNT_SANCTION_RETENTION})`,
+          ),
+        )}`,
+    ),
+  );
+  return writtenRows(res);
 }
 
 /** Permanent bans in force whose last review (or start, when never reviewed) is older than BAN_REVIEW_INTERVAL. Staff only. */
@@ -223,8 +218,7 @@ export async function listBansDueForReview(env: Env, at: number = now()) {
     .innerJoin(users, eq(users.id, S.userId))
     .where(and(eq(S.kind, 'ban'), isNull(S.liftedAt), isNull(users.deletedAt), sql`${lastLook} < ${at - BAN_REVIEW_INTERVAL}`))
     .orderBy(lastLook, S.id)
-    .limit(200)
-    .all();
+    .limit(200);
   return results.map((r) => ({
     id: r.id,
     userId: r.user_id,
@@ -245,7 +239,7 @@ export async function reviewSanction(env: Env, actorId: string, sanctionId: stri
   if (!row) throw new AppError('common.errNotFound');
   if (row.kind !== 'ban' || row.lifted_at !== null) throw new AppError('common.errConflict', { sanction: 'not_a_ban_in_force' });
   const db = createDb(env.UNIAUTH_DB);
-  const results = await db.batch([
+  const results = await runBatch(db, [
     db
       .update(accountSanctions)
       .set({ reviewedAt: at })
@@ -260,7 +254,7 @@ export async function reviewSanction(env: Env, actorId: string, sanctionId: stri
       })
     ).statement,
   ]);
-  if (results[0].meta.changes === 0) throw new AppError('common.errConflict', { sanction: 'not_a_ban_in_force' });
+  if (writtenRows(results[0]) === 0) throw new AppError('common.errConflict', { sanction: 'not_a_ban_in_force' });
 }
 
 // ── staff actions ──
@@ -277,7 +271,7 @@ async function sanctionRow(env: Env, sanctionId: string) {
     .select({ user_id: S.userId, kind: S.kind, lifted_at: S.liftedAt })
     .from(S)
     .where(eq(S.id, sanctionId))
-    .get();
+    .then(firstRow);
 }
 
 async function readTarget(env: Env, id: string): Promise<TargetRow> {
@@ -294,7 +288,7 @@ async function readTarget(env: Env, id: string): Promise<TargetRow> {
     })
     .from(users)
     .where(eq(users.id, id))
-    .get();
+    .then(firstRow);
   if (!row || row.deleted_at !== null) throw new AppError('common.errNotFound');
   return row;
 }
@@ -322,7 +316,7 @@ export async function createSanction(env: Env, actorId: string, userId: string, 
   const id = uuidv7(at);
   const wasLocked = target.is_active !== 1;
   const db = createDb(env.UNIAUTH_DB);
-  await db.batch([
+  await runBatch(db, [
     db.insert(accountSanctions).values({
       id,
       userId,
@@ -369,7 +363,7 @@ export interface LiftOptions {
 
 /** What the lift routes need to know before they check the right permission for the kind. */
 export async function sanctionKindOf(env: Env, sanctionId: string): Promise<{ kind: SanctionKind; userId: string }> {
-  const row = await createDb(env.UNIAUTH_DB).select({ kind: S.kind, user_id: S.userId }).from(S).where(eq(S.id, sanctionId)).get();
+  const row = await createDb(env.UNIAUTH_DB).select({ kind: S.kind, user_id: S.userId }).from(S).where(eq(S.id, sanctionId)).then(firstRow);
   if (!row) throw new AppError('common.errNotFound');
   return { kind: row.kind, userId: row.user_id };
 }
@@ -384,7 +378,7 @@ export async function liftSanction(env: Env, actorId: string, sanctionId: string
   if (row.lifted_at !== null) throw new AppError('common.errConflict', { sanction: 'already_lifted' });
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
-  const results = await db.batch([
+  const results = await runBatch(db, [
     db
       .update(accountSanctions)
       .set({ liftedAt: at, liftedBy: actorId, liftReason: reason.slice(0, 300) })
@@ -400,8 +394,8 @@ export async function liftSanction(env: Env, actorId: string, sanctionId: string
       })
     ).statement,
   ]);
-  if (results[0].meta.changes === 0) throw new AppError('common.errConflict', { sanction: 'already_lifted' });
-  const opened = results[1].meta.changes > 0;
+  if (writtenRows(results[0]) === 0) throw new AppError('common.errConflict', { sanction: 'already_lifted' });
+  const opened = writtenRows(results[1]) > 0;
   await publishEvent(
     env,
     opened ? { type: 'account.unlocked', userId: row.user_id } : { type: 'sanction.lifted', userId: row.user_id, sanctionId },
@@ -417,7 +411,7 @@ export async function unlockUser(env: Env, adminId: string, userId: string): Pro
   if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
-  const results = await db.batch([
+  const results = await runBatch(db, [
     db
       .update(accountSanctions)
       .set({ liftedAt: at, liftedBy: adminId, liftReason: 'unlocked' })
@@ -427,7 +421,7 @@ export async function unlockUser(env: Env, adminId: string, userId: string): Pro
     (await auditStatement(env, { actorId: adminId, actorKind: 'admin', action: 'admin.user_unlocked', targetId: userId })).statement,
   ]);
   const lifted = results[0][0]?.id;
-  if (results[1].meta.changes > 0) return publishEvent(env, { type: 'account.unlocked', userId }).then(() => undefined);
+  if (writtenRows(results[1]) > 0) return publishEvent(env, { type: 'account.unlocked', userId }).then(() => undefined);
   if (lifted) return publishEvent(env, { type: 'sanction.lifted', userId, sanctionId: lifted }).then(() => undefined);
   // Nothing here could lift it. Still locked means a ban or suspension is in force: say so instead of answering "done".
   if ((await findById(env, userId))?.is_active !== 1) throw new AppError('common.errConflict', { user: 'locked_by_other_sanction' });
@@ -486,8 +480,7 @@ export async function listSanctions(env: Env, userId: string) {
     })
     .from(S)
     .where(eq(S.userId, userId))
-    .orderBy(desc(S.createdAt), desc(S.id))
-    .all();
+    .orderBy(desc(S.createdAt), desc(S.id));
   return results.map((r) => ({
     id: r.id,
     kind: r.kind,

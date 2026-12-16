@@ -1,10 +1,10 @@
 /**
  * UniBooks → UniAuth school data import (docs/06-school-verification.md §10, docs/03-unibooks-migration.md). Pure: exports of
  * UniBooks `region_verifications`, `student_id_verifications` and `user_schools` (plus `schools` for the integer-id mapping and
- * `users` for deletion and `school_prompted_at`) in, SQL for UniAuth's D1 out, together with a conflict report and the list of
+ * `users` for deletion and `school_prompted_at`) in, SQL for UniAuth's database out, together with a conflict report and the list of
  * photos to copy. It never guesses: a row that breaks a rule is reported and left out.
  *   - school: UniBooks integer id → region_code + code → UniAuth id `TW-NTU` (must exist in the UniAuth registry);
- *   - ids: verifications `ub-rv-<id>` (deterministic), student-ID requests keep their UUID; every insert is OR IGNORE, so a re-run is safe;
+ *   - ids: verifications `ub-rv-<id>` (deterministic), student-ID requests keep their UUID; every insert is ON CONFLICT DO NOTHING, so a re-run is safe;
  *   - rows of deleted or unknown users are dropped (their data goes with the account, docs/06 §5);
  *   - photos: only PENDING requests have one in UniBooks (decided ones were deleted), copied to `student-ids/<user>/<id>.<ext>`.
  * Apply AFTER the users import (docs/03): the rows reference users, regions and schools.
@@ -163,7 +163,7 @@ export function buildSchoolImport(input: SchoolImportInput): SchoolImportPlan {
     if (!x) continue;
     const created = ms(r.created_at) ?? Date.now();
     plan.statements.push(
-      `INSERT OR IGNORE INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (${q(x.userId)}, ${q(x.regionCode)}, ${q(x.schoolId)}, ${created}, ${ms(r.updated_at) ?? created});`,
+      `INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (${q(x.userId)}, ${q(x.regionCode)}, ${q(x.schoolId)}, ${created}, ${ms(r.updated_at) ?? created}) ON CONFLICT DO NOTHING;`,
     );
     plan.counts.userSchools++;
   }
@@ -214,7 +214,7 @@ export function buildSchoolImport(input: SchoolImportInput): SchoolImportPlan {
       continue;
     }
     plan.statements.push(
-      `INSERT OR IGNORE INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, is_manual, verified_at, last_reverified_at, expires_at, expiry_reminded_for, is_active, revoked_reason, created_at, updated_at) VALUES (${q(id)}, ${q(x.userId)}, ${q(x.regionCode)}, ${q(x.schoolId)}, ${q(email)}, ${q(method)}, ${q(number)}, ${r.is_manual_verification === 1 ? 1 : 0}, ${verified}, ${q(ms(r.last_reverified_at))}, ${q(expires)}, ${q(ms(r.expiry_reminded_for))}, ${active}, ${active ? 'NULL' : "'migrated: unbound or revoked in UniBooks'"}, ${created}, ${created});`,
+      `INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, is_manual, verified_at, last_reverified_at, expires_at, expiry_reminded_for, is_active, revoked_reason, created_at, updated_at) VALUES (${q(id)}, ${q(x.userId)}, ${q(x.regionCode)}, ${q(x.schoolId)}, ${q(email)}, ${q(method)}, ${q(number)}, ${r.is_manual_verification === 1 ? 1 : 0}, ${verified}, ${q(ms(r.last_reverified_at))}, ${q(expires)}, ${q(ms(r.expiry_reminded_for))}, ${active}, ${active ? 'NULL' : "'migrated: unbound or revoked in UniBooks'"}, ${created}, ${created}) ON CONFLICT DO NOTHING;`,
     );
     plan.counts.verifications++;
   }
@@ -267,7 +267,7 @@ export function buildSchoolImport(input: SchoolImportInput): SchoolImportPlan {
       }
     }
     plan.statements.push(
-      `INSERT OR IGNORE INTO student_id_requests (id, user_id, region_code, school_id, student_number, image_key, status, reject_reason, reviewed_by, reviewed_at, created_at, updated_at) VALUES (${q(r.id)}, ${q(x.userId)}, ${q(x.regionCode)}, ${q(x.schoolId)}, ${q(number)}, ${q(imageKey)}, ${q(r.status)}, ${q(r.reject_reason ?? '')}, ${q(r.reviewed_by_id ?? null)}, ${q(ms(r.reviewed_at))}, ${created}, ${ms(r.updated_at) ?? created});`,
+      `INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, image_key, status, reject_reason, reviewed_by, reviewed_at, created_at, updated_at) VALUES (${q(r.id)}, ${q(x.userId)}, ${q(x.regionCode)}, ${q(x.schoolId)}, ${q(number)}, ${q(imageKey)}, ${q(r.status)}, ${q(r.reject_reason ?? '')}, ${q(r.reviewed_by_id ?? null)}, ${q(ms(r.reviewed_at))}, ${created}, ${ms(r.updated_at) ?? created}) ON CONFLICT DO NOTHING;`,
     );
     plan.counts.studentIdRequests++;
   }

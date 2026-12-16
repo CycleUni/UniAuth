@@ -18,6 +18,7 @@ import {
   REDIRECT,
   type Idp,
 } from './helpers';
+import { d1 } from './pg';
 
 const SCHOOL = 'TW-SSOU';
 const config = {
@@ -40,10 +41,10 @@ const cookieOf = (res: Response, name: string) =>
 let adminSession: string | undefined;
 async function admin() {
   if (adminSession) return adminSession;
-  const known = await env.UNIAUTH_DB.prepare("SELECT 1 AS x FROM users WHERE email = 'sso-admin@example.com'").first();
+  const known = await d1.prepare("SELECT 1 AS x FROM users WHERE email = 'sso-admin@example.com'").first();
   if (!known) {
     const id = await seedUser({ email: 'sso-admin@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
   }
   adminSession = await login('sso-admin@example.com', 'right-password');
   return adminSession;
@@ -87,7 +88,8 @@ describe('school sign-in', () => {
     ).json<{ sso: Record<string, unknown> }>();
     expect(shown.sso).toMatchObject({ enabled: true, hasSecret: true, clientId: 'uniauth-client' });
     expect(JSON.stringify(shown)).not.toContain('top-secret');
-    const row = await env.UNIAUTH_DB.prepare('SELECT client_secret_sealed FROM school_sso WHERE school_id = ?')
+    const row = await d1
+      .prepare('SELECT client_secret_sealed FROM school_sso WHERE school_id = ?')
       .bind(SCHOOL)
       .first<{ client_secret_sealed: string }>();
     expect(row?.client_secret_sealed).not.toContain('top-secret');
@@ -166,12 +168,11 @@ describe('school sign-in', () => {
     expect(JSON.stringify(ex)).not.toContain('B123');
     expect((ex as { data: { ctx: { schoolClaims: object } } }).data.ctx.schoolClaims).toEqual({ affiliation: 'student' });
     // ... and UniAuth does not keep it in the session row either.
-    const stored = await env.UNIAUTH_DB.prepare('SELECT school_id, student_no, affiliation FROM auth_sessions WHERE school_id = ?')
-      .bind(SCHOOL)
-      .all<{ school_id: string; student_no: string | null; affiliation: string | null }>();
+    // (auth_sessions has no student-number column at all: test/schema.test.ts checks the columns.)
+    const stored = await d1.prepare('SELECT * FROM auth_sessions WHERE school_id = ?').bind(SCHOOL).all<Record<string, unknown>>();
     expect(stored.results.length).toBeGreaterThan(0);
     for (const r of stored.results) {
-      expect(r.student_no).toBeNull();
+      expect(JSON.stringify(r)).not.toContain('B123');
       expect(r.affiliation).toBe('student');
     }
   });
@@ -241,12 +242,13 @@ describe('school sign-in', () => {
 
     const first = await signInAt(idp, { sub: 'p-9', email: 'p9@ssou.edu.tw' });
     const id = (await (await call('GET', '/me', undefined, cookieOf(first.cb, '__Secure-ua_sid'))).json<{ id: string }>()).id;
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO passkeys (id, user_id, public_key, device_type, name, rp_id, created_at) VALUES (?, ?, 'A', 'singleDevice', 'k', 'cycleuni.com', 1)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO passkeys (id, user_id, public_key, device_type, name, rp_id, created_at) VALUES (?, ?, 'A', 'singleDevice', 'k', 'cycleuni.com', 1)",
+      )
       .bind(`sso-${id}`, id)
       .run();
-    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
     const again = await signInAt(idp, { sub: 'p-9', email: 'p9@ssou.edu.tw' });
     expect(again.cb.headers.get('location')).toBe('/account/login?sso_error=auth.errSecondFactorRequired');
     expect(cookieOf(again.cb, '__Secure-ua_sid')).toBe('');

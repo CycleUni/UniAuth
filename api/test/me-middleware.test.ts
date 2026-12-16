@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setQueryProbe } from '../src/db';
 import { call, login, seedUser, stubTurnstile } from './helpers';
 
 describe('/me middleware runs once per request', () => {
@@ -12,13 +13,13 @@ describe('/me middleware runs once per request', () => {
 
     const reads = vi.spyOn(env.UNIAUTH_LIMIT_60_PER_MIN, 'limit');
     const writes = vi.spyOn(env.UNIAUTH_LIMIT_30_PER_MIN, 'limit');
-    const db = env.UNIAUTH_DB as unknown as { prepare: (sql: string) => unknown };
-    const original = db.prepare.bind(db);
     let sessionReads = 0;
-    db.prepare = (sql: string) => {
-      if (sql.includes('from "auth_sessions" inner join "users"')) sessionReads++;
-      return original(sql);
-    };
+    setQueryProbe({
+      query: (sql) => {
+        if (sql.includes('from "auth_sessions" inner join "users"')) sessionReads++;
+      },
+      batch: () => undefined,
+    });
     try {
       for (const path of ['/me', '/me/passkeys']) {
         sessionReads = 0;
@@ -32,7 +33,7 @@ describe('/me middleware runs once per request', () => {
       expect(writes.mock.calls.length).toBe(1);
       expect(reads.mock.calls.length).toBe(0);
     } finally {
-      db.prepare = original;
+      setQueryProbe(undefined);
     }
   });
 

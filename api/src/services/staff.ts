@@ -4,8 +4,8 @@
  * revocation takes effect on the very next request. Products read their own roles through RPC (`getStaffScopes`, `checkStaff`).
  */
 import { and, asc, desc, eq, exists, isNull, ne, sql, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
-import { createDb, maybeRow, outer, passkeys, regions, runBatch, schools, staffRoles, users, type Statement } from '../db';
+import { alias } from 'drizzle-orm/pg-core';
+import { createDb, firstRow, outer, passkeys, regions, runBatch, schools, staffRoles, type Statement, users, writtenRows } from '../db';
 import type { Env } from '../env';
 import { staffPasskeyEnforced } from '../lib/environment';
 import { AppError } from '../lib/errors';
@@ -120,11 +120,11 @@ export const platformAdminId = (userId: string) => `platform_admin:${userId}`;
 export async function loadGrantsWithPasskey(env: Env, userId: string): Promise<{ grants: Grant[]; hasPasskey: boolean }> {
   // One round trip for both reads. The role rows are simply ignored when the account is not live.
   const db = createDb(env.UNIAUTH_DB);
-  const [userRows, results] = await db.batch([
+  const [userRows, results] = await runBatch(db, [
     db
       .select({
         is_platform_admin: users.isPlatformAdmin,
-        has_passkey: sql<number>`EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${outer(users.id)})`,
+        has_passkey: sql<number>`(EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${outer(users.id)}))::int`,
       })
       .from(users)
       .where(and(eq(users.id, userId), sql`${users.isActive} = 1`, isNull(users.deletedAt))),
@@ -189,13 +189,11 @@ const toGrantJson = (g: Grant) => ({ id: g.id, role: g.role, scopeType: g.scopeT
 /** What the admin app needs to draw only what is allowed. */
 export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]; perms: Map<Permission, Scope> }) {
   const { grants, perms } = staff; // already loaded by requireStaff for this very request
-  const user = maybeRow(
-    await createDb(env.UNIAUTH_DB)
-      .select({ email: users.email, display_name: users.displayName })
-      .from(users)
-      .where(eq(users.id, userId))
-      .get(),
-  );
+  const user = await createDb(env.UNIAUTH_DB)
+    .select({ email: users.email, display_name: users.displayName })
+    .from(users)
+    .where(eq(users.id, userId))
+    .then(firstRow);
   return {
     user: { id: userId, email: user?.email ?? '', displayName: user?.display_name ?? '' },
     roles: grants.map(toGrantJson),
@@ -356,36 +354,30 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
     scopeValue = (input.scopeValue ?? '').trim().toUpperCase();
     const ok =
       scopeValue &&
-      maybeRow(
-        await db
-          .select({ x: sql`1` })
-          .from(regions)
-          .where(eq(regions.code, scopeValue))
-          .get(),
-      );
+      (await db
+        .select({ x: sql`1` })
+        .from(regions)
+        .where(eq(regions.code, scopeValue))
+        .then(firstRow));
     if (!ok) throw new AppError('common.errValidation', { scopeValue: 'unknown_region' });
   } else if (scopeType === 'school') {
     scopeValue = (input.scopeValue ?? '').trim();
     const ok =
       scopeValue &&
-      maybeRow(
-        await db
-          .select({ x: sql`1` })
-          .from(schools)
-          .where(eq(schools.id, scopeValue))
-          .get(),
-      );
+      (await db
+        .select({ x: sql`1` })
+        .from(schools)
+        .where(eq(schools.id, scopeValue))
+        .then(firstRow));
     if (!ok) throw new AppError('common.errValidation', { scopeValue: 'unknown_school' });
   } else if (input.scopeValue) {
     throw new AppError('common.errValidation', { scopeValue: 'not_allowed_for_global' });
   }
-  const target = maybeRow(
-    await db
-      .select({ x: sql`1` })
-      .from(users)
-      .where(and(eq(users.id, input.userId), sql`${users.isActive} = 1`, isNull(users.deletedAt)))
-      .get(),
-  );
+  const target = await db
+    .select({ x: sql`1` })
+    .from(users)
+    .where(and(eq(users.id, input.userId), sql`${users.isActive} = 1`, isNull(users.deletedAt)))
+    .then(firstRow);
   if (!target) throw new AppError('common.errNotFound');
 
   const at = now();
@@ -394,25 +386,25 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
   // has one gets `passkey_required` now and every earlier session of theirs ends (it was not backed by the passkey).
   const enforce = enforcePasskeyStatement(env, input.userId, at);
   if (input.role === 'platform_admin') {
-    const [res] = (await runBatch(db, [
+    const [res] = await runBatch(db, [
       db
         .update(users)
         .set({ isPlatformAdmin: 1, updatedAt: at })
         .where(and(eq(users.id, input.userId), sql`${users.isPlatformAdmin} = 0`)),
       enforce,
-    ])) as [D1Result, D1Result];
-    if (res.meta.changes === 0) throw new AppError('common.errConflict');
+    ]);
+    if (writtenRows(res) === 0) throw new AppError('common.errConflict');
     id = platformAdminId(input.userId);
   } else {
     id = uuidv7(at);
-    const [res] = (await runBatch(db, [
+    const [res] = await runBatch(db, [
       db
         .insert(staffRoles)
         .values({ id, userId: input.userId, role: input.role, scopeType, scopeValue, grantedBy: actorId, createdAt: at })
         .onConflictDoNothing(),
       enforce,
-    ])) as [D1Result, D1Result];
-    if (res.meta.changes === 0) throw new AppError('common.errConflict');
+    ]);
+    if (writtenRows(res) === 0) throw new AppError('common.errConflict');
   }
   await audit(env, {
     actorId,
@@ -451,31 +443,26 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
               .where(and(sql`${others.isPlatformAdmin} = 1`, sql`${others.isActive} = 1`, isNull(others.deletedAt), ne(others.id, userId))),
           ),
         ),
-      )
-      .run();
-    if (res.meta.changes === 0) {
-      const found = maybeRow(
-        await db
-          .select({ x: sql`1` })
-          .from(users)
-          .where(and(eq(users.id, userId), sql`${users.isPlatformAdmin} = 1`))
-          .get(),
       );
+    if (writtenRows(res) === 0) {
+      const found = await db
+        .select({ x: sql`1` })
+        .from(users)
+        .where(and(eq(users.id, userId), sql`${users.isPlatformAdmin} = 1`))
+        .then(firstRow);
       throw new AppError(found ? 'admin.errLastPlatformAdmin' : 'common.errNotFound');
     }
   } else {
-    const row = maybeRow(
-      await db
-        .delete(staffRoles)
-        .where(eq(staffRoles.id, grantId))
-        .returning({
-          user_id: staffRoles.userId,
-          role: staffRoles.role,
-          scope_type: staffRoles.scopeType,
-          scope_value: staffRoles.scopeValue,
-        })
-        .get(),
-    );
+    const row = await db
+      .delete(staffRoles)
+      .where(eq(staffRoles.id, grantId))
+      .returning({
+        user_id: staffRoles.userId,
+        role: staffRoles.role,
+        scope_type: staffRoles.scopeType,
+        scope_value: staffRoles.scopeValue,
+      })
+      .then(firstRow);
     if (!row) throw new AppError('common.errNotFound');
     ({ user_id: userId, role, scope_type: scopeType, scope_value: scopeValue } = row);
   }

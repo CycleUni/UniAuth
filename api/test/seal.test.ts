@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isCurrentSeal, seal, unseal } from '../src/lib/seal';
 import { resealSchoolSecrets } from '../src/services/sso';
+import { d1 } from './pg';
 
 const K1 = 'first-secret-key-0123456789abcdef-0123456789';
 const K2 = 'second-secret-key-0123456789abcdef-012345678';
@@ -78,17 +79,20 @@ describe('seal', () => {
 
   it('the daily job re-seals every client secret not under the current key, and leaves an unopenable one for the next run', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await env.UNIAUTH_DB.batch(
+    await d1.batch(
       ['SA', 'SB', 'SC'].map((code) =>
-        env.UNIAUTH_DB.prepare(
-          "INSERT INTO schools (id, region_code, code, name, email_domain, created_at, updated_at) VALUES (?, 'TW', ?, ?, ?, 1, 1)",
-        ).bind(`TW-${code}`, code, code, `${code.toLowerCase()}.seal.test`),
+        d1
+          .prepare(
+            "INSERT INTO schools (id, region_code, code, name, email_domain, created_at, updated_at) VALUES (?, 'TW', ?, ?, ?, 1, 1)",
+          )
+          .bind(`TW-${code}`, code, code, `${code.toLowerCase()}.seal.test`),
       ),
     );
     const put = (id: string, sealed: string) =>
-      env.UNIAUTH_DB.prepare(
-        "INSERT INTO school_sso (school_id, authorization_endpoint, token_endpoint, client_id, client_secret_sealed, updated_at) VALUES (?, 'https://i/a', 'https://i/t', 'c', ?, 1)",
-      )
+      d1
+        .prepare(
+          "INSERT INTO school_sso (school_id, authorization_endpoint, token_endpoint, client_id, client_secret_sealed, updated_at) VALUES (?, 'https://i/a', 'https://i/t', 'c', ?, 1)",
+        )
         .bind(id, sealed)
         .run();
     await put('TW-SA', await seal({ SECRET_KEY: K1 }, 'a-secret'));
@@ -97,8 +101,7 @@ describe('seal', () => {
     const rotated = { ...env, SECRET_KEY: K2, SECRET_KEY_ID: 'k2', SECRET_KEY_PREVIOUS: K1, SECRET_KEY_PREVIOUS_ID: 'k1' };
     expect(await resealSchoolSecrets(rotated)).toBe(2);
     const row = async (id: string) =>
-      (await env.UNIAUTH_DB.prepare('SELECT client_secret_sealed AS s FROM school_sso WHERE school_id = ?').bind(id).first<{ s: string }>())
-        ?.s ?? '';
+      (await d1.prepare('SELECT client_secret_sealed AS s FROM school_sso WHERE school_id = ?').bind(id).first<{ s: string }>())?.s ?? '';
     for (const [id, plain] of [
       ['TW-SA', 'a-secret'],
       ['TW-SB', 'b-secret'],

@@ -7,7 +7,7 @@ import {
   authSessions,
   clients,
   createDb,
-  maybeRow,
+  firstRow,
   oneTimeTokens,
   passkeys,
   platformSettings,
@@ -16,6 +16,7 @@ import {
   userIdentities,
   userProducts,
   users,
+  writtenRows,
 } from '../db';
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
@@ -129,8 +130,7 @@ export async function updateProfile(env: Env, userId: string, patch: z.infer<typ
     await createDb(env.UNIAUTH_DB)
       .update(users)
       .set({ ...(set as Partial<typeof users.$inferInsert>), updatedAt: now() })
-      .where(eq(users.id, userId))
-      .run();
+      .where(eq(users.id, userId));
   }
   return toAuthUser((await findById(env, userId)) as UserRow);
 }
@@ -150,9 +150,8 @@ export async function setLocaleForProduct(
   const res = await createDb(env.UNIAUTH_DB)
     .update(users)
     .set({ locale, updatedAt: at })
-    .where(and(eq(users.id, userId), isNull(users.deletedAt)))
-    .run();
-  if (res.meta.changes === 0) throw new AppError('common.errNotFound');
+    .where(and(eq(users.id, userId), isNull(users.deletedAt)));
+  if (writtenRows(res) === 0) throw new AppError('common.errNotFound');
   await audit(env, { actorId: userId, actorKind: 'client', clientId, action: 'account.locale_changed', detail: { locale } });
   return { locale, profileVersion: at };
 }
@@ -168,20 +167,18 @@ export async function setUsername(env: Env, userId: string, raw: string | null):
   }
   if (username === user.username) return toAuthUser(user);
   const db = createDb(env.UNIAUTH_DB);
-  const changedAt = maybeRow(await db.select({ t: users.usernameChangedAt }).from(users).where(eq(users.id, userId)).get())?.t;
+  const changedAt = (await db.select({ t: users.usernameChangedAt }).from(users).where(eq(users.id, userId)).then(firstRow))?.t;
   if (user.username !== null && changedAt) {
-    const setting = maybeRow(
-      await db
-        .select({ value: platformSettings.value })
-        .from(platformSettings)
-        .where(eq(platformSettings.key, 'username.cooldown_days'))
-        .get(),
-    );
+    const setting = await db
+      .select({ value: platformSettings.value })
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'username.cooldown_days'))
+      .then(firstRow);
     const days = Number(setting?.value ?? '30');
     if (now() - changedAt < days * DAY) throw new AppError('users.errUsernameCooldown');
   }
   try {
-    await db.update(users).set({ username, usernameChangedAt: now(), updatedAt: now() }).where(eq(users.id, userId)).run();
+    await db.update(users).set({ username, usernameChangedAt: now(), updatedAt: now() }).where(eq(users.id, userId));
   } catch {
     throw new AppError('users.errUsernameTaken'); // the partial unique index
   }
@@ -205,34 +202,31 @@ export async function linkProvider(
   const db = createDb(env.UNIAUTH_DB);
   const owner = await identityOwner(env, provider, v.sub);
   if (owner && owner.user_id !== user.id) {
-    const other = maybeRow(
-      await db.select({ passkey_required: users.passkeyRequired }).from(users).where(eq(users.id, owner.user_id)).get(),
-    );
+    const other = await db
+      .select({ passkey_required: users.passkeyRequired })
+      .from(users)
+      .where(eq(users.id, owner.user_id))
+      .then(firstRow);
     if (other?.passkey_required === 1) throw new AppError('auth.errPasskeyNeeded');
     // The credential just proved the other account too: offer to fold it into this one (POST /me/merge).
     throw new AppError('auth.errIdentityTaken', undefined, { mergeToken: await issueMergeToken(env, user.id, owner.user_id) });
   }
   if (owner) return identitiesOf(env, user.id);
-  const have = maybeRow(
-    await db
-      .select({ x: sql`1` })
-      .from(userIdentities)
-      .where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, provider)))
-      .get(),
-  );
+  const have = await db
+    .select({ x: sql`1` })
+    .from(userIdentities)
+    .where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, provider)))
+    .then(firstRow);
   if (have) throw new AppError('common.errConflict', { provider: 'already_linked' });
-  await db
-    .insert(userIdentities)
-    .values({
-      provider,
-      subject: v.sub,
-      userId: user.id,
-      email: v.email,
-      emailVerified: v.emailVerified ? 1 : 0,
-      createdAt: now(),
-      lastUsedAt: now(),
-    })
-    .run();
+  await db.insert(userIdentities).values({
+    provider,
+    subject: v.sub,
+    userId: user.id,
+    email: v.email,
+    emailVerified: v.emailVerified ? 1 : 0,
+    createdAt: now(),
+    lastUsedAt: now(),
+  });
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider } });
   return identitiesOf(env, user.id);
 }
@@ -245,8 +239,7 @@ export async function unlinkProvider(env: Env, session: AuthSession, provider: s
   if ((await methodCount(env, user)) <= 1) throw new AppError('auth.errLastSignInMethod');
   await createDb(env.UNIAUTH_DB)
     .delete(userIdentities)
-    .where(and(eq(userIdentities.userId, user.id), sql`${userIdentities.provider} = ${provider}`))
-    .run();
+    .where(and(eq(userIdentities.userId, user.id), sql`${userIdentities.provider} = ${provider}`));
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.unlink', detail: { provider } });
   return identitiesOf(env, user.id);
 }
@@ -255,7 +248,7 @@ export async function unlinkProvider(env: Env, session: AuthSession, provider: s
 async function revokeOthers(env: Env, userId: string, keepSidHash: string): Promise<void> {
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
-  await db.batch([
+  await runBatch(db, [
     db
       .update(users)
       .set({ tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
@@ -282,8 +275,7 @@ export async function setPassword(
   await createDb(env.UNIAUTH_DB)
     .update(users)
     .set({ passwordHash: await hashPassword(input.password), updatedAt: now() })
-    .where(eq(users.id, user.id))
-    .run();
+    .where(eq(users.id, user.id));
   await revokeOthers(env, user.id, session.sidHash);
   await audit(env, {
     actorId: user.id,
@@ -307,7 +299,7 @@ export async function changePasswordForProduct(
   await verifyOwnPassword(env, user, input.currentPassword);
   const db = createDb(env.UNIAUTH_DB);
   const passwordHash = await hashPassword(input.newPassword);
-  await db.batch([
+  await runBatch(db, [
     // token_version: the products refuse every refresh token issued before the change.
     db
       .update(users)
@@ -328,7 +320,7 @@ export async function removePassword(env: Env, session: AuthSession, currentPass
   if (!user.password_hash) throw new AppError('auth.errPasswordNotSet');
   await verifyOwnPassword(env, user, currentPassword);
   if ((await methodCount(env, user)) <= 1) throw new AppError('auth.errLastSignInMethod');
-  await createDb(env.UNIAUTH_DB).update(users).set({ passwordHash: null, updatedAt: now() }).where(eq(users.id, user.id)).run();
+  await createDb(env.UNIAUTH_DB).update(users).set({ passwordHash: null, updatedAt: now() }).where(eq(users.id, user.id));
   await revokeOthers(env, user.id, session.sidHash);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_removed' });
 }
@@ -353,7 +345,7 @@ export async function reauthenticate(
 ): Promise<void> {
   const user = await requireLiveUser(env, session.userId);
   await proveOwner(env, user, proof, audiences);
-  await createDb(env.UNIAUTH_DB).update(authSessions).set({ authTime: now() }).where(eq(authSessions.sidHash, session.sidHash)).run();
+  await createDb(env.UNIAUTH_DB).update(authSessions).set({ authTime: now() }).where(eq(authSessions.sidHash, session.sidHash));
 }
 
 type OwnerProof = { type: 'password'; password: string } | { type: Provider; credential: string; nonce?: string | undefined };
@@ -373,13 +365,11 @@ async function proveOwner(env: Env, user: UserRow, proof: OwnerProof, audiences:
 }
 
 const identityOwner = async (env: Env, provider: Provider, subject: string) =>
-  maybeRow(
-    await createDb(env.UNIAUTH_DB)
-      .select({ user_id: userIdentities.userId })
-      .from(userIdentities)
-      .where(and(eq(userIdentities.provider, provider), eq(userIdentities.subject, subject)))
-      .get(),
-  );
+  await createDb(env.UNIAUTH_DB)
+    .select({ user_id: userIdentities.userId })
+    .from(userIdentities)
+    .where(and(eq(userIdentities.provider, provider), eq(userIdentities.subject, subject)))
+    .then(firstRow);
 
 /** A product asks about one of its people: unknown or deleted is not found. */
 async function productUser(env: Env, userId: string): Promise<UserRow> {
@@ -500,11 +490,7 @@ export async function confirmEmailChange(env: Env, input: { id: string; token: s
   if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
   if (await findLiveByEmail(env, email)) throw new AppError('users.errEmailTaken');
   try {
-    await createDb(env.UNIAUTH_DB)
-      .update(users)
-      .set({ email, emailVerifiedAt: now(), updatedAt: now() })
-      .where(eq(users.id, user.id))
-      .run();
+    await createDb(env.UNIAUTH_DB).update(users).set({ email, emailVerifiedAt: now(), updatedAt: now() }).where(eq(users.id, user.id));
   } catch {
     throw new AppError('users.errEmailTaken');
   }
@@ -541,15 +527,13 @@ export async function listSessions(env: Env, session: AuthSession) {
 export async function revokeSessionById(env: Env, session: AuthSession, id: string): Promise<void> {
   const db = createDb(env.UNIAUTH_DB);
   const a = authSessions;
-  const row = maybeRow(
-    await db
-      .select({ sid_hash: a.sidHash })
-      .from(a)
-      .where(and(eq(a.userId, session.userId), sql`substr(${a.sidHash}, 1, 24) = ${id}`, isNull(a.revokedAt)))
-      .get(),
-  );
+  const row = await db
+    .select({ sid_hash: a.sidHash })
+    .from(a)
+    .where(and(eq(a.userId, session.userId), sql`substr(${a.sidHash}, 1, 24) = ${id}`, isNull(a.revokedAt)))
+    .then(firstRow);
   if (!row) throw new AppError('common.errNotFound');
-  await db.batch([
+  await runBatch(db, [
     db.update(authSessions).set({ revokedAt: now() }).where(eq(authSessions.sidHash, row.sid_hash)),
     db
       .update(users)

@@ -1,11 +1,9 @@
-import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { books, cou, data, seedUser, versionOf } from './helpers';
+import { d1 } from './pg';
 
 const row = async (id: string) =>
-  (await env.UNIAUTH_DB.prepare('SELECT locale, updated_at FROM users WHERE id = ?')
-    .bind(id)
-    .first<{ locale: string; updated_at: number }>()) ?? {
+  (await d1.prepare('SELECT locale, updated_at FROM users WHERE id = ?').bind(id).first<{ locale: string; updated_at: number }>()) ?? {
     locale: '',
     updated_at: 0,
   };
@@ -26,9 +24,10 @@ describe('setLocale over RPC', () => {
     data(await books().setLocale({ userId: id, locale: 'zh-HK' }));
     const seen = data(await cou().getStanding({ userId: id }));
     expect(seen.user).toMatchObject({ locale: 'zh-HK', profileVersion: (await row(id)).updated_at });
-    const audits = await env.UNIAUTH_DB.prepare(
-      "SELECT actor_id, actor_kind, client_id, detail_json FROM audit_events WHERE action = 'account.locale_changed' AND actor_id = ? ORDER BY at, id",
-    )
+    const audits = await d1
+      .prepare(
+        "SELECT actor_id, actor_kind, client_id, detail_json FROM audit_events WHERE action = 'account.locale_changed' AND actor_id = ? ORDER BY at, id",
+      )
       .bind(id)
       .all<{ actor_id: string; actor_kind: string; client_id: string; detail_json: string }>();
     expect(audits.results).toHaveLength(4);
@@ -38,7 +37,8 @@ describe('setLocale over RPC', () => {
   it('records the calling product from the binding', async () => {
     const id = await seedUser({ email: 'setloc2@example.com' });
     data(await cou().setLocale({ userId: id, locale: 'en' }));
-    const a = await env.UNIAUTH_DB.prepare("SELECT client_id FROM audit_events WHERE action = 'account.locale_changed' AND actor_id = ?")
+    const a = await d1
+      .prepare("SELECT client_id FROM audit_events WHERE action = 'account.locale_changed' AND actor_id = ?")
       .bind(id)
       .first<{ client_id: string }>();
     expect(a?.client_id).toBe('unicou');
@@ -51,12 +51,11 @@ describe('setLocale over RPC', () => {
     }
     expect(await books().setLocale({ userId: id })).toMatchObject({ ok: false, code: 'common.errValidation' });
     expect(await books().setLocale({ userId: 'nobody', locale: 'en' })).toMatchObject({ ok: false, code: 'common.errNotFound' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET deleted_at = 5 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET deleted_at = 5 WHERE id = ?').bind(id).run();
     expect(await books().setLocale({ userId: id, locale: 'en' })).toMatchObject({ ok: false, code: 'common.errNotFound' });
     expect((await row(id)).locale).toBe('zh-TW');
-    const n = await env.UNIAUTH_DB.prepare(
-      "SELECT COUNT(*) AS n FROM audit_events WHERE action = 'account.locale_changed' AND actor_id IN (?, 'nobody')",
-    )
+    const n = await d1
+      .prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'account.locale_changed' AND actor_id IN (?, 'nobody')")
       .bind(id)
       .first<{ n: number }>();
     expect(n?.n).toBe(0);
@@ -64,11 +63,11 @@ describe('setLocale over RPC', () => {
 
   it('is refused for a deactivated product', async () => {
     const id = await seedUser({ email: 'setloc4@example.com' });
-    await env.UNIAUTH_DB.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
+    await d1.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
     try {
       expect(await cou().setLocale({ userId: id, locale: 'en' })).toMatchObject({ ok: false, code: 'common.errForbidden' });
     } finally {
-      await env.UNIAUTH_DB.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
+      await d1.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
     }
     expect((await row(id)).locale).toBe('zh-TW');
   });

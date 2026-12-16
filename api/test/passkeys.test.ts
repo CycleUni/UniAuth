@@ -1,20 +1,21 @@
-import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { webauthn } from '../src/services/passkeys';
 import { books, call, captureMail, login, post, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const PW = 'right-password';
 let n = 0;
 async function account() {
   const email = `pk${++n}@example.com`;
   const id = await seedUser({ email, password: PW });
-  await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+  await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
   return { id, email, cookie: await login(email, PW) };
 }
 const addPasskey = (userId: string, id: string) =>
-  env.UNIAUTH_DB.prepare(
-    "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, backed_up, name, rp_id, created_at) VALUES (?, ?, 'AAAA', 0, 'singleDevice', 0, 'Key', 'cycleuni.com', 1)",
-  )
+  d1
+    .prepare(
+      "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, backed_up, name, rp_id, created_at) VALUES (?, ?, 'AAAA', 0, 'singleDevice', 0, 'Key', 'cycleuni.com', 1)",
+    )
     .bind(id, userId)
     .run();
 const reg = (id: string) => ({
@@ -36,7 +37,7 @@ const verified = (newCounter = 5) =>
     verified: true,
     authenticationInfo: { newCounter, credentialBackedUp: true, credentialDeviceType: 'multiDevice' },
   } as never);
-const age = (id: string) => env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET auth_time = ? WHERE user_id = ?').bind(1, id).run();
+const age = (id: string) => d1.prepare('UPDATE auth_sessions SET auth_time = ? WHERE user_id = ?').bind(1, id).run();
 
 describe('passkey registration', () => {
   beforeEach(stubTurnstile);
@@ -123,7 +124,8 @@ describe('signing in with a passkey', () => {
     const res = await post('/auth/passkey/verify', { challenge_id: challengeId, response: assertion(`login-${a.id}`) });
     expect(res.status).toBe(200);
     expect(res.headers.get('set-cookie')).toContain('__Secure-ua_sid=');
-    const row = await env.UNIAUTH_DB.prepare('SELECT counter, last_used_at FROM passkeys WHERE id = ?')
+    const row = await d1
+      .prepare('SELECT counter, last_used_at FROM passkeys WHERE id = ?')
       .bind(`login-${a.id}`)
       .first<{ counter: number; last_used_at: number | null }>();
     expect(row?.counter).toBe(7);
@@ -140,7 +142,7 @@ describe('signing in with a passkey', () => {
     expect((await post('/auth/passkey/verify', { challenge_id: await fresh(), response: assertion(`bad-${a.id}`) })).status).toBe(401);
     vi.restoreAllMocks();
     verified();
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(a.id).run();
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(a.id).run();
     expect((await post('/auth/passkey/verify', { challenge_id: await fresh(), response: assertion(`bad-${a.id}`) })).status).toBe(403);
   });
 });
@@ -152,7 +154,7 @@ describe('passkey as the second step', () => {
   async function protectedAccount() {
     const a = await account();
     await addPasskey(a.id, `mfa-${a.id}`);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(a.id).run();
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(a.id).run();
     return a;
   }
 
@@ -191,7 +193,8 @@ describe('passkey as the second step', () => {
     expect(ok.status).toBe(200);
     const cookie = (ok.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
     expect(cookie).toContain('__Secure-ua_sid=');
-    const amr = await env.UNIAUTH_DB.prepare('SELECT amr FROM auth_sessions WHERE user_id = ? ORDER BY created_at DESC')
+    const amr = await d1
+      .prepare('SELECT amr FROM auth_sessions WHERE user_id = ? ORDER BY created_at DESC')
       .bind(a.id)
       .first<{ amr: string }>();
     expect(JSON.parse(amr?.amr ?? '[]')).toEqual(['pwd', 'passkey']);

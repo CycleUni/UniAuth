@@ -14,8 +14,18 @@ import { ssoRoutes } from './routes/sso';
 import { authorizeRoutes } from './routes/authorize';
 import { configRoutes } from './routes/config';
 import { relatedOrigins } from './services/wellknown';
+import { withDb } from './db';
 
 export const API_PREFIX = '/account/api';
+
+/** `c.executionCtx` throws when the request was made without one (`app.request` in tests). */
+function executionCtxOf(c: { readonly executionCtx: { waitUntil(p: Promise<unknown>): void } }) {
+  try {
+    return c.executionCtx;
+  } catch {
+    return undefined;
+  }
+}
 
 const api = new Hono<AppEnv>()
   .use('*', sameOriginGuard)
@@ -28,6 +38,8 @@ const api = new Hono<AppEnv>()
   .get('/health', (c) => c.json({ ok: true }));
 
 export const app = new Hono<AppEnv>()
+  // One database client per request (src/db/index.ts), closed after the response.
+  .use('*', (c, next) => withDb(executionCtxOf(c), next))
   .use('*', secureHeaders())
   .use('*', async (c, next) => {
     await next();

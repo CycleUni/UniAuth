@@ -1,33 +1,25 @@
 /**
- * Drizzle schema mirroring src/db/migrations (docs/01-schema.md). The migrations are hand-written SQL and stay the source of truth
- * for CHECKs, partial-index predicates and the standing_version triggers (0011); test/schema.test.ts fails if a column or an index
- * drifts from them. Same layout as UniCou's api/src/db/schema.ts.
+ * Drizzle schema mirroring src/db/migrations (Postgres, docs/01-schema.md). The migrations are hand-written SQL and stay the source of
+ * truth for CHECKs, partial-index predicates and the standing_version triggers; test/schema.test.ts fails if a column or an index drifts
+ * from them.
  *
- * Conventions kept from the raw-SQL code: times are epoch milliseconds in plain integers, and 0/1 flags stay numbers (no boolean
- * mode), so every row read through drizzle has the same values the D1 binding returned before.
+ * Conventions: times are epoch milliseconds in BIGINT (read as numbers), and 0/1 flags stay INTEGER numbers (no boolean mode).
  */
 import { sql } from 'drizzle-orm';
-import {
-  type AnySQLiteColumn,
-  foreignKey,
-  index,
-  integer,
-  primaryKey,
-  sqliteTable,
-  text,
-  unique,
-  uniqueIndex,
-} from 'drizzle-orm/sqlite-core';
+import { type AnyPgColumn, bigint, foreignKey, index, integer, pgTable, primaryKey, text, unique, uniqueIndex } from 'drizzle-orm/pg-core';
 
-export const users = sqliteTable(
+/** Epoch milliseconds (BIGINT read back as a JS number; every value is far below 2^53). */
+const ms = (name: string) => bigint(name, { mode: 'number' });
+
+export const users = pgTable(
   'users',
   {
     id: text('id').primaryKey(),
     email: text('email').notNull(),
-    emailVerifiedAt: integer('email_verified_at'),
+    emailVerifiedAt: ms('email_verified_at'),
     passwordHash: text('password_hash'),
     username: text('username'),
-    usernameChangedAt: integer('username_changed_at'),
+    usernameChangedAt: ms('username_changed_at'),
     displayName: text('display_name').notNull(),
     givenName: text('given_name'),
     familyName: text('family_name'),
@@ -37,16 +29,16 @@ export const users = sqliteTable(
     passkeyRequired: integer('passkey_required').notNull().default(0),
     isPlatformAdmin: integer('is_platform_admin').notNull().default(0),
     tokenVersion: integer('token_version').notNull().default(0),
-    activatedAt: integer('activated_at'),
-    inviteExpiresAt: integer('invite_expires_at'),
-    lastLoginAt: integer('last_login_at'),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
-    deletedAt: integer('deleted_at'),
+    activatedAt: ms('activated_at'),
+    inviteExpiresAt: ms('invite_expires_at'),
+    lastLoginAt: ms('last_login_at'),
+    createdAt: ms('created_at').notNull(),
+    updatedAt: ms('updated_at').notNull(),
+    deletedAt: ms('deleted_at'),
     locale: text('locale', { enum: ['zh-TW', 'zh-HK', 'en'] })
       .notNull()
       .default('zh-TW'),
-    schoolPromptedAt: integer('school_prompted_at'),
+    schoolPromptedAt: ms('school_prompted_at'),
     standingVersion: integer('standing_version').notNull().default(0),
   },
   (t) => [
@@ -62,58 +54,58 @@ export const users = sqliteTable(
   ],
 );
 
-export const userIdentities = sqliteTable(
+export const userIdentities = pgTable(
   'user_identities',
   {
     provider: text('provider', { enum: ['google', 'apple', 'sso'] }).notNull(),
     subject: text('subject').notNull(),
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
-    schoolId: text('school_id').references((): AnySQLiteColumn => schools.id),
+      .references((): AnyPgColumn => users.id),
+    schoolId: text('school_id').references((): AnyPgColumn => schools.id),
     email: text('email'),
     emailVerified: integer('email_verified').notNull().default(0),
-    createdAt: integer('created_at').notNull(),
-    lastUsedAt: integer('last_used_at'),
+    createdAt: ms('created_at').notNull(),
+    lastUsedAt: ms('last_used_at'),
   },
   (t) => [primaryKey({ columns: [t.provider, t.subject] }), uniqueIndex('ux_identity_user_provider').on(t.userId, t.provider)],
 );
 
-export const passkeys = sqliteTable(
+export const passkeys = pgTable(
   'passkeys',
   {
     id: text('id').primaryKey(),
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id, { onDelete: 'cascade' }),
+      .references((): AnyPgColumn => users.id, { onDelete: 'cascade' }),
     publicKey: text('public_key').notNull(),
-    counter: integer('counter').notNull().default(0),
+    counter: ms('counter').notNull().default(0),
     transports: text('transports'),
     deviceType: text('device_type').notNull(),
     backedUp: integer('backed_up').notNull().default(0),
     aaguid: text('aaguid'),
     name: text('name').notNull(),
     rpId: text('rp_id').notNull(),
-    createdAt: integer('created_at').notNull(),
-    lastUsedAt: integer('last_used_at'),
+    createdAt: ms('created_at').notNull(),
+    lastUsedAt: ms('last_used_at'),
   },
   (t) => [index('ix_passkeys_user').on(t.userId)],
 );
 
-export const userConsents = sqliteTable(
+export const userConsents = pgTable(
   'user_consents',
   {
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     document: text('document', { enum: ['cycleuni', 'unibooks', 'unicou'] }).notNull(),
     version: text('version').notNull(),
-    acceptedAt: integer('accepted_at').notNull(),
+    acceptedAt: ms('accepted_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.document, t.version] }), index('ix_consents_version').on(t.document, t.version)],
 );
 
-export const clients = sqliteTable('clients', {
+export const clients = pgTable('clients', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   redirectUris: text('redirect_uris').notNull().default('[]'),
@@ -122,49 +114,47 @@ export const clients = sqliteTable('clients', {
   appleAudiences: text('apple_audiences').notNull().default('[]'),
   consentDocument: text('consent_document', { enum: ['unibooks', 'unicou'] }).notNull(),
   isActive: integer('is_active').notNull().default(1),
-  createdAt: integer('created_at').notNull(),
+  createdAt: ms('created_at').notNull(),
 });
 
-export const userProducts = sqliteTable(
+export const userProducts = pgTable(
   'user_products',
   {
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     clientId: text('client_id')
       .notNull()
-      .references((): AnySQLiteColumn => clients.id),
-    firstSeenAt: integer('first_seen_at').notNull(),
-    lastSeenAt: integer('last_seen_at').notNull(),
+      .references((): AnyPgColumn => clients.id),
+    firstSeenAt: ms('first_seen_at').notNull(),
+    lastSeenAt: ms('last_seen_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.clientId] })],
 );
 
-export const authSessions = sqliteTable(
+export const authSessions = pgTable(
   'auth_sessions',
   {
     sidHash: text('sid_hash').primaryKey(),
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
-    authTime: integer('auth_time').notNull(),
+      .references((): AnyPgColumn => users.id),
+    authTime: ms('auth_time').notNull(),
     amr: text('amr').notNull().default('[]'),
     deviceLabel: text('device_label'),
     ipHash: text('ip_hash'),
     userAgent: text('user_agent'),
-    createdAt: integer('created_at').notNull(),
-    lastSeenAt: integer('last_seen_at').notNull(),
-    expiresAt: integer('expires_at').notNull(),
-    revokedAt: integer('revoked_at'),
+    createdAt: ms('created_at').notNull(),
+    lastSeenAt: ms('last_seen_at').notNull(),
+    expiresAt: ms('expires_at').notNull(),
+    revokedAt: ms('revoked_at'),
     schoolId: text('school_id'),
-    /** Always NULL since migration 0015 (docs/14 finding 3); the column stays only because rebuilding auth_sessions is not worth it. */
-    studentNo: text('student_no'),
     affiliation: text('affiliation'),
   },
   (t) => [index('ix_auth_sessions_user').on(t.userId)],
 );
 
-export const regions = sqliteTable('regions', {
+export const regions = pgTable('regions', {
   code: text('code').primaryKey(),
   name: text('name').notNull(),
   translations: text('translations').notNull().default('{}'),
@@ -172,12 +162,12 @@ export const regions = sqliteTable('regions', {
   isActive: integer('is_active').notNull().default(1),
 });
 
-export const cities = sqliteTable(
+export const cities = pgTable(
   'cities',
   {
     regionCode: text('region_code')
       .notNull()
-      .references((): AnySQLiteColumn => regions.code),
+      .references((): AnyPgColumn => regions.code),
     code: text('code').notNull(),
     name: text('name').notNull(),
     translations: text('translations').notNull().default('{}'),
@@ -186,13 +176,13 @@ export const cities = sqliteTable(
   (t) => [primaryKey({ columns: [t.regionCode, t.code] })],
 );
 
-export const schools = sqliteTable(
+export const schools = pgTable(
   'schools',
   {
     id: text('id').primaryKey(),
     regionCode: text('region_code')
       .notNull()
-      .references((): AnySQLiteColumn => regions.code),
+      .references((): AnyPgColumn => regions.code),
     code: text('code').notNull(),
     name: text('name').notNull(),
     translations: text('translations').notNull().default('{}'),
@@ -203,8 +193,8 @@ export const schools = sqliteTable(
     cityCode: text('city_code'),
     isActive: integer('is_active').notNull().default(1),
     version: integer('version').notNull().default(1),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: ms('created_at').notNull(),
+    updatedAt: ms('updated_at').notNull(),
   },
   (t) => [
     foreignKey({ columns: [t.regionCode, t.cityCode], foreignColumns: [cities.regionCode, cities.code] }),
@@ -213,17 +203,17 @@ export const schools = sqliteTable(
   ],
 );
 
-export const schoolDomains = sqliteTable('school_domains', {
+export const schoolDomains = pgTable('school_domains', {
   domain: text('domain').primaryKey(),
   schoolId: text('school_id')
     .notNull()
-    .references((): AnySQLiteColumn => schools.id, { onDelete: 'cascade' }),
+    .references((): AnyPgColumn => schools.id, { onDelete: 'cascade' }),
 });
 
-export const schoolSso = sqliteTable('school_sso', {
+export const schoolSso = pgTable('school_sso', {
   schoolId: text('school_id')
     .primaryKey()
-    .references((): AnySQLiteColumn => schools.id),
+    .references((): AnyPgColumn => schools.id),
   enabled: integer('enabled').notNull().default(0),
   buttonLabel: text('button_label'),
   issuer: text('issuer'),
@@ -236,15 +226,15 @@ export const schoolSso = sqliteTable('school_sso', {
   scopes: text('scopes').notNull().default('openid email profile'),
   claimsJson: text('claims_json').notNull().default('{}'),
   emailDomainsJson: text('email_domains_json').notNull().default('[]'),
-  updatedAt: integer('updated_at').notNull(),
+  updatedAt: ms('updated_at').notNull(),
   updatedBy: text('updated_by'),
 });
 
-export const auditEvents = sqliteTable(
+export const auditEvents = pgTable(
   'audit_events',
   {
     id: text('id').primaryKey(),
-    at: integer('at').notNull(),
+    at: ms('at').notNull(),
     actorId: text('actor_id'),
     actorKind: text('actor_kind', { enum: ['user', 'admin', 'system', 'client'] }).notNull(),
     clientId: text('client_id'),
@@ -256,123 +246,123 @@ export const auditEvents = sqliteTable(
   (t) => [index('ix_audit_at').on(t.at), index('ix_audit_target').on(t.targetId, t.at), index('ix_audit_actor').on(t.actorId, t.at)],
 );
 
-export const mailSent = sqliteTable('mail_sent', {
+export const mailSent = pgTable('mail_sent', {
   messageId: text('message_id').primaryKey(),
-  sentAt: integer('sent_at').notNull(),
+  sentAt: ms('sent_at').notNull(),
 });
 
-export const platformSettings = sqliteTable('platform_settings', {
+export const platformSettings = pgTable('platform_settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
-  updatedAt: integer('updated_at').notNull(),
+  updatedAt: ms('updated_at').notNull(),
   updatedBy: text('updated_by'),
 });
 
-export const mergeRequests = sqliteTable(
+export const mergeRequests = pgTable(
   'merge_requests',
   {
     id: text('id').primaryKey(),
     fromUserId: text('from_user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     toUserId: text('to_user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     status: text('status', { enum: ['pending', 'done', 'failed'] }).notNull(),
     products: text('products').notNull().default('[]'),
     reason: text('reason'),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: ms('created_at').notNull(),
+    updatedAt: ms('updated_at').notNull(),
   },
   (t) => [index('ix_merge_to').on(t.toUserId, t.status), index('ix_merge_from').on(t.fromUserId, t.status)],
 );
 
-export const termsVersions = sqliteTable(
+export const termsVersions = pgTable(
   'terms_versions',
   {
     document: text('document', { enum: ['cycleuni', 'unibooks', 'unicou'] }).notNull(),
     version: text('version').notNull(),
     note: text('note'),
     publishedBy: text('published_by'),
-    publishedAt: integer('published_at').notNull(),
+    publishedAt: ms('published_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.document, t.version] })],
 );
 
-export const eventOutbox = sqliteTable(
+export const eventOutbox = pgTable(
   'event_outbox',
   {
     id: text('id').notNull(),
     product: text('product', { enum: ['unibooks', 'unicou'] }).notNull(),
     payload: text('payload').notNull(),
     attempts: integer('attempts').notNull().default(1),
-    createdAt: integer('created_at').notNull(),
+    createdAt: ms('created_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.id, t.product] })],
 );
 
-export const oneTimeTokens = sqliteTable(
+export const oneTimeTokens = pgTable(
   'one_time_tokens',
   {
     id: text('id').primaryKey(),
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     purpose: text('purpose', { enum: ['verify_email', 'reset_password', 'email_change', 'activate_invite', 'school_email'] }).notNull(),
     tokenHash: text('token_hash').notNull(),
     payload: text('payload'),
-    expiresAt: integer('expires_at').notNull(),
-    consumedAt: integer('consumed_at'),
-    createdAt: integer('created_at').notNull(),
+    expiresAt: ms('expires_at').notNull(),
+    consumedAt: ms('consumed_at'),
+    createdAt: ms('created_at').notNull(),
   },
   (t) => [index('ix_ott_user_purpose').on(t.userId, t.purpose), unique().on(t.tokenHash)],
 );
 
-export const userSchools = sqliteTable(
+export const userSchools = pgTable(
   'user_schools',
   {
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     regionCode: text('region_code')
       .notNull()
-      .references((): AnySQLiteColumn => regions.code),
+      .references((): AnyPgColumn => regions.code),
     schoolId: text('school_id')
       .notNull()
-      .references((): AnySQLiteColumn => schools.id),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+      .references((): AnyPgColumn => schools.id),
+    createdAt: ms('created_at').notNull(),
+    updatedAt: ms('updated_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.regionCode] })],
 );
 
-export const schoolVerifications = sqliteTable(
+export const schoolVerifications = pgTable(
   'school_verifications',
   {
     id: text('id').primaryKey(),
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     regionCode: text('region_code')
       .notNull()
-      .references((): AnySQLiteColumn => regions.code),
+      .references((): AnyPgColumn => regions.code),
     schoolId: text('school_id')
       .notNull()
-      .references((): AnySQLiteColumn => schools.id),
+      .references((): AnyPgColumn => schools.id),
     eduEmail: text('edu_email'),
     method: text('method', { enum: ['email', 'google', 'staff', 'student_id'] }).notNull(),
     studentNumber: text('student_number'),
     isManual: integer('is_manual').notNull().default(0),
-    verifiedAt: integer('verified_at').notNull(),
-    lastReverifiedAt: integer('last_reverified_at'),
-    expiresAt: integer('expires_at'),
-    expiryRemindedFor: integer('expiry_reminded_for'),
+    verifiedAt: ms('verified_at').notNull(),
+    lastReverifiedAt: ms('last_reverified_at'),
+    expiresAt: ms('expires_at'),
+    expiryRemindedFor: ms('expiry_reminded_for'),
     isActive: integer('is_active').notNull().default(1),
-    revokedAt: integer('revoked_at'),
+    revokedAt: ms('revoked_at'),
     revokedBy: text('revoked_by'),
     revokedReason: text('revoked_reason'),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: ms('created_at').notNull(),
+    updatedAt: ms('updated_at').notNull(),
   },
   (t) => [
     index('ix_school_verifications_expiry')
@@ -384,19 +374,19 @@ export const schoolVerifications = sqliteTable(
   ],
 );
 
-export const studentIdRequests = sqliteTable(
+export const studentIdRequests = pgTable(
   'student_id_requests',
   {
     id: text('id').primaryKey(),
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     regionCode: text('region_code')
       .notNull()
-      .references((): AnySQLiteColumn => regions.code),
+      .references((): AnyPgColumn => regions.code),
     schoolId: text('school_id')
       .notNull()
-      .references((): AnySQLiteColumn => schools.id),
+      .references((): AnyPgColumn => schools.id),
     studentNumber: text('student_number').notNull(),
     imageKey: text('image_key'),
     status: text('status', { enum: ['pending', 'approved', 'rejected', 'cancelled'] })
@@ -404,9 +394,9 @@ export const studentIdRequests = sqliteTable(
       .default('pending'),
     rejectReason: text('reject_reason').notNull().default(''),
     reviewedBy: text('reviewed_by'),
-    reviewedAt: integer('reviewed_at'),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    reviewedAt: ms('reviewed_at'),
+    createdAt: ms('created_at').notNull(),
+    updatedAt: ms('updated_at').notNull(),
   },
   (t) => [
     uniqueIndex('ux_student_id_one_approved')
@@ -420,42 +410,42 @@ export const studentIdRequests = sqliteTable(
   ],
 );
 
-export const staffRoles = sqliteTable(
+export const staffRoles = pgTable(
   'staff_roles',
   {
     id: text('id').primaryKey(),
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     role: text('role').notNull(),
     scopeType: text('scope_type', { enum: ['global', 'region', 'school'] }).notNull(),
     scopeValue: text('scope_value').notNull().default(''),
     grantedBy: text('granted_by'),
-    createdAt: integer('created_at').notNull(),
+    createdAt: ms('created_at').notNull(),
   },
   (t) => [index('ix_staff_roles_role').on(t.role), unique().on(t.userId, t.role, t.scopeType, t.scopeValue)],
 );
 
-export const accountSanctions = sqliteTable(
+export const accountSanctions = pgTable(
   'account_sanctions',
   {
     id: text('id').primaryKey(),
     userId: text('user_id')
       .notNull()
-      .references((): AnySQLiteColumn => users.id),
+      .references((): AnyPgColumn => users.id),
     kind: text('kind', { enum: ['security_lock', 'ban', 'suspension'] }).notNull(),
     reasonCode: text('reason_code').notNull(),
     publicNote: text('public_note'),
     internalNote: text('internal_note'),
     appealUrl: text('appeal_url'),
-    startsAt: integer('starts_at').notNull(),
-    expiresAt: integer('expires_at'),
+    startsAt: ms('starts_at').notNull(),
+    expiresAt: ms('expires_at'),
     createdBy: text('created_by'),
-    liftedAt: integer('lifted_at'),
+    liftedAt: ms('lifted_at'),
     liftedBy: text('lifted_by'),
     liftReason: text('lift_reason'),
-    createdAt: integer('created_at').notNull(),
-    reviewedAt: integer('reviewed_at'),
+    createdAt: ms('created_at').notNull(),
+    reviewedAt: ms('reviewed_at'),
   },
   (t) => [
     index('ix_sanctions_expiry')

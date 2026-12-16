@@ -1,14 +1,15 @@
 /** Platform administration (docs/02-rpc-api.md §6.4). Never returns password hashes, token hashes or sealed secrets. */
-import { and, count, desc, eq, gt, inArray, isNull, like as likeOp, lt, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, ilike, lt, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   auditEvents,
   authSessions,
   clients,
   createDb,
-  maybeRow,
+  firstRow,
   passkeys,
   platformSettings,
+  runBatch,
   termsVersions,
   userConsents,
   userIdentities,
@@ -24,8 +25,8 @@ import { currentVersion, DOCUMENTS } from './consents';
 import { publishEvent } from './events';
 
 const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
-/** `column LIKE 'prefix%' ESCAPE '\'`, the prefix escaped. */
-const startsWith = (column: AnyColumn, prefix: string): SQL => sql`${likeOp(column, `${like(prefix)}%`)} ESCAPE '\\'`;
+/** `column ILIKE 'prefix%' ESCAPE '\'`, the prefix escaped (case-insensitive, as the D1 LIKE was for ASCII). */
+const startsWith = (column: AnyColumn, prefix: string): SQL => sql`${ilike(column, `${like(prefix)}%`)} ESCAPE '\\'`;
 
 export async function searchUsers(env: Env, q: string, limit = 50) {
   const term = q.trim();
@@ -67,7 +68,7 @@ export async function searchUsers(env: Env, q: string, limit = 50) {
 
 export async function getUserDetail(env: Env, id: string) {
   const db = createDb(env.UNIAUTH_DB);
-  const [account, identities, keys, products, consents, sessions, events] = await db.batch([
+  const [account, identities, keys, products, consents, sessions, events] = await runBatch(db, [
     db
       .select({
         id: users.id,
@@ -90,7 +91,7 @@ export async function getUserDetail(env: Env, id: string) {
         created_at: users.createdAt,
         updated_at: users.updatedAt,
         deleted_at: users.deletedAt,
-        has_password: sql<number>`${users.passwordHash} IS NOT NULL`,
+        has_password: sql<number>`(${users.passwordHash} IS NOT NULL)::int`,
       })
       .from(users)
       .where(eq(users.id, id)),
@@ -207,7 +208,7 @@ export async function listClients(env: Env) {
 
 export async function patchClient(env: Env, adminId: string, id: string, patch: z.infer<typeof clientPatch>) {
   const db = createDb(env.UNIAUTH_DB);
-  const row = maybeRow(await db.select().from(clients).where(eq(clients.id, id)).get());
+  const row = await db.select().from(clients).where(eq(clients.id, id)).then(firstRow);
   if (!row) throw new AppError('common.errNotFound');
   const next = {
     redirectUris: JSON.stringify(patch.redirectUris ?? JSON.parse(row.redirectUris)),
@@ -216,7 +217,7 @@ export async function patchClient(env: Env, adminId: string, id: string, patch: 
     appleAudiences: JSON.stringify(patch.appleAudiences ?? JSON.parse(row.appleAudiences)),
     isActive: patch.isActive === undefined ? row.isActive : patch.isActive ? 1 : 0,
   };
-  const updated = await db.update(clients).set(next).where(eq(clients.id, id)).returning().get();
+  const updated = await db.update(clients).set(next).where(eq(clients.id, id)).returning().then(firstRow);
   await audit(env, {
     actorId: adminId,
     actorKind: 'admin',
@@ -224,6 +225,7 @@ export async function patchClient(env: Env, adminId: string, id: string, patch: 
     targetId: id,
     detail: { fields: Object.keys(patch) },
   });
+  if (!updated) throw new AppError('common.errNotFound');
   return toClient(updated);
 }
 
@@ -291,7 +293,7 @@ export async function putSetting(env: Env, adminId: string, key: string, value: 
   const rule = SETTINGS[key];
   if (!rule) throw new AppError('common.errNotFound');
   if (!rule.safeParse(value).success) throw new AppError('common.errValidation', { value: 'invalid' });
-  await settingStatement(env, key, value, now(), adminId).run();
+  await settingStatement(env, key, value, now(), adminId);
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.setting_changed', detail: { key, value } });
 }
 
@@ -331,7 +333,7 @@ export async function listTerms(env: Env) {
       .select({ version: t.version, note: t.note, published_by: t.publishedBy, published_at: t.publishedAt })
       .from(t)
       .where(eq(t.document, document))
-      .orderBy(desc(t.publishedAt), desc(sql`rowid`));
+      .orderBy(desc(t.publishedAt), desc(t.version));
     out.push({
       document,
       current,
@@ -348,16 +350,14 @@ export async function publishTerms(env: Env, adminId: string, name: string, inpu
   const document = DOCUMENTS.find((d) => d === name);
   if (!document) throw new AppError('common.errNotFound');
   const db = createDb(env.UNIAUTH_DB);
-  const exists = maybeRow(
-    await db
-      .select({ ok: sql`1` })
-      .from(termsVersions)
-      .where(and(eq(termsVersions.document, document), eq(termsVersions.version, input.version)))
-      .get(),
-  );
+  const exists = await db
+    .select({ ok: sql`1` })
+    .from(termsVersions)
+    .where(and(eq(termsVersions.document, document), eq(termsVersions.version, input.version)))
+    .then(firstRow);
   if (exists) throw new AppError('common.errConflict', { version: 'exists' });
   const at = now();
-  await db.batch([
+  await runBatch(db, [
     db.insert(termsVersions).values({ document, version: input.version, note: input.note ?? null, publishedBy: adminId, publishedAt: at }),
     settingStatement(env, `terms.${document}`, input.version, at, adminId),
   ]);

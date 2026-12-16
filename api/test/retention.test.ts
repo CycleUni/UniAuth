@@ -4,6 +4,7 @@ import { DAY } from '../src/lib/time';
 import { importSchools } from '../src/services/schools';
 import { approveStudentIdRequest, schoolHousekeeping } from '../src/services/school-review';
 import { books, call, login, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const AT = Date.UTC(2027, 5, 1);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -29,10 +30,11 @@ interface V {
 async function verification(v: V) {
   const id = await seedUser({ email: `rt${++n}@example.com` });
   const email = v.method === 'student_id' ? null : `rt${n}@rt-u.edu.tw`;
-  await env.UNIAUTH_DB.prepare(
-    `INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, verified_at, expires_at, is_active, revoked_at, revoked_reason, created_at, updated_at)
+  await d1
+    .prepare(
+      `INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, verified_at, expires_at, is_active, revoked_at, revoked_reason, created_at, updated_at)
      VALUES (?, ?, 'TW', 'TW-RTU', ?, ?, ?, 1, ?, ?, ?, ?, 1, ?)`,
-  )
+    )
     .bind(
       `rv-${id}`,
       id,
@@ -49,17 +51,17 @@ async function verification(v: V) {
   return { id, vid: `rv-${id}`, email };
 }
 async function approved(userId: string, number: string, reviewedAgo: number) {
-  await env.UNIAUTH_DB.prepare(
-    "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, reviewed_at, created_at, updated_at) VALUES (?, ?, 'TW', 'TW-RTU', ?, 'approved', ?, 1, ?)",
-  )
+  await d1
+    .prepare(
+      "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, reviewed_at, created_at, updated_at) VALUES (?, ?, 'TW', 'TW-RTU', ?, 'approved', ?, 1, ?)",
+    )
     .bind(`rq-${userId}`, userId, number, AT - reviewedAgo, AT - reviewedAgo)
     .run();
   return `rq-${userId}`;
 }
 const vrow = (vid: string) =>
-  env.UNIAUTH_DB.prepare(
-    'SELECT edu_email, student_number, revoked_reason, is_active, method, verified_at FROM school_verifications WHERE id = ?',
-  )
+  d1
+    .prepare('SELECT edu_email, student_number, revoked_reason, is_active, method, verified_at FROM school_verifications WHERE id = ?')
     .bind(vid)
     .first<{
       edu_email: string | null;
@@ -70,11 +72,8 @@ const vrow = (vid: string) =>
       verified_at: number;
     }>();
 const number = async (rid: string) =>
-  (
-    await env.UNIAUTH_DB.prepare('SELECT student_number FROM student_id_requests WHERE id = ?')
-      .bind(rid)
-      .first<{ student_number: string }>()
-  )?.student_number;
+  (await d1.prepare('SELECT student_number FROM student_id_requests WHERE id = ?').bind(rid).first<{ student_number: string }>())
+    ?.student_number;
 
 describe('retention of personal data on inactive verifications (90 days)', () => {
   it('clears the campus address, number and reason after 90 days inactive, and only then', async () => {
@@ -98,9 +97,10 @@ describe('retention of personal data on inactive verifications (90 days)', () =>
     expect(await vrow(unboundOld.vid)).toMatchObject({ method: 'email', is_active: 0, verified_at: 1 });
     // the address is free again
     await expect(
-      env.UNIAUTH_DB.prepare(
-        "INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, verified_at, created_at, updated_at) VALUES ('rv-reuse', ?, 'HK', 'TW-RTU', ?, 'email', 1, 1, 1)",
-      )
+      d1
+        .prepare(
+          "INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, verified_at, created_at, updated_at) VALUES ('rv-reuse', ?, 'HK', 'TW-RTU', ?, 'email', 1, 1, 1)",
+        )
         .bind(live.id, unboundOld.email)
         .run(),
     ).resolves.toBeDefined();
@@ -136,9 +136,10 @@ describe('retention of personal data on inactive verifications (90 days)', () =>
     const newSup = await approved(sup2.id, 'RT-SUP-NEW', 20 * DAY);
     // rejected and cancelled requests are on their own (365-day) clock
     const rej = await seedUser({ email: `rt-rej@example.com` });
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, created_at, updated_at) VALUES ('rq-rej', ?, 'TW', 'TW-RTU', 'RT-REJ1', 'rejected', 1, ?)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, created_at, updated_at) VALUES ('rq-rej', ?, 'TW', 'TW-RTU', 'RT-REJ1', 'rejected', 1, ?)",
+      )
       .bind(rej, AT - 200 * DAY)
       .run();
 
@@ -155,9 +156,10 @@ describe('retention of personal data on inactive verifications (90 days)', () =>
     expect((await vrow(live.vid))?.student_number).toBe('RT-LIVE1');
     // the number can be used again for a new approval (the unique index no longer holds it)
     await expect(
-      env.UNIAUTH_DB.prepare(
-        "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, created_at, updated_at) VALUES ('rq-again', ?, 'TW', 'TW-RTU', 'RT-DEAD1', 'approved', 1, 1)",
-      )
+      d1
+        .prepare(
+          "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, created_at, updated_at) VALUES ('rq-again', ?, 'TW', 'TW-RTU', 'RT-DEAD1', 'approved', 1, 1)",
+        )
         .bind(rej)
         .run(),
     ).resolves.toBeDefined();
@@ -180,7 +182,7 @@ describe('renewing by student ID with the same number', () => {
     };
     const first = await file();
     await approveStudentIdRequest(env, 'adm', first, null);
-    await env.UNIAUTH_DB.prepare('UPDATE school_verifications SET expires_at = 5 WHERE user_id = ?').bind(id).run(); // lapsed
+    await d1.prepare('UPDATE school_verifications SET expires_at = 5 WHERE user_id = ?').bind(id).run(); // lapsed
     const second = await file();
     await approveStudentIdRequest(env, 'adm', second, null);
     expect(await number(first)).toBe(`cleared:${first}`);
@@ -207,7 +209,7 @@ describe('account deletion removes the student number (verification and requests
   it('leaves no row and no object behind', async () => {
     const email = 'rt-del@example.com';
     const id = await seedUser({ email, password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     const sub = await books().submitStudentIdVerification({
       userId: id,
       schoolId: 'TW-RTU',
@@ -216,14 +218,16 @@ describe('account deletion removes the student number (verification and requests
       image: PNG,
     });
     expect(sub.ok).toBe(true);
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO school_verifications (id, user_id, region_code, school_id, method, student_number, verified_at, expires_at, created_at, updated_at) VALUES ('rv-del', ?, 'TW', 'TW-RTU', 'student_id', 'RT-DEL01', 1, ?, 1, 1)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO school_verifications (id, user_id, region_code, school_id, method, student_number, verified_at, expires_at, created_at, updated_at) VALUES ('rv-del', ?, 'TW', 'TW-RTU', 'student_id', 'RT-DEL01', 1, ?, 1, 1)",
+      )
       .bind(id, AT + 365 * DAY)
       .run();
     await approved(id, 'RT-DEL01', 5 * DAY);
     const key = (
-      await env.UNIAUTH_DB.prepare('SELECT image_key FROM student_id_requests WHERE user_id = ? AND status = ?')
+      await d1
+        .prepare('SELECT image_key FROM student_id_requests WHERE user_id = ? AND status = ?')
         .bind(id, 'pending')
         .first<{ image_key: string }>()
     )?.image_key;
@@ -231,10 +235,11 @@ describe('account deletion removes the student number (verification and requests
 
     const cookie = await login(email, 'right-password');
     expect((await call('DELETE', '/me', undefined, cookie)).status).toBe(204);
-    const left = await env.UNIAUTH_DB.prepare(
-      `SELECT (SELECT COUNT(*) FROM school_verifications WHERE user_id = ?1) + (SELECT COUNT(*) FROM student_id_requests WHERE user_id = ?1)
+    const left = await d1
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM school_verifications WHERE user_id = ?1) + (SELECT COUNT(*) FROM student_id_requests WHERE user_id = ?1)
          + (SELECT COUNT(*) FROM student_id_requests WHERE student_number LIKE 'RT-DEL0%') + (SELECT COUNT(*) FROM school_verifications WHERE student_number LIKE 'RT-DEL0%') AS n`,
-    )
+      )
       .bind(id)
       .first<{ n: number }>();
     expect(left?.n).toBe(0);

@@ -1,5 +1,5 @@
 import { eq, like, sql } from 'drizzle-orm';
-import { createDb, platformSettings, userConsents } from '../db';
+import { createDb, firstRow, platformSettings, userConsents } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
@@ -21,7 +21,7 @@ export async function currentVersion(env: Env, document: ConsentDocument): Promi
     .select({ value: platformSettings.value })
     .from(platformSettings)
     .where(eq(platformSettings.key, `terms.${document}`))
-    .get();
+    .then(firstRow);
   return row?.value ?? '0';
 }
 
@@ -35,7 +35,7 @@ export function missingConsentsStatement(env: Env, userId: string, clientDocumen
   return createDb(env.UNIAUTH_DB)
     .select({
       ord: sql<number>`d.ord`,
-      accepted: sql<number>`EXISTS (SELECT 1 FROM ${c} WHERE ${c.userId} = ${userId} AND ${c.document} = d.document AND ${c.version} = COALESCE(${s.value}, '0'))`,
+      accepted: sql<number>`(EXISTS (SELECT 1 FROM ${c} WHERE ${c.userId} = ${userId} AND ${c.document} = d.document AND ${c.version} = COALESCE(${s.value}, '0')))::int`,
     })
     .from(sql`(SELECT 0 AS ord, ${'cycleuni'} AS document UNION ALL SELECT 1, ${clientDocument}) d`)
     .leftJoin(s, sql`${s.key} = 'terms.' || d.document`)
@@ -60,5 +60,5 @@ export async function missingConsents(env: Env, userId: string, clientDocument: 
 /** Accepting a version that is not the current one fails (the documents changed while they were open). */
 export async function acceptConsent(env: Env, userId: string, document: ConsentDocument, version: string): Promise<void> {
   if (version !== (await currentVersion(env, document))) throw new AppError('common.errConflict', { version: 'outdated' });
-  await createDb(env.UNIAUTH_DB).insert(userConsents).values({ userId, document, version, acceptedAt: now() }).onConflictDoNothing().run();
+  await createDb(env.UNIAUTH_DB).insert(userConsents).values({ userId, document, version, acceptedAt: now() }).onConflictDoNothing();
 }

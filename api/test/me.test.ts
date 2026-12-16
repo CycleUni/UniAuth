@@ -17,17 +17,19 @@ import {
 } from './helpers';
 import { app } from '../src/app';
 import { API } from './helpers';
+import { d1 } from './pg';
 
 const PW = 'right-password';
 let n = 0;
 async function account(over: { password?: string | null } = {}) {
   const email = `me${++n}@example.com`;
   const id = await seedUser({ email, ...(over.password === null ? {} : { password: over.password ?? PW }) });
-  await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+  await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
   return { id, email, cookie: over.password === null ? '' : await login(email, over.password ?? PW) };
 }
 const age = (id: string) =>
-  env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET auth_time = ? WHERE user_id = ?')
+  d1
+    .prepare('UPDATE auth_sessions SET auth_time = ? WHERE user_id = ?')
     .bind(Date.now() - 3_600_000, id)
     .run();
 
@@ -75,7 +77,7 @@ describe('account center', () => {
       error: { code: 'users.errUsernameReserved' },
     });
     expect((await call('PUT', '/me/username', { username: 'no spaces' }, b.cookie)).status).toBe(400);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET username_changed_at = 1 WHERE id = ?').bind(a.id).run();
+    await d1.prepare('UPDATE users SET username_changed_at = 1 WHERE id = ?').bind(a.id).run();
     expect((await call('PUT', '/me/username', { username: 'ann_02' }, a.cookie)).status).toBe(200);
   });
 
@@ -101,9 +103,7 @@ describe('account center', () => {
     expect((await call('GET', '/me', undefined, a.cookie)).status).toBe(200);
     expect((await call('GET', '/me', undefined, other)).status).toBe(401);
     expect((await login(a.email, 'brand-new-pass')).length).toBeGreaterThan(0);
-    expect(
-      (await env.UNIAUTH_DB.prepare('SELECT token_version AS v FROM users WHERE id = ?').bind(a.id).first<{ v: number }>())?.v,
-    ).toBeGreaterThan(0);
+    expect((await d1.prepare('SELECT token_version AS v FROM users WHERE id = ?').bind(a.id).first<{ v: number }>())?.v).toBeGreaterThan(0);
   });
 
   it('counts wrong current passwords toward the sign-in lockout', async () => {
@@ -170,15 +170,15 @@ describe('account center', () => {
 
   it('lists products and consents', async () => {
     const a = await account();
-    await env.UNIAUTH_DB.prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 2)")
+    await d1
+      .prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 2)")
       .bind(a.id)
       .run();
     expect(await (await call('GET', '/me/products', undefined, a.cookie)).json()).toMatchObject({
       products: [{ clientId: 'unibooks', firstSeenAt: 1, lastSeenAt: 2 }],
     });
-    const version = (
-      await env.UNIAUTH_DB.prepare("SELECT value FROM platform_settings WHERE key = 'terms.cycleuni'").first<{ value: string }>()
-    )?.value;
+    const version = (await d1.prepare("SELECT value FROM platform_settings WHERE key = 'terms.cycleuni'").first<{ value: string }>())
+      ?.value;
     expect((await call('POST', '/me/consents', { document: 'cycleuni', version: 'old' }, a.cookie)).status).toBe(409);
     expect((await call('POST', '/me/consents', { document: 'cycleuni', version }, a.cookie)).status).toBe(204);
     expect(await (await call('GET', '/me/consents', undefined, a.cookie)).json()).toMatchObject({
@@ -188,7 +188,8 @@ describe('account center', () => {
 
   it('deletes the account: needs a recent sign-in, releases the address, ends sessions, tells the products', async () => {
     const a = await account();
-    await env.UNIAUTH_DB.prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unicou', 1, 2)")
+    await d1
+      .prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unicou', 1, 2)")
       .bind(a.id)
       .run();
     const sent: unknown[] = [];
@@ -196,7 +197,7 @@ describe('account center', () => {
       sent.push(m);
       return Promise.resolve(undefined as never);
     });
-    await env.UNIAUTH_DB.prepare("UPDATE users SET lock_reason = 'leftover text' WHERE id = ?").bind(a.id).run();
+    await d1.prepare("UPDATE users SET lock_reason = 'leftover text' WHERE id = ?").bind(a.id).run();
     await age(a.id);
     expect((await call('DELETE', '/me', undefined, a.cookie)).status).toBe(401);
     await call('POST', '/me/reauth', { type: 'password', password: PW }, a.cookie);
@@ -204,15 +205,14 @@ describe('account center', () => {
     expect(sent).toMatchObject([{ type: 'account.deleted', userId: a.id }]);
     expect((await call('GET', '/me', undefined, a.cookie)).status).toBe(401);
     expect((await post('/auth/login', { email: a.email, password: PW, turnstile: 'ok' })).status).toBe(401);
-    const row = await env.UNIAUTH_DB.prepare('SELECT deleted_at, password_hash, email FROM users WHERE id = ?')
+    const row = await d1
+      .prepare('SELECT deleted_at, password_hash, email FROM users WHERE id = ?')
       .bind(a.id)
       .first<{ deleted_at: number | null; password_hash: string | null; email: string }>();
     expect(row?.deleted_at).not.toBeNull();
     expect(row?.password_hash).toBeNull();
     expect(row?.email).not.toBe(a.email);
-    expect(
-      (await env.UNIAUTH_DB.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(a.id).first<{ r: string | null }>())?.r,
-    ).toBeNull();
+    expect((await d1.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(a.id).first<{ r: string | null }>())?.r).toBeNull();
     await seedUser({ email: a.email }); // the address is free again
   });
 
@@ -222,29 +222,31 @@ describe('account center', () => {
     for (const who of [a, other]) {
       await acceptAll(who.cookie, ['cycleuni', 'unibooks']);
       for (const client of ['unibooks', 'unicou']) {
-        await env.UNIAUTH_DB.prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
+        await d1
+          .prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
           .bind(who.id, client)
           .run();
       }
     }
     // Two more sessions of the person: one revoked, one from a school sign-in (carries the school and a hashed IP).
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO auth_sessions (sid_hash, user_id, auth_time, amr, ip_hash, user_agent, created_at, last_seen_at, expires_at, revoked_at, school_id, affiliation) VALUES ('sid-old', ?1, 1, '[]', 'iphash', 'UA', 1, 1, 9999999999999, 5, NULL, NULL), ('sid-school', ?1, 1, '[\"sso\"]', 'iphash', 'UA', 1, 1, 9999999999999, NULL, 'TW-X', 'student')",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO auth_sessions (sid_hash, user_id, auth_time, amr, ip_hash, user_agent, created_at, last_seen_at, expires_at, revoked_at, school_id, affiliation) VALUES ('sid-old', ?1, 1, '[]', 'iphash', 'UA', 1, 1, 9999999999999, 5, NULL, NULL), ('sid-school', ?1, 1, '[\"sso\"]', 'iphash', 'UA', 1, 1, 9999999999999, NULL, 'TW-X', 'student')",
+      )
       .bind(a.id)
       .run();
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, created_at) VALUES ('san-del-1', ?, 'ban', 'abuse', 'shown to person', 'staff only', 'https://example.com/appeal', 1, 1)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, appeal_url, starts_at, created_at) VALUES ('san-del-1', ?, 'ban', 'abuse', 'shown to person', 'staff only', 'https://example.com/appeal', 1, 1)",
+      )
       .bind(a.id)
       .run();
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO audit_events (id, at, actor_id, actor_kind, action) VALUES ('aud-del-1', 1, ?, 'user', 'auth.login')",
-    )
+    await d1
+      .prepare("INSERT INTO audit_events (id, at, actor_id, actor_kind, action) VALUES ('aud-del-1', 1, ?, 'user', 'auth.login')")
       .bind(a.id)
       .run();
     const count = async (table: string, who: string) =>
-      (await env.UNIAUTH_DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).bind(who).first<{ n: number }>())?.n;
+      (await d1.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).bind(who).first<{ n: number }>())?.n;
     expect(await count('auth_sessions', a.id)).toBe(3);
     expect(await count('user_consents', a.id)).toBeGreaterThan(0);
 
@@ -257,9 +259,11 @@ describe('account center', () => {
     expect(await count('user_products', a.id)).toBe(0);
     expect(await count('account_sanctions', a.id)).toBe(1); // safety: kept
     // free text gone, the rest kept, the open ban closed by the deletion
-    const san = await env.UNIAUTH_DB.prepare(
-      "SELECT kind, reason_code, public_note, internal_note, appeal_url, starts_at, lifted_at, lift_reason FROM account_sanctions WHERE id = 'san-del-1'",
-    ).first();
+    const san = await d1
+      .prepare(
+        "SELECT kind, reason_code, public_note, internal_note, appeal_url, starts_at, lifted_at, lift_reason FROM account_sanctions WHERE id = 'san-del-1'",
+      )
+      .first();
     expect(san).toMatchObject({
       kind: 'ban',
       reason_code: 'abuse',
@@ -272,17 +276,19 @@ describe('account center', () => {
     expect(san?.lifted_at).toBeGreaterThan(1);
     expect(
       (
-        await env.UNIAUTH_DB.prepare('SELECT last_login_at, deleted_at FROM users WHERE id = ?')
+        await d1
+          .prepare('SELECT last_login_at, deleted_at FROM users WHERE id = ?')
           .bind(a.id)
           .first<{ last_login_at: number | null; deleted_at: number }>()
       )?.last_login_at,
     ).not.toBeNull();
-    expect(
-      (await env.UNIAUTH_DB.prepare("SELECT actor_id FROM audit_events WHERE id = 'aud-del-1'").first<{ actor_id: string }>())?.actor_id,
-    ).toBe(a.id);
+    expect((await d1.prepare("SELECT actor_id FROM audit_events WHERE id = 'aud-del-1'").first<{ actor_id: string }>())?.actor_id).toBe(
+      a.id,
+    );
     expect(
       (
-        await env.UNIAUTH_DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE actor_id = ? AND action = 'account.deleted'")
+        await d1
+          .prepare("SELECT COUNT(*) AS n FROM audit_events WHERE actor_id = ? AND action = 'account.deleted'")
           .bind(a.id)
           .first<{ n: number }>()
       )?.n,
@@ -295,7 +301,7 @@ describe('account center', () => {
     expect(events.books).toMatchObject([{ type: 'account.deleted', userId: a.id }]);
     expect(events.cou).toMatchObject([{ type: 'account.deleted', userId: a.id }]);
     expect(
-      (await env.UNIAUTH_DB.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(a.id).first<{ deleted_at: number }>())?.deleted_at,
+      (await d1.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(a.id).first<{ deleted_at: number }>())?.deleted_at,
     ).not.toBeNull();
   });
 });

@@ -1,15 +1,14 @@
-import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
+import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
-
-const migrations = await readD1Migrations('src/db/migrations');
+import { TEST_DATABASE_URL } from './test/pg-url.ts';
 
 export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: './wrangler.jsonc' },
       miniflare: {
-        // A second, empty database for test/migration-copy.test.ts: old migrations are applied by hand, data seeded, then the new ones.
-        d1Databases: { MIGRATION_DB: 'migration-copy-test-db' },
+        // The tests run against a local Postgres (test/global-setup.ts creates it), reached through the same Hyperdrive binding as production.
+        hyperdrives: { UNIAUTH_DB: TEST_DATABASE_URL },
         bindings: {
           ENVIRONMENT: 'test',
           SECRET_KEY: 'test-secret-key-0123456789abcdef-0123456789abcdef',
@@ -19,10 +18,25 @@ export default defineConfig({
           ABOUT_UNICOU: 'https://unicou.app/about/',
           MAIL_SUPPORT: 'support@cycleuni.com',
           TURNSTILE_SECRET: 'test-turnstile-secret',
-          TEST_MIGRATIONS: migrations,
         },
       },
     }),
   ],
-  test: { include: ['test/**/*.test.ts'], setupFiles: ['test/setup.ts'], testTimeout: 30_000 },
+  test: {
+    include: ['test/**/*.test.ts'],
+    globalSetup: ['test/global-setup.ts'],
+    setupFiles: ['test/setup.ts'],
+    // One database for every file: files run one at a time.
+    fileParallelism: false,
+    testTimeout: 30_000,
+    // postgres.js' Workers socket shim reports a socket it closed itself ("This socket has been closed.", "Stream was cancelled.") as
+    // an error after the client stopped listening. Noise from closing a client, never a failed query (that rejects the query itself).
+    onUnhandledError: (error) => !socketShimNoise(error),
+  },
 });
+
+function socketShimNoise(error: { message?: unknown; stack?: unknown }): boolean {
+  const message = typeof error.message === 'string' ? error.message : '';
+  const stack = typeof error.stack === 'string' ? error.stack : '';
+  return ['This socket has been closed.', 'Stream was cancelled.'].includes(message) && stack.includes('postgres/cf/polyfills.js');
+}

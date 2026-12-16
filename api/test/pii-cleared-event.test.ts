@@ -5,6 +5,7 @@ import { drainOutbox } from '../src/services/events';
 import { importSchools } from '../src/services/schools';
 import { schoolHousekeeping } from '../src/services/school-review';
 import { seedUser } from './helpers';
+import { d1 } from './pg';
 
 // school.pii_cleared (docs/14 finding 4): after the 90-day clearing, UniBooks (which keeps copies) is told once per person, in batches,
 // with no personal data; UniCou (no school mirror) and people UniBooks never saw hear nothing.
@@ -28,14 +29,13 @@ async function person(o: Opts = {}) {
   const i = ++n;
   const id = await seedUser({ email: `pc${i}@example.com` });
   for (const p of o.products ?? ['unibooks']) {
-    await env.UNIAUTH_DB.prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
-      .bind(id, p)
-      .run();
+    await d1.prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)').bind(id, p).run();
   }
-  await env.UNIAUTH_DB.prepare(
-    `INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, verified_at, expires_at, is_active, created_at, updated_at)
+  await d1
+    .prepare(
+      `INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, verified_at, expires_at, is_active, created_at, updated_at)
      VALUES (?, ?, 'TW', 'TW-PCU', ?, 'email', ?, 1, ?, 1, 1, 1)`,
-  )
+    )
     .bind(
       `pv-${id}`,
       id,
@@ -53,9 +53,10 @@ const bodies = (spy: ReturnType<typeof sendBatch>) => spy.mock.calls.flatMap((c)
 describe('school.pii_cleared', () => {
   it('sends exactly one event per cleared person, only to UniBooks, with no personal data, and none the second time', async () => {
     const both = await person({ email: EDU, number: NUMBER }); // a verification AND an approved request cleared: still one event
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, reviewed_at, created_at, updated_at) VALUES (?, ?, 'TW', 'TW-PCU', ?, 'approved', ?, 1, ?)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, reviewed_at, created_at, updated_at) VALUES (?, ?, 'TW', 'TW-PCU', ?, 'approved', ?, 1, ?)",
+      )
       .bind(`pq-${both}`, both, NUMBER, AT - 400 * DAY, AT - 400 * DAY)
       .run();
     const other = await person();
@@ -110,7 +111,8 @@ describe('school.pii_cleared', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const report = await schoolHousekeeping(env, AT);
     expect(report.piiEvents).toBe(0);
-    const row = await env.UNIAUTH_DB.prepare("SELECT payload FROM event_outbox WHERE product = 'unibooks' AND payload LIKE ?")
+    const row = await d1
+      .prepare("SELECT payload FROM event_outbox WHERE product = 'unibooks' AND payload LIKE ?")
       .bind(`%${id}%`)
       .first<{ payload: string }>();
     expect(JSON.parse(row?.payload ?? '{}')).toMatchObject({ type: 'school.pii_cleared', userId: id, clearedAt: AT });

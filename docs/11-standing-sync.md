@@ -2,6 +2,7 @@
 
 > 狀態：**UniAuth 端（U1–U5）已實作並有測試**（`api/`，2026-12-11；實作與驗證結果見 §15）；UniBooks、UniCou 端尚未實作。 這份文件把 [09-performance.md](09-performance.md) §5 的選項 C（本地投影）與 [08-account-boundary.md](08-account-boundary.md) 的員工／平台處分決定落成可實作的設計。
 > 讀碼範圍（已逐一讀過）：UniAuth `api/src/services/{events,sessions,staff,admin,consents,authorize,passkeys,school-verification,school-review}.ts`、`rpc/{index,types}.ts`、`db/migrations/0001,0007,0009,0010`；UniBooks `server/src/services/accounts/{uniauthStanding,staffAuthority,schoolData,tokens}.ts`、`middleware/auth.ts`、`queues/uniauthEvents.ts`、`lib/uniauth.ts`、`db/schema.ts`；UniCou `api/src/middleware/auth.ts`、`queues/uniauthEvents.ts`、`services/accounts/users.ts`、`db/schema.ts`。標「未驗證」的是沒有實際跑過的判斷。
+> **2026-12-16：UniAuth 已從 D1 換成 Neon Postgres（經 Hyperdrive）。** 下文的「D1 往返」改讀作「資料庫往返」，次數不變：`runBatch` 把整批（BEGIN…COMMIT）在同一個連線上一次送出，仍是 1 次往返；觸發器改成 plpgsql；§15 的驗證已改在本機 Postgres 16 上跑（`api/test/postgres-batch.test.ts`、`standing-version.test.ts`）。
 > 名詞：**standing**＝一個人在 UniAuth 眼中的「現況」：帳號狀態（正常／鎖定／已刪除）與處分、該產品的員工權限、條款同意、學校狀態、`tokenVersion`。**鏡像**＝產品把 standing 存在自己 `users` 列的欄位。
 
 ## 0. 決定（Claude 代為決定，使用者可推翻）
@@ -502,21 +503,21 @@ C1→C2、C3。UniCou 的 `AUTH_BACKEND=uniauth` 切換任務（[09](09-performa
 
 **實作：** U1 `0011_standing_version.sql`、`services/standing.ts`、`getStanding`、登入與 write-through 的 `standing`；U2 `services/events.ts`（快照事件、事件型別依轉換選、無到期事件、`UA_STANDING`）；U3 休眠角色、passkey 規則、`authorize(require=passkey)`；U4 `0012_account_sanctions.sql`、`services/sanctions.ts`、`/admin/users/{id}/sanctions`、`/admin/sanctions/{id}/lift`、`users.ban`、登入拒絕 `auth.errAccountRestricted`、cron 到期結算與 2 年清除；U5 `0013_audit_index.sql`、perf-budget 的 `getStanding` 預算。未做：`banned_email_hashes`（C5，需要 `SANCTION_HASH_KEY` 密鑰與法務確認）。管理後台（`admin/`）的制裁畫面（使用者詳情的 Sanctions 面板，提交 79c0034）與 web 託管頁的 `errAccountRestricted` 依處分類型的文案、`errStaffPasskeyRequired` 與 `require=passkey` 的 passkey 步驟（提交 cc5f5fc）**已完成**，皆有三語測試。
 
-**假設驗證（`api/test/d1-assumptions.test.ts`、`migration-copy.test.ts`，本機 vitest Workers／D1）：**
+**假設驗證（原為 `d1-assumptions.test.ts`、`migration-copy.test.ts`，本機 D1；2026-12-16 起改為 `postgres-batch.test.ts`、`standing-version.test.ts`，本機 Postgres 16）：**
 
 | 假設 | 結果 |
 | --- | --- |
 | `AFTER UPDATE OF … WHEN` 觸發器可用、可更新同一張表且不遞迴 | **已驗證（本機）**；no-op／COALESCE 更新、沒插入的 `INSERT OR IGNORE`／`ON CONFLICT DO NOTHING` 不觸發；`DELETE … RETURNING` 觸發 |
-| 觸發器經 `wrangler d1 migrations apply --local` 與 vitest 的 `readD1Migrations` 兩條路都能套用（含 `BEGIN…END` 分句） | **已驗證** |
+| 觸發器（2026-12-16 起為 Postgres 的 plpgsql 觸發函式，在 `0001_init.sql`）經 `npm run migrate` 與測試的 global setup 套用到本機 Postgres 16 | **已驗證**（本機）；Neon 上**未驗證** |
 | batch 內後面的語句看得到前面的寫入；失敗的語句使整批回滾（含版本） | **已驗證（本機）** |
-| 讀取批次與寫入批次並行時版本與內容一致 | 本機單寫入者 SQLite 未見不一致（80 讀／40 寫）；**不能證明遠端 D1 的隔離**，未驗證 |
+| 讀取批次與寫入批次並行時版本與內容一致 | 讀取批次在 `REPEATABLE READ READ ONLY` 交易內，本機 Postgres 並行寫入時快照一致（`postgres-batch.test.ts`）；經 Hyperdrive 到 Neon **未驗證** |
 | Queue 單則 128 KB 上限 | **本機無法驗證**（200 KB 也被接受）；以最大合理 payload（每個地區都有角色、學校與驗證）量測，遠小於上限 |
-| 重建表會丟觸發器；欄位換新（0008 手法）不丟 | **已驗證**，並有測試守住 15 個觸發器存在 |
-| 遠端（正式）D1 的觸發器行為 | **未驗證**：先在 production D1 的副本套用（04 §9.2、§5.2） |
+| 觸發器都存在 | 測試守住 11 個 `trg_standing_*`（Postgres 版把同表的 INSERT／DELETE 併成一個） |
+| Neon 上的觸發器行為 | **未驗證**：先在 Neon 副本 branch 套用（04 §9.2） |
 
 ## 14. 沒有驗證的與風險
 
-- D1 trigger 的正式環境行為（§3.1）；D1 `batch()` 內讀取的交易隔離（§2-a）；Queues 單則大小上限（§4）——皆**未驗證**。
+- Neon 上 trigger 的行為（§3.1）；經 Hyperdrive 的批次交易隔離與單次往返（§2-a）；Queues 單則大小上限（§4）——皆**未驗證**。
 - 所有節省數字（§12）是依 [09](09-performance.md) 的量測值與假設流量相乘的【估】，沒有真實流量。
 - refresh「約每 15 分鐘一次」是由 access token 壽命（已驗證 15 分鐘）推得；**客戶端實際的 refresh 計時器（UniBooks Angular `SessionRefreshService`、UniCou 的 App）沒有讀**，若客戶端在分頁隱藏時暫停 refresh，這些使用者的重驗改由請求路徑的 `STANDING_MAX_AGE` 接手（30 分鐘）。
 - **隱私決定（Claude 於 2026-12-11 決定，使用者可推翻）：** 事件快照與 outbox **不含** `eduEmail`、`studentNumber`，只放鏡像需要的欄位（`regionCode`、`schoolId`、`method`、`active`、`expiresAt`、`verifiedAt`）；這兩項仍只由使用者本人操作時的 `getSchoolStatus` 即時回傳。理由：資料最小化，且與隱私權聲明「批次與事件不含校園信箱與學號」一致。

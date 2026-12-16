@@ -10,6 +10,7 @@ import { grantRole, revokeGrant } from '../src/services/staff';
 import { createSanction } from '../src/services/sanctions';
 import { invalidateAllSessions } from '../src/services/users';
 import { importSchools } from '../src/services/schools';
+import { d1 } from './pg';
 
 declare global {
   interface ImportMeta {
@@ -19,27 +20,23 @@ declare global {
 
 let n = 0;
 const person = () => seedUser({ email: `v${++n}@version.test`, password: 'right-password' });
-const db = env.UNIAUTH_DB;
+const db = d1;
 
-describe('every trigger of 0011 and 0012 exists', () => {
-  it('lists them (a table rebuild in a later migration would drop some: this fails then)', async () => {
+describe('every standing trigger exists', () => {
+  it('lists them (dropping or renaming one in a later migration fails here)', async () => {
     const { results } = await db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_standing%' ORDER BY name")
+      .prepare("SELECT tgname AS name FROM pg_trigger WHERE tgname LIKE 'trg_standing%' ORDER BY tgname")
       .all<{ name: string }>();
     expect(results.map((r) => r.name)).toEqual([
       'trg_standing_consent',
-      'trg_standing_passkey_del',
-      'trg_standing_passkey_ins',
+      'trg_standing_passkey',
       'trg_standing_passkey_upd',
       'trg_standing_sanction_ins',
       'trg_standing_sanction_upd',
-      'trg_standing_staff_del',
-      'trg_standing_staff_ins',
-      'trg_standing_sv_del',
-      'trg_standing_sv_ins',
+      'trg_standing_staff',
+      'trg_standing_sv_ins_del',
       'trg_standing_sv_upd',
-      'trg_standing_us_del',
-      'trg_standing_us_ins',
+      'trg_standing_us_ins_del',
       'trg_standing_us_upd',
       'trg_standing_users',
     ]);
@@ -126,7 +123,9 @@ describe('writes that must not raise it', () => {
     await stays(id, () => putPasskey(id)); // ordinary person: not a standing change
     await stays(id, () =>
       db
-        .prepare("INSERT OR IGNORE INTO user_consents (user_id, document, version, accepted_at) VALUES (?, 'cycleuni', '2026-12-01', 1)")
+        .prepare(
+          "INSERT INTO user_consents (user_id, document, version, accepted_at) VALUES (?, 'cycleuni', '2026-12-01', 1) ON CONFLICT DO NOTHING",
+        )
         .bind(id)
         .run(),
     );

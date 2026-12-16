@@ -6,7 +6,7 @@
 
 1. 建置託管頁：`cd web && npm ci && npm run build`（產生 `web/dist`，Worker 的 Static Assets 從這裡提供 `/account/*`；沒建置就部署會缺頁面或失敗）。**管理後台**（repo 根的 `admin/`，掛在 `/account/admin`）存在時，改在 repo 根目錄執行 `npm run build`：它先建 `web/`，再建 `admin/`，最後把 `admin/dist` 併進 `web/dist/account/admin`（一個 Worker 只有一個 assets 目錄；`admin/` 還沒有時自動略過，見 [07](07-admin-roles.md) §10）。管理後台是獨立的 Astro 專案（`admin/`，`base: '/account/admin'`）：先 `cd admin && npm ci`；根目錄的 `npm run build` 順序是 `sync:brand`（複製標誌，需要 `git submodule update --init`）→ `web` → `admin` → `merge:admin`。它自己的標頭寫在 `admin/public/_headers`（只有較嚴格的 CSP，絕對路徑 `/account/admin` 與 `/account/admin/*`），併入時附加到 `web/dist/_headers`；`/account/*` 的規則仍然也會套用到這些頁面，所以回應會有兩個 CSP（兩個都被瀏覽器強制執行，較嚴格者生效），其他標頭不重複。舊網址 `/account/admin-terms` 等由 `web/public/_redirects` 301 導向。部署用 `npm run build` 之後在 `api/` 執行 `wrangler deploy`（`--dry-run` 可先檢查）。
 2. 建立 Cloudflare 資源並部署 **UniAuth**（`uniauth` Worker）。
-3. 套用 UniAuth 的 D1 migration，填好 §3、§4、§5 的設定。
+3. 建好 Neon 資料庫與 Hyperdrive 設定（§2.1），套用 migration（`npm run migrate`），填好 §3、§4、§5 的設定。
 4. 匯入 UniBooks 使用者（[03-unibooks-migration.md](03-unibooks-migration.md)）。
 5. 部署兩個產品（它們的 service binding 指向已存在的 `uniauth`），**此時 `AUTH_BACKEND` 仍是 `local`、`UA_STANDING` 仍是 `legacy`**：真人使用者繼續用產品自己的登入。
 6. 在 UniAuth 本身用測試帳號驗證（§9）、**真實使用者的資料已匯入 UniAuth 並對帳完成**（§4、[12](12-launch-runbook.md) §4）之後，才把產品的 `AUTH_BACKEND` 改成 `uniauth`（§9.2a：這是全域旗標，改了就是所有人切換，有明確的回滾）。
@@ -15,12 +15,12 @@
 
 ## 2. Cloudflare 資源
 
-首次部署時依名稱自動建立（`wrangler deploy`），需要 `cycleuni.com` 這個 zone 在同一個帳號。
+首次部署時依名稱自動建立（`wrangler deploy`），需要 `cycleuni.com` 這個 zone 在同一個帳號。資料庫例外：Neon 與 Hyperdrive 要先手動建（§2.1）。
 
 | 資源 | 名稱 | 用途 |
 | --- | --- | --- |
 | Worker | `uniauth` | 路由 `cycleuni.com/account/*`（只有 `/account/api/*` 先進 Worker，其餘為靜態頁）與 `cycleuni.com/.well-known/webauthn`（passkey 的 related origins 清單，Worker 動態產生；同樣列在 `run_worker_first`，不會被靜態資源蓋掉）。`cycleuni.com` 的其他網站不能自己提供這個路徑 |
-| D1 | `uniauth` | `api/src/db/migrations` 全部套用：`wrangler d1 migrations apply uniauth --remote` |
+| Hyperdrive | `uniauth`（binding `UNIAUTH_DB`） | 連到 Neon 的 Postgres（§2.1）。**不會自動建立**：要先 `wrangler hyperdrive create`，id 填進 `wrangler.jsonc`，**一定要關快取** |
 | KV | `UNIAUTH_KV` | 登入失敗計數、合併權杖、換綁權杖、信件頻率 |
 | Durable Object | `CodeStore` | 授權碼、WebAuthn 挑戰、SSO state（單次使用） |
 | R2 | `uniauth-student-ids`（binding `UNIAUTH_STUDENT_IDS`）| 學生證照片（個資）。**私有**：不要綁自訂網域、不要開 r2.dev；只有 Worker 的管理端點讀得到（`/admin/student-id-requests/{id}/image`）。照片在審核決定或取消當下刪除，審核中最久 30 天，每日 cron 另掃孤兒物件（[06](06-school-verification.md) §5）。**首次部署前先建立**：`wrangler r2 bucket create uniauth-student-ids`（其他資源會依名稱自動建立，R2 也會，但私有設定請在建立時確認）；建議在 bucket 設定開啟加密預設（R2 預設即加密）並限制只有這個 Worker 的 API token 可存取 |
@@ -28,6 +28,21 @@
 | Queue | `uniauth-events-unibooks`、`uniauth-events-unicou` | 事件給產品；**消費端在產品的 Worker**（各自的 `wrangler.jsonc` 已列為 consumer，重試 5 次後進各自的 DLQ：`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq`） |
 | Queue | `uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq` | 上述兩個事件佇列的 DLQ；**必須先建立**，否則綁了 `dead_letter_queue` 的產品 Worker 部署會失敗：`wrangler queues create uniauth-events-unibooks-dlq`、`wrangler queues create uniauth-events-unicou-dlq`（每個帳號一次） |
 | Cron | `17 3 * * *`、`*/10 * * * *` | 每日清理（含學校資料維護：失效驗證滿 90 天清除信箱與學號，06 §5.1）；每 10 分鐘重送被佇列拒收的事件 |
+
+### 2.1 資料庫：Neon Postgres，經 Hyperdrive
+
+資料庫是 Neon 上的 Postgres；Worker 不直接連 Neon，而是經 Cloudflare Hyperdrive（它在 Cloudflare 那端維持連線池，Worker 每個請求開一條連線，幾乎不花時間）。
+
+1. **Neon 專案**：區域選離台灣最近的（建立時看 Neon 的區域清單；有東京就選東京，否則新加坡 `aws-ap-southeast-1`）。Postgres 16 以上。資料庫名 `uniauth`。免費方案的運算時數、儲存與休眠規則以 Neon 現行方案為準；運算閒置後會休眠，休眠後第一個查詢會慢一些（**未驗證**實際數字）。
+2. **Hyperdrive 設定（一定要關快取）**：
+   ```bash
+   wrangler hyperdrive create uniauth --connection-string="postgres://<user>:<password>@<pooler 以外的 Neon host>/uniauth?sslmode=require" --caching-disabled true
+   ```
+   把回傳的 id 填進 `api/wrangler.jsonc` 的 `hyperdrive[0].id`（取代 `TODO_HYPERDRIVE_ID`）。連線字串用 Neon 的**直連**位址（不要 `-pooler`，Hyperdrive 自己就是連線池）。**為什麼關快取**：Hyperdrive 預設把相同的讀取查詢快取 60 秒，停權、撤銷 session、standing 版本都可能被讀到舊值；程式沒有辦法逐查詢關掉，只能整個設定關。日後若要給唯讀資料（例如學校清單）用快取，另建第二個有快取的 Hyperdrive 設定與 binding，只給那些查詢用。
+3. **Migration**：`cd api && DATABASE_URL='<Neon 直連字串>' npm run migrate`。它依序套用 `src/db/migrations/*.sql`，每個檔案一個交易，記錄在 `schema_migrations`，已套用的跳過。`npm run deploy` 會先跑它（需要 `DATABASE_URL`）。連線字串只放在執行指令的環境變數，不進 repo、不進 `wrangler.jsonc`。
+4. **本機**：裝 Postgres 16，建 `uniauth_dev`（`createdb uniauth_dev`），`.dev.vars` 的 `DATABASE_URL` 與 `wrangler.jsonc` 的 `localConnectionString` 指向它；`npm run dev` 會先套 migration。測試用另一個資料庫 `uniauth_test`（`TEST_DATABASE_URL`，預設 `postgres://dev:dev@127.0.0.1:5432/uniauth_test`），每次跑測試都會重建。
+
+免費方案的用量：Hyperdrive 免費方案每天約 10 萬次查詢（**以 Cloudflare 現行價目為準**）；`runBatch` 把一組語句併成一次往返，但每個語句仍算一次查詢。
 
 ## 3. UniAuth 的變數與密鑰
 
@@ -97,14 +112,12 @@
 管理 API 與管理後台只給**有員工角色**的帳號（[07](07-admin-roles.md)），**正式環境所有員工都要用 passkey 登入**。第一位平台管理員沒有介面可以授予，用 SQL（救援方式不變，`users.is_platform_admin` 就是 `platform_admin` 角色）：
 
 ```bash
-wrangler d1 execute uniauth --remote --command "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
+psql "$DATABASE_URL" -c "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
 ```
 
 先在 `/account` 註冊並新增一把 passkey，再執行上面的指令；**正式環境 `ENVIRONMENT=production` 時，沒有 passkey 的 session 一進 `/account/admin` 會看到「需要通行密鑰登入」的畫面**（API 回 403 `auth.errSecondFactorRequired`），這時用 passkey 登入（登入頁的「用通行密鑰登入」）再回到 `/account/admin`。本機開發（`ENVIRONMENT=development`）不要求 passkey。之後其他人的角色都在管理後台的「員工角色」頁（`POST /admin/staff`）授予與撤銷，並寫稽核；地區審核人員＝`student_id_reviewer`＋`scopeType:'region'`。既有的 UniBooks／UniCou 管理員用遷移工具對應成角色（03〈員工角色〉）；**遷移不會把任何人升成平台管理員**。最後一位平台管理員無法用 API 撤銷。
 
-部署時 migration `0010`（`staff_roles`）要跟程式一起套用（`npm run deploy` 會先套）；它只新增一張表，既有的 `is_platform_admin` 不動。
-
-**Migration 0011–0013（standing 鏡像）：** 依序 `0011_standing_version`（`users.standing_version` 與 15 個觸發器中的 13 個）、`0012_account_sanctions`（表、回填 `is_active=0` 的帳號為 `security_lock`、其餘觸發器）、`0013_audit_index`（刪 `ix_audit_action`）。**先在 production D1 的副本套用（§9.2 副本演練），並跑 `SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_standing%'`（應有 15 個），再對 production 套用（先匯出＋Time Travel 書籤）**：觸發器在本機 miniflare 與 `wrangler d1 migrations apply --local` 都驗證過，但遠端 D1 沒有驗證。若觸發器在遠端行為異常，新增 migration `DROP TRIGGER`，改用 docs/11 §3.1 的 `bumpStanding` 後備。
+standing 版本的觸發器（`trg_standing_*`，Postgres 的 plpgsql 觸發函式）在 `0001_init.sql` 裡，跟表一起建立；檢查：`SELECT tgname FROM pg_trigger WHERE tgname LIKE 'trg_standing%'`。
 
 **正式環境 passkey 補強（一次性 SQL，migration 不知道環境）：** 已有 passkey 的員工要開啟 `passkey_required`（沒有 passkey 的員工角色會休眠，直到註冊第一把）：
 
@@ -164,7 +177,7 @@ cd ../../UniBooks/server
 ```
 
 - 要用 UniAuth 那邊較新的 wrangler：UniBooks 自己安裝的版本太舊，會因 compatibility date 啟動失敗。
-- 兩個 Worker 共用 UniBooks 的 `.wrangler/state`；UniAuth 的資料庫要指定同一個目錄套 migration：`wrangler d1 migrations apply UNIAUTH_DB --local --persist-to <UniBooks/server/.wrangler/state>`，種子資料也一樣，否則會出現 `no such table: users`。
+- UniAuth 的資料庫是本機 Postgres（§2.1 第 4 點），不在 `.wrangler/state` 裡；先 `cd UniAuth/api && npm run migrate`（`DATABASE_URL` 指向 `uniauth_dev`），否則會出現 `relation "users" does not exist`。
 - 把 `MAILJET_*` 清空，避免本機註冊時用 UniBooks `.dev.vars` 裡的真金鑰寄信；UniAuth 沒有金鑰時，信件內容會印在終端機。
 - 這種啟動方式不服務 UniAuth 的託管頁（`/account/...`），信裡的連結點不開；託管頁請單獨跑 UniAuth（`wrangler dev`）。
 - 無法在本機驗證的：Google 登入（需要真實 token，自動化測試用假憑證）。
@@ -201,11 +214,11 @@ cd ../../UniBooks/server
 
 | 角色 | 網址 | 資源 |
 | --- | --- | --- |
-| UniAuth | `https://cycleuni.com/account`（`RP_ID=cycleuni.com`） | `uniauth` Worker、D1 `uniauth`、R2 `uniauth-student-ids`、三個 queue 與各自的 DLQ（§2） |
+| UniAuth | `https://cycleuni.com/account`（`RP_ID=cycleuni.com`） | `uniauth` Worker、Neon 資料庫 `uniauth`（經 Hyperdrive）、R2 `uniauth-student-ids`、三個 queue 與各自的 DLQ（§2） |
 | UniBooks | `https://unibooks.app` | `server/wrangler.jsonc` 原有的資源，原有的 `AUTH` service binding（指向 `uniauth`） |
 | UniCou | `https://unicou.app`（網站與 API 同一個 origin；UniCou `api/wrangler.jsonc` 的 `SITE_ORIGIN` 與 `routes` 的 Custom Domain） | `api/wrangler.jsonc` 原有的資源，原有的 `UNICOU_AUTH` service binding |
 
-這些資源**是真的**：D1、R2、密鑰、佇列、Analytics 都是將來公開後要繼續用的那一份，沒有「測完整個丟掉」的副本。這是下面兩張表的出發點。
+這些資源**是真的**：資料庫、R2、密鑰、佇列、Analytics 都是將來公開後要繼續用的那一份，沒有「測完整個丟掉」的副本。這是下面兩張表的出發點。
 
 ### 9.2 尚未公開才成立的自由，與仍然要保護的東西
 
@@ -223,29 +236,28 @@ cd ../../UniBooks/server
 
 | 一定要做 | 做法 | 為什麼 |
 | --- | --- | --- |
-| **每次對遠端 D1 套 migration 之前**：匯出＋Time Travel 書籤（**只在庫裡有真人資料之後才需要**；產品尚未上線、沒有真人資料時略過，使用者 2026-12-12） | `wrangler d1 export uniauth --remote --output backup-<UTC 時間>.sql`；`wrangler d1 time-travel info uniauth`（書籤抄進紀錄）。UniBooks、UniCou 的 D1 套自己的 migration 時同樣做。**未驗證**，第一次先照 runbook §1 試 | migration 沒有反向；觸發器在遠端 D1 沒有驗證過（§5.2）；D1 是將來的正式資料庫 |
-| **UniBooks 真實資料匯入的演練在 D1 副本上做，不在 live 資料庫上** | 見下方「副本演練」 | 匯入會寫入大量真實個資，並做合併與匿名化，寫錯的回復成本很高；live 資料庫只做最後一次正式匯入 |
+| **每次對 Neon 套 migration 之前**：先開一個 Neon branch 當還原點（**只在庫裡有真人資料之後才需要**；產品尚未上線、沒有真人資料時略過，使用者 2026-12-12） | Neon 主控台或 `neonctl branches create --name before-<UTC 時間>`；另可 `pg_dump "$DATABASE_URL" > backup-<UTC 時間>.sql`（含個資，存在受控位置）。免費方案的時間點還原只有短時間，**以 Neon 現行方案為準**。**未驗證**，第一次先照 runbook §1 試 | migration 沒有反向；這是將來的正式資料庫 |
+| **UniBooks 真實資料匯入的演練在 Neon branch（副本）上做，不在 live 資料庫上** | 見下方「副本演練」 | 匯入會寫入大量真實個資，並做合併與匿名化，寫錯的回復成本很高；live 資料庫只做最後一次正式匯入 |
 | 密鑰只用 `wrangler secret put` 互動貼入，不進 repo、不進指令列參數、不貼進聊天 | 同 §3 | production 密鑰就是將來的密鑰 |
 | 學生證 R2 bucket 維持私有 | §2：不綁網域、不開 r2.dev | 即使只有測試照片，bucket 設定公開之後不會自己變回私有 |
 | 測試用的信件是**真的會寄出去** | 測試帳號的信箱必須是你自己的；不要拿別人的地址「試試看」 | production 不設 `MAILJET_SANDBOX`（§9.4） |
 | `RP_ID=cycleuni.com` 一旦有真人註冊 passkey 就不能改 | 預發佈期間測試帳號的 passkey 可以丟棄；**公開之後不行**，所以 `RP_ID` 在關卡前就要定案且不再改 | 改了所有 passkey 失效 |
 
-**副本演練（UniBooks 資料匯入與 migration 演練）：** 把 production 的 UniAuth D1 匯出匯入到一個**沒有任何 Worker 綁定**的新 D1，所有演練只在副本上跑。副本沒有綁 Worker，所以不會寄信、不會發事件，只有 `wrangler d1 execute` 能碰它。
+**副本演練（UniBooks 資料匯入與 migration 演練）：** 從 production 的 Neon 資料庫開一個 branch（寫入時才複製，不影響 production），所有演練只在 branch 上跑。branch 沒有綁任何 Worker 或 Hyperdrive，所以不會寄信、不會發事件，只有用它的連線字串的 `psql` 碰得到。
 
 ```
-# 全部 未驗證（標準 wrangler 指令；第一次逐步確認輸出）
-wrangler d1 export uniauth --remote --output prod-copy.sql
-wrangler d1 create uniauth-copy
-wrangler d1 execute uniauth-copy --remote --file prod-copy.sql
-wrangler d1 migrations apply uniauth-copy --remote      # 若要演練新 migration；--remote 一定要指名副本，不是 uniauth
-wrangler d1 execute uniauth-copy --remote --file import.sql   # UniBooks 匯入（runbook §4）
+# 全部 未驗證（第一次逐步確認輸出）
+neonctl branches create --name rehearsal                       # 或在 Neon 主控台建立
+export COPY_URL='<rehearsal branch 的直連字串>'                 # 一定是 branch 的，不是 production 的
+DATABASE_URL="$COPY_URL" npm run migrate                       # 若要演練新 migration
+psql "$COPY_URL" -1 -f import.sql                              # UniBooks 匯入（runbook §4）
 # 讀取 UniBooks 來源資料只用 SELECT：wrangler d1 execute <unibooks-db> --remote --json --command "SELECT * FROM users" > users.json
 # 演練完：
-wrangler d1 delete uniauth-copy
-rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就刪
+neonctl branches delete rehearsal
+rm users.json import.sql      # 含個資，不進 git，用完就刪
 ```
 
-注意：匯出檔與副本含**真實個資**（若 production 此時只有測試資料就只有測試資料；第一次匯入真實 UniBooks 使用者時才有）；副本與匯出檔存在受控位置，用完刪除。`wrangler d1 export` 在 D1 含 FTS 或虛擬表時有限制，本專案沒有；**未驗證**。
+注意：branch 與匯出檔含**真實個資**（若 production 此時只有測試資料就只有測試資料；第一次匯入真實 UniBooks 使用者時才有）；用完刪除。
 
 ### 9.2a 產品的旗標與真人：安全的驗證與切換方式
 
@@ -258,7 +270,7 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 
 1. **真人留在 `local`**，旗標不動，直到下面第 4 步。
 2. **UniAuth 本身的驗證**（用 §9.3 的測試帳號，不需要產品旗標）：託管頁註冊／登入／passkey／Turnstile／真郵件／後台、員工 passkey 規則、`/.well-known/webauthn`。這覆蓋 [12](12-launch-runbook.md) §3.3、§3.4 與 §3.1 的大部分。
-3. **產品 ↔ UniAuth 的接線驗證**不碰 production：用 §6 的本機雙 Worker（`--var AUTH_BACKEND:uniauth`，本機 D1，`MAILJET_*` 清空）加各產品自己的自動化測試；匯入先在本機與 D1 副本演練（`docs/03`、[12](12-launch-runbook.md) §4），用匿名化或副本資料。產品側 RPC 的 production 冒煙（[12](12-launch-runbook.md) §3.2）**移到第 4 步的切換窗口**。
+3. **產品 ↔ UniAuth 的接線驗證**不碰 production：用 §6 的本機雙 Worker（`--var AUTH_BACKEND:uniauth`，本機 Postgres，`MAILJET_*` 清空）加各產品自己的自動化測試；匯入先在本機與 Neon 副本 branch 演練（`docs/03`、[12](12-launch-runbook.md) §4），用匿名化或副本資料。產品側 RPC 的 production 冒煙（[12](12-launch-runbook.md) §3.2）**移到第 4 步的切換窗口**。
 4. **切換是一次有條件的全體切換，不是測試**：只有在 (a) 真實資料已匯入 production UniAuth 且 §4 對帳通過、(b) 第 2、3 步通過、(c) 切換前不久用最新匯出重做增量匯入（`docs/03`；UniBooks 的「維護模式」**程式裡沒有實作**，要嘗試凍結寫入只能用公告與選低流量時段，或接受短窗口的差異）之後，才切一個產品（UniBooks 為主）。切完**立刻**用你自己的真實帳號與一個測試帳號走登入、登出、忘記密碼，並看 `audit_events` 的 `auth.login`／`auth.login_failed`、產品 5xx。
 5. **明確的回滾**（窗口長度見 [08](08-account-boundary.md) B7：切換日起 30 天；產品尚未上線、沒有真人時窗口為 0 天，這一步與下面的代價都不適用）：任何一項異常，把該產品的 `AUTH_BACKEND` 改回 `local`（`UA_STANDING` 維持 `legacy`）並重新部署；本地的 `users`、密碼雜湊、`users.role`、`staff_managed_regions` 原樣保留。**代價：** 切換後到回滾之間，在 UniAuth 發生的註冊與改密碼不會回到產品本地（[12](12-launch-runbook.md) §1 表）；回滾後從 UniAuth 的 `audit_events`（`auth.register`、密碼變更類）列出這些人，通知他們用「忘記密碼」重設，或手動補進本地。窗口越短、流量越低，這一步越小。
 6. UniCou 另受上面「UniCou」那句限制：沒有使用者匯入工具，有真人就不切。
@@ -310,7 +322,7 @@ rm prod-copy.sql users.json import.sql      # 含個資，不進 git，用完就
 
 - **真實流量下的效能**與 `getStanding` 呼叫量（09、11 §12 的節省數字是估算）。
 - **產品端走 UniAuth 的 production 行為**：旗標不能只對測試帳號開（§9.2a），所以這一塊的 production 冒煙只能在切換窗口做，並以回滾兜底。
-- **真實 UniBooks 資料的匯入結果**：演練在 D1 副本上（§9.2），正式匯入只有一次，沒有第二次預演機會；差異靠 runbook §4 的筆數對帳抓。
+- **真實 UniBooks 資料的匯入結果**：演練在 Neon 副本 branch 上（§9.2），正式匯入只有一次，沒有第二次預演機會；差異靠 runbook §4 的筆數對帳抓。
 - **`legacy` 模式的 mismatch 觀察**需要真實請求量（`UA_STANDING_SAMPLE` 約 1% 取樣），測試帳號的流量不足以代表。
 - **不同瀏覽器與裝置的長尾**（Safari 18+、Chrome 128+、Firefox、實體金鑰能測；密碼管理器長尾測不完）。
 - **`wrangler rollback`** 與 **Time Travel 還原**：預發佈期間可以演練（§9.2），但對「有真人資料」的庫的還原行為仍是未驗證。
@@ -342,7 +354,7 @@ wrangler queues create unicou-export-dlq
 # 2. R2（學生證 bucket 必須私有，runbook §2）
 wrangler r2 bucket create uniauth-student-ids
 # 3. UniAuth（repo 根先 build:production，再）
-cd api && npm run deploy:first      # = wrangler deploy && wrangler d1 migrations apply UNIAUTH_DB --remote；之後：npm run deploy（先 migrate 再 deploy）
+cd api && DATABASE_URL='<Neon 直連字串>' npm run deploy   # = npm run migrate && wrangler deploy（Neon 與 Hyperdrive 要先照 §2.1 建好）
 # 4. 密鑰（逐個貼入；不要用參數帶值）
 wrangler secret put SECRET_KEY
 wrangler secret put TURNSTILE_SECRET
@@ -351,11 +363,11 @@ wrangler secret put MAILJET_SECRET_KEY
 # 5. 產品（UniAuth 要先存在）：各自的 deploy（各產品文件），以及它們各自需要的密鑰
 ```
 
-`d1 migrations apply` 以 binding 名稱（`UNIAUTH_DB`）找到 `uniauth` 資料庫；D1／KV／R2 不寫 id，由 wrangler 首次部署時依名稱建立。登記 production 的產品 client：照 §5.1 與 runbook §2，`allowedOrigins` 與 `redirectUris` 用 production 網址，測試用的額外項目（localhost 等）要記進清單並在公開前移除。
+Migration 直接連 Neon（`DATABASE_URL`），不經 Hyperdrive；KV／R2 不寫 id，由 wrangler 首次部署時依名稱建立，Hyperdrive 的 id 要自己填（§2.1）。登記 production 的產品 client：照 §5.1 與 runbook §2，`allowedOrigins` 與 `redirectUris` 用 production 網址，測試用的額外項目（localhost 等）要記進清單並在公開前移除。
 
 ### 9.7 測試資料清理（reset）：只刪測試帳號 id 的資料，不以時間刪
 
-**時機：** 測試完成後、隨時（可在匯入真實使用者**之前或之後**，因為只靠 id，不會碰到真人）。**備份與副本演練只在「庫裡已有真人資料」時才需要**（使用者 2026-12-12：產品尚未上線、D1 沒有真人資料，此時直接清即可，不是上線阻擋項）；有真人資料之後，先做 §9.2 的匯出＋書籤，並先在 §9.2 的 D1 副本上整套跑過（下面的 SQL 與刪除順序都**未驗證**：外鍵在 D1 是強制的，順序錯會失敗；0011／0012 的觸發器在刪除時會動 `standing_version`，通常無害）。**不使用「關卡時間」、不刪「早於某時間」的列**：真人匯入之後，那會刪掉真人的稽核紀錄（舊方案的錯誤，M6）。
+**時機：** 測試完成後、隨時（可在匯入真實使用者**之前或之後**，因為只靠 id，不會碰到真人）。**備份與副本演練只在「庫裡已有真人資料」時才需要**（使用者 2026-12-12：產品尚未上線、資料庫沒有真人資料，此時直接清即可，不是上線阻擋項）；有真人資料之後，先做 §9.2 的 Neon branch 還原點，並先在 §9.2 的副本 branch 上整套跑過（下面的 SQL 與刪除順序都**未驗證**：外鍵是強制的，順序錯會失敗；standing 觸發器在刪除時會動 `standing_version`，通常無害）。**不使用「關卡時間」、不刪「早於某時間」的列**：真人匯入之後，那會刪掉真人的稽核紀錄（舊方案的錯誤，M6）。
 
 **第 1 步：取得測試帳號 id 清單（切換紀錄裡手動登記的那份），人工逐筆看過，存成 `test-ids.txt`（一行一個 id）。清單不從信箱樣式或時間產生。**
 
@@ -365,7 +377,7 @@ SELECT id, email, display_name, is_platform_admin FROM users WHERE id IN <T>;   
 
 護欄（三項都要過，否則停止）：(1) 清單**不含**任何 `is_platform_admin = 1` 的列、也不含你本人的真實帳號；(2) 清單與切換紀錄的「測試帳號 id 清單」一致；(3) 清單與真人匯入檔沒有交集：`grep -F -f test-ids.txt import.sql` 必須沒有輸出（`import.sql` 帶有被匯入的 id；匯入檔另外存在受控位置，用完刪除）。把清單轉成 SQL 的字面清單，下面以 `<T>`（例如 `('id1','id2',…)`）代表。
 
-**第 2 步：先列出要刪的 R2 物件，再刪 D1 列。**
+**第 2 步：先列出要刪的 R2 物件，再刪資料庫的列。**
 
 ```
 SELECT image_key FROM student_id_requests WHERE image_key IS NOT NULL AND user_id IN <T>;
@@ -395,7 +407,7 @@ DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
 | 你的測試裝置上的 passkey | 資料庫刪了之後，手機、瀏覽器、安全金鑰上的這些 passkey 變成無效，手動移除，免得公開後登入畫面出現無用選項 |
 | 產品端（UniBooks、UniCou） | 以第 1 步的 id 清單，刪測試使用者與其相關資料（刊登、訊息、檔案、R2 物件）、測試用的 `ua_standing` 鏡像列、產品佇列的殘留訊息。**依各產品文件逐表確認，未驗證；產品庫沒有「測試」標記，只有 id**。產品旗標在真人切換前沒有開過，通常沒有這些列 |
 
-**第 4 步：驗證。** `SELECT COUNT(*) FROM users WHERE id IN <T>` 與 `SELECT COUNT(*) FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>` 為 0；`users`、`staff_roles`、`user_products` 的筆數等於「匯入的真人數＋你自己的管理員」（對照匯入報告）；`audit_events` 的總筆數只減少你預期的測試列數（刪除前後各記一次 `COUNT(*)`，差值＝第 3 步 `DELETE` 回報的列數）；沒有孤兒：`SELECT COUNT(*) FROM passkeys WHERE user_id NOT IN (SELECT id FROM users)` 等同類查詢為 0；`wrangler d1 time-travel info uniauth` 的新書籤抄進紀錄。
+**第 4 步：驗證。** `SELECT COUNT(*) FROM users WHERE id IN <T>` 與 `SELECT COUNT(*) FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>` 為 0；`users`、`staff_roles`、`user_products` 的筆數等於「匯入的真人數＋你自己的管理員」（對照匯入報告）；`audit_events` 的總筆數只減少你預期的測試列數（刪除前後各記一次 `COUNT(*)`，差值＝第 3 步 `DELETE` 回報的列數）；沒有孤兒：`SELECT COUNT(*) FROM passkeys WHERE user_id NOT IN (SELECT id FROM users)` 等同類查詢為 0；完成後再開一個 Neon branch 當紀錄點。
 
 **需要的程式碼：** 沒有（純 SQL 與紀錄）。若想少一點手工，可寫一支腳本把 `test-ids.txt` 轉成上面的 SQL，**未實作**，也不是必要。
 
@@ -409,7 +421,7 @@ DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
 
 | 路徑 | 類型 | 內容與來源 | 負責 |
 | --- | --- | --- | --- |
-| `/.well-known/webauthn` | 動態（Worker，`run_worker_first`） | Related Origin Requests；來自 D1 `clients.allowed_origins`（`services/wellknown.ts`），CDN 快取 5 分鐘 | UniAuth |
+| `/.well-known/webauthn` | 動態（Worker，`run_worker_first`） | Related Origin Requests；來自資料庫 `clients.allowed_origins`（`services/wellknown.ts`），CDN 快取 5 分鐘 | UniAuth |
 | `/.well-known/assetlinks.json` | 靜態（Static Assets，**不**經 Worker） | Chrome「seamless credential sharing」：`web/site-affiliations.json` 的 `sites` 於建置時由 `web/scripts/well-known.mjs` 寫成 `dist/.well-known/assetlinks.json`；`Content-Type: application/json`、`Cache-Control: public, max-age=3600`（`web/public/_headers`） | UniAuth |
 | `/.well-known/change-password` | 靜態重新導向（`web/public/_redirects`） | `302` → `/account`（帳號設定頁，內含密碼區）。只轉址、沒有表單 | UniAuth |
 
@@ -442,7 +454,7 @@ Credential sharing 要雙向：`cycleuni.com` 列出產品網域，**每個產�
 ```
 
   `https://unicou.app` 已列在 `web/site-affiliations.json`；它同時必須在 UniCou client 的 `allowed_origins`，否則 `/.well-known/webauthn` 不會列出。
-- 清單不能自動跟 D1 的 `allowed_origins` 同步（靜態檔，建置時產生）；`web/test/well-known.test.ts` 只檢查 wrangler 的 About 網域都在清單內。新增產品網域時兩處都要改。
+- 清單不能自動跟資料庫的 `allowed_origins` 同步（靜態檔，建置時產生）；`web/test/well-known.test.ts` 只檢查 wrangler 的 About 網域都在清單內。新增產品網域時兩處都要改。
 
 ### 10.2 本機與路由驗證
 

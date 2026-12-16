@@ -1,5 +1,5 @@
 /**
- * UniBooks → UniAuth account import (docs/00-concept.md §7). Pure: UniBooks `users` rows in, SQL for UniAuth's D1 out.
+ * UniBooks → UniAuth account import (docs/00-concept.md §7). Pure: UniBooks `users` rows in, SQL for UniAuth's database out.
  *   - ids are kept (the products' foreign keys stay valid); password hashes are byte-compatible and kept as they are.
  *   - UniBooks creates an account only after the mailed link (or Google) was followed, so every address counts as confirmed.
  *   - google_id becomes a `google` identity; passkeys are not imported (the RP ID changes), so `passkey_2fa` is switched off
@@ -9,7 +9,7 @@
  *     BEFORE 0016) becomes a UniAuth `ban` sanction, built the way createSanction builds one: a permanent `account_sanctions` row
  *     (reason code 'other', a fixed generic public note, an internal note that says only where it came from, created_by 'migration', like the staff import;
  *     the old free-text ban_reason is never read or copied), then users.is_active = 0 / lock_reason = 'other' / token_version + 1.
- *     The sanction id is deterministic and inserted OR IGNORE, and the users update only runs while that sanction is still in
+ *     The sanction id is deterministic and inserted ON CONFLICT DO NOTHING, and the users update only runs while that sanction is still in
  *     force, so a re-run neither duplicates it nor re-bans someone staff lifted. No audit row, no event (nobody is signed in yet).
  *   - UniBooks' is_active=0 means "pending registration", "an admin switched it off" or "being deleted", never a platform
  *     lock (docs/08 §C): every imported account is UniAuth-active (except banned ones, see above). A pending registration (inactive, not banned, no password,
@@ -136,7 +136,7 @@ export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId
         const sid = `import-ban-${u.id}`;
         // Same two writes createSanction batches (standing_version goes up by the insert trigger and by the is_active trigger).
         plan.statements.push(
-          `INSERT OR IGNORE INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, starts_at, expires_at, created_by, created_at) VALUES (${q(sid)}, ${q(u.id)}, 'ban', 'other', ${q(BAN_PUBLIC_NOTE)}, ${q(BAN_INTERNAL_NOTE)}, ${Math.trunc(at)}, NULL, 'migration', ${Math.trunc(at)});`,
+          `INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, internal_note, starts_at, expires_at, created_by, created_at) VALUES (${q(sid)}, ${q(u.id)}, 'ban', 'other', ${q(BAN_PUBLIC_NOTE)}, ${q(BAN_INTERNAL_NOTE)}, ${Math.trunc(at)}, NULL, 'migration', ${Math.trunc(at)}) ON CONFLICT DO NOTHING;`,
           `UPDATE users SET is_active = 0, lock_reason = 'other', token_version = token_version + 1, updated_at = ${Math.trunc(at)} WHERE id = ${q(u.id)} AND is_active = 1 AND EXISTS (SELECT 1 FROM account_sanctions WHERE id = ${q(sid)} AND lifted_at IS NULL);`,
         );
       }

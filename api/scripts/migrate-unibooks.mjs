@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // UniBooks users (JSON array, e.g. from `wrangler d1 execute <db> --remote --json --command "SELECT * FROM users"`)
-// → import.sql for UniAuth's D1 plus a report. Writes nothing to any database.
+// → import.sql for UniAuth's Postgres (apply with `psql "$DATABASE_URL" -1 -f import.sql`) plus a report. Writes nothing to any database.
 //   node scripts/migrate-unibooks.mjs users.json import.sql
 import { readFileSync, writeFileSync } from 'node:fs';
 import { buildImport } from '../src/migrate/unibooks.ts';

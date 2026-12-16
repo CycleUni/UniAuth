@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { clients, createDb } from '../db';
+import { clients, createDb, firstRow } from '../db';
 import type { Env } from '../env';
 import type { ConsentDocument } from './consents';
 
@@ -28,6 +28,6 @@ export async function readClient(env: Env, id: string): Promise<ClientRow | null
     })
     .from(clients)
     .where(eq(clients.id, id))
-    .get();
+    .then(firstRow);
   return row ?? null;
 }

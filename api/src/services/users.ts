@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { authSessions, createDb, userProducts, users } from '../db';
+import { authSessions, createDb, firstRow, runBatch, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
@@ -70,7 +70,7 @@ export async function findLiveByEmail(env: Env, email: string): Promise<UserRow 
       .select(userColumns)
       .from(users)
       .where(and(eq(users.email, email), isNull(users.deletedAt)))
-      .get()) ?? null
+      .then(firstRow)) ?? null
   );
 }
 
@@ -80,7 +80,7 @@ export function findByIdStatement(env: Env, id: string) {
 }
 
 export async function findById(env: Env, id: string): Promise<UserRow | null> {
-  return (await findByIdStatement(env, id).get()) ?? null;
+  return (await findByIdStatement(env, id).then(firstRow)) ?? null;
 }
 
 export async function requireLiveUser(env: Env, id: string): Promise<UserRow> {
@@ -100,8 +100,8 @@ export function touchProductStatement(env: Env, userId: string, clientId: string
 }
 
 export async function touchProduct(env: Env, userId: string, clientId: string, at: number): Promise<boolean> {
-  const inserted = await touchProductStatement(env, userId, clientId, at).get();
-  return inserted.first_seen_at === at;
+  const inserted = await touchProductStatement(env, userId, clientId, at).then(firstRow);
+  return inserted?.first_seen_at === at;
 }
 
 export async function createUser(
@@ -129,8 +129,7 @@ export async function createUser(
       locale: u.locale,
       createdAt: at,
       updatedAt: at,
-    })
-    .run();
+    });
   return (await findById(env, id)) as UserRow;
 }
 
@@ -138,7 +137,7 @@ export async function createUser(
 export async function invalidateAllSessions(env: Env, userId: string): Promise<void> {
   const at = Date.now();
   const db = createDb(env.UNIAUTH_DB);
-  await db.batch([
+  await runBatch(db, [
     db
       .update(users)
       .set({ tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
@@ -176,7 +175,7 @@ export async function isVisible(env: Env, id: string): Promise<boolean> {
     .select({ id: users.id })
     .from(users)
     .where(and(eq(users.id, id), visible))
-    .get();
+    .then(firstRow);
   return row !== undefined;
 }
 
@@ -186,6 +185,6 @@ export async function visibleIdByUsername(env: Env, username: string): Promise<s
     .select({ id: users.id })
     .from(users)
     .where(and(eq(users.username, username), visible))
-    .get();
+    .then(firstRow);
   return row?.id ?? null;
 }

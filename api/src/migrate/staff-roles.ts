@@ -1,6 +1,6 @@
 /**
  * UniBooks and UniCou admins → UniAuth staff roles (docs/07-admin-roles.md §9). Pure: exports of each product's admin accounts
- * (plus UniBooks' `staff_managed_regions`) and UniAuth's users / regions / schools in, SQL for UniAuth's D1 out, together with a
+ * (plus UniBooks' `staff_managed_regions`) and UniAuth's users / regions / schools in, SQL for UniAuth's database out, together with a
  * report. It never guesses and never escalates:
  *   - UniBooks `admin` → `unibooks_admin` (+ `student_id_reviewer` everywhere: they review student IDs today). NOT `platform_admin`.
  *   - UniBooks `staff` → per managed region `unibooks_staff(region)` + `student_id_reviewer(region)`.
@@ -8,7 +8,7 @@
  *   - `platform_admin` is only ever listed under `platformAdminCandidates` for a person to decide (users.is_platform_admin is untouched).
  * A person is found by id AND e-mail; an id that matches with another e-mail, an e-mail used by two accounts, an unknown region or
  * school, or a school admin without a school is a conflict, not a guess. Banned / inactive / deleted accounts get nothing (noted).
- * Every insert is OR IGNORE with a deterministic id, so a re-run is safe.
+ * Every insert is ON CONFLICT DO NOTHING with a deterministic id, so a re-run is safe.
  */
 export interface ProductAdminUser {
   id: string;
@@ -75,7 +75,7 @@ export function buildStaffImport(input: StaffImportInput): StaffImportPlan {
     people.add(userId);
     plan.counts.grants++;
     plan.statements.push(
-      `INSERT OR IGNORE INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (${q(id)}, ${q(userId)}, ${q(role)}, ${q(scopeType)}, ${q(scopeValue)}, 'migration', ${Math.trunc(at)});`,
+      `INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (${q(id)}, ${q(userId)}, ${q(role)}, ${q(scopeType)}, ${q(scopeValue)}, 'migration', ${Math.trunc(at)}) ON CONFLICT DO NOTHING;`,
     );
   };
 

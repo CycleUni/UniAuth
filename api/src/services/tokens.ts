@@ -1,5 +1,5 @@
 import { and, eq, gt, isNull } from 'drizzle-orm';
-import { createDb, maybeRow, oneTimeTokens } from '../db';
+import { createDb, firstRow, oneTimeTokens } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { uuidv7 } from '../lib/ids';
@@ -52,16 +52,12 @@ export async function consumeToken(
   if (!id || !token || token.length > 256) return null;
   const db = createDb(env.UNIAUTH_DB);
   const t = oneTimeTokens;
-  const row = maybeRow(
-    await db
-      .update(t)
-      .set({ consumedAt: now() })
-      .where(
-        and(eq(t.id, id), eq(t.tokenHash, await sha256Hex(token)), eq(t.purpose, purpose), isNull(t.consumedAt), gt(t.expiresAt, now())),
-      )
-      .returning({ user_id: t.userId, payload: t.payload })
-      .get(),
-  );
+  const row = await db
+    .update(t)
+    .set({ consumedAt: now() })
+    .where(and(eq(t.id, id), eq(t.tokenHash, await sha256Hex(token)), eq(t.purpose, purpose), isNull(t.consumedAt), gt(t.expiresAt, now())))
+    .returning({ user_id: t.userId, payload: t.payload })
+    .then(firstRow);
   if (!row) return null;
   // The payload can carry a password hash (registration): do not keep a second copy once the link is spent.
   if (row.payload) await db.update(t).set({ payload: null }).where(eq(t.id, id));

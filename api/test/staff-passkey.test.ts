@@ -19,14 +19,13 @@ import {
   seedUser,
   stubTurnstile,
 } from './helpers';
+import { d1 } from './pg';
 
 let n = 0;
 const person = () => seedUser({ email: `pk${++n}@staff-passkey.test`, password: 'right-password' });
 const sess = (userId: string) => ({ userId, sidHash: 'h', authTime: Date.now(), amr: ['pwd'] }) as unknown as AuthSession;
 const row = (id: string) =>
-  env.UNIAUTH_DB.prepare('SELECT passkey_required AS r, token_version AS t FROM users WHERE id = ?')
-    .bind(id)
-    .first<{ r: number; t: number }>();
+  d1.prepare('SELECT passkey_required AS r, token_version AS t FROM users WHERE id = ?').bind(id).first<{ r: number; t: number }>();
 
 beforeEach(() => {
   stubTurnstile();

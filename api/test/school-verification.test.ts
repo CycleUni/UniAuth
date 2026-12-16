@@ -8,6 +8,7 @@ import { cleanup } from '../src/services/invites';
 import { importSchools } from '../src/services/schools';
 import { MAX_IMAGE_BYTES } from '../src/lib/image';
 import { books, call, captureMail, cou, linkParams, login, seedUser, setAudiences, stubIdp, stubTurnstile, GOOGLE_ISS } from './helpers';
+import { d1 } from './pg';
 
 const NTU = {
   name: 'National Taiwan University',
@@ -44,9 +45,10 @@ async function person(opts: { product?: 'unibooks' | 'unicou' | null; email?: st
   const k = ++n;
   const email = opts.email ?? `sv${k}@example.com`;
   const id = await seedUser({ email, password: 'right-password' });
-  if (opts.confirmed !== false) await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+  if (opts.confirmed !== false) await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
   if (opts.product !== null) {
-    await env.UNIAUTH_DB.prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
+    await d1
+      .prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
       .bind(id, opts.product ?? 'unibooks')
       .run();
   }
@@ -155,7 +157,7 @@ describe('school e-mail verification', () => {
     await books().startSchoolEmailVerification({ userId: u.id, eduEmail: edu });
     const second = linkParams(mails[1]);
     expect(code(await books().confirmSchoolEmail(first))).toBe('auth.errTokenInvalid'); // replaced
-    await env.UNIAUTH_DB.prepare('UPDATE one_time_tokens SET expires_at = 1 WHERE id = ?').bind(second.id).run();
+    await d1.prepare('UPDATE one_time_tokens SET expires_at = 1 WHERE id = ?').bind(second.id).run();
     expect(code(await books().confirmSchoolEmail(second))).toBe('auth.errTokenInvalid'); // expired
     expect(data(await books().getSchoolStatus({ userId: u.id })).verifications).toEqual([]);
   });
@@ -215,7 +217,8 @@ describe('school e-mail verification', () => {
   it('renews the bound address: same address keeps verified_at and stamps last_reverified_at; another address starts over', async () => {
     const u = await person({ email: `renew${++n}@ntu.edu.tw` });
     await books().startSchoolEmailVerification({ userId: u.id, eduEmail: u.email });
-    await env.UNIAUTH_DB.prepare('UPDATE school_verifications SET verified_at = 1000, expires_at = ? WHERE user_id = ?')
+    await d1
+      .prepare('UPDATE school_verifications SET verified_at = 1000, expires_at = ? WHERE user_id = ?')
       .bind(Date.now() + 5 * 86_400_000, u.id)
       .run();
     const renewed = data(await books().startSchoolEmailVerification({ userId: u.id, regionCode: 'TW' }));
@@ -236,7 +239,7 @@ describe('school e-mail verification', () => {
     const u = await person({ email: `lapse${++n}@ntu.edu.tw` });
     await books().startSchoolEmailVerification({ userId: u.id, eduEmail: u.email });
     events.length = 0;
-    await env.UNIAUTH_DB.prepare('UPDATE school_verifications SET expires_at = 5 WHERE user_id = ?').bind(u.id).run();
+    await d1.prepare('UPDATE school_verifications SET expires_at = 5 WHERE user_id = ?').bind(u.id).run();
     expect(data(await books().getSchoolStatus({ userId: u.id })).verifications[0]).toMatchObject({ active: true, live: false });
     expect(data(await books().getSchoolStatuses({ userIds: [u.id] }))[u.id]?.verifications ?? []).toEqual([]);
     expect(events).toHaveLength(0);
@@ -339,9 +342,10 @@ describe('campus Google account', () => {
   it('refuses when the Google subject signs in as another account, or the address is taken', async () => {
     const owner = await person();
     const u = await person();
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('google', 'g-shared', ?, 'x@x.test', 1, 1)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('google', 'g-shared', ?, 'x@x.test', 1, 1)",
+      )
       .bind(owner.id)
       .run();
     expect(
@@ -377,8 +381,7 @@ describe('student ID verification', () => {
       ...over,
     });
   const keyOf = async (id: string) =>
-    (await env.UNIAUTH_DB.prepare('SELECT image_key FROM student_id_requests WHERE id = ?').bind(id).first<{ image_key: string | null }>())
-      ?.image_key;
+    (await d1.prepare('SELECT image_key FROM student_id_requests WHERE id = ?').bind(id).first<{ image_key: string | null }>())?.image_key;
 
   it('stores the photo privately, files a pending request with a normalized number, and never returns bytes', async () => {
     const u = await person();
@@ -458,11 +461,12 @@ describe('student ID verification', () => {
     const u = await person();
     const before = vi.spyOn(env.UNIAUTH_STUDENT_IDS, 'put');
     expect(code(await submit(u.id))).toBe('ok');
-    await env.UNIAUTH_DB.prepare("UPDATE student_id_requests SET status = 'cancelled' WHERE user_id = ?").bind(u.id).run();
+    await d1.prepare("UPDATE student_id_requests SET status = 'cancelled' WHERE user_id = ?").bind(u.id).run();
     // A pending row appears between the pre-check and the insert: simulate by inserting after the check via the DB directly.
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, created_at, updated_at) VALUES ('race-1', ?, 'TW', 'TW-NTU', 'ZZZ1111', 'pending', 1, 1)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, created_at, updated_at) VALUES ('race-1', ?, 'TW', 'TW-NTU', 'ZZZ1111', 'pending', 1, 1)",
+      )
       .bind(u.id)
       .run();
     expect(code(await submit(u.id))).toBe('school.errPending');
@@ -475,7 +479,7 @@ describe('review (administrators)', () => {
   beforeAll(async () => {
     stubTurnstile();
     const id = await seedUser({ email: 'reviewer@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
     cookie = await login('reviewer@example.com', 'right-password');
   });
   afterEach(() => vi.restoreAllMocks());
@@ -553,8 +557,7 @@ describe('review (administrators)', () => {
     expect(s.promptedAt).toBeGreaterThan(0);
     expect(await env.UNIAUTH_STUDENT_IDS.get(key)).toBeNull();
     expect(
-      (await env.UNIAUTH_DB.prepare('SELECT image_key FROM student_id_requests WHERE id = ?').bind(r.id).first<{ image_key: unknown }>())
-        ?.image_key,
+      (await d1.prepare('SELECT image_key FROM student_id_requests WHERE id = ?').bind(r.id).first<{ image_key: unknown }>())?.image_key,
     ).toBeNull();
     expect(events.map((e) => e.type).sort()).toEqual(['school.declared', 'school.student_id_decided', 'school.verified']);
     expect(ofType('school.verified')[0]).toMatchObject({ method: 'student_id', userId: u.id });
@@ -589,27 +592,28 @@ describe('review (administrators)', () => {
     const number = `RAC${++n}123456`;
     const a = await filed(number);
     const b = await filed(number);
-    // b becomes approved behind the pre-check's back: the partial unique index must stop a's batch and roll everything back
-    const real = env.UNIAUTH_DB.prepare.bind(env.UNIAUTH_DB);
-    let injected = false;
-    vi.spyOn(env.UNIAUTH_DB, 'prepare').mockImplementation((sql: string) => {
-      if (!injected && sql.includes("WHERE school_id = ? AND student_number = ? AND status = 'approved'")) {
-        injected = true;
-        return real('SELECT 1 AS x WHERE ?1 IS NULL AND ?2 IS NULL AND ?3 IS NULL'); // the pre-check sees nothing
-      }
-      return real(sql);
-    });
-    await env.UNIAUTH_DB.prepare("UPDATE student_id_requests SET status = 'approved', image_key = NULL WHERE id = ?").bind(b.r.id).run();
-    const res = await call('POST', `/admin/student-id-requests/${a.r.id}/approve`, {}, cookie);
-    expect(res.status).toBe(409);
-    vi.restoreAllMocks();
+    // b becomes approved behind the pre-check's back, inside a's own batch (a trigger approves b just before a): the partial unique
+    // index must stop a's batch and roll everything back.
+    await d1.exec(`CREATE FUNCTION test_race() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.id = '${a.r.id}' AND NEW.status = 'approved' THEN
+          UPDATE student_id_requests SET status = 'approved', image_key = NULL WHERE id = '${b.r.id}';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER test_race BEFORE UPDATE ON student_id_requests FOR EACH ROW EXECUTE FUNCTION test_race();`);
+    try {
+      const res = await call('POST', `/admin/student-id-requests/${a.r.id}/approve`, {}, cookie);
+      expect(res.status).toBe(409);
+    } finally {
+      await d1.exec('DROP TRIGGER test_race ON student_id_requests; DROP FUNCTION test_race();');
+    }
     expect(data(await books().getSchoolStatus({ userId: a.u.id })).verifications).toEqual([]);
     expect(data(await books().getSchoolStatus({ userId: a.u.id })).studentIdRequests[0]?.status).toBe('pending');
   });
 
   it('rejects with a required reason: photo deleted, mail with the reason, event', async () => {
     const { u, r, key } = await filed();
-    await env.UNIAUTH_DB.prepare("UPDATE users SET locale = 'en' WHERE id = ?").bind(u.id).run();
+    await d1.prepare("UPDATE users SET locale = 'en' WHERE id = ?").bind(u.id).run();
     events.length = 0;
     expect((await call('POST', `/admin/student-id-requests/${r.id}/reject`, {}, cookie)).status).toBe(400);
     expect((await call('POST', `/admin/student-id-requests/${r.id}/reject`, { reason: '   ' }, cookie)).status).toBe(400);
@@ -643,7 +647,7 @@ describe('review (administrators)', () => {
 
   it('writes the school name in the person’s language into the mail', async () => {
     const { u, r } = await filed();
-    await env.UNIAUTH_DB.prepare("UPDATE users SET locale = 'zh-TW' WHERE id = ?").bind(u.id).run();
+    await d1.prepare("UPDATE users SET locale = 'zh-TW' WHERE id = ?").bind(u.id).run();
     await call('POST', `/admin/student-id-requests/${r.id}/reject`, { reason: '模糊' }, cookie);
     expect(mails.at(-1)).toMatchObject({ lang: 'zh-TW', schoolName: '國立臺灣大學' });
   });
@@ -696,7 +700,7 @@ describe('what products read', () => {
   it('a deactivated product is refused, and both products can read', async () => {
     const u = await person();
     expect(code(await cou().getSchoolStatus({ userId: u.id }))).toBe('ok');
-    await env.UNIAUTH_DB.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
+    await d1.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
     try {
       for (const r of [
         await cou().getSchoolStatus({ userId: u.id }),
@@ -718,7 +722,7 @@ describe('what products read', () => {
         expect(code(r)).toBe('common.errForbidden');
       }
     } finally {
-      await env.UNIAUTH_DB.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
+      await d1.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
     }
     expect(mails).toHaveLength(0);
   });
@@ -763,20 +767,20 @@ describe('HTTP confirm endpoint', () => {
 describe('cleanup of stale accounts', () => {
   it('still deletes a never-confirmed account that has school rows (foreign keys)', async () => {
     const u = await person({ confirmed: false, product: null });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET created_at = 1 WHERE id = ?').bind(u.id).run();
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'TW', 'TW-NTU', 1, 1)",
-    )
+    await d1.prepare('UPDATE users SET created_at = 1 WHERE id = ?').bind(u.id).run();
+    await d1
+      .prepare("INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'TW', 'TW-NTU', 1, 1)")
       .bind(u.id)
       .run();
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, created_at, updated_at) VALUES (?, ?, 'TW', 'TW-NTU', 'STALE0001', 'cancelled', 1, 1)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO student_id_requests (id, user_id, region_code, school_id, student_number, status, created_at, updated_at) VALUES (?, ?, 'TW', 'TW-NTU', 'STALE0001', 'cancelled', 1, 1)",
+      )
       .bind(`st-${u.id}`, u.id)
       .run();
     await cleanup(env);
-    expect(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM users WHERE id = ?').bind(u.id).first()).toBeNull();
-    expect(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM user_schools WHERE user_id = ?').bind(u.id).first()).toBeNull();
+    expect(await d1.prepare('SELECT 1 AS x FROM users WHERE id = ?').bind(u.id).first()).toBeNull();
+    expect(await d1.prepare('SELECT 1 AS x FROM user_schools WHERE user_id = ?').bind(u.id).first()).toBeNull();
   });
 });
 
@@ -784,9 +788,9 @@ describe('token purpose migration', () => {
   it('keeps the other purposes working and rejects an unknown one', async () => {
     const u = await person();
     const ins = (purpose: string, id: string) =>
-      env.UNIAUTH_DB.prepare(
-        'INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, 1, 1)',
-      ).bind(id, u.id, purpose, id);
+      d1
+        .prepare('INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, 1, 1)')
+        .bind(id, u.id, purpose, id);
     for (const p of ['verify_email', 'reset_password', 'email_change', 'activate_invite', 'school_email']) await ins(p, `p-${p}`).run();
     await expect(ins('bogus', 'p-bogus').run()).rejects.toThrow();
     expect(await sha256Hex('x')).toHaveLength(64);

@@ -1,6 +1,6 @@
-import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { books, cou, seedUser } from './helpers';
+import { d1 } from './pg';
 
 describe('checkSession', () => {
   it('reports ok with a fresh profile and the consents still missing', async () => {
@@ -15,9 +15,9 @@ describe('checkSession', () => {
   it('distinguishes locked, deleted and unknown accounts, and sees a token version bump', async () => {
     const locked = await seedUser({ email: 'l@example.com', active: false });
     const gone = await seedUser({ email: 'g@example.com' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET deleted_at = 5 WHERE id = ?').bind(gone).run();
+    await d1.prepare('UPDATE users SET deleted_at = 5 WHERE id = ?').bind(gone).run();
     const bumped = await seedUser({ email: 'b@example.com' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').bind(bumped).run();
+    await d1.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').bind(bumped).run();
 
     expect(await cou().checkSession({ userId: locked })).toMatchObject({ data: { status: 'locked' } });
     expect(await cou().checkSession({ userId: gone })).toMatchObject({ data: { status: 'deleted' } });

@@ -6,7 +6,7 @@
  */
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { createDb, maybeRow, runBatch, schoolSso, schools, userIdentities, users, type Statement } from '../db';
+import { createDb, firstRow, runBatch, schools, schoolSso, type Statement, userIdentities, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -70,10 +70,10 @@ const toConfig = (r: SsoRow): SsoConfig => ({
 });
 
 const loadRow = async (env: Env, schoolId: string) =>
-  maybeRow(await createDb(env.UNIAUTH_DB).select().from(schoolSso).where(eq(schoolSso.schoolId, schoolId)).get());
+  await createDb(env.UNIAUTH_DB).select().from(schoolSso).where(eq(schoolSso.schoolId, schoolId)).then(firstRow);
 
 const schoolState = async (env: Env, schoolId: string) =>
-  maybeRow(await createDb(env.UNIAUTH_DB).select({ is_active: schools.isActive }).from(schools).where(eq(schools.id, schoolId)).get());
+  await createDb(env.UNIAUTH_DB).select({ is_active: schools.isActive }).from(schools).where(eq(schools.id, schoolId)).then(firstRow);
 
 export async function getSso(env: Env, schoolId: string): Promise<SsoConfig | null> {
   const row = await loadRow(env, schoolId);
@@ -168,8 +168,7 @@ export async function putSso(env: Env, schoolId: string, input: z.infer<typeof s
   await createDb(env.UNIAUTH_DB)
     .insert(schoolSso)
     .values({ schoolId, ...row })
-    .onConflictDoUpdate({ target: schoolSso.schoolId, set: row })
-    .run();
+    .onConflictDoUpdate({ target: schoolSso.schoolId, set: row });
   await audit(env, {
     actorId: adminId,
     actorKind: 'admin',
@@ -180,7 +179,7 @@ export async function putSso(env: Env, schoolId: string, input: z.infer<typeof s
 }
 
 export async function deleteSso(env: Env, schoolId: string, adminId: string): Promise<void> {
-  await createDb(env.UNIAUTH_DB).delete(schoolSso).where(eq(schoolSso.schoolId, schoolId)).run();
+  await createDb(env.UNIAUTH_DB).delete(schoolSso).where(eq(schoolSso.schoolId, schoolId));
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.school_sso_deleted', detail: { schoolId } });
 }
 
@@ -333,32 +332,29 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
   const db = createDb(env.UNIAUTH_DB);
   const i = userIdentities;
   const ssoSubject = and(eq(i.provider, 'sso'), eq(i.subject, p.subject));
-  const owner = maybeRow(await db.select({ user_id: i.userId }).from(i).where(ssoSubject).get());
+  const owner = await db.select({ user_id: i.userId }).from(i).where(ssoSubject).then(firstRow);
   if (owner) {
     const user = await findById(env, owner.user_id);
     if (!user || user.deleted_at !== null) throw failed();
-    await db.update(userIdentities).set({ lastUsedAt: at }).where(ssoSubject).run();
+    await db.update(userIdentities).set({ lastUsedAt: at }).where(ssoSubject);
     return { user, created: false };
   }
   const existing = await findLiveByEmail(env, p.email);
   if (existing) {
     // An address outside the school's own domains proves nothing about who owns the account here.
     if (!p.linkByEmail) throw failed();
-    const other = maybeRow(
-      await db
-        .select({ x: sql`1` })
-        .from(i)
-        .where(and(eq(i.userId, existing.id), eq(i.provider, 'sso')))
-        .get(),
-    );
+    const other = await db
+      .select({ x: sql`1` })
+      .from(i)
+      .where(and(eq(i.userId, existing.id), eq(i.provider, 'sso')))
+      .then(firstRow);
     if (other) throw new AppError('auth.errIdentityTaken');
     if (existing.email_verified_at === null) {
       // The school vouches for the mailbox: whoever registered it first (and set a password) loses that password.
       await db
         .update(users)
         .set({ passwordHash: null, emailVerifiedAt: at, activatedAt: sql`COALESCE(${users.activatedAt}, ${at})`, updatedAt: at })
-        .where(eq(users.id, existing.id))
-        .run();
+        .where(eq(users.id, existing.id));
       await invalidateAllSessions(env, existing.id);
     }
     await link(env, existing.id, p);
@@ -371,19 +367,16 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
     return { user: (await findById(env, existing.id)) as UserRow, created: false };
   }
   const id = uuidv7();
-  await db
-    .insert(users)
-    .values({
-      id,
-      email: p.email,
-      emailVerifiedAt: at,
-      displayName: p.displayName || 'User',
-      locale: 'zh-TW',
-      activatedAt: at,
-      createdAt: at,
-      updatedAt: at,
-    })
-    .run();
+  await db.insert(users).values({
+    id,
+    email: p.email,
+    emailVerifiedAt: at,
+    displayName: p.displayName || 'User',
+    locale: 'zh-TW',
+    activatedAt: at,
+    createdAt: at,
+    updatedAt: at,
+  });
   await link(env, id, p);
   await audit(env, {
     actorId: id,
@@ -395,19 +388,16 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
 }
 
 const link = (env: Env, userId: string, p: SchoolProfile) =>
-  createDb(env.UNIAUTH_DB)
-    .insert(userIdentities)
-    .values({
-      provider: 'sso',
-      subject: p.subject,
-      userId,
-      schoolId: p.school.schoolId,
-      email: p.email,
-      emailVerified: 1,
-      createdAt: now(),
-      lastUsedAt: now(),
-    })
-    .run();
+  createDb(env.UNIAUTH_DB).insert(userIdentities).values({
+    provider: 'sso',
+    subject: p.subject,
+    userId,
+    schoolId: p.school.schoolId,
+    email: p.email,
+    emailVerified: 1,
+    createdAt: now(),
+    lastUsedAt: now(),
+  });
 
 export interface SsoResult {
   user: UserRow;
