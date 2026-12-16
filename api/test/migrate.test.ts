@@ -1,9 +1,9 @@
-import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { hashPassword } from '../src/lib/crypto';
 import { buildImport, type UniBooksUser } from '../src/migrate/unibooks';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { books, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const base = (over: Partial<UniBooksUser> & { id: string; email: string }): UniBooksUser => ({
   created_at: '2025-03-01T08:00:00.000Z',
@@ -56,7 +56,7 @@ describe('UniBooks import', () => {
       skipped: [{ id: 'ub-7', reason: 'retired by an account merge' }],
       errors: [],
     });
-    for (const s of plan.statements) await env.UNIAUTH_DB.prepare(s).run();
+    for (const s of plan.statements) await d1.prepare(s).run();
 
     const signIn = await books().signInWithPassword({ email: 'mig.one@example.com', password: 'old-password-1', turnstileToken: 'ok' });
     expect(signIn).toMatchObject({ ok: true, data: { user: { id: 'ub-1', emailVerified: true } } });
@@ -66,16 +66,16 @@ describe('UniBooks import', () => {
       data: { user: { id: 'ub-4' } },
     });
     // A local ban is now a platform ban sanction: the account is switched off.
-    expect(
-      await env.UNIAUTH_DB.prepare('SELECT is_active FROM users WHERE id IN (?, ?) ORDER BY id').bind('ub-4', 'ub-6').all(),
-    ).toMatchObject({
+    expect(await d1.prepare('SELECT is_active FROM users WHERE id IN (?, ?) ORDER BY id').bind('ub-4', 'ub-6').all()).toMatchObject({
       results: [{ is_active: 1 }, { is_active: 0 }],
     });
-    expect(
-      await env.UNIAUTH_DB.prepare('SELECT is_active, email_verified_at, activated_at FROM users WHERE id = ?').bind('ub-5').first(),
-    ).toEqual({ is_active: 1, email_verified_at: null, activated_at: null });
-    expect(await env.UNIAUTH_DB.prepare('SELECT id FROM users WHERE id = ?').bind('ub-7').first()).toBeNull();
-    const one = await env.UNIAUTH_DB.prepare('SELECT * FROM users WHERE id = ?').bind('ub-1').first();
+    expect(await d1.prepare('SELECT is_active, email_verified_at, activated_at FROM users WHERE id = ?').bind('ub-5').first()).toEqual({
+      is_active: 1,
+      email_verified_at: null,
+      activated_at: null,
+    });
+    expect(await d1.prepare('SELECT id FROM users WHERE id = ?').bind('ub-7').first()).toBeNull();
+    const one = await d1.prepare('SELECT * FROM users WHERE id = ?').bind('ub-1').first();
     expect(one).toMatchObject({
       email: 'mig.one@example.com',
       display_name: 'Mig One',
@@ -86,19 +86,21 @@ describe('UniBooks import', () => {
       passkey_required: 0,
     });
     expect(one?.email_verified_at).toBe(Date.parse('2025-03-01T08:00:00.000Z'));
-    const two = await env.UNIAUTH_DB.prepare('SELECT display_name, locale, passkey_required, password_hash FROM users WHERE id = ?')
+    const two = await d1
+      .prepare('SELECT display_name, locale, passkey_required, password_hash FROM users WHERE id = ?')
       .bind('ub-2')
       .first();
     expect(two).toEqual({ display_name: 'Two Mig', locale: 'en', passkey_required: 0, password_hash: null });
-    expect(
-      await env.UNIAUTH_DB.prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND subject = 'g-sub-2'").first(),
-    ).toEqual({ user_id: 'ub-2' });
-    expect(
-      await env.UNIAUTH_DB.prepare('SELECT deleted_at IS NOT NULL AS d, is_active FROM users WHERE id = ?').bind('ub-3').first(),
-    ).toEqual({ d: 1, is_active: 0 });
+    expect(await d1.prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND subject = 'g-sub-2'").first()).toEqual({
+      user_id: 'ub-2',
+    });
+    expect(await d1.prepare('SELECT (deleted_at IS NOT NULL)::int AS d, is_active FROM users WHERE id = ?').bind('ub-3').first()).toEqual({
+      d: 1,
+      is_active: 0,
+    });
     expect(
       (
-        await env.UNIAUTH_DB.prepare("SELECT COUNT(*) AS n FROM user_products WHERE client_id = 'unibooks' AND user_id LIKE 'ub-%'").first<{
+        await d1.prepare("SELECT COUNT(*) AS n FROM user_products WHERE client_id = 'unibooks' AND user_id LIKE 'ub-%'").first<{
           n: number;
         }>()
       )?.n,
@@ -116,12 +118,11 @@ describe('UniBooks import', () => {
     const plan = buildImport(rows, { now: 1_800_000_000_000 });
     expect(plan.bannedConverted).toEqual(['bn-1']);
     expect(plan.statements.join('\n')).not.toContain(SECRET);
-    for (const s of plan.statements) await env.UNIAUTH_DB.prepare(s).run();
+    for (const s of plan.statements) await d1.prepare(s).run();
     const sanctionSql = plan.statements.filter((s) => s.includes('bn-1') && !s.startsWith('INSERT INTO user'));
     expect(sanctionSql).toHaveLength(2);
-    const sanctions = () => env.UNIAUTH_DB.prepare("SELECT * FROM account_sanctions WHERE user_id LIKE 'bn-%'").all();
-    const user = () =>
-      env.UNIAUTH_DB.prepare('SELECT is_active, lock_reason, token_version, standing_version, updated_at FROM users WHERE id = ?');
+    const sanctions = () => d1.prepare("SELECT * FROM account_sanctions WHERE user_id LIKE 'bn-%'").all();
+    const user = () => d1.prepare('SELECT is_active, lock_reason, token_version, standing_version, updated_at FROM users WHERE id = ?');
     const note = ((await sanctions()).results[0] as { public_note: string }).public_note;
     expect(note).toMatch(/banned in UniBooks/);
     expect(note).not.toContain('Secret');
@@ -152,15 +153,15 @@ describe('UniBooks import', () => {
       ok: false,
     });
     // re-running the sanction statements changes nothing and adds nothing
-    for (const s of sanctionSql) await env.UNIAUTH_DB.prepare(s).run();
+    for (const s of sanctionSql) await d1.prepare(s).run();
     expect((await sanctions()).results).toHaveLength(1);
     expect(await user().bind('bn-1').first()).toEqual(after);
     // a ban staff lifted is not re-applied by a re-run
-    await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare("UPDATE account_sanctions SET lifted_at = 1800000001000 WHERE id = 'import-ban-bn-1'"),
-      env.UNIAUTH_DB.prepare("UPDATE users SET is_active = 1 WHERE id = 'bn-1'"),
+    await d1.batch([
+      d1.prepare("UPDATE account_sanctions SET lifted_at = 1800000001000 WHERE id = 'import-ban-bn-1'"),
+      d1.prepare("UPDATE users SET is_active = 1 WHERE id = 'bn-1'"),
     ]);
-    for (const s of sanctionSql) await env.UNIAUTH_DB.prepare(s).run();
+    for (const s of sanctionSql) await d1.prepare(s).run();
     expect((await user().bind('bn-1').first())?.is_active).toBe(1);
   });
 

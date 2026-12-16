@@ -4,6 +4,7 @@ import { app } from '../src/app';
 import { sha256Hex } from '../src/lib/crypto';
 import { FAIL_LIMIT } from '../src/services/limits';
 import { API, APPLE_ISS, GOOGLE_ISS, books, cou, post, rebindTokenOf, seedUser, setAudiences, stubIdp, type Idp } from './helpers';
+import { d1 } from './pg';
 
 const GID = 'gid.apps.googleusercontent.com';
 const AID = 'com.cycleuni.app';
@@ -68,10 +69,11 @@ describe('signInWithIdToken', () => {
 
   it('links to an existing confirmed account with the same e-mail, keeping its password and id', async () => {
     const id = await seedUser({ email: 'join@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     const res = await ask(await idp.mint(google('join', { sub: 'gj', email: 'join@example.com' })));
     expect(res).toMatchObject({ ok: true, data: { user: { id, hasPassword: true } } });
-    const identity = await env.UNIAUTH_DB.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
+    const identity = await d1
+      .prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
       .bind('google', 'gj')
       .first<{ user_id: string }>();
     expect(identity?.user_id).toBe(id);
@@ -86,7 +88,7 @@ describe('signInWithIdToken', () => {
 
   it('returns a rebind token when the account already has another Google account, and rebinds only with proof', async () => {
     const id = await seedUser({ email: 'two@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     expect((await ask(await idp.mint(google('old', { email: 'two@example.com' })))).ok).toBe(true);
 
     const clash = await ask(await idp.mint(google('new', { email: 'two@example.com' })));
@@ -115,15 +117,13 @@ describe('signInWithIdToken', () => {
     const id = invited.ok ? invited.data.userId : '';
     const res = await ask(await idp.mint(google('claimer', { email: 'claim@example.com' })));
     expect(res).toMatchObject({ ok: true, data: { user: { id, emailVerified: true } } });
-    const row = await env.UNIAUTH_DB.prepare('SELECT activated_at FROM users WHERE id = ?')
-      .bind(id)
-      .first<{ activated_at: number | null }>();
+    const row = await d1.prepare('SELECT activated_at FROM users WHERE id = ?').bind(id).first<{ activated_at: number | null }>();
     expect(row?.activated_at).not.toBeNull();
   });
 
   it('counts wrong rebind passwords toward the same lockout as sign-in', async () => {
     const id = await seedUser({ email: 'guess@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     await ask(await idp.mint(google('gu-old', { email: 'guess@example.com' })));
     const clash = await ask(await idp.mint(google('gu-new', { email: 'guess@example.com' })));
     const rebindToken = rebindTokenOf(clash);
@@ -140,7 +140,7 @@ describe('signInWithIdToken', () => {
 
   it('can rebind with the currently bound provider account as proof', async () => {
     const id = await seedUser({ email: 'prov@example.com' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     await ask(await idp.mint(google('p-old', { email: 'prov@example.com' })));
     const clash = await ask(await idp.mint(google('p-new', { email: 'prov@example.com' })));
     const rebindToken = rebindTokenOf(clash);
@@ -151,9 +151,9 @@ describe('signInWithIdToken', () => {
   it('does not sign in a locked account or one that needs a passkey', async () => {
     const first = await ask(await idp.mint(google('lk')));
     const id = first.ok ? first.data.user.id : '';
-    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
     expect(await ask(await idp.mint(google('lk')))).toMatchObject({ code: 'auth.errSecondFactorRequired' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 0, is_active = 0 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET passkey_required = 0, is_active = 0 WHERE id = ?').bind(id).run();
     expect(await ask(await idp.mint(google('lk')))).toMatchObject({ code: 'auth.errAccountDisabled' });
   });
 

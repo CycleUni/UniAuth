@@ -5,6 +5,7 @@
  *
  * Business errors come back as values (`Result`), never as exceptions. Methods are thin wrappers over src/services/*.
  */
+import { withDb } from '../db';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
 import type { Env } from '../env';
@@ -386,8 +387,13 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   }
 
   /** Every call runs for an active product only (a deactivated client is refused at once), and turns AppError into a Result. */
+  /** Every RPC method runs here: one database client for the call (src/db/index.ts), errors turned into a Result. */
+  private call<T>(fn: () => Promise<T>): Promise<Result<T>> {
+    return withDb(this.ctx, () => toResult(fn));
+  }
+
   private run<T>(fn: (client: ClientRow) => Promise<T>): Promise<Result<T>> {
-    return toResult(async () => {
+    return this.call(async () => {
       // The one read of this product's row in this call: `fn` gets it, so audiences, origins, documents and redirect URIs cost nothing more.
       const client = await readClient(this.env, this.clientId);
       if (!client || client.is_active !== 1) throw new AppError('common.errForbidden');
@@ -496,7 +502,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * mirror is old; `status` carries not_found / deleted / locked instead of an error.
    */
   getStanding(input: unknown): Promise<Result<StandingResult>> {
-    return toResult(async () => {
+    return this.call(async () => {
       const { userId } = parse(idInput, input);
       // The product guard (`run`) would cost a round trip of its own: its `clients` read rides in this batch instead.
       const raw = await readStandingRaw(this.env, userId, { clientId: this.clientId });

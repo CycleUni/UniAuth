@@ -1,8 +1,8 @@
-import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CATALOGS, pickMailLang, resolveMailLang, t } from '../src/mail/locales';
 import { MAIL_LANGS } from '../src/mail/types';
 import { books, captureMail, post, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const placeholders = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join(',');
 
@@ -71,15 +71,12 @@ describe('language precedence on the senders', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  const setLocale = (id: string, locale: string) =>
-    env.UNIAUTH_DB.prepare('UPDATE users SET locale = ? WHERE id = ?').bind(locale, id).run();
+  const setLocale = (id: string, locale: string) => d1.prepare('UPDATE users SET locale = ? WHERE id = ?').bind(locale, id).run();
 
   it('stores zh-HK as a locale', async () => {
     const id = await seedUser({ email: 'hk-store@example.com' });
     await setLocale(id, 'zh-HK');
-    expect((await env.UNIAUTH_DB.prepare('SELECT locale FROM users WHERE id = ?').bind(id).first<{ locale: string }>())?.locale).toBe(
-      'zh-HK',
-    );
+    expect((await d1.prepare('SELECT locale FROM users WHERE id = ?').bind(id).first<{ locale: string }>())?.locale).toBe('zh-HK');
     await expect(setLocale(id, 'fr')).rejects.toThrow();
   });
 
@@ -90,7 +87,7 @@ describe('language precedence on the senders', () => {
     await reg('r2@example.com', {}, { 'Accept-Language': 'zh-TW,en;q=0.5' });
     await reg('r3@example.com', {});
     expect(mail.map((m) => m.lang)).toEqual(['zh-HK', 'zh-TW', 'en']);
-    const stored = await env.UNIAUTH_DB.prepare("SELECT locale FROM users WHERE email = 'r1@example.com'").first<{ locale: string }>();
+    const stored = await d1.prepare("SELECT locale FROM users WHERE email = 'r1@example.com'").first<{ locale: string }>();
     expect(stored?.locale).toBe('zh-HK');
     const rpc = await books().register({
       email: 'r4@example.com',
@@ -105,7 +102,7 @@ describe('language precedence on the senders', () => {
 
   it('register: an existing confirmed account is told in its stored language unless the request names one', async () => {
     const id = await seedUser({ email: 'exists@example.com', password: 'original-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1, locale = ? WHERE id = ?').bind('zh-HK', id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1, locale = ? WHERE id = ?').bind('zh-HK', id).run();
     const reg = (body: Record<string, unknown>) =>
       post(
         '/auth/register',

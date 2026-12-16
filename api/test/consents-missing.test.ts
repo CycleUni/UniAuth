@@ -2,15 +2,20 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { missingConsents } from '../src/services/consents';
 import { seedUser } from './helpers';
+import { d1 } from './pg';
 
 const accept = (userId: string, document: string, version: string) =>
-  env.UNIAUTH_DB.prepare('INSERT INTO user_consents (user_id, document, version, accepted_at) VALUES (?, ?, ?, 1)')
+  d1
+    .prepare('INSERT INTO user_consents (user_id, document, version, accepted_at) VALUES (?, ?, ?, 1)')
     .bind(userId, document, version)
     .run();
 const setVersion = (document: string, value: string | null) =>
   value === null
-    ? env.UNIAUTH_DB.prepare('DELETE FROM platform_settings WHERE key = ?').bind(`terms.${document}`).run()
-    : env.UNIAUTH_DB.prepare('INSERT OR REPLACE INTO platform_settings (key, value, updated_at) VALUES (?, ?, 0)')
+    ? d1.prepare('DELETE FROM platform_settings WHERE key = ?').bind(`terms.${document}`).run()
+    : d1
+        .prepare(
+          'INSERT INTO platform_settings (key, value, updated_at) VALUES (?, ?, 0) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+        )
         .bind(`terms.${document}`, value)
         .run();
 

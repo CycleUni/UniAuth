@@ -5,6 +5,7 @@ import { publishEvent, type AuthEventMessage } from '../src/services/events';
 import { cleanup } from '../src/services/invites';
 import { importSchools } from '../src/services/schools';
 import { API, books, cou, seedUser } from './helpers';
+import { d1 } from './pg';
 
 function spyQueues() {
   const sent: Record<'books' | 'cou', AuthEventMessage[]> = { books: [], cou: [] };
@@ -25,7 +26,8 @@ describe('product events', () => {
   it('sends account events only to the products that know the user, with a fresh eventId each', async () => {
     const sent = spyQueues();
     const id = await seedUser({ email: 'ev@example.com' });
-    await env.UNIAUTH_DB.prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unicou', 1, 1)")
+    await d1
+      .prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unicou', 1, 1)")
       .bind(id)
       .run();
     expect(await publishEvent(env, { type: 'account.locked', userId: id })).toEqual(['unicou']);
@@ -59,13 +61,11 @@ describe('roster invites', () => {
     const first = await cou().createInvite({ email: 'Roster@Example.com', displayName: 'Rosa' });
     expect(first).toMatchObject({ ok: true, data: { created: true, activated: false } });
     const id = first.ok ? first.data.userId : '';
-    await env.UNIAUTH_DB.prepare('UPDATE users SET invite_expires_at = 5 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET invite_expires_at = 5 WHERE id = ?').bind(id).run();
     expect(await cou().createInvite({ email: 'roster@example.com' })).toMatchObject({
       data: { userId: id, created: false, activated: false },
     });
-    const row = await env.UNIAUTH_DB.prepare('SELECT invite_expires_at FROM users WHERE id = ?')
-      .bind(id)
-      .first<{ invite_expires_at: number }>();
+    const row = await d1.prepare('SELECT invite_expires_at FROM users WHERE id = ?').bind(id).first<{ invite_expires_at: number }>();
     expect(row?.invite_expires_at).toBeGreaterThan(Date.now());
 
     const real = await seedUser({ email: 'real@example.com', password: 'right-password' });
@@ -87,9 +87,9 @@ describe('roster invites', () => {
       env,
     );
     expect(login.status).not.toBe(200);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET invite_expires_at = 5 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET invite_expires_at = 5 WHERE id = ?').bind(id).run();
     expect((await cleanup(env)).invites).toBeGreaterThanOrEqual(1);
-    expect(await env.UNIAUTH_DB.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first()).toBeNull();
+    expect(await d1.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first()).toBeNull();
   });
 });
 
@@ -102,7 +102,7 @@ describe('event outbox', () => {
     const down = vi.spyOn(env.UNIAUTH_EVENTS_UNICOU, 'send').mockRejectedValue(new Error('down'));
     vi.spyOn(env.UNIAUTH_EVENTS_UNIBOOKS, 'send').mockResolvedValue({ metadata: {} } as never);
     await publishEvent(env, { type: 'consent.changed', document: 'cycleuni', version: 'outbox-1', publishedAt: 1 });
-    const queued = await env.UNIAUTH_DB.prepare("SELECT id, product, payload FROM event_outbox WHERE payload LIKE '%outbox-1%'").all<{
+    const queued = await d1.prepare("SELECT id, product, payload FROM event_outbox WHERE payload LIKE '%outbox-1%'").all<{
       id: string;
       product: string;
       payload: string;
@@ -113,15 +113,16 @@ describe('event outbox', () => {
     down.mockResolvedValue({ metadata: {} } as never);
     expect(await drainOutbox(env)).toBeGreaterThanOrEqual(1); // plus anything an earlier test left behind
     expect(down).toHaveBeenLastCalledWith(expect.objectContaining({ eventId: queued.results[0]?.id, version: 'outbox-1', publishedAt: 1 }));
-    expect(await env.UNIAUTH_DB.prepare("SELECT 1 FROM event_outbox WHERE payload LIKE '%outbox-1%'").first()).toBeNull();
+    expect(await d1.prepare("SELECT 1 FROM event_outbox WHERE payload LIKE '%outbox-1%'").first()).toBeNull();
   });
 
   it('gives up on events older than a week', async () => {
     const { drainOutbox } = await import('../src/services/events');
-    await env.UNIAUTH_DB.prepare("INSERT INTO event_outbox (id, product, payload, created_at) VALUES ('old-ev', 'unicou', '{}', ?)")
+    await d1
+      .prepare("INSERT INTO event_outbox (id, product, payload, created_at) VALUES ('old-ev', 'unicou', '{}', ?)")
       .bind(Date.now() - 8 * 86_400_000)
       .run();
     await drainOutbox(env);
-    expect(await env.UNIAUTH_DB.prepare("SELECT 1 FROM event_outbox WHERE id = 'old-ev'").first()).toBeNull();
+    expect(await d1.prepare("SELECT 1 FROM event_outbox WHERE id = 'old-ev'").first()).toBeNull();
   });
 });

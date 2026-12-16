@@ -2,12 +2,13 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { API, call, login, post, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 let adminCookie: string | undefined;
 async function admin() {
   if (adminCookie) return adminCookie;
   const id = await seedUser({ email: 'ops@example.com', password: 'right-password' });
-  await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+  await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
   adminCookie = await login('ops@example.com', 'right-password');
   return adminCookie;
 }
@@ -30,7 +31,8 @@ describe('administration', () => {
 
   it('finds users by e-mail prefix, username or id, and shows details without secrets', async () => {
     const id = await seedUser({ email: 'findme@example.com', password: 'right-password', username: 'findme' });
-    await env.UNIAUTH_DB.prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 2)")
+    await d1
+      .prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 2)")
       .bind(id)
       .run();
     for (const q of ['findme@exa', '@findme', id]) {
@@ -51,7 +53,8 @@ describe('administration', () => {
 
   it('locks an account: sessions end, products are told, it cannot sign in, and unlocking restores it', async () => {
     const id = await seedUser({ email: 'lockme@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unicou', 1, 2)")
+    await d1
+      .prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unicou', 1, 2)")
       .bind(id)
       .run();
     const theirs = await login('lockme@example.com', 'right-password');
@@ -95,7 +98,7 @@ describe('administration', () => {
     expect(await (await call('GET', '/admin/clients', undefined, cookie)).json()).toMatchObject({
       clients: [{ id: 'unibooks' }, { id: 'unicou' }],
     });
-    await env.UNIAUTH_DB.prepare("UPDATE clients SET redirect_uris = '[]', google_audiences = '[]' WHERE id = 'unibooks'").run();
+    await d1.prepare("UPDATE clients SET redirect_uris = '[]', google_audiences = '[]' WHERE id = 'unibooks'").run();
   });
 
   it('changes settings from a whitelist (terms versions have their own endpoint)', async () => {
@@ -130,9 +133,9 @@ describe('administration', () => {
     expect(now?.accepted).toBe(0);
     expect(now?.history[0]).toMatchObject({ version: '2027-01-01', note: 'new refund rules' });
     expect(
-      await env.UNIAUTH_DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'admin.terms_published'").first<{ n: number }>(),
+      await d1.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'admin.terms_published'").first<{ n: number }>(),
     ).toMatchObject({ n: 1 });
-    await env.UNIAUTH_DB.prepare("UPDATE platform_settings SET value = '2026-12-01' WHERE key = 'terms.unibooks'").run();
+    await d1.prepare("UPDATE platform_settings SET value = '2026-12-01' WHERE key = 'terms.unibooks'").run();
   });
 
   it('queries the audit log by action prefix and pages backwards', async () => {

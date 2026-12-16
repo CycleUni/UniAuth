@@ -3,25 +3,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { webauthn } from '../src/services/passkeys';
 import { books, captureMail, cou, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const ORIGIN = 'https://unibooks.app';
 const setClient = (id: string, origins: string[], active = 1) =>
-  env.UNIAUTH_DB.prepare('UPDATE clients SET allowed_origins = ?, is_active = ? WHERE id = ?')
-    .bind(JSON.stringify(origins), active, id)
-    .run();
+  d1.prepare('UPDATE clients SET allowed_origins = ?, is_active = ? WHERE id = ?').bind(JSON.stringify(origins), active, id).run();
 const wellKnown = () => app.request('/.well-known/webauthn', {}, env);
 
 let n = 0;
 async function account() {
   const email = `ror${++n}@example.com`;
   const id = await seedUser({ email, password: 'right-password' });
-  await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+  await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
   return { id, email };
 }
 const addPasskey = (userId: string, id: string) =>
-  env.UNIAUTH_DB.prepare(
-    "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, backed_up, name, rp_id, created_at) VALUES (?, ?, 'AAAA', 0, 'singleDevice', 0, 'Key', 'cycleuni.com', 1)",
-  )
+  d1
+    .prepare(
+      "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, backed_up, name, rp_id, created_at) VALUES (?, ?, 'AAAA', 0, 'singleDevice', 0, 'Key', 'cycleuni.com', 1)",
+    )
     .bind(id, userId)
     .run();
 const assertion = (id: string) => ({
@@ -120,7 +120,7 @@ describe('passkeys over RPC: the origin gate', () => {
       data: { user: { id: a.id }, ctx: { amr: ['passkey'] }, isNewToProduct: true, consentsRequired: ['cycleuni', 'unibooks'] },
     });
     expect(spy.mock.calls[0]?.[0]).toMatchObject({ expectedOrigin: ORIGIN, expectedRPID: 'cycleuni.com' });
-    const row = await env.UNIAUTH_DB.prepare('SELECT counter FROM passkeys WHERE id = ?').bind(`ror-${a.id}`).first<{ counter: number }>();
+    const row = await d1.prepare('SELECT counter FROM passkeys WHERE id = ?').bind(`ror-${a.id}`).first<{ counter: number }>();
     expect(row?.counter).toBe(3);
   });
 
@@ -142,7 +142,7 @@ describe('passkeys over RPC: the origin gate', () => {
   it('works for an account that requires a passkey (it is the second factor itself), but not for a locked one', async () => {
     const a = await account();
     await addPasskey(a.id, `req-${a.id}`);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(a.id).run();
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(a.id).run();
     verifiedAuth();
     const go = async () => {
       const o = await books().passkeyLoginOptions({ origin: ORIGIN });
@@ -150,7 +150,7 @@ describe('passkeys over RPC: the origin gate', () => {
       return books().signInWithPasskey({ challengeId: o.data.challengeId, response: assertion(`req-${a.id}`), origin: ORIGIN });
     };
     expect(await go()).toMatchObject({ ok: true });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(a.id).run();
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(a.id).run();
     expect(await go()).toMatchObject({ ok: false, code: 'auth.errAccountDisabled' });
   });
 
@@ -270,12 +270,10 @@ describe('passkey management over RPC', () => {
     const only = await account(); // has a password, so even the last passkey may go
     await addPasskey(only.id, `d1-${only.id}`);
     await addPasskey(only.id, `d2-${only.id}`);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(only.id).run();
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(only.id).run();
     expect(await books().deletePasskey({ userId: only.id, id: `d1-${only.id}` })).toMatchObject({ ok: true });
     expect(await books().deletePasskey({ userId: only.id, id: `d2-${only.id}` })).toMatchObject({ ok: true });
-    const u = await env.UNIAUTH_DB.prepare('SELECT passkey_required FROM users WHERE id = ?')
-      .bind(only.id)
-      .first<{ passkey_required: number }>();
+    const u = await d1.prepare('SELECT passkey_required FROM users WHERE id = ?').bind(only.id).first<{ passkey_required: number }>();
     expect(u?.passkey_required).toBe(0);
     expect(await books().deletePasskey({ userId: only.id, id: 'nope' })).toMatchObject({ ok: false, code: 'common.errNotFound' });
 

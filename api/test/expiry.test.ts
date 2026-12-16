@@ -5,6 +5,7 @@ import { CODE_TTL } from '../src/services/authorize';
 import { REQUEST_TTL, ackMerge } from '../src/services/merge';
 import { SESSION_IDLE, SESSION_TTL } from '../src/services/sessions';
 import { consumeToken, issueToken, TTL } from '../src/services/tokens';
+import { d1 } from './pg';
 
 /** Moves only Date forward (timers keep running), so Durable Objects, D1 and the app see the later time. */
 function later(ms: number): void {
@@ -82,14 +83,15 @@ describe('lifetimes', () => {
   it('a merge request a product never answered fails after an hour, and a late "ok" does not fold the accounts', async () => {
     const from = await seedUser({ email: 'mexp-from@example.com' });
     const to = await seedUser({ email: 'mexp-to@example.com' });
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO merge_requests (id, from_user_id, to_user_id, status, products, created_at, updated_at) VALUES ('mexp-1', ?, ?, 'pending', '[\"unibooks\"]', ?, ?)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO merge_requests (id, from_user_id, to_user_id, status, products, created_at, updated_at) VALUES ('mexp-1', ?, ?, 'pending', '[\"unibooks\"]', ?, ?)",
+      )
       .bind(from, to, Date.now(), Date.now())
       .run();
     later(REQUEST_TTL + 1000);
     expect(await ackMerge(env, 'unibooks', { requestId: 'mexp-1', ok: true })).toEqual({ status: 'failed' });
-    const row = await env.UNIAUTH_DB.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(from).first<{ deleted_at: number | null }>();
+    const row = await d1.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(from).first<{ deleted_at: number | null }>();
     expect(row?.deleted_at).toBeNull();
   });
 });

@@ -2,16 +2,18 @@
  * Round-trip budget (docs/09-performance.md appendix A, docs/10-perf-changes.md).
  *
  * Counts what a request costs in the two metered backends and fails when someone adds one:
- *   d1    = one per prepare().first/all/run/raw        (each is a network round trip in production)
- *   batch = one per db.batch([...])                    (one round trip however many statements)
+ *   d1    = one per query awaited alone                 (each is a round trip to Postgres in production)
+ *   batch = one per runBatch([...])                    (one round trip however many statements)
  *   kv    = get / put / delete on UNIAUTH_KV
  * The numbers are upper bounds equal to what was measured. If a change makes a path cheaper, lower the bound in the same
  * commit; if it must get dearer, say why in the commit and raise it here, so the cost is a decision, not an accident.
  * Not counted (as in the audit): rate-limit bindings, Durable Object calls, Turnstile fetch, Queue sends.
  */
 import { env } from 'cloudflare:workers';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { acceptAll, books, call, login, pkce, post, registerRedirect, REDIRECT, seedUser, stubTurnstile } from './helpers';
+import { setQueryProbe } from '../src/db';
+import { d1 } from './pg';
 
 interface Counts {
   d1: number;
@@ -32,21 +34,17 @@ const method = (o: Methods, name: string) => {
 };
 
 function installSpies(): void {
-  const db = env.UNIAUTH_DB as unknown as Methods;
-  const stmt = Object.getPrototypeOf(method(db, 'prepare').call(db, 'SELECT 1')) as Methods;
-  for (const m of ['first', 'all', 'run', 'raw']) {
-    const orig = method(stmt, m);
-    stmt[m] = function (this: unknown, ...a: unknown[]) {
+  // Every query the clients send, and every runBatch (whose statements, BEGIN and COMMIT are one round trip): the rest are single
+  // round trips, as D1's prepare().first/all/run were.
+  setQueryProbe({
+    query: () => {
       counts.d1++;
-      return orig.apply(this, a);
-    };
-  }
-  const proto = Object.getPrototypeOf(db) as Methods;
-  const batch = method(proto, 'batch');
-  proto.batch = function (this: unknown, ...a: unknown[]) {
-    counts.batch++;
-    return batch.apply(this, a);
-  };
+    },
+    batch: (statements) => {
+      counts.batch++;
+      counts.d1 -= statements + 2;
+    },
+  });
   const kv = env.UNIAUTH_KV as unknown as Methods;
   for (const [m, k] of [
     ['get', 'kvGet'],
@@ -107,8 +105,11 @@ describe('round-trip budget', () => {
     cookie = await login('budget@example.com', PW);
     await acceptAll(cookie, ['cycleuni', 'unibooks']);
     const adminId = await seedUser({ email: 'budget-admin@example.com', password: PW });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(adminId).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(adminId).run();
     adminCookie = await login('budget-admin@example.com', PW);
+  });
+  afterAll(() => {
+    setQueryProbe(undefined);
   });
   beforeEach(stubTurnstile);
   afterEach(() => vi.restoreAllMocks());

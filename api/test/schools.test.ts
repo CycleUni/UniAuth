@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { getSchool, importSchools, listSchools } from '../src/services/schools';
 import { books, call, captureEvents, cou, login, post, seedUser, stubTurnstile } from './helpers';
 import { afterEach, beforeEach, vi } from 'vitest';
+import { d1 } from './pg';
 
 const ntu = {
   name: 'National Taiwan University',
@@ -127,7 +128,7 @@ describe('admin school import over HTTP', () => {
     expect((await post('/admin/schools/import', { action: 'preview', items: [ntu] })).status).toBe(401);
 
     const id = await seedUser({ email: 'admin@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
     const admin = await login('admin@example.com', 'right-password');
     const res = await post('/admin/schools/import', { action: 'apply', items: [{ ...ntu, name: 'NTU via admin' }] }, admin);
     expect(res.status).toBe(200);
@@ -151,14 +152,15 @@ describe('single-school edit over HTTP', () => {
   const adminCookie = async () => {
     if (!seeded) {
       const id = await seedUser({ email: 'one@example.com', password: 'right-password' });
-      await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+      await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
       seeded = true;
     }
     return login('one@example.com', 'right-password');
   };
   const audits = async (action: string) =>
     (
-      await env.UNIAUTH_DB.prepare('SELECT target_id, detail_json FROM audit_events WHERE action = ?')
+      await d1
+        .prepare('SELECT target_id, detail_json FROM audit_events WHERE action = ?')
         .bind(action)
         .all<{ target_id: string; detail_json: string }>()
     ).results;

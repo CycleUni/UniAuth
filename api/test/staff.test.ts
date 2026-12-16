@@ -7,6 +7,7 @@ import { adminRoutes } from '../src/routes/admin';
 import type { AuthEventMessage } from '../src/services/events';
 import { importSchools } from '../src/services/schools';
 import { API, books, call, cou, login, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const PW = 'right-password';
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -22,7 +23,7 @@ let n = 0;
 async function person(label: string) {
   const email = `${label}${++n}@example.com`;
   const id = await seedUser({ email, password: PW });
-  await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+  await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
   return { id, email };
 }
 const session = async (email: string) => login(email, PW);
@@ -34,7 +35,7 @@ beforeAll(async () => {
   stubTurnstile();
   await importSchools(env, [NTU, HKU], true);
   const p = await person('root');
-  await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(p.id).run();
+  await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(p.id).run();
   root = { id: p.id, cookie: await session(p.email) };
 });
 beforeEach(() => {
@@ -134,15 +135,15 @@ describe('student-ID review is limited to the reviewer’s regions', () => {
     ] as [string, string, unknown?][]) {
       expect((await call(m, path, body, rev.cookie)).status, `${m} ${path}`).toBe(404);
     }
-    const viewedBefore = await env.UNIAUTH_DB.prepare(
-      "SELECT COUNT(*) AS n FROM audit_events WHERE action = 'admin.student_id_image_viewed'",
-    ).first<{ n: number }>();
+    const viewedBefore = await d1
+      .prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'admin.student_id_image_viewed'")
+      .first<{ n: number }>();
     expect((await call('GET', `/admin/student-id-requests/${hk}/image`, undefined, rev.cookie)).status).toBe(404);
-    const viewedAfter = await env.UNIAUTH_DB.prepare(
-      "SELECT COUNT(*) AS n FROM audit_events WHERE action = 'admin.student_id_image_viewed'",
-    ).first<{ n: number }>();
+    const viewedAfter = await d1
+      .prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'admin.student_id_image_viewed'")
+      .first<{ n: number }>();
     expect(viewedAfter?.n).toBe(viewedBefore?.n); // a refused read leaves no "viewed" trace and never touched the photo
-    const still = await env.UNIAUTH_DB.prepare('SELECT status FROM student_id_requests WHERE id = ?').bind(hk).first<{ status: string }>();
+    const still = await d1.prepare('SELECT status FROM student_id_requests WHERE id = ?').bind(hk).first<{ status: string }>();
     expect(still?.status).toBe('pending');
 
     // the same person's request elsewhere does not leak through the detail of the visible one
@@ -192,9 +193,10 @@ describe('student-ID review is limited to the reviewer’s regions', () => {
       [tw, 'TW-STFNTU', 'TW'],
       [hkp, 'HK-STFHKU', 'HK'],
     ] as const) {
-      await env.UNIAUTH_DB.prepare(
-        "INSERT INTO school_verifications (id, user_id, region_code, school_id, method, verified_at, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 'email', 1, 1, 1, 1)",
-      )
+      await d1
+        .prepare(
+          "INSERT INTO school_verifications (id, user_id, region_code, school_id, method, verified_at, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 'email', 1, 1, 1, 1)",
+        )
         .bind(`sv-stf-${u.id}`, u.id, region, school)
         .run();
     }
@@ -248,9 +250,8 @@ describe('revocation and grants', () => {
     expect(await bad({ role: 'student_id_reviewer', scopeType: 'region', scopeValue: 'tw' })).toBe(201); // case-insensitive
     expect(await bad({ role: 'student_id_reviewer', scopeType: 'region', scopeValue: 'TW' })).toBe(409);
     expect(await bad({ role: 'unicou_school_admin', scopeType: 'school', scopeValue: 'TW-STFNTU' })).toBe(201);
-    const audited = await env.UNIAUTH_DB.prepare(
-      "SELECT actor_id, detail_json FROM audit_events WHERE action = 'admin.staff_granted' AND target_id = ?",
-    )
+    const audited = await d1
+      .prepare("SELECT actor_id, detail_json FROM audit_events WHERE action = 'admin.staff_granted' AND target_id = ?")
       .bind(p.id)
       .all<{ actor_id: string; detail_json: string }>();
     expect(audited.results).toHaveLength(2);
@@ -346,7 +347,7 @@ describe('passkey rule for every staff session', () => {
     const b = await ask(plainCookie);
     expect(await b.json()).toEqual({ error: { code: 'common.errForbidden' } });
     // with a passkey in the session it goes through
-    await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET amr = \'["pwd","passkey"]\' WHERE user_id = ?').bind(rev.id).run();
+    await d1.prepare('UPDATE auth_sessions SET amr = \'["pwd","passkey"]\' WHERE user_id = ?').bind(rev.id).run();
     expect((await ask(rev.cookie)).status).toBe(200);
   });
 });
@@ -375,7 +376,8 @@ describe('products read their own roles over RPC', () => {
 
     // each product hears only about its own roles, and revocation is visible at once
     expect(events.filter((e) => e.type === 'staff.changed')).toHaveLength(2);
-    const { results } = await env.UNIAUTH_DB.prepare("SELECT id FROM staff_roles WHERE user_id = ? AND role = 'unibooks_staff'")
+    const { results } = await d1
+      .prepare("SELECT id FROM staff_roles WHERE user_id = ? AND role = 'unibooks_staff'")
       .bind(p.id)
       .all<{ id: string }>();
     events.length = 0;
@@ -388,7 +390,7 @@ describe('products read their own roles over RPC', () => {
     const p = await person('prod');
     await grant(p.id, 'unibooks_admin');
     expect(data(await books().checkStaff({ userId: p.id, permission: 'unibooks.admin' })).allowed).toBe(true);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(p.id).run();
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(p.id).run();
     expect(data(await books().checkStaff({ userId: p.id, permission: 'unibooks.admin' })).allowed).toBe(false);
   });
 
@@ -399,7 +401,7 @@ describe('products read their own roles over RPC', () => {
     const cookie = await session(p.email);
     events.length = 0;
     expect((await call('DELETE', '/me', undefined, cookie)).status).toBe(204);
-    const left = await env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM staff_roles WHERE user_id = ?').bind(p.id).first<{ n: number }>();
+    const left = await d1.prepare('SELECT COUNT(*) AS n FROM staff_roles WHERE user_id = ?').bind(p.id).first<{ n: number }>();
     expect(left?.n).toBe(0);
     expect(events.filter((e) => e.type === 'staff.changed')).toMatchObject([{ userId: p.id, product: 'unibooks' }]);
   });

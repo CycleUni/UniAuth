@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { createDb, platformSettings, users } from '../db';
+import { createDb, firstRow, platformSettings, users } from '../db';
 import type { Env } from '../env';
 import { hashPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -45,7 +45,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
         .select({ value: platformSettings.value })
         .from(platformSettings)
         .where(eq(platformSettings.key, 'signup.paused'))
-        .get()
+        .then(firstRow)
     )?.value === '1'
   ) {
     throw new AppError('common.errUnavailable');

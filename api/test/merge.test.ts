@@ -4,6 +4,7 @@ import { app } from '../src/app';
 import { createSanction } from '../src/services/sanctions';
 import type { AuthEventMessage } from '../src/services/events';
 import { API, books, call, cou, login, seedUser, setAudiences, stubIdp, stubTurnstile, GOOGLE_ISS, type Idp } from './helpers';
+import { d1 } from './pg';
 
 const PW = 'right-password';
 let n = 0;
@@ -30,20 +31,22 @@ describe('merging accounts', () => {
     const k = ++n;
     const keep = await seedUser({ email: `keep${k}@example.com`, password: PW });
     const gone = await seedUser({ email: `gone${k}@example.com`, password: PW });
-    for (const id of [keep, gone]) await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    for (const id of [keep, gone]) await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     for (const [id, p] of [
       [keep, opts.toProduct],
       [gone, opts.fromProduct],
     ] as const) {
       if (p)
-        await env.UNIAUTH_DB.prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
+        await d1
+          .prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
           .bind(id, p)
           .run();
     }
     const sub = `g-${k}`;
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('google', ?, ?, ?, 1, 1)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('google', ?, ?, ?, 1, 1)",
+      )
       .bind(sub, gone, `gone${k}@example.com`)
       .run();
     const keepCookie = await login(`keep${k}@example.com`, PW);
@@ -76,9 +79,7 @@ describe('merging accounts', () => {
       identities: [{ provider: 'google' }],
     });
     expect((await call('GET', '/me', undefined, p.goneCookie)).status).toBe(401);
-    const row = await env.UNIAUTH_DB.prepare('SELECT deleted_at FROM users WHERE id = ?')
-      .bind(p.gone)
-      .first<{ deleted_at: number | null }>();
+    const row = await d1.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(p.gone).first<{ deleted_at: number | null }>();
     expect(row?.deleted_at).not.toBeNull();
     expect(
       (
@@ -98,20 +99,17 @@ describe('merging accounts', () => {
 
   it('never hands the merged-away account’s staff roles to the surviving one', async () => {
     const p = await pair();
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(p.gone).run();
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, created_at) VALUES ('mr-1', ?, 'unibooks_admin', 'global', '', 1), ('mr-2', ?, 'terms_editor', 'global', '', 1)",
-    )
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(p.gone).run();
+    await d1
+      .prepare(
+        "INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, created_at) VALUES ('mr-1', ?, 'unibooks_admin', 'global', '', 1), ('mr-2', ?, 'terms_editor', 'global', '', 1)",
+      )
       .bind(p.gone, p.keep)
       .run();
     expect((await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie)).status).toBe(200);
-    const rows = await env.UNIAUTH_DB.prepare('SELECT user_id, role FROM staff_roles WHERE id IN (?, ?) ORDER BY id')
-      .bind('mr-1', 'mr-2')
-      .all();
+    const rows = await d1.prepare('SELECT user_id, role FROM staff_roles WHERE id IN (?, ?) ORDER BY id').bind('mr-1', 'mr-2').all();
     expect(rows.results).toEqual([{ user_id: p.keep, role: 'terms_editor' }]); // the survivor keeps its own, gains nothing
-    const gone = await env.UNIAUTH_DB.prepare('SELECT is_platform_admin FROM users WHERE id = ?')
-      .bind(p.gone)
-      .first<{ is_platform_admin: number }>();
+    const gone = await d1.prepare('SELECT is_platform_admin FROM users WHERE id = ?').bind(p.gone).first<{ is_platform_admin: number }>();
     expect(gone?.is_platform_admin).toBe(0);
   });
 
@@ -182,7 +180,7 @@ describe('merging accounts', () => {
     expect((await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.goneCookie)).status).toBe(400);
     const res = await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie);
     const { requestId } = await res.json<{ requestId: string }>();
-    await env.UNIAUTH_DB.prepare('UPDATE merge_requests SET created_at = 1 WHERE id = ?').bind(requestId).run();
+    await d1.prepare('UPDATE merge_requests SET created_at = 1 WHERE id = ?').bind(requestId).run();
     expect(await (await call('GET', `/me/merge/${requestId}`, undefined, p.keepCookie)).json()).toMatchObject({
       status: 'failed',
       reason: 'timeout',
@@ -194,14 +192,15 @@ describe('merging accounts', () => {
   describe('sanctions cannot be laundered by merging', () => {
     const activeOn = async (id: string) =>
       (
-        await env.UNIAUTH_DB.prepare(
-          'SELECT kind, reason_code, public_note FROM account_sanctions WHERE user_id = ? AND lifted_at IS NULL ORDER BY created_at',
-        )
+        await d1
+          .prepare(
+            'SELECT kind, reason_code, public_note FROM account_sanctions WHERE user_id = ? AND lifted_at IS NULL ORDER BY created_at',
+          )
           .bind(id)
           .all<{ kind: string; reason_code: string; public_note: string | null }>()
       ).results;
     const isActive = async (id: string) =>
-      (await env.UNIAUTH_DB.prepare('SELECT is_active FROM users WHERE id = ?').bind(id).first<{ is_active: number }>())?.is_active;
+      (await d1.prepare('SELECT is_active FROM users WHERE id = ?').bind(id).first<{ is_active: number }>())?.is_active;
     const staff = () => seedUser({ email: `merge-staff${++n}@example.com`, password: PW });
 
     it('refuses to merge a sanctioned account (ban, suspension or lock) into a clean one; nothing moves', async () => {
@@ -218,10 +217,9 @@ describe('merging accounts', () => {
         expect(await isActive(p.keep)).toBe(1);
         expect(await activeOn(p.keep)).toEqual([]);
         expect(
-          (await env.UNIAUTH_DB.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(p.gone).first<{ deleted_at: number | null }>())
-            ?.deleted_at,
+          (await d1.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(p.gone).first<{ deleted_at: number | null }>())?.deleted_at,
         ).toBeNull();
-        expect(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM merge_requests WHERE from_user_id = ?').bind(p.gone).first()).toBeNull();
+        expect(await d1.prepare('SELECT 1 AS x FROM merge_requests WHERE from_user_id = ?').bind(p.gone).first()).toBeNull();
       }
     });
 
@@ -261,8 +259,8 @@ describe('merging accounts', () => {
         await call('POST', '/me/merge', { merge_token: p.mergeToken }, p.keepCookie)
       ).json<{ requestId: string }>();
       const { id } = await createSanction(env, await staff(), p.gone, { kind: 'ban', reasonCode: 'fraud', publicNote: 'x' });
-      await env.UNIAUTH_DB.prepare('UPDATE account_sanctions SET lifted_at = 5 WHERE id = ?').bind(id).run();
-      await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 1 WHERE id = ?').bind(p.gone).run();
+      await d1.prepare('UPDATE account_sanctions SET lifted_at = 5 WHERE id = ?').bind(id).run();
+      await d1.prepare('UPDATE users SET is_active = 1 WHERE id = ?').bind(p.gone).run();
       expect(await books().ackMerge({ requestId, ok: true })).toEqual({ ok: true, data: { status: 'done' } });
       expect(await activeOn(p.keep)).toEqual([]);
       expect(await isActive(p.keep)).toBe(1);

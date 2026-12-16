@@ -13,7 +13,7 @@ import {
 } from '@simplewebauthn/server';
 import { isoBase64URL, isoUint8Array } from '@simplewebauthn/server/helpers';
 import { and, asc, count, eq, ne, sql } from 'drizzle-orm';
-import { clients, createDb, maybeRow, passkeys, runBatch, userIdentities, users, type Statement } from '../db';
+import { clients, createDb, firstRow, passkeys, runBatch, type Statement, userIdentities, users, writtenRows } from '../db';
 import type { Env } from '../env';
 import { staffPasskeyEnforced } from '../lib/environment';
 import { randomToken, sha256Hex } from '../lib/crypto';
@@ -93,13 +93,11 @@ const rp = (env: Env) => ({ rpID: env.RP_ID, rpName: 'CycleUni' });
  */
 export async function allowedOrigins(env: Env, clientId?: string): Promise<string[]> {
   if (!clientId) return [env.SITE_ORIGIN];
-  const row = maybeRow(
-    await createDb(env.UNIAUTH_DB)
-      .select({ allowed_origins: clients.allowedOrigins })
-      .from(clients)
-      .where(and(eq(clients.id, clientId), sql`${clients.isActive} = 1`))
-      .get(),
-  );
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({ allowed_origins: clients.allowedOrigins })
+    .from(clients)
+    .where(and(eq(clients.id, clientId), sql`${clients.isActive} = 1`))
+    .then(firstRow);
   if (!row) throw new AppError('common.errForbidden');
   return [env.SITE_ORIGIN, ...(JSON.parse(row.allowed_origins) as string[])];
 }
@@ -287,9 +285,8 @@ export async function renamePasskey(env: Env, userId: string, id: string, rawNam
   const res = await createDb(env.UNIAUTH_DB)
     .update(passkeys)
     .set({ name })
-    .where(and(eq(passkeys.id, id), eq(passkeys.userId, user.id)))
-    .run();
-  if (res.meta.changes === 0) throw new AppError('common.errNotFound');
+    .where(and(eq(passkeys.id, id), eq(passkeys.userId, user.id)));
+  if (writtenRows(res) === 0) throw new AppError('common.errNotFound');
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'passkey.renamed' });
   return { id, name };
 }
@@ -297,13 +294,11 @@ export async function renamePasskey(env: Env, userId: string, id: string, rawNam
 export async function deletePasskeyFor(env: Env, userId: string, id: string): Promise<void> {
   const user = await requireLiveUser(env, userId);
   const db = createDb(env.UNIAUTH_DB);
-  const mine = maybeRow(
-    await db
-      .select({ id: passkeys.id })
-      .from(passkeys)
-      .where(and(eq(passkeys.id, id), eq(passkeys.userId, user.id)))
-      .get(),
-  );
+  const mine = await db
+    .select({ id: passkeys.id })
+    .from(passkeys)
+    .where(and(eq(passkeys.id, id), eq(passkeys.userId, user.id)))
+    .then(firstRow);
   if (!mine) throw new AppError('common.errNotFound');
   const [[others], [ids]] = await Promise.all([
     db
@@ -334,8 +329,7 @@ export async function setPasskeyRequired(env: Env, session: AuthSession, on: boo
   await createDb(env.UNIAUTH_DB)
     .update(users)
     .set({ passkeyRequired: on ? 1 : 0, updatedAt: now() })
-    .where(eq(users.id, user.id))
-    .run();
+    .where(eq(users.id, user.id));
   await audit(env, { actorId: user.id, actorKind: 'user', action: on ? 'passkey.required_on' : 'passkey.required_off' });
 }
 
@@ -354,7 +348,7 @@ async function checkAssertion(
   expectedOrigin: string,
   userId?: string,
 ): Promise<{ user: UserRow }> {
-  const row = maybeRow(await createDb(env.UNIAUTH_DB).select(PK).from(passkeys).where(eq(passkeys.id, response.id)).get());
+  const row = await createDb(env.UNIAUTH_DB).select(PK).from(passkeys).where(eq(passkeys.id, response.id)).then(firstRow);
   if (!row || (userId !== undefined && row.user_id !== userId)) throw new AppError('auth.errPasskeyFailed');
   const user = await findById(env, row.user_id);
   if (!user || user.deleted_at !== null) throw new AppError('auth.errPasskeyFailed');
@@ -381,8 +375,7 @@ async function checkAssertion(
   await createDb(env.UNIAUTH_DB)
     .update(passkeys)
     .set({ counter: info.newCounter, backedUp: info.credentialBackedUp ? 1 : 0, lastUsedAt: now() })
-    .where(eq(passkeys.id, row.id))
-    .run();
+    .where(eq(passkeys.id, row.id));
   await refuseIfRestricted(env, user);
   return { user };
 }

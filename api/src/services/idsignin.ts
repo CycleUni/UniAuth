@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { createDb, userIdentities, users, type Statement } from '../db';
+import { createDb, firstRow, runBatch, type Statement, userIdentities, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -72,7 +72,7 @@ async function identityOwner(env: Env, provider: Provider, sub: string): Promise
     .select({ user_id: userIdentities.userId })
     .from(userIdentities)
     .where(and(eq(userIdentities.provider, provider), eq(userIdentities.subject, sub)))
-    .get();
+    .then(firstRow);
   return row?.user_id ?? null;
 }
 
@@ -87,8 +87,7 @@ async function linkIdentity(env: Env, userId: string, provider: Provider, v: Ver
       emailVerified: v.emailVerified ? 1 : 0,
       createdAt: now(),
       lastUsedAt: now(),
-    })
-    .run();
+    });
 }
 
 /** The subject of the user's identity at `provider`, if any (one per provider: ux_identity_user_provider). */
@@ -98,7 +97,7 @@ async function subjectOf(env: Env, userId: string, provider: Provider): Promise<
       .select({ subject: userIdentities.subject })
       .from(userIdentities)
       .where(and(eq(userIdentities.userId, userId), eq(userIdentities.provider, provider)))
-      .get()) ?? null
+      .then(firstRow)) ?? null
   );
 }
 
@@ -111,8 +110,7 @@ async function methodsOf(env: Env, user: UserRow): Promise<string[]> {
   const results = await createDb(env.UNIAUTH_DB)
     .select({ provider: userIdentities.provider })
     .from(userIdentities)
-    .where(eq(userIdentities.userId, user.id))
-    .all();
+    .where(eq(userIdentities.userId, user.id));
   return [...(user.password_hash ? ['password'] : []), ...results.map((r) => r.provider)];
 }
 
@@ -142,8 +140,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     await createDb(env.UNIAUTH_DB)
       .update(userIdentities)
       .set({ lastUsedAt: now() })
-      .where(and(eq(userIdentities.provider, input.provider), eq(userIdentities.subject, v.sub)))
-      .run();
+      .where(and(eq(userIdentities.provider, input.provider), eq(userIdentities.subject, v.sub)));
     return { user, created: false };
   }
 
@@ -171,8 +168,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
       await createDb(env.UNIAUTH_DB)
         .update(users)
         .set({ passwordHash: null, emailVerifiedAt: now(), activatedAt: sql`COALESCE(${users.activatedAt}, ${now()})`, updatedAt: now() })
-        .where(eq(users.id, existing.id))
-        .run();
+        .where(eq(users.id, existing.id));
       await invalidateAllSessions(env, existing.id);
     }
     await linkIdentity(env, existing.id, input.provider, v);
@@ -252,7 +248,7 @@ export async function rebind(
 
   if ((await identityOwner(env, grant.provider, grant.sub)) !== null) throw new AppError('auth.errIdentityTaken');
   const db = createDb(env.UNIAUTH_DB);
-  await db.batch([
+  await runBatch(db, [
     db.delete(userIdentities).where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, grant.provider))),
     db.insert(userIdentities).values({
       provider: grant.provider,

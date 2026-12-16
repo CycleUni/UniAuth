@@ -5,12 +5,12 @@
  * First version: at most one product may know either account (no cross-product commit to coordinate).
  */
 import { and, eq, gt, inArray, isNull, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/pg-core';
 import {
   accountSanctions,
   authSessions,
   createDb,
-  maybeRow,
+  firstRow,
   mergeRequests,
   oneTimeTokens,
   outer,
@@ -21,8 +21,8 @@ import {
   userConsents,
   userIdentities,
   userProducts,
-  userSchools,
   users,
+  userSchools,
 } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
@@ -76,19 +76,17 @@ export async function requestMerge(
   const to = await requireLiveUser(env, grant.toUserId);
   const db = createDb(env.UNIAUTH_DB);
   const s = alias(accountSanctions, 's');
-  const from = maybeRow(
-    await db
-      .select({
-        id: users.id,
-        is_active: users.isActive,
-        deleted_at: users.deletedAt,
-        passkey_required: users.passkeyRequired,
-        sanctions: sql<number>`(SELECT COUNT(*) FROM ${sanctionsAsS} WHERE ${s.userId} = ${outer(users.id)} AND ${inForce(s, now())})`,
-      })
-      .from(users)
-      .where(eq(users.id, grant.fromUserId))
-      .get(),
-  );
+  const from = await db
+    .select({
+      id: users.id,
+      is_active: users.isActive,
+      deleted_at: users.deletedAt,
+      passkey_required: users.passkeyRequired,
+      sanctions: sql<number>`(SELECT COUNT(*) FROM ${sanctionsAsS} WHERE ${s.userId} = ${outer(users.id)} AND ${inForce(s, now())})`,
+    })
+    .from(users)
+    .where(eq(users.id, grant.fromUserId))
+    .then(firstRow);
   if (!from || from.deleted_at !== null || from.id === to.id) throw new AppError('auth.errTokenInvalid');
   // A sanction must not be shed by merging the sanctioned account away: refuse (is_active = 0 already says so; the row count is the
   // second line, should the two ever disagree). A sanction that arrives while the request waits for a product is carried over in commit().
@@ -97,13 +95,11 @@ export async function requestMerge(
   if (from.passkey_required === 1) throw new AppError('auth.errPasskeyNeeded');
   const m = mergeRequests;
   const pair = [from.id, to.id];
-  const open = maybeRow(
-    await db
-      .select({ x: sql`1` })
-      .from(m)
-      .where(and(eq(m.status, 'pending'), or(inArray(m.fromUserId, pair), inArray(m.toUserId, pair)), gt(m.createdAt, now() - REQUEST_TTL)))
-      .get(),
-  );
+  const open = await db
+    .select({ x: sql`1` })
+    .from(m)
+    .where(and(eq(m.status, 'pending'), or(inArray(m.fromUserId, pair), inArray(m.toUserId, pair)), gt(m.createdAt, now() - REQUEST_TTL)))
+    .then(firstRow);
   if (open) throw new AppError('common.errConflict', { merge: 'pending' });
 
   const products = await productsOf(env, [from.id, to.id]);
@@ -111,18 +107,15 @@ export async function requestMerge(
 
   const id = uuidv7();
   const at = now();
-  await db
-    .insert(mergeRequests)
-    .values({
-      id,
-      fromUserId: from.id,
-      toUserId: to.id,
-      status: 'pending',
-      products: JSON.stringify(products),
-      createdAt: at,
-      updatedAt: at,
-    })
-    .run();
+  await db.insert(mergeRequests).values({
+    id,
+    fromUserId: from.id,
+    toUserId: to.id,
+    status: 'pending',
+    products: JSON.stringify(products),
+    createdAt: at,
+    updatedAt: at,
+  });
   if (products.length === 0) {
     await commit(env, id);
     return { requestId: id, status: 'done' };
@@ -142,10 +135,10 @@ const REQUEST = {
 };
 
 const loadRequest = async (env: Env, where: SQL | undefined) =>
-  maybeRow(await createDb(env.UNIAUTH_DB).select(REQUEST).from(mergeRequests).where(where).get());
+  await createDb(env.UNIAUTH_DB).select(REQUEST).from(mergeRequests).where(where).then(firstRow);
 
 const failRequest = (env: Env, id: string, reason: string) =>
-  createDb(env.UNIAUTH_DB).update(mergeRequests).set({ status: 'failed', reason, updatedAt: now() }).where(eq(mergeRequests.id, id)).run();
+  createDb(env.UNIAUTH_DB).update(mergeRequests).set({ status: 'failed', reason, updatedAt: now() }).where(eq(mergeRequests.id, id));
 
 export async function getMergeRequest(env: Env, userId: string, id: string) {
   const r = await loadRequest(env, and(eq(mergeRequests.id, id), eq(mergeRequests.toUserId, userId)));
@@ -190,12 +183,10 @@ async function commit(env: Env, requestId: string): Promise<void> {
   const doomed = await db.select({ id: sir.id, image_key: sir.imageKey }).from(sir).where(doubled);
   const countOf = (table: typeof userSchools | typeof schoolVerifications | typeof studentIdRequests) =>
     sql`(SELECT COUNT(*) FROM ${table} WHERE ${table.userId} = ${from})`;
-  const hadSchoolData = maybeRow(
-    await db
-      .select({ n: sql<number>`${countOf(userSchools)} + ${countOf(schoolVerifications)} + ${countOf(studentIdRequests)}` })
-      .from(sql`(SELECT 1)`)
-      .get(),
-  );
+  const hadSchoolData = await db
+    .select({ n: sql<number>`${countOf(userSchools)} + ${countOf(schoolVerifications)} + ${countOf(studentIdRequests)}` })
+    .from(sql`(SELECT 1)`)
+    .then(firstRow);
   const staffProducts = await productsWithRoles(env, from);
   const sv = schoolVerifications;
   const live = and(eq(sv.isActive, 1), or(isNull(sv.expiresAt), gt(sv.expiresAt, at)));
@@ -228,7 +219,7 @@ async function commit(env: Env, requestId: string): Promise<void> {
       .set({
         schoolPromptedAt: sql`CASE WHEN ${users.schoolPromptedAt} IS NULL THEN ${fromPrompted}
           WHEN ${fromPrompted} IS NULL THEN ${users.schoolPromptedAt}
-          ELSE MIN(${users.schoolPromptedAt}, ${fromPrompted}) END`,
+          ELSE LEAST(${users.schoolPromptedAt}, ${fromPrompted}) END`,
       })
       .where(eq(users.id, to)),
     // One identity per provider per account: the surviving account keeps its own, takes the ones it lacks.
@@ -278,7 +269,7 @@ async function commit(env: Env, requestId: string): Promise<void> {
     // shed by merging. Only reachable when it was imposed after the request was made (requestMerge refuses a sanctioned account);
     // lifted and ended ones stay behind as history. The surviving account is switched off like createSanction does.
     db.insert(accountSanctions).select(
-      sql`SELECT 'merge-' || lower(hex(randomblob(8))), ${to}, ${s.kind}, ${s.reasonCode}, ${s.publicNote}, ${s.internalNote},
+      sql`SELECT 'merge-' || replace(gen_random_uuid()::text, '-', ''), ${to}, ${s.kind}, ${s.reasonCode}, ${s.publicNote}, ${s.internalNote},
             ${s.appealUrl}, ${s.startsAt}, ${s.expiresAt}, ${s.createdBy}, NULL, NULL, NULL, ${at}, NULL
           FROM ${sanctionsAsS} WHERE ${s.userId} = ${from} AND ${inForce(s, at)}`,
     ),

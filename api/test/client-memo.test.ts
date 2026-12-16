@@ -1,20 +1,21 @@
-import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { acceptAll, books, cou, login, pkce, post, registerRedirect, REDIRECT, seedUser, stubTurnstile } from './helpers';
+import { setQueryProbe } from '../src/db';
+import { d1 } from './pg';
 
 /** How many times the `clients` table is read while `fn` runs: each RPC call must read its product's row once. */
 async function clientReads(fn: () => Promise<unknown>): Promise<number> {
-  const db = env.UNIAUTH_DB as unknown as { prepare: (sql: string) => unknown };
-  const original = db.prepare.bind(db);
   let n = 0;
-  db.prepare = (sql: string) => {
-    if (/FROM "?clients"?(?:\s|$)/i.test(sql)) n++;
-    return original(sql);
-  };
+  setQueryProbe({
+    query: (sql) => {
+      if (/FROM "?clients"?(?:\s|$)/i.test(sql)) n++;
+    },
+    batch: () => undefined,
+  });
   try {
     await fn();
   } finally {
-    db.prepare = original;
+    setQueryProbe(undefined);
   }
   return n;
 }
@@ -55,7 +56,7 @@ describe('the clients row is read once per RPC call', () => {
   });
 
   it('passkey options check the origin against the same row', async () => {
-    await env.UNIAUTH_DB.prepare("UPDATE clients SET allowed_origins = '[\"https://unibooks.app\"]' WHERE id = 'unibooks'").run();
+    await d1.prepare("UPDATE clients SET allowed_origins = '[\"https://unibooks.app\"]' WHERE id = 'unibooks'").run();
     let ok: unknown;
     expect(await clientReads(async () => (ok = await books().passkeyLoginOptions({ origin: 'https://unibooks.app' })))).toBe(1);
     expect(ok).toMatchObject({ ok: true });
@@ -65,9 +66,9 @@ describe('the clients row is read once per RPC call', () => {
   });
 
   it('a deactivated product is still refused, and a change applies to the very next call', async () => {
-    await env.UNIAUTH_DB.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
+    await d1.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
     expect(await cou().getTerms()).toMatchObject({ ok: false, code: 'common.errForbidden' });
-    await env.UNIAUTH_DB.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
+    await d1.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
     expect(await cou().getTerms()).toMatchObject({ ok: true });
   });
 });

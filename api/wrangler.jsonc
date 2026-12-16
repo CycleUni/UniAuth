@@ -55,7 +55,13 @@
     // their own (support@unibooks.app, support@unicou.app), shown on the hosted restriction page (docs/04, docs/12 §7).
     "MAIL_SUPPORT": "support@cycleuni.com",
   },
-  "d1_databases": [{ "binding": "UNIAUTH_DB", "database_name": "uniauth", "migrations_dir": "src/db/migrations" }],
+  // Postgres on Neon through Hyperdrive (docs/04-deployment.md §2). The config MUST be created with query caching off
+  // (`wrangler hyperdrive create uniauth --connection-string=... --caching-disabled true`): Hyperdrive otherwise answers repeated
+  // reads from a 60 s cache, and a sign-in could see a lifted ban, a revoked session or an old standing. Replace the id after creating it.
+  // localConnectionString is the database `npm run dev` uses (a local Postgres; .dev.vars.example).
+  "hyperdrive": [
+    { "binding": "UNIAUTH_DB", "id": "TODO_HYPERDRIVE_ID", "localConnectionString": "postgres://dev:dev@127.0.0.1:5432/uniauth_dev" },
+  ],
   "kv_namespaces": [{ "binding": "UNIAUTH_KV" }],
   // Student-ID photos (docs/06-school-verification.md §5): private, no public domain, read only through the admin image endpoint.
   "r2_buckets": [{ "binding": "UNIAUTH_STUDENT_IDS", "bucket_name": "uniauth-student-ids" }],

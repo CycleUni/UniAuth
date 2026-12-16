@@ -149,7 +149,7 @@ async function publish(env: Env, event: PublishedDraft, opts: PublishOptions): P
 const PII_MIRROR_PRODUCTS: readonly Product[] = ['unibooks'];
 /** Queue.sendBatch takes at most 100 messages (and 256 KB); these are about 150 bytes each. */
 const QUEUE_BATCH = 100;
-/** Ids per `json_each` lookup: keeps the one bound parameter far below D1's statement size limit. */
+/** Ids per lookup (one bound JSON array each), so a statement stays small however many people a sweep clears. */
 const LOOKUP_CHUNK = 1000;
 
 /**
@@ -173,7 +173,7 @@ export async function publishPiiCleared(env: Env, userIds: readonly string[], cl
           db
             .select({ user_id: p.userId })
             .from(p)
-            .where(and(eq(p.clientId, product), sql`${p.userId} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`)),
+            .where(and(eq(p.clientId, product), sql`${p.userId} IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`)),
         ),
       )) as { user_id: string }[][];
       const known = lookups.flatMap((rows) => rows.map((x) => x.user_id));

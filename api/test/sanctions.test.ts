@@ -14,6 +14,7 @@ import {
   settleExpired,
 } from '../src/services/sanctions';
 import { books, call, captureEvents, data, login, post, putRole, seedUser, stubTurnstile, versionOf } from './helpers';
+import { d1 } from './pg';
 
 const PW = 'right-password';
 const INTERNAL = 'INTERNAL-NOTE-do-not-leak-7731';
@@ -21,9 +22,10 @@ let n = 0;
 async function person(label = 'u') {
   const email = `${label}${++n}@sanctions.test`;
   const id = await seedUser({ email, password: PW });
-  await env.UNIAUTH_DB.prepare(
-    "INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 1), (?, 'unicou', 1, 1)",
-  )
+  await d1
+    .prepare(
+      "INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 1), (?, 'unicou', 1, 1)",
+    )
     .bind(id, id)
     .run();
   return { id, email };
@@ -36,7 +38,7 @@ let events: ReturnType<typeof captureEvents>;
 beforeAll(async () => {
   stubTurnstile();
   const a = await person('admin');
-  await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(a.id).run();
+  await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(a.id).run();
   admin = { id: a.id, cookie: await login(a.email, PW) };
   const s = await person('support');
   await putRole(s.id, 'user_support');
@@ -69,8 +71,7 @@ const lift = (sanctionId: string, cookie = admin.cookie) =>
   call('POST', `/admin/sanctions/${sanctionId}/lift`, { reason: 'appeal accepted' }, cookie);
 const idOf = async (res: Response) => (await res.json<{ id: string }>()).id;
 const standing = async (id: string) => data(await books().getStanding({ userId: id })) as Standing;
-const active = async (id: string) =>
-  (await env.UNIAUTH_DB.prepare('SELECT is_active AS a FROM users WHERE id = ?').bind(id).first<{ a: number }>())?.a;
+const active = async (id: string) => (await d1.prepare('SELECT is_active AS a FROM users WHERE id = ?').bind(id).first<{ a: number }>())?.a;
 
 describe('imposing a sanction', () => {
   it('a ban switches the account off, ends sessions, bumps tokenVersion, audits without notes and tells the products', async () => {
@@ -205,7 +206,7 @@ describe('events follow the transition, one per action', () => {
 
   it('unlocking an old-style lock (no sanction row) works and tells the products account.unlocked', async () => {
     const u = await person();
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(u.id).run();
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(u.id).run();
     events.clear();
     expect((await call('POST', `/admin/users/${u.id}/unlock`, undefined, admin.cookie)).status).toBe(204);
     expect(events.books).toMatchObject([{ type: 'account.unlocked', standing: { status: 'ok' } }]);
@@ -256,7 +257,8 @@ describe('several sanctions at once', () => {
 describe('expiry', () => {
   /** Make a suspension already over, as time passing would. */
   const endNow = (userId: string) =>
-    env.UNIAUTH_DB.prepare('UPDATE account_sanctions SET starts_at = 1, expires_at = ? WHERE user_id = ? AND kind = ?')
+    d1
+      .prepare('UPDATE account_sanctions SET starts_at = 1, expires_at = ? WHERE user_id = ? AND kind = ?')
       .bind(Date.now() - 1000, userId, 'suspension')
       .run();
 
@@ -271,9 +273,8 @@ describe('expiry', () => {
     expect((await login(u.email, PW)).length).toBeGreaterThan(0);
     expect(await active(u.id)).toBe(1);
     expect(events.all).toEqual([]);
-    const audit = await env.UNIAUTH_DB.prepare(
-      "SELECT actor_kind, detail_json FROM audit_events WHERE target_id = ? AND action = 'admin.sanction_expired'",
-    )
+    const audit = await d1
+      .prepare("SELECT actor_kind, detail_json FROM audit_events WHERE target_id = ? AND action = 'admin.sanction_expired'")
       .bind(u.id)
       .all();
     expect(audit.results).toEqual([{ actor_kind: 'system', detail_json: '{"kind":"suspension"}' }]);
@@ -307,10 +308,12 @@ describe('expiry', () => {
     await lift(old);
     await lift(recent);
     const d = 86_400_000;
-    await env.UNIAUTH_DB.prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
+    await d1
+      .prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
       .bind(Date.now() - 731 * d, old)
       .run();
-    await env.UNIAUTH_DB.prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
+    await d1
+      .prepare('UPDATE account_sanctions SET lifted_at = ? WHERE id = ?')
       .bind(Date.now() - 700 * d, recent)
       .run();
     expect(await purgeEndedSanctions(env)).toBeGreaterThanOrEqual(1);
@@ -321,14 +324,14 @@ describe('expiry', () => {
 
 describe("retention of a deleted account's sanctions (1 year after the later of deletion and end) and permanent-ban review", () => {
   const d = 86_400_000;
-  const db = env.UNIAUTH_DB;
+  const db = d1;
   const mkBan = async (userId: string) =>
     (await createSanction(env, admin.id, userId, { kind: 'ban', reasonCode: 'harassment', publicNote: 'x', internalNote: INTERNAL })).id;
   let reviewer: { id: string; cookie: string }; // its own 60-a-minute budget: the shared administrator spends it elsewhere
   beforeAll(async () => {
     stubTurnstile();
     const r = await person('reviewer');
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(r.id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(r.id).run();
     reviewer = { id: r.id, cookie: await login(r.email, PW) };
   });
   const rowsOf = async (id: string) =>
@@ -503,7 +506,7 @@ describe('users.lock_reason', () => {
     const u = await person();
     const id = await idOf(await ban(u.id));
     const reason = async () =>
-      (await env.UNIAUTH_DB.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(u.id).first<{ r: string | null }>())?.r;
+      (await d1.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(u.id).first<{ r: string | null }>())?.r;
     expect(await reason()).toBe('harassment');
     const raw = await (await call('GET', `/admin/users/${u.id}`, undefined, auditor.cookie)).text();
     expect(raw).not.toContain(INTERNAL);
@@ -515,9 +518,7 @@ describe('users.lock_reason', () => {
     // The old lock shortcut puts the operator's text in the internal note, never in lock_reason.
     const v = await person();
     await call('POST', `/admin/users/${v.id}/lock`, { reason: INTERNAL }, admin.cookie);
-    expect((await env.UNIAUTH_DB.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(v.id).first<{ r: string }>())?.r).toBe(
-      'security',
-    );
+    expect((await d1.prepare('SELECT lock_reason AS r FROM users WHERE id = ?').bind(v.id).first<{ r: string }>())?.r).toBe('security');
     expect(await (await call('GET', `/admin/users/${v.id}`, undefined, auditor.cookie)).text()).not.toContain(INTERNAL);
   });
 });
@@ -556,13 +557,13 @@ describe('who may do what', () => {
 
   it('never leaves UniAuth without an administrator, whoever asks', async () => {
     const sole = await person('sole');
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(sole.id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(sole.id).run();
     // every other administrator out of the way
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 0 WHERE is_platform_admin = 1 AND id != ?').bind(sole.id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 0 WHERE is_platform_admin = 1 AND id != ?').bind(sole.id).run();
     await expect(createSanction(env, 'someone-else', sole.id, { kind: 'ban', reasonCode: 'tos', publicNote: 'x' })).rejects.toMatchObject({
       code: 'admin.errLastPlatformAdmin',
     });
     expect(await active(sole.id)).toBe(1);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(admin.id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(admin.id).run();
   });
 });

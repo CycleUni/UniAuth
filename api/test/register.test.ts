@@ -2,12 +2,14 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FAIL_LIMIT } from '../src/services/limits';
 import { books, captureMail, linkParams, login, post, registerRedirect, seedUser, stubTurnstile, pkce, REDIRECT } from './helpers';
+import { d1 } from './pg';
 
 const signup = (over: Record<string, unknown> = {}) =>
   post('/auth/register', { email: 'new@example.com', password: 'long-enough-pw', display_name: 'New', turnstile: 'ok', ...over });
 
 const userByEmail = (email: string) =>
-  env.UNIAUTH_DB.prepare('SELECT id, email_verified_at, password_hash, token_version FROM users WHERE email = ? AND deleted_at IS NULL')
+  d1
+    .prepare('SELECT id, email_verified_at, password_hash, token_version FROM users WHERE email = ? AND deleted_at IS NULL')
     .bind(email)
     .first<{ id: string; email_verified_at: number | null; password_hash: string | null; token_version: number }>();
 
@@ -37,7 +39,7 @@ describe('registration and e-mail confirmation', () => {
 
   it('answers the same for an address that already has a confirmed account, and mails a notice instead', async () => {
     const id = await seedUser({ email: 'taken@example.com', password: 'original-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     const fresh = await signup({ email: 'fresh@example.com' });
     const taken = await signup({ email: 'taken@example.com', password: 'attacker-password' });
     expect(taken.status).toBe(fresh.status);
@@ -62,9 +64,7 @@ describe('registration and e-mail confirmation', () => {
     const { challenge } = await pkce();
     const body = { client_id: 'unibooks', redirect_uri: REDIRECT, state: 's', code_challenge: challenge, code_challenge_method: 'S256' };
     expect((await post('/authorize', body, attackerCookie)).status).toBe(401);
-    const row = await env.UNIAUTH_DB.prepare('SELECT payload FROM one_time_tokens WHERE id = ?')
-      .bind(second.id)
-      .first<{ payload: string | null }>();
+    const row = await d1.prepare('SELECT payload FROM one_time_tokens WHERE id = ?').bind(second.id).first<{ payload: string | null }>();
     expect(row?.payload).toBeNull();
   });
 
@@ -83,11 +83,11 @@ describe('registration and e-mail confirmation', () => {
   });
 
   it('stops when sign-up is paused', async () => {
-    await env.UNIAUTH_DB.prepare("UPDATE platform_settings SET value = '1' WHERE key = 'signup.paused'").run();
+    await d1.prepare("UPDATE platform_settings SET value = '1' WHERE key = 'signup.paused'").run();
     try {
       expect((await signup()).status).toBe(503);
     } finally {
-      await env.UNIAUTH_DB.prepare("UPDATE platform_settings SET value = '0' WHERE key = 'signup.paused'").run();
+      await d1.prepare("UPDATE platform_settings SET value = '0' WHERE key = 'signup.paused'").run();
     }
   });
 

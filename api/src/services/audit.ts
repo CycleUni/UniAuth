@@ -47,5 +47,7 @@ function auditInsert(env: Env, e: AuditInput, ip: string | null) {
 
 /** Never put passwords, tokens or full addresses in `detail`. */
 export async function audit(env: Env, e: AuditInput): Promise<void> {
-  await (await auditStatement(env, e)).statement.run();
+  await (
+    await auditStatement(env, e)
+  ).statement;
 }

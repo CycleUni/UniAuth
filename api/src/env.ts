@@ -43,7 +43,7 @@ export interface Env {
   MAILJET_API_KEY?: string;
   MAILJET_SECRET_KEY?: string;
 
-  UNIAUTH_DB: D1Database;
+  UNIAUTH_DB: Hyperdrive;
   UNIAUTH_KV: KVNamespace;
   /** Private bucket for student-ID photos (never public; docs/06-school-verification.md §5). */
   UNIAUTH_STUDENT_IDS: R2Bucket;

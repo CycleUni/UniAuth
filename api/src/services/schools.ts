@@ -5,7 +5,7 @@
  */
 import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { cities, createDb, maybeRow, platformSettings, regions, runBatch, schoolDomains, schools, type Statement } from '../db';
+import { cities, createDb, firstRow, platformSettings, regions, runBatch, schoolDomains, schools, type Statement } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
@@ -73,13 +73,11 @@ const toRecord = (r: SchoolRow): SchoolRecord => ({
 });
 
 export async function schoolsVersion(env: Env): Promise<number> {
-  const row = maybeRow(
-    await createDb(env.UNIAUTH_DB)
-      .select({ value: platformSettings.value })
-      .from(platformSettings)
-      .where(eq(platformSettings.key, 'schools.version'))
-      .get(),
-  );
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({ value: platformSettings.value })
+    .from(platformSettings)
+    .where(eq(platformSettings.key, 'schools.version'))
+    .then(firstRow);
   return Number(row?.value ?? '0');
 }
 
@@ -123,7 +121,7 @@ export async function listPublicSchools(env: Env, regionCode?: string) {
 }
 
 export async function getSchool(env: Env, id: string): Promise<SchoolRecord | null> {
-  const row = maybeRow(await createDb(env.UNIAUTH_DB).select(COLUMNS).from(schools).where(eq(schools.id, id)).get());
+  const row = await createDb(env.UNIAUTH_DB).select(COLUMNS).from(schools).where(eq(schools.id, id)).then(firstRow);
   return row ? toRecord(row) : null;
 }
 
@@ -135,14 +133,12 @@ export async function matchSchoolByEmail(env: Env, email: string): Promise<Schoo
   const db = createDb(env.UNIAUTH_DB);
   for (let i = 0; i < labels.length - 1; i++) {
     const candidate = labels.slice(i).join('.');
-    const hit = maybeRow(
-      await db
-        .select(COLUMNS)
-        .from(schoolDomains)
-        .innerJoin(schools, eq(schools.id, schoolDomains.schoolId))
-        .where(and(eq(schoolDomains.domain, candidate), eq(schools.isActive, 1)))
-        .get(),
-    );
+    const hit = await db
+      .select(COLUMNS)
+      .from(schoolDomains)
+      .innerJoin(schools, eq(schools.id, schoolDomains.schoolId))
+      .where(and(eq(schoolDomains.domain, candidate), eq(schools.isActive, 1)))
+      .then(firstRow);
     if (hit) return toRecord(hit);
   }
   return null;
@@ -317,14 +313,12 @@ export async function importSchools(env: Env, rawItems: unknown[], apply: boolea
   if (!apply || report.errors.length > 0 || plans.every((p) => !p.isNew && p.changes.length === 0)) return report;
 
   const changed = plans.filter((p) => p.isNew || p.changes.length > 0);
-  const bumped = maybeRow(
-    await db
-      .update(platformSettings)
-      .set({ value: sql`CAST(${platformSettings.value} AS INTEGER) + 1`, updatedAt: now() })
-      .where(eq(platformSettings.key, 'schools.version'))
-      .returning({ value: platformSettings.value })
-      .get(),
-  );
+  const bumped = await db
+    .update(platformSettings)
+    .set({ value: sql`(CAST(${platformSettings.value} AS integer) + 1)::text`, updatedAt: now() })
+    .where(eq(platformSettings.key, 'schools.version'))
+    .returning({ value: platformSettings.value })
+    .then(firstRow);
   const version = Number(bumped?.value ?? '1');
   const at = now();
   const excluded = (column: string) => sql.raw(`excluded.${column}`);
@@ -398,13 +392,11 @@ export async function saveSchool(env: Env, input: { id: string; edit: SchoolEdit
     item = input.create;
     const d = (item as { email_domain?: unknown } | null)?.email_domain;
     if (typeof d === 'string') {
-      const hit = maybeRow(
-        await createDb(env.UNIAUTH_DB)
-          .select({ id: schools.id })
-          .from(schools)
-          .where(eq(schools.emailDomain, d.trim().toLowerCase()))
-          .get(),
-      );
+      const hit = await createDb(env.UNIAUTH_DB)
+        .select({ id: schools.id })
+        .from(schools)
+        .where(eq(schools.emailDomain, d.trim().toLowerCase()))
+        .then(firstRow);
       if (hit) {
         const report: ImportReport = { applied: false, created: [], modified: [], unchanged: [], errors: [] };
         report.errors.push({ index: 0, email_domain: d, error: 'a school with this main domain already exists' });

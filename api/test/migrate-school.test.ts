@@ -5,6 +5,7 @@ import { normalizeStudentNumber } from '../src/services/school-verification';
 import { approveStudentIdRequest, schoolHousekeeping } from '../src/services/school-review';
 import { importSchools } from '../src/services/schools';
 import { books, seedUser } from './helpers';
+import { d1 } from './pg';
 
 const school = (code: string, domain: string, region = 'TW') => ({
   name: code,
@@ -112,7 +113,7 @@ describe('UniBooks school data import', () => {
     expect(plan.photos).toEqual([
       { requestId: 'req-pending', userId: 'm-c', from: 'student-ids/m-c/abc.jpg', to: 'student-ids/m-c/req-pending.jpg' },
     ]);
-    for (const s of plan.statements) await env.UNIAUTH_DB.prepare(s).run();
+    for (const s of plan.statements) await d1.prepare(s).run();
 
     const a = await books().getSchoolStatus({ userId: 'm-a' });
     expect(a).toMatchObject({
@@ -136,27 +137,21 @@ describe('UniBooks school data import', () => {
       ok: true,
       data: { verifications: [{ method: 'student_id', studentNumber: 'B123456', active: false, live: false, expiresAt: null }] },
     });
-    const row = await env.UNIAUTH_DB.prepare('SELECT is_manual, revoked_reason FROM school_verifications WHERE id = ?')
-      .bind('ub-rv-2')
-      .first();
+    const row = await d1.prepare('SELECT is_manual, revoked_reason FROM school_verifications WHERE id = ?').bind('ub-rv-2').first();
     expect(row).toMatchObject({ is_manual: 1 });
     expect(String(row?.revoked_reason)).toContain('migrated');
-    const c = await env.UNIAUTH_DB.prepare(
-      'SELECT status, image_key, student_number, reject_reason FROM student_id_requests WHERE id IN (?, ?) ORDER BY id',
-    )
+    const c = await d1
+      .prepare('SELECT status, image_key, student_number, reject_reason FROM student_id_requests WHERE id IN (?, ?) ORDER BY id')
       .bind('req-pending', 'req-rejected')
       .all();
     expect(c.results).toEqual([
       { status: 'pending', image_key: 'student-ids/m-c/req-pending.jpg', student_number: 'C-100200', reject_reason: '' },
       { status: 'rejected', image_key: null, student_number: 'C-100200', reject_reason: "it's blurry" },
     ]);
-    expect(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM school_verifications WHERE user_id = ?').bind('m-gone').first()).toBeNull();
+    expect(await d1.prepare('SELECT 1 AS x FROM school_verifications WHERE user_id = ?').bind('m-gone').first()).toBeNull();
     expect(
-      (
-        await env.UNIAUTH_DB.prepare('SELECT school_prompted_at FROM users WHERE id = ?')
-          .bind('m-c')
-          .first<{ school_prompted_at: number }>()
-      )?.school_prompted_at,
+      (await d1.prepare('SELECT school_prompted_at FROM users WHERE id = ?').bind('m-c').first<{ school_prompted_at: number }>())
+        ?.school_prompted_at,
     ).toBe(Date.parse(T1));
   });
 
@@ -187,29 +182,29 @@ describe('UniBooks school data import', () => {
       reviewed_at: T0, // far more than 90 days ago
       created_at: T0,
     });
-    for (const s of buildSchoolImport(input).statements) await env.UNIAUTH_DB.prepare(s).run();
+    for (const s of buildSchoolImport(input).statements) await d1.prepare(s).run();
     await schoolHousekeeping(env);
-    expect(await env.UNIAUTH_DB.prepare("SELECT student_number FROM student_id_requests WHERE id = 'req-live-approved'").first()).toEqual({
+    expect(await d1.prepare("SELECT student_number FROM student_id_requests WHERE id = 'req-live-approved'").first()).toEqual({
       student_number: 'D-7770',
     });
-    expect(await env.UNIAUTH_DB.prepare("SELECT student_number FROM school_verifications WHERE id = 'ub-rv-40'").first()).toEqual({
+    expect(await d1.prepare("SELECT student_number FROM school_verifications WHERE id = 'ub-rv-40'").first()).toEqual({
       student_number: 'D-7770',
     });
     for (const t of ['school_verifications', 'student_id_requests', 'user_schools'])
-      await env.UNIAUTH_DB.prepare(`DELETE FROM ${t} WHERE user_id = 'm-d'`).run();
+      await d1.prepare(`DELETE FROM ${t} WHERE user_id = 'm-d'`).run();
   });
 
   it('is idempotent: running the same SQL again changes nothing and fails nothing', async () => {
     const plan = buildSchoolImport(base());
-    for (const s of plan.statements) await env.UNIAUTH_DB.prepare(s).run();
-    for (const s of plan.statements) await env.UNIAUTH_DB.prepare(s).run();
-    const n = await env.UNIAUTH_DB.prepare("SELECT COUNT(*) AS n FROM school_verifications WHERE id LIKE 'ub-rv-%'").first<{ n: number }>();
+    for (const s of plan.statements) await d1.prepare(s).run();
+    for (const s of plan.statements) await d1.prepare(s).run();
+    const n = await d1.prepare("SELECT COUNT(*) AS n FROM school_verifications WHERE id LIKE 'ub-rv-%'").first<{ n: number }>();
     expect(n?.n).toBe(2);
   });
 
   it('after the photo is copied, an imported pending request can be reviewed like any other', async () => {
-    await env.UNIAUTH_DB.prepare("DELETE FROM student_id_requests WHERE id = 'req-pending'").run();
-    for (const s of buildSchoolImport(base()).statements) await env.UNIAUTH_DB.prepare(s).run();
+    await d1.prepare("DELETE FROM student_id_requests WHERE id = 'req-pending'").run();
+    for (const s of buildSchoolImport(base()).statements) await d1.prepare(s).run();
     await env.UNIAUTH_STUDENT_IDS.put('student-ids/m-c/req-pending.jpg', PNG);
     await approveStudentIdRequest(env, 'admin-x', 'req-pending', null);
     expect(await env.UNIAUTH_STUDENT_IDS.get('student-ids/m-c/req-pending.jpg')).toBeNull();

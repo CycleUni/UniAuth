@@ -1,6 +1,6 @@
-import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { acceptAll, books, cou, login, pkce, post, registerRedirect, REDIRECT, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const authorizeBody = (challenge: string, over: Record<string, unknown> = {}) => ({
   client_id: 'unibooks',
@@ -91,7 +91,7 @@ describe('authorization code flow', () => {
     const cookie = await login('late@example.com', 'right-password');
     await acceptAll(cookie, ['cycleuni', 'unibooks']);
     const g = await issueCode(cookie);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     expect(await books().exchangeCode({ code: g.code, codeVerifier: g.verifier, redirectUri: REDIRECT })).toMatchObject({
       code: 'auth.errAccountDisabled',
     });
@@ -106,7 +106,8 @@ describe('authorization code flow', () => {
     expect((await post('/authorize', authorizeBody(challenge, { prompt: 'login' }), cookie)).status).toBe(200);
     expect((await post('/authorize', authorizeBody(challenge, { max_age: 600 }), cookie)).status).toBe(200);
 
-    await env.UNIAUTH_DB.prepare('UPDATE auth_sessions SET auth_time = ? WHERE user_id = ?')
+    await d1
+      .prepare('UPDATE auth_sessions SET auth_time = ? WHERE user_id = ?')
       .bind(Date.now() - 10 * 60_000, id)
       .run();
     for (const over of [{ prompt: 'login' }, { max_age: 60 }]) {

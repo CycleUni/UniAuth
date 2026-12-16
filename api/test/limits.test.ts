@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { ipKey } from '../src/services/limits';
 import { API, login, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const counter = (success: boolean) => ({ limit: vi.fn().mockResolvedValue({ success }) });
 const get = (path: string, cookie: string, over: Record<string, unknown>) =>
@@ -32,7 +33,7 @@ describe('per-user and per-admin limits', () => {
 
   it('/admin: 60/min per administrator', async () => {
     const id = await seedUser({ email: 'limit-admin@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
     const cookie = await login('limit-admin@example.com', 'right-password');
     const ok = counter(true);
     expect((await get('/admin/users?q=limit', cookie, { UNIAUTH_LIMIT_60_PER_MIN: ok })).status).toBe(200);

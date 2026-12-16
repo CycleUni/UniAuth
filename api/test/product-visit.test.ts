@@ -1,6 +1,6 @@
-import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { acceptAll, books, login, pkce, post, registerRedirect, REDIRECT, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 async function code(cookie: string) {
   const { verifier, challenge } = await pkce();
@@ -25,7 +25,8 @@ describe('exchangeCode: visit, audit and terms in one batch', () => {
     const cookie = await login('visit@example.com', 'right-password');
     await acceptAll(cookie, ['cycleuni', 'unibooks']);
     const audits = () =>
-      env.UNIAUTH_DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE actor_id = ? AND action = 'auth.code_exchanged'")
+      d1
+        .prepare("SELECT COUNT(*) AS n FROM audit_events WHERE actor_id = ? AND action = 'auth.code_exchanged'")
         .bind(id)
         .first<{ n: number }>()
         .then((r) => r?.n);
@@ -46,14 +47,14 @@ describe('exchangeCode: visit, audit and terms in one batch', () => {
 
     // The terms change after the code was issued: the exchange says what is missing, it does not fail.
     const c = await code(cookie);
-    await env.UNIAUTH_DB.prepare("UPDATE platform_settings SET value = '2099-01-01' WHERE key = 'terms.unibooks'").run();
+    await d1.prepare("UPDATE platform_settings SET value = '2099-01-01' WHERE key = 'terms.unibooks'").run();
     try {
       expect(await books().exchangeCode({ code: c.code, codeVerifier: c.verifier, redirectUri: REDIRECT })).toMatchObject({
         ok: true,
         data: { consentsRequired: ['unibooks'] },
       });
     } finally {
-      await env.UNIAUTH_DB.prepare("UPDATE platform_settings SET value = '2026-12-01' WHERE key = 'terms.unibooks'").run();
+      await d1.prepare("UPDATE platform_settings SET value = '2026-12-01' WHERE key = 'terms.unibooks'").run();
     }
   });
 
@@ -62,12 +63,12 @@ describe('exchangeCode: visit, audit and terms in one batch', () => {
     const cookie = await login('visit2@example.com', 'right-password');
     await acceptAll(cookie, ['cycleuni', 'unibooks']);
     const a = await code(cookie);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     expect(await books().exchangeCode({ code: a.code, codeVerifier: a.verifier, redirectUri: REDIRECT })).toMatchObject({
       ok: false,
       code: 'auth.errAccountDisabled',
     });
-    const rows = await env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM user_products WHERE user_id = ?').bind(id).first<{ n: number }>();
+    const rows = await d1.prepare('SELECT COUNT(*) AS n FROM user_products WHERE user_id = ?').bind(id).first<{ n: number }>();
     expect(rows?.n).toBe(0);
   });
 });

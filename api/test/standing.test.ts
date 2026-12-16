@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Standing, StandingResult } from '../src/rpc/types';
 import { books, booksIn, cou, couIn, data, production, putPasskey, putRole, seedUser, versionOf } from './helpers';
 import { importSchools } from '../src/services/schools';
+import { d1 } from './pg';
 
 const NTU = { name: 'Standing U', email_domain: 'standing-u.edu.tw', region: 'TW', code: 'STU', city: 'TPE' };
 const HKU = { name: 'Standing HK', email_domain: 'standing-hk.edu.hk', region: 'HK', code: 'STH', city: 'HKI' };
@@ -48,13 +49,12 @@ describe('getStanding: states', () => {
   it('deleted and locked accounts carry no staff and no school state', async () => {
     const id = await person();
     await putRole(id, 'unibooks_admin');
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'TW', 'TW-STU', 1, 1)",
-    )
+    await d1
+      .prepare("INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'TW', 'TW-STU', 1, 1)")
       .bind(id)
       .run();
     expect((await get(id)).staff.roles).toHaveLength(1);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     const locked = await get(id);
     // An old-style lock (is_active = 0, no sanction row) is read as a security lock with the generic reason.
     expect(locked).toMatchObject({
@@ -63,7 +63,7 @@ describe('getStanding: states', () => {
       staff: { roles: [], permissions: {}, dormant: false },
       school: { declared: [], verifications: [] },
     });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0, deleted_at = 5 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_active = 0, deleted_at = 5 WHERE id = ?').bind(id).run();
     expect(await get(id)).toMatchObject({ status: 'deleted', restriction: null });
   });
 });
@@ -74,7 +74,7 @@ describe('getStanding: roles are filtered per product', () => {
     await putRole(id, 'unibooks_staff', 'region', 'TW');
     await putRole(id, 'unicou_school_admin', 'school', 'TW-STU');
     await putRole(id, 'student_id_reviewer', 'global');
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
     const b = await get(id, books());
     const c = await get(id, cou());
     expect(b.staff.roles).toEqual([{ role: 'unibooks_staff', scopeType: 'region', scopeValue: 'TW' }]);
@@ -125,14 +125,16 @@ describe('getStanding: dormant staff powers (production, no passkey)', () => {
 describe('getStanding: school state without address or number', () => {
   it('mirrors declared schools and verifications, never the campus address or student number', async () => {
     const id = await person();
-    await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare(
-        "INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'TW', 'TW-STU', 1, 7)",
-      ).bind(id),
-      env.UNIAUTH_DB.prepare(
-        "INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, is_manual, verified_at, expires_at, is_active, created_at, updated_at) VALUES ('v1', ?, 'TW', 'TW-STU', 'secret.student@standing-u.edu.tw', 'student_id', 'B01234567', 0, 10, 99999999999999, 1, 10, 10)",
-      ).bind(id),
-      env.UNIAUTH_DB.prepare('UPDATE users SET school_prompted_at = 3 WHERE id = ?').bind(id),
+    await d1.batch([
+      d1
+        .prepare("INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'TW', 'TW-STU', 1, 7)")
+        .bind(id),
+      d1
+        .prepare(
+          "INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, is_manual, verified_at, expires_at, is_active, created_at, updated_at) VALUES ('v1', ?, 'TW', 'TW-STU', 'secret.student@standing-u.edu.tw', 'student_id', 'B01234567', 0, 10, 99999999999999, 1, 10, 10)",
+        )
+        .bind(id),
+      d1.prepare('UPDATE users SET school_prompted_at = 3 WHERE id = ?').bind(id),
     ]);
     const s = await get(id);
     expect(s.school).toEqual({
@@ -163,11 +165,11 @@ describe('getStanding agrees with the RPCs it replaces', () => {
   it('status, tokenVersion, consent state, staff scopes and school state match checkSession, getStaffScopes and getSchoolStatus', async () => {
     const id = await person();
     await putRole(id, 'unibooks_staff', 'region', 'HK');
-    await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare(
-        "INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'HK', 'HK-STH', 1, 7)",
-      ).bind(id),
-      env.UNIAUTH_DB.prepare('UPDATE users SET token_version = 4 WHERE id = ?').bind(id),
+    await d1.batch([
+      d1
+        .prepare("INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'HK', 'HK-STH', 1, 7)")
+        .bind(id),
+      d1.prepare('UPDATE users SET token_version = 4 WHERE id = ?').bind(id),
     ]);
     const s = await get(id);
     const old = data(await books().checkSession({ userId: id }));
@@ -214,7 +216,7 @@ describe('the version', () => {
     const snaps: Standing[] = [await get(id)];
     await putRole(id, 'unibooks_staff', 'region', 'TW');
     snaps.push(await get(id));
-    await env.UNIAUTH_DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     snaps.push(await get(id));
     const apply = (order: number[]) => {
       let mirror: Standing | null = null;

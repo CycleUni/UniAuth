@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { app } from '../src/app';
 import { importSchools } from '../src/services/schools';
 import { API, books, call, captureMail, linkParams, login, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const NTU = {
   name: 'Pages University',
@@ -56,7 +57,7 @@ describe('GET /me/school', () => {
     expect((await call('GET', '/me/school')).status).toBe(401);
     const email = 'pg-me@mail.pg-ntu.edu.tw';
     const id = await seedUser({ email, password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     const cookie = await login(email, 'right-password');
     const empty = await (await call('GET', '/me/school', undefined, cookie)).json();
     expect(empty).toMatchObject({ userId: id, declared: [], verifications: [], studentIdRequests: [], schools: {} });
@@ -99,7 +100,7 @@ describe('POST /school/email/confirm', () => {
   it('returns the school with its translated names, also for a spent link', async () => {
     const mails = captureMail();
     const id = await seedUser({ email: 'pg-conf@example.com', password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     await books().startSchoolEmailVerification({ userId: id, eduEmail: 'pg-conf@pg-ntu.edu.tw' });
     const link = linkParams(mails[0]);
     const first = await call('POST', '/school/email/confirm', link);

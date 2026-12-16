@@ -6,6 +6,7 @@ import { _resetKeyCache } from '../src/lib/oidc';
 import { s256 } from '../src/lib/pkce';
 import type { MailMessage } from '../src/mail/types';
 import { UniBooksClient, UniCouClient } from '../src/rpc';
+import { d1 } from './pg';
 
 export const API = '/account/api';
 export const REDIRECT = 'https://unibooks.app/auth/callback';
@@ -26,9 +27,8 @@ export function data<T>(r: { ok: true; data: T } | { ok: false; code: string }):
 
 /** A staff role written straight to D1 (no HTTP, no event): for tests that are not about granting. */
 export async function putRole(userId: string, role: string, scopeType = 'global', scopeValue = ''): Promise<void> {
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, 1)',
-  )
+  await d1
+    .prepare('INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, 1)')
     .bind(crypto.randomUUID(), userId, role, scopeType, scopeValue)
     .run();
 }
@@ -36,16 +36,17 @@ export async function putRole(userId: string, role: string, scopeType = 'global'
 /** A passkey row without the ceremony (the standing only looks at whether one exists). */
 export async function putPasskey(userId: string): Promise<string> {
   const id = `pk-${crypto.randomUUID()}`;
-  await env.UNIAUTH_DB.prepare(
-    "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, name, rp_id, created_at) VALUES (?, ?, 'k', 0, 'singleDevice', 'Test', 'cycleuni.com', 1)",
-  )
+  await d1
+    .prepare(
+      "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, name, rp_id, created_at) VALUES (?, ?, 'k', 0, 'singleDevice', 'Test', 'cycleuni.com', 1)",
+    )
     .bind(id, userId)
     .run();
   return id;
 }
 
 export const versionOf = async (userId: string): Promise<number> =>
-  (await env.UNIAUTH_DB.prepare('SELECT standing_version AS v FROM users WHERE id = ?').bind(userId).first<{ v: number }>())?.v ?? -1;
+  (await d1.prepare('SELECT standing_version AS v FROM users WHERE id = ?').bind(userId).first<{ v: number }>())?.v ?? -1;
 
 /** Capture the events the queues would get, by product. */
 export function captureEvents() {
@@ -88,9 +89,10 @@ export async function seedUser(opts: {
   username?: string;
 }): Promise<string> {
   const id = opts.id ?? crypto.randomUUID();
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO users (id, email, password_hash, username, display_name, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, 1)',
-  )
+  await d1
+    .prepare(
+      'INSERT INTO users (id, email, password_hash, username, display_name, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, 1)',
+    )
     .bind(
       id,
       opts.email,
@@ -104,7 +106,8 @@ export async function seedUser(opts: {
 }
 
 export async function registerRedirect(clientId = 'unibooks', uri = REDIRECT): Promise<void> {
-  await env.UNIAUTH_DB.prepare('UPDATE clients SET redirect_uris = ? WHERE id = ?')
+  await d1
+    .prepare('UPDATE clients SET redirect_uris = ? WHERE id = ?')
     .bind(JSON.stringify([uri]), clientId)
     .run();
 }
@@ -134,9 +137,7 @@ export async function pkce(): Promise<{ verifier: string; challenge: string }> {
 
 export async function acceptAll(cookie: string, documents: string[]): Promise<void> {
   for (const document of documents) {
-    const row = await env.UNIAUTH_DB.prepare('SELECT value FROM platform_settings WHERE key = ?')
-      .bind(`terms.${document}`)
-      .first<{ value: string }>();
+    const row = await d1.prepare('SELECT value FROM platform_settings WHERE key = ?').bind(`terms.${document}`).first<{ value: string }>();
     const res = await post('/consents', { document, version: row?.value }, cookie);
     if (res.status !== 204) throw new Error(`consent failed: ${res.status}`);
   }
@@ -221,7 +222,8 @@ export const GOOGLE_ISS = 'https://accounts.google.com';
 export const APPLE_ISS = 'https://appleid.apple.com';
 
 export async function setAudiences(google = ['gid.apps.googleusercontent.com'], apple = ['com.cycleuni.app']): Promise<void> {
-  await env.UNIAUTH_DB.prepare("UPDATE clients SET google_audiences = ?, apple_audiences = ? WHERE id IN ('unibooks','unicou')")
+  await d1
+    .prepare("UPDATE clients SET google_audiences = ?, apple_audiences = ? WHERE id IN ('unibooks','unicou')")
     .bind(JSON.stringify(google), JSON.stringify(apple))
     .run();
 }

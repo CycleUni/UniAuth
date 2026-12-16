@@ -1,8 +1,8 @@
-import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FAIL_LIMIT } from '../src/services/limits';
 import { webauthn } from '../src/services/passkeys';
 import { GOOGLE_ISS, cou, data, post, putPasskey, seedUser, setAudiences, stubIdp, type Idp } from './helpers';
+import { d1 } from './pg';
 
 const GID = 'gid.apps.googleusercontent.com';
 const google = (sub: string) => ({ iss: GOOGLE_ISS, aud: GID, sub, email: `${sub}@example.com`, email_verified: true });
@@ -25,14 +25,16 @@ async function passkeyProof(credentialId: string) {
   return { type: 'passkey', challengeId: opts.data.challengeId, response: assertion(credentialId), origin: 'https://cycleuni.com' };
 }
 const reauthAudits = (userId: string) =>
-  env.UNIAUTH_DB.prepare("SELECT client_id, detail_json FROM audit_events WHERE actor_id = ? AND action = 'account.reauth'")
+  d1
+    .prepare("SELECT client_id, detail_json FROM audit_events WHERE actor_id = ? AND action = 'account.reauth'")
     .bind(userId)
     .all<{ client_id: string | null; detail_json: string | null }>();
 
 async function linkGoogle(userId: string, sub: string, at = 5): Promise<void> {
-  await env.UNIAUTH_DB.prepare(
-    'INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at, last_used_at) VALUES (?, ?, ?, ?, 1, ?, ?)',
-  )
+  await d1
+    .prepare(
+      'INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at, last_used_at) VALUES (?, ?, ?, ?, 1, ?, ?)',
+    )
     .bind('google', sub, userId, `${sub}@example.com`, at, at)
     .run();
 }
@@ -49,7 +51,7 @@ describe('getAuthState (UniCou: how this person can confirm themselves)', () => 
   it('an unknown or deleted account is not found; a locked one is disabled', async () => {
     expect(await cou().getAuthState({ userId: 'no-such-id' })).toMatchObject({ ok: false, code: 'common.errNotFound' });
     const gone = await seedUser({ email: `gone-${crypto.randomUUID()}@example.edu` });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET deleted_at = 1 WHERE id = ?').bind(gone).run();
+    await d1.prepare('UPDATE users SET deleted_at = 1 WHERE id = ?').bind(gone).run();
     expect(await cou().getAuthState({ userId: gone })).toMatchObject({ ok: false, code: 'common.errNotFound' });
     const locked = await seedUser({ email: `lk-${crypto.randomUUID()}@example.edu`, active: false });
     expect(await cou().getAuthState({ userId: locked })).toMatchObject({ ok: false, code: 'auth.errAccountDisabled' });
@@ -86,16 +88,14 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
       ok: false,
       code: 'auth.errIdTokenInvalid',
     });
-    const linked = await env.UNIAUTH_DB.prepare('SELECT COUNT(*) AS n FROM user_identities WHERE user_id = ?')
-      .bind(id)
-      .first<{ n: number }>();
+    const linked = await d1.prepare('SELECT COUNT(*) AS n FROM user_identities WHERE user_id = ?').bind(id).first<{ n: number }>();
     expect(linked?.n).toBe(0);
   });
 
   it('counts wrong passwords toward the sign-in lockout', async () => {
     const email = `rl-${crypto.randomUUID()}@example.edu`;
     const id = await seedUser({ email, password: 'right-password' });
-    await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     for (let i = 0; i < FAIL_LIMIT; i++) {
       expect(await cou().reauthProof({ userId: id, proof: { type: 'password', password: `wrong-${i}` } })).toMatchObject({
         code: 'auth.errInvalidCredentials',
@@ -117,7 +117,7 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
     const id = await seedUser({ email: `rk-${crypto.randomUUID()}@example.edu`, password: 'right-password' });
     await linkGoogle(id, `rk-${id}`);
     const key = await putPasskey(id);
-    await env.UNIAUTH_DB.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
     expect(await cou().reauthProof({ userId: id, proof: { type: 'password', password: 'right-password' } })).toMatchObject({
       ok: false,
       code: 'auth.errSecondFactorRequired',
@@ -141,9 +141,10 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
 
   it('a suspended account is refused with its public reason', async () => {
     const id = await seedUser({ email: `rs-${crypto.randomUUID()}@example.edu`, password: 'right-password', active: false });
-    await env.UNIAUTH_DB.prepare(
-      "INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, starts_at, created_at) VALUES (?, ?, 'ban', 'tos', 'x', 1, 1)",
-    )
+    await d1
+      .prepare(
+        "INSERT INTO account_sanctions (id, user_id, kind, reason_code, public_note, starts_at, created_at) VALUES (?, ?, 'ban', 'tos', 'x', 1, 1)",
+      )
       .bind(`rs-${id}`, id)
       .run();
     expect(await cou().reauthProof({ userId: id, proof: { type: 'password', password: 'right-password' } })).toMatchObject({

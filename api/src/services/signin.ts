@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { createDb, runBatch, users, type Statement } from '../db';
+import { createDb, runBatch, type Statement, users } from '../db';
 import type { Env } from '../env';
 import { dummyVerify, hashPassword, needsRehash, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -133,8 +133,7 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
     await createDb(env.UNIAUTH_DB)
       .update(users)
       .set({ passwordHash: await hashPassword(input.password) })
-      .where(eq(users.id, user.id))
-      .run();
+      .where(eq(users.id, user.id));
   }
   return user;
 }

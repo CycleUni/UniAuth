@@ -17,12 +17,12 @@ import {
   runBatch,
   schoolVerifications,
   staffRoles,
+  type Statement,
   termsVersions,
   userConsents,
   userProducts,
-  userSchools,
   users,
-  type Statement,
+  userSchools,
 } from '../db';
 import type { Env } from '../env';
 import { staffPasskeyEnforced } from '../lib/environment';
@@ -154,9 +154,9 @@ export function standingStatements(
         school_prompted_at: u.schoolPromptedAt,
         updated_at: u.updatedAt,
         deleted_at: u.deletedAt,
-        has_password: sql<number>`${u.passwordHash} IS NOT NULL`,
-        has_passkey: sql<number>`EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${outer(u.id)})`,
-        has_open_sanction: sql<number>`EXISTS (SELECT 1 FROM ${accountSanctions} WHERE ${accountSanctions.userId} = ${outer(u.id)} AND ${accountSanctions.liftedAt} IS NULL)`,
+        has_password: sql<number>`(${u.passwordHash} IS NOT NULL)::int`,
+        has_passkey: sql<number>`(EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${outer(u.id)}))::int`,
+        has_open_sanction: sql<number>`(EXISTS (SELECT 1 FROM ${accountSanctions} WHERE ${accountSanctions.userId} = ${outer(u.id)} AND ${accountSanctions.liftedAt} IS NULL))::int`,
       })
       .from(u)
       .where(eq(u.id, userId)),
@@ -191,7 +191,7 @@ export function standingStatements(
         document: sql<ConsentDocument>`d.document`,
         version: sql<string>`COALESCE(${platformSettings.value}, '0')`,
         published_at: sql<number>`COALESCE(${termsVersions.publishedAt}, 0)`,
-        accepted: sql<number>`EXISTS (SELECT 1 FROM ${userConsents} WHERE ${userConsents.userId} = ${userId} AND ${userConsents.document} = d.document AND ${userConsents.version} = COALESCE(${platformSettings.value}, '0'))`,
+        accepted: sql<number>`(EXISTS (SELECT 1 FROM ${userConsents} WHERE ${userConsents.userId} = ${userId} AND ${userConsents.document} = d.document AND ${userConsents.version} = COALESCE(${platformSettings.value}, '0')))::int`,
       })
       .from(sql`(SELECT 'cycleuni' AS document UNION ALL SELECT 'unibooks' UNION ALL SELECT 'unicou') d`)
       .leftJoin(platformSettings, sql`${platformSettings.key} = 'terms.' || d.document`)

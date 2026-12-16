@@ -7,15 +7,14 @@ import { grantRole, revokeGrant } from '../src/services/staff';
 import { books, call, captureEvents, login, putPasskey, putRole, seedUser, stubTurnstile, versionOf } from './helpers';
 import { importSchools } from '../src/services/schools';
 import { deletePasskeyFor } from '../src/services/passkeys';
+import { d1, DOWN, type Statement } from './pg';
 
 let n = 0;
 async function person(products: ('unibooks' | 'unicou')[] = ['unibooks', 'unicou']) {
   const email = `e${++n}@events-standing.test`;
   const id = await seedUser({ email, password: 'right-password' });
   for (const p of products) {
-    await env.UNIAUTH_DB.prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 1)')
-      .bind(id, p)
-      .run();
+    await d1.prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 1)').bind(id, p).run();
   }
   return { id, email };
 }
@@ -160,7 +159,7 @@ describe('delivery order and duplicates (the consumer’s rule over what UniAuth
     const { createSanction, liftSanction } = await import('../src/services/sanctions');
     const { id } = await createSanction(env, actor.id, u.id, { kind: 'ban', reasonCode: 'tos', publicNote: 'x' });
     // The lock event is in the outbox; the unlock goes straight through.
-    const { results } = await env.UNIAUTH_DB.prepare('SELECT id, product, payload FROM event_outbox').all<{
+    const { results } = await d1.prepare('SELECT id, product, payload FROM event_outbox').all<{
       id: string;
       product: string;
       payload: string;
@@ -189,14 +188,16 @@ describe('privacy and size of what is queued', () => {
     await putRole(u.id, 'unibooks_staff', 'region', 'HK');
     await putRole(u.id, 'unicou_school_admin', 'school', 'TW-EVU');
     await putRole(u.id, 'student_id_reviewer', 'global');
-    await env.UNIAUTH_DB.batch([
-      env.UNIAUTH_DB.prepare(
-        "INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'TW', 'TW-EVU', 1, 1)",
-      ).bind(u.id),
-      env.UNIAUTH_DB.prepare(
-        "INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, is_manual, verified_at, expires_at, is_active, created_at, updated_at) VALUES ('ev-v', ?, 'TW', 'TW-EVU', 'hidden.addr@ev-u.edu.tw', 'student_id', 'Z98765432', 0, 1, 99999999999999, 1, 1, 1)",
-      ).bind(u.id),
-      env.UNIAUTH_DB.prepare("UPDATE users SET lock_reason = 'LOCKREASON-secret' WHERE id = ?").bind(u.id),
+    await d1.batch([
+      d1
+        .prepare("INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, 'TW', 'TW-EVU', 1, 1)")
+        .bind(u.id),
+      d1
+        .prepare(
+          "INSERT INTO school_verifications (id, user_id, region_code, school_id, edu_email, method, student_number, is_manual, verified_at, expires_at, is_active, created_at, updated_at) VALUES ('ev-v', ?, 'TW', 'TW-EVU', 'hidden.addr@ev-u.edu.tw', 'student_id', 'Z98765432', 0, 1, 99999999999999, 1, 1, 1)",
+        )
+        .bind(u.id),
+      d1.prepare("UPDATE users SET lock_reason = 'LOCKREASON-secret' WHERE id = ?").bind(u.id),
     ]);
     return u;
   }
@@ -209,9 +210,7 @@ describe('privacy and size of what is queued', () => {
       await publishEvent(env, type === 'standing.changed' ? { type, userId: u.id, reason: 'resync' } : { type, userId: u.id });
     }
     await publishEvent(env, { type: 'school.declared', userId: u.id, regionCode: 'TW', schoolId: 'TW-EVU' });
-    const outbox = (await env.UNIAUTH_DB.prepare('SELECT payload FROM event_outbox').all<{ payload: string }>()).results.map(
-      (r) => r.payload,
-    );
+    const outbox = (await d1.prepare('SELECT payload FROM event_outbox').all<{ payload: string }>()).results.map((r) => r.payload);
     expect(outbox.length).toBeGreaterThan(0);
     for (const text of [JSON.stringify(ev.all), ...outbox]) {
       expect(text).not.toMatch(/hidden\.addr|Z98765432|LOCKREASON|edu_?[eE]mail|student_?[nN]umber|student_id_reviewer|internal/);
@@ -221,34 +220,40 @@ describe('privacy and size of what is queued', () => {
 
   it('a person with the most data the catalogue allows stays far below the 128 KB queue limit (the local queue does not enforce it)', async () => {
     const u = await person();
-    const regions = (await env.UNIAUTH_DB.prepare('SELECT code FROM regions').all<{ code: string }>()).results.map((r) => r.code);
-    await env.UNIAUTH_DB.batch(
+    const regions = (await d1.prepare('SELECT code FROM regions').all<{ code: string }>()).results.map((r) => r.code);
+    await d1.batch(
       regions.map((code) =>
-        env.UNIAUTH_DB.prepare(
-          "INSERT OR IGNORE INTO schools (id, region_code, code, name, email_domain, created_at, updated_at) VALUES (?, ?, 'X', 'Big U', ?, 1, 1)",
-        ).bind(`${code}-X`, code, `big-${code}.example`),
+        d1
+          .prepare(
+            "INSERT INTO schools (id, region_code, code, name, email_domain, created_at, updated_at) VALUES (?, ?, 'X', 'Big U', ?, 1, 1) ON CONFLICT DO NOTHING",
+          )
+          .bind(`${code}-X`, code, `big-${code}.example`),
       ),
     );
     const at = Date.now();
-    const stmts: D1PreparedStatement[] = [];
+    const stmts: Statement[] = [];
     for (const [i, code] of regions.entries()) {
       stmts.push(
-        env.UNIAUTH_DB.prepare(
-          "INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, created_at) VALUES (?, ?, 'unibooks_staff', 'region', ?, 1)",
-        ).bind(`big${i}`, u.id, code),
+        d1
+          .prepare(
+            "INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, created_at) VALUES (?, ?, 'unibooks_staff', 'region', ?, 1)",
+          )
+          .bind(`big${i}`, u.id, code),
       );
       stmts.push(
-        env.UNIAUTH_DB.prepare(
-          'INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, ?, ?, 1, 1)',
-        ).bind(u.id, code, `${code}-X`),
+        d1
+          .prepare('INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at) VALUES (?, ?, ?, 1, 1)')
+          .bind(u.id, code, `${code}-X`),
       );
       stmts.push(
-        env.UNIAUTH_DB.prepare(
-          "INSERT INTO school_verifications (id, user_id, region_code, school_id, method, is_manual, verified_at, expires_at, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 'email', 0, ?, ?, 1, 1, 1)",
-        ).bind(`bigv${i}`, u.id, code, `${code}-X`, at, at + 1e9),
+        d1
+          .prepare(
+            "INSERT INTO school_verifications (id, user_id, region_code, school_id, method, is_manual, verified_at, expires_at, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 'email', 0, ?, ?, 1, 1, 1)",
+          )
+          .bind(`bigv${i}`, u.id, code, `${code}-X`, at, at + 1e9),
       );
     }
-    await env.UNIAUTH_DB.batch(stmts);
+    await d1.batch(stmts);
     await publishEvent(env, { type: 'standing.changed', userId: u.id, reason: 'resync' });
     const bytes = JSON.stringify(ev.books[0]).length;
     console.info(`standing event with ${regions.length} regions of roles, schools and verifications: ${bytes} bytes`);
@@ -260,8 +265,8 @@ describe('failure and rollout switch', () => {
   it('a snapshot that cannot be read never fails the caller', async () => {
     const u = await person();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.spyOn(env.UNIAUTH_DB, 'batch').mockImplementation(() => Promise.reject(new Error('d1 down')));
-    await expect(publishEvent(env, { type: 'account.locked', userId: u.id })).resolves.toEqual([]);
+    const down = { ...env, UNIAUTH_DB: { connectionString: DOWN } } as typeof env;
+    await expect(publishEvent(down, { type: 'account.locked', userId: u.id })).resolves.toEqual([]);
   });
 
   it("UA_STANDING=legacy sends the old shapes (no snapshot) and not the new event types; 'mirror' is the default", async () => {

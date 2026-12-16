@@ -1,6 +1,6 @@
-import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { books, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 describe('changePassword over RPC', () => {
   beforeEach(stubTurnstile);
@@ -19,9 +19,8 @@ describe('changePassword over RPC', () => {
     ).toMatchObject({ ok: false });
     const again = await books().signInWithPassword({ email: 'chpw1@example.com', password: 'new-password-2', turnstileToken: 'ok' });
     expect(again).toMatchObject({ ok: true });
-    const audit = await env.UNIAUTH_DB.prepare(
-      "SELECT COUNT(*) AS n FROM audit_events WHERE action = 'account.password_changed' AND actor_id = ?",
-    )
+    const audit = await d1
+      .prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'account.password_changed' AND actor_id = ?")
       .bind(id)
       .first<{ n: number }>();
     expect(audit?.n).toBe(1);

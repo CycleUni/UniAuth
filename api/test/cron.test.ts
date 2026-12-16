@@ -2,8 +2,10 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { runJobs } from '../src/lib/jobs';
+import { DOWN } from './pg';
 
 const controller = (cron: string) => ({ cron, scheduledTime: Date.now(), noRetry() {} }) as ScheduledController;
+const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
 
 describe('scheduled jobs', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -31,30 +33,21 @@ describe('scheduled jobs', () => {
 
   it('scheduled() survives a database that fails every call: every job is attempted and logged, nothing is thrown', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const broken = new Proxy(env.UNIAUTH_DB, {
-      get(target, prop) {
-        if (prop === 'prepare' || prop === 'batch' || prop === 'exec') {
-          return () => {
-            throw new Error('d1 down');
-          };
-        }
-        return Reflect.get(target, prop) as unknown;
-      },
-    });
-    await worker.scheduled(controller('17 3 * * *'), { ...env, UNIAUTH_DB: broken });
+    const broken = { ...env, UNIAUTH_DB: { connectionString: DOWN } } as typeof env;
+    await worker.scheduled(controller('17 3 * * *'), broken, ctx);
     const tags = error.mock.calls.map((c) => c[0] as unknown);
     for (const job of ['drainOutbox', 'settleExpired', 'cleanup', 'purgeEndedSanctions', 'schoolHousekeeping', 'resealSchoolSecrets']) {
       expect(tags).toContain(`[cron] job=${job} failed`);
     }
     error.mockClear();
-    await worker.scheduled(controller('*/10 * * * *'), { ...env, UNIAUTH_DB: broken });
+    await worker.scheduled(controller('*/10 * * * *'), broken, ctx);
     expect(error.mock.calls.map((c) => c[0] as unknown)).toEqual(['[cron] job=drainOutbox failed', '[cron] job=settleExpired failed']);
   });
 
   it('the frequent run only retries events and settles suspensions; the daily one also cleans up', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await worker.scheduled(controller('*/10 * * * *'), env);
-    await worker.scheduled(controller('17 3 * * *'), env);
+    await worker.scheduled(controller('*/10 * * * *'), env, ctx);
+    await worker.scheduled(controller('17 3 * * *'), env, ctx);
     expect(error).not.toHaveBeenCalled();
   });
 });

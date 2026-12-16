@@ -9,6 +9,7 @@ import { schoolHousekeeping } from '../src/services/school-review';
 import { importSchools } from '../src/services/schools';
 import { DAY } from '../src/lib/time';
 import { books, captureMail, seedUser } from './helpers';
+import { d1, type Value } from './pg';
 
 const school = (code: string, domain: string, region = 'TW') => ({
   name: `${code} University`,
@@ -24,26 +25,30 @@ async function person(opts: { product?: string | null; confirmed?: boolean } = {
   const k = ++n;
   const email = `life${k}@example.com`;
   const id = await seedUser({ email, password: 'right-password' });
-  if (opts.confirmed !== false) await env.UNIAUTH_DB.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+  if (opts.confirmed !== false) await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
   if (opts.product !== null) {
-    await env.UNIAUTH_DB.prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
+    await d1
+      .prepare('INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, ?, 1, 2)')
       .bind(id, opts.product ?? 'unibooks')
       .run();
   }
   return { id, email };
 }
 
-const run = (sql: string, ...binds: unknown[]) =>
-  env.UNIAUTH_DB.prepare(sql)
+const run = (sql: string, ...binds: Value[]) =>
+  d1
+    .prepare(sql)
     .bind(...binds)
     .run();
-const first = <T>(sql: string, ...binds: unknown[]) =>
-  env.UNIAUTH_DB.prepare(sql)
+const first = <T>(sql: string, ...binds: Value[]) =>
+  d1
+    .prepare(sql)
     .bind(...binds)
     .first<T>();
-const all = async <T>(sql: string, ...binds: unknown[]) =>
+const all = async <T>(sql: string, ...binds: Value[]) =>
   (
-    await env.UNIAUTH_DB.prepare(sql)
+    await d1
+      .prepare(sql)
       .bind(...binds)
       .all<T>()
   ).results;

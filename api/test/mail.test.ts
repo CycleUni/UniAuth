@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildMail } from '../src/mail/render';
 import { handleMailQueue, MailjetRejected, MailNotConfigured, processMailMessage } from '../src/mail/queue';
 import type { MailMessage } from '../src/mail/types';
+import { d1 } from './pg';
 
 const link: MailMessage = {
   type: 'account_link',
@@ -183,7 +184,7 @@ describe('mail delivery', () => {
     await handleMailQueue({ messages: [m] } as unknown as MessageBatch<MailMessage>, { ...env, ENVIRONMENT: 'production' });
     expect(m.retry).toHaveBeenCalled();
     expect(m.ack).not.toHaveBeenCalled();
-    expect(await env.UNIAUTH_DB.prepare('SELECT 1 AS x FROM mail_sent WHERE message_id = ?').bind('nokeys').first()).toBeNull();
+    expect(await d1.prepare('SELECT 1 AS x FROM mail_sent WHERE message_id = ?').bind('nokeys').first()).toBeNull();
   });
 
   const message = (over: Partial<{ id: string; attempts: number }> = {}) => ({
