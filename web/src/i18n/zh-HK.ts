@@ -87,6 +87,7 @@ export const zhHK: Record<Key, string> = {
   langZhHK: "繁體中文（香港）",
   langEn: "English",
   signInToProduct: "登入以繼續使用 {product}",
+  redirectingTo: "正在前往 {provider}…",
   overview: "總覽",
   overviewProducts: "使用的產品",
   passkeyCount: "通行密鑰 {count} 把",

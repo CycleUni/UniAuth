@@ -24,7 +24,16 @@ const wanted = new URLSearchParams(returnTarget().split("?")[1] ?? "").get("meth
 const authError = qs.get("auth_error");
 if (authError) show(msg, errorTextOf(authError), "error");
 else if (wanted === "apple" || wanted === "google") {
+  // Say so instead of flashing the form: only the notice stays until the browser leaves for the provider.
+  for (const id of ["#form", "#second-step", "#links", "#or", "#social"]) $(id).hidden = true;
+  show(msg, t("redirectingTo", { provider: wanted === "apple" ? "Apple" : "Google" }), "loading");
   location.replace(`/account/api/auth/${wanted}/start?return=${ret}`);
+  // Back from the provider restores this page from the cache with the notice still up: show the form again.
+  addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    for (const id of ["#form", "#links", "#or", "#social"]) $(id).hidden = false;
+    show(msg, "");
+  });
 }
 if (wanted === "apple" || wanted === "google" || wanted === "passkey") {
   $("#social").prepend($(`#${wanted}`));
