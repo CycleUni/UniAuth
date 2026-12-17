@@ -64,6 +64,35 @@ npm run check      # web、admin、api 的檢查（api 測試不需要 web/dist�
 
 `entrypoint` 決定產品身分（見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §2），可用的方法見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §13。
 
+## 設定管理員
+
+管理員帳號都沒有介面可以授予第一位，要用 SQL（用 Neon 的**直連**連線字串，不要用 Hyperdrive）。每一步都要先在對應網站用 CycleUni 帳號登入一次，帳號才會存在資料庫裡。
+
+### UniAuth 的第一位平台管理員
+
+1. 在 `https://cycleuni.com/account` 註冊、確認 Email，並新增**至少一把** passkey（正式環境所有員工都要用 passkey 登入，沒有 passkey 的 session 進不了管理後台）。
+2. 對 UniAuth 的資料庫執行：
+
+   ```bash
+   psql "$DATABASE_URL" -c "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
+   ```
+
+3. 之後的員工由管理後台（`/account/admin` 的「員工」）授予。細節見 [docs/04-deployment.md](docs/04-deployment.md) §5.2。
+
+### UniCou 的超級管理員
+
+UniCou 的管理員有三層（`users.admin_scope`）：`super`（超級管理員）、`platform`（平台管理員）、`school`（校方）。只有超級管理員能授予或收回平台管理員，也只有他們能改全站預設節次表。第一位超級管理員同樣要用 SQL：
+
+1. 在 `https://unicou.app` 以 CycleUni 帳號登入一次（UniCou 在登入時才建立自己的帳號列；Email 要先在 UniAuth 確認過）。
+2. 對 **UniCou 的資料庫**（Neon 的 `unicou`，不是 UniAuth 的）執行：
+
+   ```bash
+   psql "$DATABASE_URL" -c "UPDATE users SET role = 'admin', admin_scope = 'super', updated_at = (extract(epoch FROM now()) * 1000)::bigint WHERE email = 'you@example.com'"
+   ```
+
+3. 登出再登入一次（角色在登入時讀取），後台在 `https://unicou.app/admin/login/`。之後的平台管理員、校方管理員由超級管理員在後台的「使用者」頁授予。
+4. 全部管理員都新增好至少兩把 passkey、確認進得了後台後，把 UniCou `wrangler.jsonc` 的 `ADMIN_PASSKEY_REQUIRED` 從 `"0"` 改成 `"1"`（順序與緊急解除見 UniCou 的 `docs/runbook-launch.md` §10）。
+
 ## 狀態
 
 後端與託管頁已可用（約 150 個測試）：密碼、Google、Apple 登入與換綁、註冊與 Email 確認、忘記密碼、授權碼流程、帳號狀態檢查、寄信（`services@cycleuni.com`，Mailjet）。細節與未做項目見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §13。
