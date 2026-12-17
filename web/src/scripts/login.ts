@@ -1,11 +1,10 @@
 import { errorTextOf, ssoError, t } from "../i18n/runtime";
 import { applyProduct, clientOfReturn, productOfReturn, supportOf } from "../lib/products";
 import { $, busy, show } from "../lib/dom";
-import { api } from "../lib/api";
+import { api, publicConfig } from "../lib/api";
 import { showError } from "../lib/restriction";
 import { answerSecondFactor, finishSignIn, goto, returnTarget, type SecondFactor, type SignInResult } from "../lib/session";
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
-import { appleButton, googleButton } from "../lib/social";
 import { startTurnstile } from "../lib/turnstile";
 
 const msg = $("#msg");
@@ -17,24 +16,28 @@ if (product) {
   $("#context").textContent = t("signInToProduct", { product });
   $("#context").classList.remove("hidden");
 }
+/**
+ * Apple / Google sign in by full-page redirect (api/src/routes/oauthRedirect.ts). Say so instead of flashing the form: only the notice
+ * stays until the browser leaves for the provider.
+ */
+function startRedirect(provider: "apple" | "google"): void {
+  for (const id of ["#form", "#second-step", "#links", "#or", "#social"]) $(id).hidden = true;
+  show(msg, t("redirectingTo", { provider: provider === "apple" ? "Apple" : "Google" }), "loading");
+  location.assign(`/account/api/auth/${provider}/start?return=${ret}`);
+}
+// Back from the provider restores this page from the cache with the notice still up: show the form again.
+addEventListener("pageshow", (e) => {
+  if (!e.persisted) return;
+  for (const id of ["#form", "#links", "#or", "#social"]) $(id).hidden = false;
+  show(msg, "");
+});
 // A product may ask for one way in first (`method=apple|google|passkey` in the return URL): that button moves above the form.
 const wanted = new URLSearchParams(returnTarget().split("?")[1] ?? "").get("method");
 // apple / google go straight to the provider by full-page redirect (api/src/routes/oauthRedirect.ts); a failed attempt comes back
 // as ?auth_error=<code>, which is shown instead of starting again.
 const authError = qs.get("auth_error");
 if (authError) show(msg, errorTextOf(authError), "error");
-else if (wanted === "apple" || wanted === "google") {
-  // Say so instead of flashing the form: only the notice stays until the browser leaves for the provider.
-  for (const id of ["#form", "#second-step", "#links", "#or", "#social"]) $(id).hidden = true;
-  show(msg, t("redirectingTo", { provider: wanted === "apple" ? "Apple" : "Google" }), "loading");
-  location.replace(`/account/api/auth/${wanted}/start?return=${ret}`);
-  // Back from the provider restores this page from the cache with the notice still up: show the form again.
-  addEventListener("pageshow", (e) => {
-    if (!e.persisted) return;
-    for (const id of ["#form", "#links", "#or", "#social"]) $(id).hidden = false;
-    show(msg, "");
-  });
-}
+else if (wanted === "apple" || wanted === "google") startRedirect(wanted);
 if (wanted === "apple" || wanted === "google" || wanted === "passkey") {
   $("#social").prepend($(`#${wanted}`));
   $("#form").before($("#social"), $("#or"));
@@ -44,7 +47,7 @@ $<HTMLAnchorElement>("#forgot").href = `/account/forgot-password?return=${ret}`;
 if (qs.get("sso_error")) show(msg, ssoError(qs.get("sso_error")!), "error");
 
 // A failed third-party script (blocked, offline) must not stop the form, which is wired first below.
-const soft = (fn: () => Promise<unknown>) => fn().catch(() => undefined);
+const soft = <T,>(fn: () => Promise<T>) => fn().catch(() => undefined);
 const token = startTurnstile($("#ts"));
 const done = () => goto(returnTarget());
 /** Run a sign-in step; `trigger` (the pressed button) is busy meanwhile. A cancelled passkey prompt is not an error. */
@@ -101,25 +104,14 @@ $("#form").addEventListener("submit", (ev) => {
   );
 });
 
-await soft(() =>
-  appleButton($("#apple"), (credential, nonce, name) =>
-    run(async () =>
-      signedIn(
-        await api<SignInResult>("POST", "/auth/apple", {
-          credential,
-          nonce,
-          ...(name ? { name } : {}),
-        }),
-      ),
-    ),
-  ),
-);
-
-await soft(() =>
-  googleButton($("#google"), (credential, nonce) =>
-    run(async () => signedIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce }))),
-  ),
-);
+// Both buttons leave for the provider; they show when the provider is configured.
+const cfg = await soft(() => publicConfig());
+for (const [id, on] of [["google", !!cfg?.google_client_ids.length], ["apple", !!cfg?.apple_services_id]] as const)
+  if (on) {
+    const b = $<HTMLButtonElement>(`#${id}`);
+    b.classList.remove("hidden");
+    b.addEventListener("click", () => startRedirect(id));
+  }
 
 if (passkeysSupported()) {
   const b = $<HTMLButtonElement>("#passkey");

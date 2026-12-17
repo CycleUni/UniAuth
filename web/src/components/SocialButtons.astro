@@ -1,12 +1,12 @@
 ---
 import { zhTW as zh } from "../i18n/zh-TW";
 // Third-party and alternative sign-in on the login page. All start empty or hidden; login.ts fills in what is configured:
-// the Google button, the Apple button (when APPLE_SERVICES_ID is set), the passkey button (when the browser supports it)
+// the Google button (when a Google client id is set), the Apple button (when APPLE_SERVICES_ID is set), the passkey button (when the browser supports it)
 // and one link per school with SSO.
 ---
 
 <div class="social" id="social">
-  <div id="google"></div>
+  <button type="button" class="secondary full hidden" id="google" data-t="google">{zh.google}</button>
   <button type="button" class="secondary full hidden" id="apple" data-t="apple">{zh.apple}</button>
   <button type="button" class="secondary full hidden" id="passkey" data-t="passkey">{zh.passkey}</button>
   <div id="schools" class="social"></div>
