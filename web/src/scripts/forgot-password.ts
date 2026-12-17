@@ -3,6 +3,9 @@ import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { showSent } from "../lib/sent";
 import { startTurnstile } from "../lib/turnstile";
+import { leaveIfSignedIn } from "../lib/guest";
+
+leaveIfSignedIn();
 
 const msg = $("#msg");
 // Keep the sign-in's way back to the product (return) on the links back to sign-in.

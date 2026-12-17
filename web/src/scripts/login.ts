@@ -6,6 +6,9 @@ import { showError } from "../lib/restriction";
 import { answerSecondFactor, finishSignIn, goto, returnTarget, type SecondFactor, type SignInResult } from "../lib/session";
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { startTurnstile } from "../lib/turnstile";
+import { leaveIfSignedIn } from "../lib/guest";
+
+leaveIfSignedIn();
 
 const msg = $("#msg");
 const qs = new URLSearchParams(location.search);

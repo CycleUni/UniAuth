@@ -5,6 +5,9 @@ import { composeName } from "../lib/names";
 import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
 import { showSent } from "../lib/sent";
 import { startTurnstile } from "../lib/turnstile";
+import { leaveIfSignedIn } from "../lib/guest";
+
+leaveIfSignedIn();
 
 const msg = $("#msg");
 const ret = new URLSearchParams(location.search).get("return");
