@@ -8,6 +8,8 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
 <Layout titleKey="accountTitle" wide>
+  <!-- Hidden until home.ts knows the person is signed in (see .shell-wait): a signed-out visitor is sent to sign-in without seeing this page. -->
+  <div id="shell" class="shell-wait">
   <!-- The overview is the warm band above the page navigation and the sections. -->
   <section class="overview" id="overview" aria-labelledby="who-name">
     <div class="who">
@@ -153,6 +155,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       </div>
     </form>
   </dialog>
+  </div>
   <script>
     import "../../scripts/home";
   </script>
