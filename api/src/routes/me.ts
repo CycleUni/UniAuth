@@ -55,13 +55,12 @@ export const meRoutes = new Hono<AppEnv>()
   // The account page's data in one request (it used to be five reads in a row).
   .get('/me/overview', async (c) => {
     const session = c.get('session');
-    const [me, school, passkeys, sessions, products] = await Promise.all([
-      getMe(c.env, session.userId),
-      getSchoolView(c.env, session.userId).catch(() => null),
-      listPasskeys(c.env, session.userId),
-      listSessions(c.env, session),
-      listProducts(c.env, session.userId),
-    ]);
+    // One after another on purpose: the same reads awaited together left this request pending in production (one connection per request).
+    const me = await getMe(c.env, session.userId);
+    const school = await getSchoolView(c.env, session.userId).catch(() => null);
+    const passkeys = await listPasskeys(c.env, session.userId);
+    const sessions = await listSessions(c.env, session);
+    const products = await listProducts(c.env, session.userId);
     return c.json({ me, school, passkeys, sessions, products });
   })
   .get('/me/identities', async (c) => c.json({ identities: (await getMe(c.env, c.get('session').userId)).identities }))
