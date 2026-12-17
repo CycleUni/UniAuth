@@ -89,7 +89,7 @@ export const zhHK: Record<Key, string> = {
   signInToProduct: "登入以繼續使用 {product}",
   overview: "總覽",
   overviewProducts: "使用的產品",
-  passkeyCount: "{count} 把",
+  passkeyCount: "通行密鑰 {count} 把",
   termsVersion: "版本 {version}",
   consentIntro: "繼續使用 {product} 前，請閱讀並同意以下條款。",
   noneYet: "無",
