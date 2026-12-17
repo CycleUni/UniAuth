@@ -2,7 +2,7 @@ import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
 import { formatAgo, joinClauses, joinList } from "../i18n/format";
 import { $, busy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
-import { ApiError, api, publicConfig } from "../lib/api";
+import { ApiError, api, errorText, publicConfig } from "../lib/api";
 import { showError } from "../lib/restriction";
 import { goto } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
@@ -194,7 +194,10 @@ async function load(): Promise<void> {
   try {
     data = await api<Overview>("GET", "/me/overview");
     me = data.me;
-  } catch {
+  } catch (e) {
+    // Only "not signed in" leads to the sign-in page; any other failure is shown here (a redirect would loop for someone who is signed in).
+    if (e instanceof ApiError && e.status !== 401) return show(msg, `${errorText(e)} (${e.status})`, "error");
+    if (!(e instanceof ApiError)) return show(msg, String(e), "error");
     return goto(`/account/login?return=${encodeURIComponent("/account")}`);
   }
   $<HTMLInputElement>("#display").value = me.displayName;
