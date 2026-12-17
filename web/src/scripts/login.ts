@@ -17,6 +17,12 @@ if (product) {
   $("#context").textContent = t("signInToProduct", { product });
   $("#context").classList.remove("hidden");
 }
+// A product may ask for one way in first (`method=apple|google|passkey` in the return URL): that button moves above the form.
+const wanted = new URLSearchParams(returnTarget().split("?")[1] ?? "").get("method");
+if (wanted === "apple" || wanted === "google" || wanted === "passkey") {
+  $("#social").prepend($(`#${wanted}`));
+  $("#form").before($("#social"), $("#or"));
+}
 $<HTMLAnchorElement>("#reg").href = `/account/register?return=${ret}`;
 $<HTMLAnchorElement>("#forgot").href = `/account/forgot-password?return=${ret}`;
 if (qs.get("sso_error")) show(msg, ssoError(qs.get("sso_error")!), "error");
