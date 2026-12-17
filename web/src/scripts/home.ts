@@ -4,7 +4,7 @@ import { $, busy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
 import { ApiError, api, errorText, publicConfig } from "../lib/api";
 import { showError } from "../lib/restriction";
-import { goto } from "../lib/session";
+import { goto, setSignedInHint, signedInHint } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
 import { productMark } from "../lib/products";
@@ -112,6 +112,7 @@ const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"
 const submitter = (ev: Event): HTMLButtonElement | null => ((ev as SubmitEvent).submitter as HTMLButtonElement | null) ?? null;
 
 async function signOutHere(): Promise<void> {
+  setSignedInHint(false);
   await api("POST", "/auth/logout").catch(() => undefined); // the cookie is cleared either way on the next page
   goto("/account/login");
 }
@@ -197,25 +198,31 @@ function reveal(): void {
 
 let checked = false;
 async function load(): Promise<void> {
-  // One request for everything the page shows. The first time, a light request (GET /me) runs beside it just to learn whether
-  // someone is signed in: that answer ends the spinner and shows the page with its quiet placeholder bars until the overview arrives.
+  // One request for everything the page shows. The first time, the local note decides what shows meanwhile: a browser known to
+  // be signed in shows the page with its quiet placeholder bars at once; otherwise the spinner stays, and a light request
+  // (GET /me) beside the overview tells whether anyone is signed in, which ends the spinner before the overview arrives.
   let data: Overview;
   const overview = api<Overview>("GET", "/me/overview");
   overview.catch(() => undefined); // read below; no unhandled rejection if the check fails first
   try {
     if (!checked) {
-      await api("GET", "/me");
       checked = true;
-      reveal();
+      if (signedInHint()) reveal();
+      else {
+        await api("GET", "/me");
+        reveal();
+      }
     }
     data = await overview;
     me = data.me;
+    setSignedInHint(true);
     reveal();
   } catch (e) {
     // Only "not signed in" leads to the sign-in page; any other failure is shown here (a redirect would loop for someone who is signed in).
     if (!(e instanceof ApiError) || e.status !== 401) reveal();
     if (e instanceof ApiError && e.status !== 401) return show(msg, `${errorText(e)} (${e.status})`, "error");
     if (!(e instanceof ApiError)) return show(msg, String(e), "error");
+    setSignedInHint(false);
     return goto(`/account/login?return=${encodeURIComponent("/account")}`);
   }
   $<HTMLInputElement>("#given").value = me.givenName ?? "";
@@ -403,6 +410,7 @@ $("#logout-all").addEventListener("click", async (ev) => {
   await act(
     async () => {
       await api("POST", "/auth/logout-all");
+      setSignedInHint(false);
       goto("/account/login");
     },
     undefined,
@@ -422,6 +430,7 @@ $("#delete").addEventListener("click", async (ev) => {
   await act(
     async () => {
       await api("DELETE", "/me");
+      setSignedInHint(false);
       goto("/account/login");
     },
     undefined,
