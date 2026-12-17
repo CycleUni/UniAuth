@@ -230,8 +230,13 @@ $("#grant-form").addEventListener("submit", async (ev) => {
 $("#g-cancel").addEventListener("click", () => dlg.close());
 
 try {
-  roles = (await api<{ roles: RoleDef[] }>("GET", "/admin/staff/roles")).roles;
-  if (canManage && can(me, "schools.read")) schools = (await api<{ schools: School[] }>("GET", "/admin/schools")).schools;
+  // Independent reads: together, not one after the other.
+  const [rolesRes, schoolsRes] = await Promise.all([
+    api<{ roles: RoleDef[] }>("GET", "/admin/staff/roles"),
+    canManage && can(me, "schools.read") ? api<{ schools: School[] }>("GET", "/admin/schools") : undefined,
+  ]);
+  roles = rolesRes.roles;
+  if (schoolsRes) schools = schoolsRes.schools;
 } catch (e) {
   show(msg, errorText(e), "error");
 }
