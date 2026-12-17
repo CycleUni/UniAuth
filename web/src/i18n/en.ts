@@ -85,6 +85,7 @@ export const en: Record<Key, string> = {
   langZhHK: "繁體中文（香港）",
   langEn: "English",
   signInToProduct: "Sign in to continue to {product}",
+  redirectingTo: "Redirecting you to {provider}…",
   overview: "Overview",
   overviewProducts: "Products used",
   passkeyCount: "Passkeys ({count})",
