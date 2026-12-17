@@ -159,15 +159,15 @@ export async function visibleProfiles(
   ids: readonly string[],
 ): Promise<{ id: string; display_name: string; username: string | null; avatar_url: string | null }[]> {
   const db = createDb(env.UNIAUTH_DB);
-  const batches = await Promise.all(
-    chunk([...new Set(ids)]).map((part) =>
-      db
+  const rows = [];
+  for (const part of chunk([...new Set(ids)]))
+    rows.push(
+      ...(await db
         .select({ id: users.id, display_name: users.displayName, username: users.username, avatar_url: users.avatarUrl })
         .from(users)
-        .where(and(inArray(users.id, part), visible)),
-    ),
-  );
-  return batches.flat();
+        .where(and(inArray(users.id, part), visible))),
+    );
+  return rows;
 }
 
 export async function isVisible(env: Env, id: string): Promise<boolean> {

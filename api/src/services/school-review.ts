@@ -155,39 +155,38 @@ export async function getStudentIdRequest(env: Env, id: string, regions: Regions
   const r = await loadRequest(env, id, regions);
   const db = createDb(env.UNIAUTH_DB);
   const q = studentIdRequests;
-  const [user, declared, previous, others, school] = await Promise.all([
-    findById(env, r.user_id),
-    declaredSchool(env, r.user_id, r.region_code),
-    // Only the reviewer's own regions: the same person's requests elsewhere are not theirs to see.
-    db
-      .select({
-        id: q.id,
-        status: q.status,
-        student_number: q.studentNumber,
-        reject_reason: q.rejectReason,
-        school_id: q.schoolId,
-        created_at: q.createdAt,
-        reviewed_at: q.reviewedAt,
-      })
-      .from(q)
-      .where(and(eq(q.userId, r.user_id), ne(q.id, r.id), inRegions(q.regionCode, regions)))
-      .orderBy(desc(q.createdAt)),
-    // Other accounts that filed the same number at the same school (re-use of one card).
-    db
-      .select({
-        id: q.id,
-        status: q.status,
-        created_at: q.createdAt,
-        user_id: users.id,
-        email: users.email,
-        display_name: users.displayName,
-      })
-      .from(q)
-      .innerJoin(users, eq(users.id, q.userId))
-      .where(and(eq(q.schoolId, r.school_id), eq(q.studentNumber, r.student_number), ne(q.userId, r.user_id)))
-      .orderBy(desc(q.createdAt)),
-    getSchool(env, r.school_id),
-  ]);
+  // One after another: reads awaited together outside a transaction stay pending through Hyperdrive.
+  const user = await findById(env, r.user_id);
+  const declared = await declaredSchool(env, r.user_id, r.region_code);
+  // Only the reviewer's own regions: the same person's requests elsewhere are not theirs to see.
+  const previous = await db
+    .select({
+      id: q.id,
+      status: q.status,
+      student_number: q.studentNumber,
+      reject_reason: q.rejectReason,
+      school_id: q.schoolId,
+      created_at: q.createdAt,
+      reviewed_at: q.reviewedAt,
+    })
+    .from(q)
+    .where(and(eq(q.userId, r.user_id), ne(q.id, r.id), inRegions(q.regionCode, regions)))
+    .orderBy(desc(q.createdAt));
+  // Other accounts that filed the same number at the same school (re-use of one card).
+  const others = await db
+    .select({
+      id: q.id,
+      status: q.status,
+      created_at: q.createdAt,
+      user_id: users.id,
+      email: users.email,
+      display_name: users.displayName,
+    })
+    .from(q)
+    .innerJoin(users, eq(users.id, q.userId))
+    .where(and(eq(q.schoolId, r.school_id), eq(q.studentNumber, r.student_number), ne(q.userId, r.user_id)))
+    .orderBy(desc(q.createdAt));
+  const school = await getSchool(env, r.school_id);
   return {
     id: r.id,
     regionCode: r.region_code,

@@ -322,16 +322,15 @@ export async function getSchoolStatuses(env: Env, userIds: string[], regionCode?
   for (const ids of chunk([...new Set(userIds)], 90)) {
     const db = createDb(env.UNIAUTH_DB);
     const us = userSchools;
-    const [declared, verified] = await Promise.all([
-      db
-        .select({ user_id: us.userId, region_code: us.regionCode, school_id: us.schoolId })
-        .from(us)
-        .where(and(inArray(us.userId, ids), region ? eq(us.regionCode, region) : undefined)),
-      db
-        .select({ user_id: sv.userId, region_code: sv.regionCode, school_id: sv.schoolId, method: sv.method, expires_at: sv.expiresAt })
-        .from(sv)
-        .where(and(inArray(sv.userId, ids), region ? eq(sv.regionCode, region) : undefined, liveAt(at))),
-    ]);
+    // One after another: reads awaited together outside a transaction stay pending through Hyperdrive (see runBatch for the pinned way).
+    const declared = await db
+      .select({ user_id: us.userId, region_code: us.regionCode, school_id: us.schoolId })
+      .from(us)
+      .where(and(inArray(us.userId, ids), region ? eq(us.regionCode, region) : undefined));
+    const verified = await db
+      .select({ user_id: sv.userId, region_code: sv.regionCode, school_id: sv.schoolId, method: sv.method, expires_at: sv.expiresAt })
+      .from(sv)
+      .where(and(inArray(sv.userId, ids), region ? eq(sv.regionCode, region) : undefined, liveAt(at)));
     for (const d of declared) brief(d.user_id).declared.push({ regionCode: d.region_code, schoolId: d.school_id });
     for (const v of verified) {
       brief(v.user_id).verifications.push({ regionCode: v.region_code, schoolId: v.school_id, method: v.method, expiresAt: v.expires_at });

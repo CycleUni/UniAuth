@@ -300,13 +300,11 @@ export async function deletePasskeyFor(env: Env, userId: string, id: string): Pr
     .where(and(eq(passkeys.id, id), eq(passkeys.userId, user.id)))
     .then(firstRow);
   if (!mine) throw new AppError('common.errNotFound');
-  const [[others], [ids]] = await Promise.all([
-    db
-      .select({ n: count() })
-      .from(passkeys)
-      .where(and(eq(passkeys.userId, user.id), ne(passkeys.id, id))),
-    db.select({ n: count() }).from(userIdentities).where(eq(userIdentities.userId, user.id)),
-  ]);
+  const [others] = await db
+    .select({ n: count() })
+    .from(passkeys)
+    .where(and(eq(passkeys.userId, user.id), ne(passkeys.id, id)));
+  const [ids] = await db.select({ n: count() }).from(userIdentities).where(eq(userIdentities.userId, user.id));
   // Production: the passkey of a staff member is what makes their powers count (docs/08 D.2): the last one stays.
   const staff = await holdsStaffRole(env, user.id);
   if (staff && staffPasskeyEnforced(env) && (others?.n ?? 0) === 0) throw new AppError('auth.errStaffPasskeyRequired');
