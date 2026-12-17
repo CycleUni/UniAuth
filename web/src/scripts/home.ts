@@ -81,7 +81,7 @@ async function withReauth<T>(fn: () => Promise<T>): Promise<T | void> {
     return await fn();
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "auth.errRecentSignInRequired") throw e;
-    if (!me.hasPassword) return goto(`/account/login?return=${encodeURIComponent("/account")}`);
+    if (!me.hasPassword) return goto(`/account/login?reauth=1&return=${encodeURIComponent("/account")}`);
     const dlg = $<HTMLDialogElement>("#reauth");
     $<HTMLInputElement>("#reauth-password").value = "";
     dlg.showModal();
