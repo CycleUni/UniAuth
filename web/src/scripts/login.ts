@@ -1,4 +1,4 @@
-import { ssoError, t } from "../i18n/runtime";
+import { errorTextOf, ssoError, t } from "../i18n/runtime";
 import { applyProduct, clientOfReturn, productOfReturn, supportOf } from "../lib/products";
 import { $, busy, show } from "../lib/dom";
 import { api } from "../lib/api";
@@ -19,6 +19,13 @@ if (product) {
 }
 // A product may ask for one way in first (`method=apple|google|passkey` in the return URL): that button moves above the form.
 const wanted = new URLSearchParams(returnTarget().split("?")[1] ?? "").get("method");
+// apple / google go straight to the provider by full-page redirect (api/src/routes/oauthRedirect.ts); a failed attempt comes back
+// as ?auth_error=<code>, which is shown instead of starting again.
+const authError = qs.get("auth_error");
+if (authError) show(msg, errorTextOf(authError), "error");
+else if (wanted === "apple" || wanted === "google") {
+  location.replace(`/account/api/auth/${wanted}/start?return=${ret}`);
+}
 if (wanted === "apple" || wanted === "google" || wanted === "passkey") {
   $("#social").prepend($(`#${wanted}`));
   $("#form").before($("#social"), $("#or"));

@@ -12,6 +12,7 @@ import { authRoutes } from './routes/auth';
 import { meRoutes } from './routes/me';
 import { ssoRoutes } from './routes/sso';
 import { authorizeRoutes } from './routes/authorize';
+import { oauthRedirectRoutes } from './routes/oauthRedirect';
 import { configRoutes } from './routes/config';
 import { relatedOrigins } from './services/wellknown';
 import { withDb } from './db';
@@ -28,6 +29,8 @@ function executionCtxOf(c: { readonly executionCtx: { waitUntil(p: Promise<unkno
 }
 
 const api = new Hono<AppEnv>()
+  // The providers' redirect callbacks are cross-site POSTs: they are bound by state, not by origin (routes/oauthRedirect.ts).
+  .route('/', oauthRedirectRoutes)
   .use('*', sameOriginGuard)
   .route('/', configRoutes)
   .route('/', authRoutes)

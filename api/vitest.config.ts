@@ -18,6 +18,10 @@ export default defineConfig({
           ABOUT_UNICOU: 'https://unicou.app/about/',
           MAIL_SUPPORT: 'support@cycleuni.com',
           TURNSTILE_SECRET: 'test-turnstile-secret',
+          // wrangler.jsonc carries the production ids; tests start with every provider off.
+          GOOGLE_CLIENT_IDS: '',
+          APPLE_CLIENT_IDS: '',
+          APPLE_SERVICES_ID: '',
         },
       },
     }),

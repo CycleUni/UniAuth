@@ -1,0 +1,109 @@
+import { env } from 'cloudflare:workers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { API, GOOGLE_ISS, stubIdp, stubTurnstile, type Idp } from './helpers';
+import { app } from '../src/app';
+import { d1 } from './pg';
+
+const e = { ...env, GOOGLE_CLIENT_IDS: 'gid.apps.googleusercontent.com', APPLE_SERVICES_ID: 'com.cycleuni.auth' };
+const sha = async (s: string) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+const cookieOf = (res: Response, name: string) => {
+  const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
+  return raw ? raw.split(';')[0] : undefined;
+};
+
+describe('Apple / Google sign-in by redirect', () => {
+  let idp: Idp;
+  beforeEach(async () => {
+    stubTurnstile();
+    idp = await stubIdp();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const start = (provider: string, ret = '/account/authorize?client_id=unicou') =>
+    app.request(`${API}/auth/${provider}/start?return=${encodeURIComponent(ret)}`, {}, e);
+  const bind = (res: Response) => {
+    const c = cookieOf(res, '__Secure-ua_oauth') ?? '';
+    return { cookie: c, bound: JSON.parse(decodeURIComponent(c.split('=').slice(1).join('='))) as { state: string; nonce: string } };
+  };
+  const callback = (provider: string, cookie: string, form: Record<string, string>) =>
+    app.request(
+      `${API}/auth/${provider}/callback`,
+      {
+        method: 'POST',
+        body: new URLSearchParams(form),
+        // What a provider's form_post looks like to the browser: a cross-site POST.
+        headers: { Cookie: cookie, 'Sec-Fetch-Site': 'cross-site', Origin: 'https://accounts.google.com' },
+      },
+      e,
+    );
+
+  it('start: sends the browser to the provider with state and a hashed nonce, and binds both to a cookie', async () => {
+    const res = await start('google');
+    expect(res.status).toBe(302);
+    const url = new URL(res.headers.get('Location') ?? '');
+    expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth');
+    const { bound } = bind(res);
+    expect(url.searchParams.get('state')).toBe(bound.state);
+    expect(url.searchParams.get('nonce')).toBe(await sha(bound.nonce));
+    expect(url.searchParams.get('response_mode')).toBe('form_post');
+    expect(url.searchParams.get('redirect_uri')).toBe(`${env.SITE_ORIGIN}/account/api/auth/google/callback`);
+    const apple = new URL((await start('apple')).headers.get('Location') ?? '');
+    expect(apple.origin + apple.pathname).toBe('https://appleid.apple.com/auth/authorize');
+    expect(apple.searchParams.get('client_id')).toBe('com.cycleuni.auth');
+    expect((await start('github')).status).toBe(404);
+  });
+
+  it('callback: a cross-site POST with the right state signs in, sets the session cookie, and goes back', async () => {
+    const res0 = await start('google');
+    const { cookie, bound } = bind(res0);
+    const credential = await idp.mint({
+      iss: GOOGLE_ISS,
+      aud: 'gid.apps.googleusercontent.com',
+      sub: 'redir-1',
+      email: 'redir1@example.com',
+      email_verified: true,
+      nonce: await sha(bound.nonce),
+    });
+    const res = await callback('google', cookie, { id_token: credential, state: bound.state });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/account/authorize?client_id=unicou');
+    const session = cookieOf(res, '__Secure-ua_sid');
+    expect(session).toBeDefined();
+    const me = await app.request(`${API}/me`, { headers: { Cookie: session ?? '' } }, e);
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ email: 'redir1@example.com' });
+  });
+
+  it('callback: a wrong state, a missing cookie or a wrong nonce goes back to the login page with an error and no session', async () => {
+    const { cookie, bound } = bind(await start('google'));
+    const good = await idp.mint({
+      iss: GOOGLE_ISS,
+      aud: 'gid.apps.googleusercontent.com',
+      sub: 'redir-2',
+      email: 'redir2@example.com',
+      email_verified: true,
+      nonce: await sha(bound.nonce),
+    });
+    for (const res of [
+      await callback('google', cookie, { id_token: good, state: 'forged' }),
+      await callback('google', '', { id_token: good, state: bound.state }),
+      await callback('google', bind(await start('google')).cookie, { id_token: good, state: bound.state }),
+    ]) {
+      expect(res.status).toBe(303);
+      expect(res.headers.get('Location')).toContain('/account/login?');
+      expect(res.headers.get('Location')).toContain('auth_error=');
+      expect(cookieOf(res, '__Secure-ua_sid')).toBeUndefined();
+    }
+    const none = (await d1.prepare("SELECT count(*)::int AS n FROM users WHERE email = 'redir2@example.com'").first<{ n: number }>())?.n;
+    expect(none).toBe(0);
+  });
+
+  it('return is only ever one of our own account paths', async () => {
+    const { cookie, bound } = bind(await start('google', 'https://evil.example/'));
+    const res = await callback('google', cookie, { id_token: '', state: bound.state });
+    expect(res.headers.get('Location')).toContain('return=%2Faccount&');
+  });
+});
