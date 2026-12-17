@@ -39,10 +39,10 @@
     "RP_ID": "cycleuni.com",
     // Id of the current SECRET_KEY inside sealed values (lib/seal.ts). Change it together with the secret; rotation: docs/04-deployment.md §8.
     "SECRET_KEY_ID": "k1",
-    "TURNSTILE_SITE_KEY": "TODO_TURNSTILE_SITE_KEY",
-    "GOOGLE_CLIENT_IDS": "",
-    "APPLE_CLIENT_IDS": "",
-    "APPLE_SERVICES_ID": "",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGzpiF8cnnnGuCCL",
+    "GOOGLE_CLIENT_IDS": "950493845064-gva05modngqub2vo46nr23q1pfgeff07.apps.googleusercontent.com",
+    "APPLE_CLIENT_IDS": "com.cycleuni.unicou",
+    "APPLE_SERVICES_ID": "com.cycleuni.auth",
     // Where each document is published (VitePress About sites; Chinese at the root, English under en/). The hosted consent
     // step shows <base>terms and <base>privacy inside a frame (?embed), like the apps do.
     "ABOUT_CYCLEUNI": "https://cycleuni.com/about/",
@@ -60,7 +60,11 @@
   // reads from a 60 s cache, and a sign-in could see a lifted ban, a revoked session or an old standing. Replace the id after creating it.
   // localConnectionString is the database `npm run dev` uses (a local Postgres; .dev.vars.example).
   "hyperdrive": [
-    { "binding": "UNIAUTH_DB", "id": "TODO_HYPERDRIVE_ID", "localConnectionString": "postgres://dev:dev@127.0.0.1:5432/uniauth_dev" },
+    {
+      "binding": "UNIAUTH_DB",
+      "id": "cee47cac7011402ebf4895801ea7ab82",
+      "localConnectionString": "postgres://dev:dev@127.0.0.1:5432/uniauth_dev",
+    },
   ],
   "kv_namespaces": [{ "binding": "UNIAUTH_KV" }],
   // Student-ID photos (docs/06-school-verification.md §5): private, no public domain, read only through the admin image endpoint.
