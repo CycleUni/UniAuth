@@ -1,6 +1,6 @@
 # UniAuth CI: checks only. Deploys are Workers Builds (Git-connected), see README.
 #   api   lint, typecheck, format, tests (a real Postgres), audit, workflow lint
-#   site  web + admin: typecheck, tests, build, asset verification
+#   site  web + admin: typecheck and tests (the full build runs in Workers Builds)
 # Not run here: `npm run check:contract` compares UniAuth with the UniCou / UniBooks checkouts next to it; run it locally.
 name: ci
 
@@ -52,14 +52,13 @@ jobs:
         with:
           args: -color
 
+  # The full build (brand sync, build, asset verification) needs the logo submodule, a private repository this job's token cannot read;
+  # Workers Builds runs that build on every push. Here: types and tests.
   site:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      # The logo is a submodule; sync:brand copies from it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          submodules: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
@@ -69,7 +68,7 @@ jobs:
             admin/package-lock.json
       - run: npm --prefix web ci
       - run: npm --prefix admin ci
-      - run: npm run sync:brand
-      - run: npm --prefix web run check
-      - run: npm run check:admin
-      - run: npm run verify:assets
+      - run: npm --prefix web run typecheck
+      - run: npm --prefix web test
+      - run: npm --prefix admin run typecheck
+      - run: npm --prefix admin test
