@@ -52,6 +52,18 @@ export const meRoutes = new Hono<AppEnv>()
     await reauthenticate(c.env, c.get('session'), parse(proofBody, await c.req.json()), audiencesOf(c.env));
     return c.body(null, 204);
   })
+  // The account page's data in one request (it used to be five reads in a row).
+  .get('/me/overview', async (c) => {
+    const session = c.get('session');
+    const [me, school, passkeys, sessions, products] = await Promise.all([
+      getMe(c.env, session.userId),
+      getSchoolView(c.env, session.userId).catch(() => null),
+      listPasskeys(c.env, session.userId),
+      listSessions(c.env, session),
+      listProducts(c.env, session.userId),
+    ]);
+    return c.json({ me, school, passkeys, sessions, products });
+  })
   .get('/me/identities', async (c) => c.json({ identities: (await getMe(c.env, c.get('session').userId)).identities }))
   .post('/me/identities/:provider', async (c) => {
     const provider = parse(z.enum(['google', 'apple']), c.req.param('provider'));

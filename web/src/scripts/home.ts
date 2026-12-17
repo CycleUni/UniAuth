@@ -180,9 +180,20 @@ function renderMethodsOverview(): void {
   $("#ov-methods").textContent = joinList(lang, parts) || t("noneYet");
 }
 
+type Overview = {
+  me: Me;
+  school: SchoolView | null;
+  passkeys: { id: string; name: string; createdAt?: number; lastUsedAt?: number }[];
+  sessions: { id: string; label?: string; lastSeenAt?: number; current?: boolean }[];
+  products: { name: string }[];
+};
+
 async function load(): Promise<void> {
+  // One request for everything the page shows.
+  let data: Overview;
   try {
-    me = await api<Me>("GET", "/me");
+    data = await api<Overview>("GET", "/me/overview");
+    me = data.me;
   } catch {
     return goto(`/account/login?return=${encodeURIComponent("/account")}`);
   }
@@ -203,7 +214,7 @@ async function load(): Promise<void> {
   $<HTMLInputElement>("#required").checked = me.passkeyRequired;
   $("#current-wrap").classList.toggle("hidden", !me.hasPassword);
   $("#drop-password-wrap").classList.toggle("hidden", !me.hasPassword);
-  schoolView = await api<SchoolView>("GET", "/me/school").catch(() => undefined);
+  schoolView = data.school ?? undefined;
 
   const methods = $("#method-list");
   methods.replaceChildren();
@@ -244,7 +255,7 @@ async function load(): Promise<void> {
     linkWrap.classList.toggle("hidden", !shown);
   }
 
-  const keys = await api<{ passkeys: { id: string; name: string; createdAt?: number; lastUsedAt?: number }[] }>("GET", "/me/passkeys");
+  const keys = data;
   const list = $("#passkey-list");
   list.replaceChildren();
   passkeyTotal = keys.passkeys.length;
@@ -270,7 +281,7 @@ async function load(): Promise<void> {
 
   const devices = $("#device-list");
   devices.replaceChildren();
-  const sessions = (await api<{ sessions: { id: string; label?: string; lastSeenAt?: number; current?: boolean }[] }>("GET", "/me/sessions")).sessions;
+  const sessions = data.sessions;
   for (const s of sessions) {
     const name = s.label || t("unknownDevice");
     const active = s.lastSeenAt ? t("lastActive", { time: ago(s.lastSeenAt) }) : "";
@@ -296,7 +307,7 @@ async function load(): Promise<void> {
 
   renderSchools(schoolView);
 
-  const products = (await api<{ products: { name: string }[] }>("GET", "/me/products")).products;
+  const products = data.products;
   const used = $("#product-list");
   used.replaceChildren();
   if (!products.length) used.append(emptyNote(t("productsEmpty")));
