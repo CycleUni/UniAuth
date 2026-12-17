@@ -50,10 +50,9 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         <div class="panel">
         <form id="profile-form" class="stack">
           <h3 data-t="groupBasics">{zh.groupBasics}</h3>
-          <Field id="display" tkey="displayName" maxlength={50} required />
           <div class="two">
-            <Field id="given" tkey="givenName" maxlength={50} />
-            <Field id="family" tkey="familyName" maxlength={50} />
+            <Field id="family" tkey="familyName" autocomplete="family-name" maxlength={50} />
+            <Field id="given" tkey="givenName" autocomplete="given-name" maxlength={50} />
           </div>
           <div class="field">
             <label for="locale" data-t="language">{zh.language}</label>
