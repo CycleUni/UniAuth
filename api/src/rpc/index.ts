@@ -534,7 +534,11 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.run(async (client) => {
       const documents = this.requiredDocuments(client);
       return {
-        documents: await Promise.all(documents.map(async (document) => ({ document, version: await currentVersion(this.env, document) }))),
+        documents: await (async () => {
+          const out = [];
+          for (const document of documents) out.push({ document, version: await currentVersion(this.env, document) });
+          return out;
+        })(),
       };
     });
   }

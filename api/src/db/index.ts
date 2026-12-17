@@ -26,8 +26,9 @@ export function setQueryProbe(next: QueryProbe | undefined): void {
 }
 
 function connect(hd: Hyperdrive) {
-  // fetch_types: no catalog round trip on connect (no custom types are used). ONE connection per request: postgres.js pipelines
-  // every query on it (independent queries awaited together still share one round trip), and `runBatch` relies on it (below).
+  // fetch_types: no catalog round trip on connect (no custom types are used). ONE connection per request. Await queries ONE AFTER
+  // ANOTHER: reads awaited together (Promise.all) outside a transaction stayed pending forever through Hyperdrive (GET /me/overview,
+  // 2026-12). `runBatch` pipelines too, but inside BEGIN..COMMIT, which pins one connection, and relies on that (below).
   const watch = probe;
   const client = postgres(hd.connectionString, {
     max: 1,
