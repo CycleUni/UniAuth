@@ -9,6 +9,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 
 <Layout titleKey="accountTitle" wide>
   <!-- Hidden until home.ts knows the person is signed in (see .shell-wait): a signed-out visitor is sent to sign-in without seeing this page. -->
+  <div id="shell-loading" class="shell-loading"><p class="msg loading" role="status" data-t="working">{zh.working}</p></div>
   <div id="shell" class="shell-wait">
   <!-- The overview is the warm band above the page navigation and the sections. -->
   <section class="overview" id="overview" aria-labelledby="who-name">

@@ -189,16 +189,22 @@ type Overview = {
   products: { name: string }[];
 };
 
+/** The sign-in check is done: the page replaces the "working" line. */
+function reveal(): void {
+  $("#shell").classList.remove("shell-wait");
+  $("#shell-loading").remove();
+}
+
 async function load(): Promise<void> {
   // One request for everything the page shows.
   let data: Overview;
   try {
     data = await api<Overview>("GET", "/me/overview");
     me = data.me;
-    $("#shell").classList.remove("shell-wait");
+    reveal();
   } catch (e) {
     // Only "not signed in" leads to the sign-in page; any other failure is shown here (a redirect would loop for someone who is signed in).
-    if (!(e instanceof ApiError) || e.status !== 401) $("#shell").classList.remove("shell-wait");
+    if (!(e instanceof ApiError) || e.status !== 401) reveal();
     if (e instanceof ApiError && e.status !== 401) return show(msg, `${errorText(e)} (${e.status})`, "error");
     if (!(e instanceof ApiError)) return show(msg, String(e), "error");
     return goto(`/account/login?return=${encodeURIComponent("/account")}`);

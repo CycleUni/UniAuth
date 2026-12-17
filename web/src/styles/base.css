@@ -41,6 +41,15 @@ html.js .shell-wait {
   visibility: hidden;
   animation: reveal 0s linear 8s forwards;
 }
+/* The "working" line shown meanwhile; it gives way to the page (home.ts removes it, or after the same 8 seconds). */
+html.js .shell-loading {
+  animation: conceal 0s linear 8s forwards;
+}
+@keyframes conceal {
+  to {
+    display: none;
+  }
+}
 @keyframes reveal {
   to {
     visibility: visible;
