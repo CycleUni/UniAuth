@@ -36,6 +36,11 @@ html.js:not(.i18n-ready) [data-t] {
   visibility: hidden;
   animation: reveal 0s linear 3s forwards;
 }
+/* The account page stays unseen until the sign-in check is done; if the script never runs it shows after 8 seconds. */
+html.js .shell-wait {
+  visibility: hidden;
+  animation: reveal 0s linear 8s forwards;
+}
 @keyframes reveal {
   to {
     visibility: visible;
