@@ -87,7 +87,7 @@ export const en: Record<Key, string> = {
   signInToProduct: "Sign in to continue to {product}",
   overview: "Overview",
   overviewProducts: "Products used",
-  passkeyCount: "{count}",
+  passkeyCount: "Passkeys ({count})",
   termsVersion: "Version {version}",
   consentIntro: "Read and agree to these terms to continue to {product}.",
   noneYet: "None",

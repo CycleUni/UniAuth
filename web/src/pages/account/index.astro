@@ -24,10 +24,6 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         <dd id="ov-methods"></dd>
       </div>
       <div>
-        <dt data-t="passkeys">{zh.passkeys}</dt>
-        <dd id="ov-passkeys"></dd>
-      </div>
-      <div>
         <dt data-t="overviewProducts">{zh.overviewProducts}</dt>
         <dd id="ov-products"></dd>
       </div>
@@ -40,7 +36,6 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <a href="#overview" data-t="overview">{zh.overview}</a>
       <a href="#profile" data-t="profile">{zh.profile}</a>
       <a href="#methods" data-t="methods">{zh.methods}</a>
-      <a href="#passkeys" data-t="passkeys">{zh.passkeys}</a>
       <a href="#devices" data-t="devices">{zh.devices}</a>
       <a href="#school" data-t="schoolSection">{zh.schoolSection}</a>
       <a href="#usage" data-t="products">{zh.products}</a>
@@ -103,15 +98,12 @@ import { zhTW as zh } from "../../i18n/zh-TW";
             <button type="button" class="danger" id="drop-password" data-t="removePassword">{zh.removePassword}</button>
           </div>
         </form>
-      </div>
-      </section>
-
-      <section class="block" id="passkeys" aria-labelledby="passkeys-h">
-        <h2 id="passkeys-h" class="section-heading" data-t="passkeys">{zh.passkeys}</h2>
-        <div class="panel">
-        <div id="passkey-list" class="list"></div>
-        <label class="check"><input type="checkbox" id="required" /><span data-t="passkeyRequired">{zh.passkeyRequired}</span></label>
-        <button id="add-passkey" data-t="addPasskey">{zh.addPasskey}</button>
+        <div class="stack group">
+          <h3 data-t="passkeys">{zh.passkeys}</h3>
+          <div id="passkey-list" class="list"></div>
+          <label class="check"><input type="checkbox" id="required" /><span data-t="passkeyRequired">{zh.passkeyRequired}</span></label>
+          <button id="add-passkey" data-t="addPasskey">{zh.addPasskey}</button>
+        </div>
       </div>
       </section>
 

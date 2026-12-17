@@ -171,6 +171,15 @@ function renderSchools(view: SchoolView | undefined): void {
   }
 }
 
+// The overview lists every way into the account in one line: linked providers, password, passkeys.
+let methodNames: string[] = [];
+let passkeyTotal = 0;
+function renderMethodsOverview(): void {
+  const parts = [...methodNames];
+  if (passkeyTotal > 0) parts.push(t("passkeyCount", { count: passkeyTotal }));
+  $("#ov-methods").textContent = joinList(lang, parts) || t("noneYet");
+}
+
 async function load(): Promise<void> {
   try {
     me = await api<Me>("GET", "/me");
@@ -224,7 +233,8 @@ async function load(): Promise<void> {
       ),
     );
   }
-  $("#ov-methods").textContent = joinList(lang, names) || t("noneYet");
+  methodNames = names;
+  renderMethodsOverview();
   const link = $("#google-link");
   link.replaceChildren();
   const linkWrap = $("#google-link-wrap");
@@ -237,7 +247,8 @@ async function load(): Promise<void> {
   const keys = await api<{ passkeys: { id: string; name: string; createdAt?: number; lastUsedAt?: number }[] }>("GET", "/me/passkeys");
   const list = $("#passkey-list");
   list.replaceChildren();
-  $("#ov-passkeys").textContent = keys.passkeys.length ? t("passkeyCount", { count: keys.passkeys.length }) : t("noneYet");
+  passkeyTotal = keys.passkeys.length;
+  renderMethodsOverview();
   if (!keys.passkeys.length) list.append(emptyNote(t("passkeyEmpty")));
   for (const k of keys.passkeys)
     list.append(
