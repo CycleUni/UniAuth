@@ -168,6 +168,25 @@ describe('account center', () => {
     });
   });
 
+  it('overview: the account page data comes in one request, and needs a session', async () => {
+    const a = await account();
+    await login(a.email, PW);
+    const res = await call('GET', '/me/overview', undefined, a.cookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<{
+      me: { id: string; email: string };
+      passkeys: unknown[];
+      sessions: { current: boolean }[];
+      products: unknown[];
+    }>();
+    expect(body.me).toMatchObject({ id: a.id, email: a.email });
+    expect(body.passkeys).toEqual([]);
+    expect(body.sessions.filter((s) => s.current)).toHaveLength(1);
+    expect(body.products).toEqual([]);
+    expect('school' in body).toBe(true);
+    expect((await call('GET', '/me/overview')).status).toBe(401);
+  });
+
   it('lists products and consents', async () => {
     const a = await account();
     await d1
