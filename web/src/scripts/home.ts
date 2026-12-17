@@ -198,22 +198,16 @@ function reveal(): void {
 
 let checked = false;
 async function load(): Promise<void> {
-  // One request for everything the page shows. The first time, the local note decides what shows meanwhile: a browser known to
-  // be signed in shows the page with its quiet placeholder bars at once; otherwise the spinner stays, and a light request
-  // (GET /me) beside the overview tells whether anyone is signed in, which ends the spinner before the overview arrives.
+  // One request for everything the page shows, and also the sign-in check. The first time, the local note decides what shows
+  // meanwhile: a browser known to be signed in shows the page with its quiet placeholder bars at once; otherwise the spinner
+  // waits for the answer.
   let data: Overview;
-  const overview = api<Overview>("GET", "/me/overview");
-  overview.catch(() => undefined); // read below; no unhandled rejection if the check fails first
   try {
     if (!checked) {
       checked = true;
       if (signedInHint()) reveal();
-      else {
-        await api("GET", "/me");
-        reveal();
-      }
     }
-    data = await overview;
+    data = await api<Overview>("GET", "/me/overview");
     me = data.me;
     setSignedInHint(true);
     reveal();
