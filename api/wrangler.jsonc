@@ -66,7 +66,7 @@
       "localConnectionString": "postgres://dev:dev@127.0.0.1:5432/uniauth_dev",
     },
   ],
-  "kv_namespaces": [{ "binding": "UNIAUTH_KV", "id": "6e950fcf59aa47e59e3aac25f3969050" }],
+  "kv_namespaces": [{ "binding": "UNIAUTH_KV", "id": "b035b211c19c4524a2c7bac8427aaae0" }],
   // Student-ID photos (docs/06-school-verification.md §5): private, no public domain, read only through the admin image endpoint.
   "r2_buckets": [{ "binding": "UNIAUTH_STUDENT_IDS", "bucket_name": "uniauth-student-ids" }],
   "durable_objects": {
