@@ -49,7 +49,7 @@
     "ABOUT_UNIBOOKS": "https://unibooks.app/about/",
     "ABOUT_UNICOU": "https://unicou.app/about/",
     // Every account mail goes out from this address (Mailjet; SPF/DKIM/DMARC for cycleuni.com must cover it).
-    "MAIL_FROM": "account@cycleuni.com",
+    "MAIL_FROM": "services@cycleuni.com",
     "MAIL_FROM_NAME": "CycleUni",
     // Shown as "Questions? <address>" in the mail footer when set (empty = no line). CycleUni's own mailbox; UniBooks and UniCou have
     // their own (support@unibooks.app, support@unicou.app), shown on the hosted restriction page (docs/04, docs/12 §7).
