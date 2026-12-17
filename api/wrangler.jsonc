@@ -14,6 +14,7 @@
   // Route (not a Custom Domain): cycleuni.com has other content, /account/* is only ours. Needs the zone in this account.
   // The second route is the WebAuthn related-origins document (passkeys of cycleuni.com used from the products' own origins).
   "routes": [
+    { "pattern": "cycleuni.com/account", "zone_name": "cycleuni.com" },
     { "pattern": "cycleuni.com/account/*", "zone_name": "cycleuni.com" },
     { "pattern": "cycleuni.com/.well-known/webauthn", "zone_name": "cycleuni.com" },
     // Static files (Static Assets, no Worker call). cycleuni.com is shared with the future official website: NO /.well-known/* wildcard; docs/04 section 10.
