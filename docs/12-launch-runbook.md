@@ -9,7 +9,7 @@
 - [ ] 指定一位**切換指揮**（唯一能喊停的人），一位 **Cloudflare 帳號管理員**，一位 **UniBooks 負責人**，一位 **UniCou 負責人**。寫在切換紀錄第一行。
 - [ ] Cloudflare：執行者能對 `cycleuni.com` zone 與同帳號部署 Worker、建立 Hyperdrive／KV／R2／Queues、`wrangler secret put`。驗證：`wrangler whoami` 顯示正確帳號；`wrangler hyperdrive list` 看得到（或能建立）`uniauth`；Neon 專案已建立（04 §2.1）。
 - [ ] 能操作 UniAuth 管理 API 的人持有 **`clients.write`**（`PATCH /admin/clients/:id` 需要它；`GET /admin/clients` 需要 `clients.read`），且**已註冊 passkey**（production 沒有 passkey 的 session 進不了 `/account/admin`，04 §5.2）。第一位平台管理員用 04 §5.2 的 SQL 設定。
-- [ ] Mailjet：帳號與 API key 已有；`account@cycleuni.com` 已在 Mailjet 驗證為寄件者；`cycleuni.com` 的 SPF／DKIM／DMARC DNS 已由網域管理者設好（04 §3）。
+- [ ] Mailjet：帳號與 API key 已有；`services@cycleuni.com` 已在 Mailjet 驗證為寄件者；`cycleuni.com` 的 SPF／DKIM／DMARC DNS 已由網域管理者設好（04 §3）。
 - [ ] Cloudflare Turnstile：**一個共用 widget**，hostname 含 `cycleuni.com`、`unibooks.app`、`unicou.app`（04 §5.3）；site key 與 secret 備好。
 - [ ] Google Cloud client ID（Web：UniAuth 託管頁、UniBooks、UniCou；UniCou iOS／Android）與 Apple Services ID／bundle ID 備好，且「已授權的 JavaScript 來源」含 `cycleuni.com`（04 §4）。
 - [ ] 法務（見 §7）：上線前至少收到對制裁保留 2 年的書面意見，否則該功能的隱私文字不得發布。
@@ -94,7 +94,7 @@
 
 ### 3.4 信件、佇列、限流、Turnstile
 
-- [ ] 信件冒煙（**信是真的寄出**，production 沒有 sandbox；只用你自己的測試帳號與信箱）：用真信箱走註冊（驗證信）與忘記密碼（重設信），分別寄到 Gmail、Outlook、校園信箱。預期：收件匣（非垃圾信）、連結為 `https://cycleuni.com/...`、寄件者 `account@cycleuni.com`、顯示名稱 `CycleUni`。在收到的信「顯示原始郵件」確認 `spf=pass`、`dkim=pass`、`dmarc=pass`。
+- [ ] 信件冒煙（**信是真的寄出**，production 沒有 sandbox；只用你自己的測試帳號與信箱）：用真信箱走註冊（驗證信）與忘記密碼（重設信），分別寄到 Gmail、Outlook、校園信箱。預期：收件匣（非垃圾信）、連結為 `https://cycleuni.com/...`、寄件者 `services@cycleuni.com`、顯示名稱 `CycleUni`。在收到的信「顯示原始郵件」確認 `spf=pass`、`dkim=pass`、`dmarc=pass`。
 - [ ] 郵件佇列退避與 DLQ：**破壞性，只在 §8 關卡之前**：用測試帳號、暫時移除 `MAILJET_API_KEY`，寄一封 → 訊息重試（退避至多 1 小時、共 5 次）後進 `uniauth-mail-dlq`（等待太久時改看 `wrangler queues` 的 backlog／retry 計數，不必等滿）；補回密鑰後重試即寄出（04 §3）。
 - [ ] 三個佇列各確認一次有訊息被消費：mail（上一項）、events-unibooks、events-unicou（§3.2）。三個 DLQ 的深度在驗證結束時為 0（`uniauth-mail-dlq`、`uniauth-events-unibooks-dlq`、`uniauth-events-unicou-dlq`）。
 - [ ] 限流 sanity：對一個用 `UNIAUTH_LIMIT_10_PER_MIN` 的端點（例如 `services/limits.ts` 的郵件頻率）一分鐘內連打 > 10 次。預期：超額回 **429 `common.errThrottled`**，下一分鐘恢復。用 `UNIAUTH_LOGIN_IP_LIMIT`（6000/分）不需壓測，只確認校園 NAT 場景下單 IP 登入不會誤擋（以文件數字為準）。

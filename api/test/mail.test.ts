@@ -140,7 +140,7 @@ describe('mail layout', () => {
 describe('mail delivery', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('sends from account@cycleuni.com through Mailjet', async () => {
+  it('sends from services@cycleuni.com through Mailjet', async () => {
     const calls: {
       url: string;
       body: { Messages: { From: { Email: string; Name: string }; To: { Email: string }[]; Subject: string }[] };
@@ -155,7 +155,7 @@ describe('mail delivery', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe('https://api.mailjet.com/v3.1/send');
     expect(calls[0]?.body.Messages[0]).toMatchObject({
-      From: { Email: 'account@cycleuni.com', Name: 'CycleUni' },
+      From: { Email: 'services@cycleuni.com', Name: 'CycleUni' },
       To: [{ Email: 'a@example.com' }],
     });
   });

@@ -59,7 +59,7 @@
 | `SECRET_KEY_ID` | var | 目前 `SECRET_KEY` 的代號（1–16 字元的字母、數字、`_`、`-`；預設 `k1`），寫進密文 `v2.<代號>.…`；見 §8 | — |
 | `SECRET_KEY_PREVIOUS`、`SECRET_KEY_PREVIOUS_ID` | secret／var | 僅輪替期間：上一把金鑰與它的代號；見 §8 | — |
 | `MAILJET_API_KEY`、`MAILJET_SECRET_KEY` | secret | Mailjet 金鑰 | 沒設時：`ENVIRONMENT=development` 只把信印在日誌；其他環境佇列處理會丟錯、訊息重試（退避至多 1 小時，共 5 次）後進 `uniauth-mail-dlq`，不會被當成已寄出。**使用者收不到驗證信與重設信**，補上密鑰後重試即可寄出 |
-| `MAIL_FROM`、`MAIL_FROM_NAME` | var | `account@cycleuni.com`、`CycleUni`；`cycleuni.com` 要有 SPF／DKIM／DMARC 並在 Mailjet 驗證這個寄件者 | 信件被退回或進垃圾信 |
+| `MAIL_FROM`、`MAIL_FROM_NAME` | var | `services@cycleuni.com`、`CycleUni`；`cycleuni.com` 要有 SPF／DKIM／DMARC 並在 Mailjet 驗證這個寄件者 | 信件被退回或進垃圾信 |
 | `MAIL_SUPPORT` | var | 信件頁尾「有查詢？」顯示的支援信箱，設為 `support@cycleuni.com`（使用者 2026-12-12 決定：支援信箱按產品區分，帳號信件屬於 CycleUni；UniBooks 用 `support@unibooks.app`、UniCou 用 `support@unicou.app`，這兩個不是 var，見下）。空字串、只有空白、未設三者行為相同：整行省略，沒有殘留的「有查詢？」（`test/mail.test.ts`，三種語言）。**信箱本身要先存在並能收信**才上線（[12](12-launch-runbook.md) §7）。制裁沒有 `appealUrl` 時，託管頁顯示的 mailto 由登入所屬的產品決定（`web/src/lib/products.ts` 的 `SUPPORT_EMAILS`，是 `support@<各 About 網址的主機>` 的常數表，`web/test/restriction.test.ts` 會對照 `ABOUT_*` 檢查）；地址不放在任何 URL 的查詢字串 | 無（頁尾少一行） |
 | `GOOGLE_CLIENT_IDS` | var | 見 §4，以逗號分隔 | 託管頁沒有 Google 按鈕 |
 | `APPLE_SERVICES_ID`、`APPLE_CLIENT_IDS` | var | 見 §4 | 託管頁沒有 Apple 按鈕 |

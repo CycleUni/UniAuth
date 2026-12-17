@@ -488,7 +488,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 設計沿用 UniBooks 的 `queues/email.ts`，差別只在品牌與寄件者。
 
-- **寄件者**：所有帳號相關信件一律由 **`account@cycleuni.com`**（顯示名稱 `CycleUni`）寄出，設定在 `wrangler.jsonc` 的 `MAIL_FROM`／`MAIL_FROM_NAME`。`cycleuni.com` 需設定 SPF、DKIM、DMARC 涵蓋 Mailjet。這個地址收到的回信由誰處理、是否另設 Reply-To，尚未決定。
+- **寄件者**：所有帳號相關信件一律由 **`services@cycleuni.com`**（顯示名稱 `CycleUni`）寄出，設定在 `wrangler.jsonc` 的 `MAIL_FROM`／`MAIL_FROM_NAME`。`cycleuni.com` 需設定 SPF、DKIM、DMARC 涵蓋 Mailjet。這個地址收到的回信由誰處理、是否另設 Reply-To，尚未決定。
 - **語言**：信件有 `en`、`zh-TW`、`zh-HK`（使用者的 `locale` 也只能是這三個值）。選用順序：**① 請求裡明確帶的 `locale`**（產品每次請求可傳自己當下的介面語言；`string`，最長 16 字）→ **② 該帳號已存的 `locale`** → **③（僅 HTTP 路由）`Accept-Language` 標頭** → **④ `en`**。沒有帳號可查的情況（新註冊）跳過②，且新帳號的 `locale` 就存成選出的語言。`locale` 值以 `pickMailLang` 解讀：`zh-HK`／`zh-MO`／`zh-Hant-HK`（不分大小寫，`_` 亦可）→ `zh-HK`；其他 `zh*` → `zh-TW`；其餘（含空字串、無法辨識）→ `en`；只看第一個語言標籤。接受選用 `locale` 的入口：RPC `register`、`requestPasswordReset`、`changePassword`（改密碼通知信）、`verifyPasskeyRegistration`（新增 passkey 通知信）；HTTP `POST /auth/register`、`/auth/password/forgot`、`/me/email` 的 JSON 內文 `locale`（其餘 HTTP 寄信路徑只用②③④）。
 - **流程**：服務層把 `MailMessage` 放進 Queue `uniauth-mail`；consumer 依收件者語言（`zh-TW`／`zh-HK`／`en`）渲染純文字加 HTML（每個插入值都跳脫、標頭欄位去換行），經 Mailjet v3.1 送出。連結一律是 `SITE_ORIGIN` 加 `/account/...` 的站內路徑，不接受 `//` 或完整網址。
 - **可靠性**：Queue 至少一次投遞，以 `mail_sent` 去重（紀錄保留 7 天）；Mailjet 永久拒絕（4xx，除 401／403／408／429）直接 ack；暫時失敗重試（最多 5 次，間隔最長約 1 小時）；全部重試仍失敗的信進 **Dead Letter Queue `uniauth-mail-dlq`**，不會憑空消失。日誌不記信件內容、收件地址。

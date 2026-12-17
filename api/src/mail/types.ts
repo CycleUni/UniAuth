@@ -1,6 +1,6 @@
 /**
  * MAIL_QUEUE payloads (design after UniBooks queues/email.ts). Rendered by the consumer in the recipient's language; every
- * interpolated value is HTML-escaped; links are built against the site origin. Sent from account@cycleuni.com.
+ * interpolated value is HTML-escaped; links are built against the site origin. Sent from services@cycleuni.com.
  */
 export type AccountLinkKind = 'verifyEmail' | 'passwordReset' | 'emailChange' | 'schoolEmail';
 export type SchoolNoticeKind = 'studentIdApproved' | 'studentIdRejected' | 'verificationRevoked' | 'verificationExpiring';

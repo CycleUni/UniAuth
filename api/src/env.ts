@@ -24,7 +24,7 @@ export interface Env {
   ABOUT_CYCLEUNI: string;
   ABOUT_UNIBOOKS: string;
   ABOUT_UNICOU: string;
-  /** Sender of every account mail (docs: account@cycleuni.com) and its display name. */
+  /** Sender of every account mail (docs: services@cycleuni.com) and its display name. */
   MAIL_FROM: string;
   MAIL_FROM_NAME: string;
   /** Support address shown in the mail footer; empty = none shown (never invented). */
