@@ -192,14 +192,23 @@ type Overview = {
 /** The sign-in check is done: the page replaces the "working" line. */
 function reveal(): void {
   $("#shell").classList.remove("shell-wait");
-  $("#shell-loading").remove();
+  document.querySelector("#shell-loading")?.remove();
 }
 
+let checked = false;
 async function load(): Promise<void> {
-  // One request for everything the page shows.
+  // One request for everything the page shows. The first time, a light request (GET /me) runs beside it just to learn whether
+  // someone is signed in: that answer ends the spinner and shows the page with its quiet placeholder bars until the overview arrives.
   let data: Overview;
+  const overview = api<Overview>("GET", "/me/overview");
+  overview.catch(() => undefined); // read below; no unhandled rejection if the check fails first
   try {
-    data = await api<Overview>("GET", "/me/overview");
+    if (!checked) {
+      await api("GET", "/me");
+      checked = true;
+      reveal();
+    }
+    data = await overview;
     me = data.me;
     reveal();
   } catch (e) {
