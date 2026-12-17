@@ -1,6 +1,7 @@
 import { t } from "../i18n/runtime";
 import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
+import { composeName } from "../lib/names";
 import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
 import { showSent } from "../lib/sent";
 import { startTurnstile } from "../lib/turnstile";
@@ -25,7 +26,7 @@ $("#form").addEventListener("submit", (ev) => {
   const body = {
     email: $<HTMLInputElement>("#email").value.trim(),
     password: $<HTMLInputElement>("#password").value,
-    display_name: $<HTMLInputElement>("#name").value,
+    display_name: composeName($<HTMLInputElement>("#given").value, $<HTMLInputElement>("#family").value),
   };
   const send = () => api("POST", "/auth/register", { ...body, turnstile: token() });
   void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {

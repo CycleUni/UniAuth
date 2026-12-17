@@ -8,6 +8,7 @@ import { goto } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
 import { productMark } from "../lib/products";
+import { composeName } from "../lib/names";
 import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
 
 const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
@@ -200,7 +201,6 @@ async function load(): Promise<void> {
     if (!(e instanceof ApiError)) return show(msg, String(e), "error");
     return goto(`/account/login?return=${encodeURIComponent("/account")}`);
   }
-  $<HTMLInputElement>("#display").value = me.displayName;
   $<HTMLInputElement>("#given").value = me.givenName ?? "";
   $<HTMLInputElement>("#family").value = me.familyName ?? "";
   $<HTMLSelectElement>("#locale").value = lang;
@@ -327,10 +327,13 @@ $("#profile-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const chosen = $<HTMLSelectElement>("#locale").value;
   act(async () => {
+    const given = $<HTMLInputElement>("#given").value;
+    const family = $<HTMLInputElement>("#family").value;
     await api("PATCH", "/me", {
-      displayName: $<HTMLInputElement>("#display").value,
-      givenName: $<HTMLInputElement>("#given").value || null,
-      familyName: $<HTMLInputElement>("#family").value || null,
+      // The shown name is made from the two; with both empty the current one stays.
+      ...(given.trim() || family.trim() ? { displayName: composeName(given, family) } : {}),
+      givenName: given.trim() || null,
+      familyName: family.trim() || null,
       locale: chosen,
     });
     setLang(chosen); // the pages follow the saved choice at once

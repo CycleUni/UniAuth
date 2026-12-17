@@ -14,7 +14,10 @@ import { zhTW as zh } from "../../i18n/zh-TW";
     <SentState />
     <form id="form" class="stack" method="post" novalidate>
       <div id="fields" class="stack">
-        <Field id="name" tkey="displayName" autocomplete="name" maxlength={50} required />
+        <div class="two">
+          <Field id="family" tkey="familyName" autocomplete="family-name" maxlength={50} required />
+          <Field id="given" tkey="givenName" autocomplete="given-name" maxlength={50} required />
+        </div>
         <Field id="email" tkey="email" type="email" autocomplete="email" required />
         <Field id="password" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
       </div>
