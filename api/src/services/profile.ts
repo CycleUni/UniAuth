@@ -158,7 +158,7 @@ export async function setLocaleForProduct(
 
 const usernameShape = /^[a-z0-9_]{3,20}$/;
 
-export async function setUsername(env: Env, userId: string, raw: string | null): Promise<AuthUser> {
+export async function setUsername(env: Env, userId: string, raw: string | null, clientId?: string): Promise<AuthUser> {
   const user = await requireLiveUser(env, userId);
   const username = raw === null ? null : raw.trim().replace(/^@/, '').toLowerCase();
   if (username !== null) {
@@ -182,8 +182,31 @@ export async function setUsername(env: Env, userId: string, raw: string | null):
   } catch {
     throw new AppError('users.errUsernameTaken'); // the partial unique index
   }
-  await audit(env, { actorId: userId, actorKind: 'user', action: 'account.username_changed' });
+  await audit(env, {
+    actorId: userId,
+    actorKind: clientId === undefined ? 'user' : 'client',
+    ...(clientId === undefined ? {} : { clientId }),
+    action: 'account.username_changed',
+  });
   return toAuthUser((await findById(env, userId)) as UserRow);
+}
+
+/**
+ * The first username of an account, typed inside a product: allowed only while the account has none (changing or clearing one
+ * stays the account centre's, with its cooldown). Same shape, reserved-name and uniqueness rules as `setUsername`.
+ * An account that already has a username: `common.errConflict`; unknown or deleted: `common.errNotFound`.
+ */
+export async function setInitialUsernameForProduct(
+  env: Env,
+  clientId: string,
+  userId: string,
+  raw: string,
+): Promise<{ username: string; profileVersion: number }> {
+  const user = await findById(env, userId);
+  if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
+  if (user.username !== null) throw new AppError('common.errConflict');
+  const au = await setUsername(env, userId, raw, clientId);
+  return { username: au.username as string, profileVersion: au.profileVersion };
 }
 
 // ── sign-in methods ──

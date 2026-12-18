@@ -53,7 +53,13 @@ import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
 import type { UserRow } from '../services/users';
 import type { Amr } from './types';
 import { checkSession } from '../services/sessions';
-import { authStateForProduct, changePasswordForProduct, reauthForProduct, setLocaleForProduct } from '../services/profile';
+import {
+  authStateForProduct,
+  changePasswordForProduct,
+  reauthForProduct,
+  setInitialUsernameForProduct,
+  setLocaleForProduct,
+} from '../services/profile';
 import { isVisible, toAuthUser, visibleIdByUsername, visibleProfiles } from '../services/users';
 import type { AuthUser, ClientId, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
 
@@ -96,6 +102,7 @@ const changePasswordInput = z.object({
   newPassword: passwordSchema,
   locale: z.string().max(16).optional(),
 });
+const setInitialUsernameInput = z.object({ userId: z.string().min(1).max(64), username: z.string().min(1).max(40) });
 const setLocaleInput = z.object({ userId: z.string().min(1).max(64), locale: z.enum(MAIL_LANGS) });
 const originField = z.string().min(1).max(256);
 const passkeyOptionsInput = z.object({ origin: originField.optional(), clientIp: z.string().max(64).optional() });
@@ -487,6 +494,19 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.run(async () => {
       const i = parse(setLocaleInput, input);
       return (await setLocaleForProduct(this.env, this.clientId, i.userId, i.locale)) as SetLocaleResult;
+    });
+  }
+
+  /**
+   * The person typed their first username inside the product: stored only while the account has none (changing it stays in the
+   * account centre, with its cooldown). Answers `{username, profileVersion}`. Shape `[a-z0-9_]{3,20}` (a leading `@` and case are
+   * normalised): else `common.errValidation`; reserved `users.errUsernameReserved`; taken `users.errUsernameTaken`; already has one
+   * `common.errConflict`; unknown or deleted user `common.errNotFound`. Audit `account.username_changed` as the calling product.
+   */
+  setInitialUsername(input: unknown): Promise<Result<{ username: string; profileVersion: number }>> {
+    return this.run(async () => {
+      const i = parse(setInitialUsernameInput, input);
+      return await setInitialUsernameForProduct(this.env, this.clientId, i.userId, i.username);
     });
   }
 
