@@ -58,7 +58,10 @@ export interface Column<T> {
   nowrap?: boolean;
 }
 
-/** A dense table; a row with `onOpen` is clickable and keyboard-operable (Enter on the focused row). */
+/**
+ * A dense table. A row with `onOpen` is clickable; for the keyboard and screen readers its first cell holds a real button (when that
+ * cell is text; Enter and Space work natively), else the row itself takes the focus and answers Enter and Space.
+ */
 export function table<T>(cols: Column<T>[], rows: T[], onOpen?: (row: T) => unknown): HTMLElement {
   const wrap = el("div", undefined, "table-container");
   const tbl = el("table", undefined, onOpen ? "admin-table clickable" : "admin-table");
@@ -73,17 +76,29 @@ export function table<T>(cols: Column<T>[], rows: T[], onOpen?: (row: T) => unkn
   const body = el("tbody");
   for (const r of rows) {
     const tr = el("tr");
-    for (const c of cols) {
+    let button = false;
+    cols.forEach((c, i) => {
       const td = el("td", undefined, c.nowrap ? "nowrap" : undefined);
-      td.append(c.cell(r));
+      const content = c.cell(r);
+      if (onOpen && i === 0 && typeof content === "string" && content !== "") {
+        const b = el("button", content, "row-open");
+        b.type = "button";
+        td.append(b);
+        button = true;
+      } else td.append(content);
       tr.append(td);
-    }
+    });
     if (onOpen) {
-      tr.tabIndex = 0;
       tr.addEventListener("click", () => void onOpen(r));
-      tr.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" && ev.target === tr) void onOpen(r);
-      });
+      if (!button) {
+        tr.tabIndex = 0;
+        tr.addEventListener("keydown", (ev) => {
+          if ((ev.key === "Enter" || ev.key === " ") && ev.target === tr) {
+            ev.preventDefault(); // Space would scroll the page
+            void onOpen(r);
+          }
+        });
+      }
     }
     body.append(tr);
   }
