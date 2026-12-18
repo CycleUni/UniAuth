@@ -496,7 +496,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 - **本機**：沒有 Mailjet 金鑰時，`wrangler dev` 把信件（含連結）印在主控台；正式環境只警告。
 - **信件種類**：連結類（`verifyEmail` 24 小時、`passwordReset` 1 小時、`emailChange` 1 小時，端點 `POST /me/email`＋`POST /auth/email/change` 已完成）、`account_exists`（註冊或改 Email 時地址已有帳號的通知），以及通知類（`emailChangeRequested`、`emailChanged`、`passwordChanged`、新增 passkey 通知）。
 - **註冊與確認**：確認連結帶著註冊時選的密碼雜湊，點擊時才套用；同一地址只有最新一封連結有效。因此先用別人的地址註冊（並能登入）的人，會在真正的信箱主人確認時失去密碼與 session。
-- **防列舉**：註冊與忘記密碼對任何地址都回 202 `{status:'pending'}`；已確認的地址收到 `account_exists` 通知，未確認的重寄確認信（不改密碼），不存在的地址不寄信。
+- **防列舉**：註冊與忘記密碼對任何地址都回 202 `{status:'pending'}`；已確認的地址收到 `account_exists` 通知，未確認的重寄確認信（不改密碼；未確認的帳號不能登入：密碼正確也回 `auth.errEmailUnverified`，也不能綁 Google／passkey），不存在的地址不寄信。
 
 ### 信件的版型
 
@@ -524,7 +524,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 | 條款（產品畫面內同意）| `getTerms`、`acceptConsents` | `GET /config`、`/me/consents` |
 | 寄信 Queue、Mailjet、DLQ | — | — |
 
-安全處理：預先註冊攻擊（未確認的同 Email 帳號在被 Google／Apple 連結時先清除密碼並撤銷 session）；沒有確認 Email 的帳號不會被自動連結到別人的身分；`passkey_required=1` 的帳號在 passkey 流程完成前一律拒絕登入（產品 RPC 回 `auth.errSecondFactorRequired`，網頁登入頁回 `secondFactor` challenge）。
+安全處理：預先註冊攻擊（未確認的同 Email 帳號不能登入、不能綁第三方身分或 passkey；第一次確認信箱時——確認連結、重設密碼、Google／Apple／學校 SSO 擔保——在同一個 batch 清掉密碼、所有第三方身分、passkey、`passkey_required` 並撤銷 session）；沒有確認 Email 的帳號不會被自動連結到別人的身分；`passkey_required=1` 的帳號在 passkey 流程完成前一律拒絕登入（產品 RPC 回 `auth.errSecondFactorRequired`，網頁登入頁回 `secondFactor` challenge）。
 
 | 學校主檔（匯入沿用 SchoolList 格式、依 email 網域比對學校、地區與城市）| `listSchools`（`since` 增量）、`getSchool`、`matchSchoolByEmail`、`listRegions`、`listCities` | `GET /admin/schools`、`POST /admin/schools/import`（preview／apply，僅平台管理員）|
 

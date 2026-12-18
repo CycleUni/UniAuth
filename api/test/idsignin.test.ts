@@ -80,7 +80,7 @@ describe('signInWithIdToken', () => {
   });
 
   it('strips the password of an unconfirmed look-alike account before linking (pre-registration takeover)', async () => {
-    const id = await seedUser({ email: 'victim@example.com', password: 'attacker-chosen' });
+    const id = await seedUser({ email: 'victim@example.com', password: 'attacker-chosen', verified: false });
     const res = await ask(await idp.mint(google('vic', { email: 'victim@example.com' })));
     expect(res).toMatchObject({ ok: true, data: { user: { id, hasPassword: false, emailVerified: true, tokenVersion: 1 } } });
     expect((await post('/auth/login', { email: 'victim@example.com', password: 'attacker-chosen', turnstile: 'ok' })).status).toBe(401);

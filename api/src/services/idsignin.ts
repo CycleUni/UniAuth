@@ -1,5 +1,5 @@
-import { and, eq, sql } from 'drizzle-orm';
-import { createDb, firstRow, runBatch, type Statement, userIdentities, users } from '../db';
+import { and, eq } from 'drizzle-orm';
+import { createDb, firstRow, runBatch, type Statement, userIdentities } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -10,7 +10,7 @@ import type { MailLang } from '../mail/types';
 import { audit } from './audit';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { completeSignIn } from './signin';
-import { createUser, findById, findLiveByEmail, invalidateAllSessions, type UserRow } from './users';
+import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, type UserRow } from './users';
 
 export type Provider = 'google' | 'apple';
 
@@ -131,6 +131,8 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
   if (ownerId) {
     const user = await findById(env, ownerId);
     if (!user || user.deleted_at !== null) throw new AppError('auth.errIdTokenInvalid');
+    // A binding on an account whose address was never confirmed was planted by whoever registered it; it opens nothing.
+    if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
     await completeSignIn(env, user, input.provider, {
       ip: input.ip,
       clientId: input.clientId,
@@ -148,7 +150,8 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
   const existing = await findLiveByEmail(env, v.email);
 
   if (existing) {
-    const same = await subjectOf(env, existing.id, input.provider);
+    // An account whose address was never confirmed has no binding worth protecting: its identities are the pre-registrant's.
+    const same = existing.email_verified_at === null ? null : await subjectOf(env, existing.id, input.provider);
     if (same) {
       const rebindToken = randomToken();
       await env.UNIAUTH_KV.put(
@@ -164,13 +167,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
         methods: await methodsOf(env, existing),
       });
     }
-    if (existing.email_verified_at === null) {
-      await createDb(env.UNIAUTH_DB)
-        .update(users)
-        .set({ passwordHash: null, emailVerifiedAt: now(), activatedAt: sql`COALESCE(${users.activatedAt}, ${now()})`, updatedAt: now() })
-        .where(eq(users.id, existing.id));
-      await invalidateAllSessions(env, existing.id);
-    }
+    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null });
     await linkIdentity(env, existing.id, input.provider, v);
     const user = (await findById(env, existing.id)) as UserRow;
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider: input.provider } });

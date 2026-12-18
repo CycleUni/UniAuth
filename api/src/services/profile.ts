@@ -221,6 +221,7 @@ export async function linkProvider(
 ): Promise<Identity[]> {
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
+  if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
   const v = await verifyCredential(provider, credential, nonce, audiences);
   const db = createDb(env.UNIAUTH_DB);
   const owner = await identityOwner(env, provider, v.sub);

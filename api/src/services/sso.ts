@@ -19,7 +19,7 @@ import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
 import { completeSignIn } from './signin';
 import type { SchoolClaims } from './sessions';
-import { findById, findLiveByEmail, invalidateAllSessions, type UserRow } from './users';
+import { claimUnverifiedAccount, findById, findLiveByEmail, type UserRow } from './users';
 
 const FLOW_TTL = 10 * MINUTE;
 const PROVIDER_TIMEOUT_MS = 8000;
@@ -335,7 +335,7 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
   const owner = await db.select({ user_id: i.userId }).from(i).where(ssoSubject).then(firstRow);
   if (owner) {
     const user = await findById(env, owner.user_id);
-    if (!user || user.deleted_at !== null) throw failed();
+    if (!user || user.deleted_at !== null || user.email_verified_at === null) throw failed();
     await db.update(userIdentities).set({ lastUsedAt: at }).where(ssoSubject);
     return { user, created: false };
   }
@@ -343,20 +343,17 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
   if (existing) {
     // An address outside the school's own domains proves nothing about who owns the account here.
     if (!p.linkByEmail) throw failed();
-    const other = await db
-      .select({ x: sql`1` })
-      .from(i)
-      .where(and(eq(i.userId, existing.id), eq(i.provider, 'sso')))
-      .then(firstRow);
+    const other =
+      existing.email_verified_at === null
+        ? undefined // identities of a never-confirmed account are the pre-registrant's; they are removed below
+        : await db
+            .select({ x: sql`1` })
+            .from(i)
+            .where(and(eq(i.userId, existing.id), eq(i.provider, 'sso')))
+            .then(firstRow);
     if (other) throw new AppError('auth.errIdentityTaken');
-    if (existing.email_verified_at === null) {
-      // The school vouches for the mailbox: whoever registered it first (and set a password) loses that password.
-      await db
-        .update(users)
-        .set({ passwordHash: null, emailVerifiedAt: at, activatedAt: sql`COALESCE(${users.activatedAt}, ${at})`, updatedAt: at })
-        .where(eq(users.id, existing.id));
-      await invalidateAllSessions(env, existing.id);
-    }
+    // The school vouches for the mailbox: whatever the pre-registrant attached (password, identities, passkeys) goes.
+    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null });
     await link(env, existing.id, p);
     await audit(env, {
       actorId: existing.id,

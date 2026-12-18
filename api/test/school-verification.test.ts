@@ -44,7 +44,7 @@ let n = 0;
 async function person(opts: { product?: 'unibooks' | 'unicou' | null; email?: string; confirmed?: boolean } = {}) {
   const k = ++n;
   const email = opts.email ?? `sv${k}@example.com`;
-  const id = await seedUser({ email, password: 'right-password' });
+  const id = await seedUser({ email, password: 'right-password', verified: opts.confirmed !== false });
   if (opts.confirmed !== false) await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
   if (opts.product !== null) {
     await d1

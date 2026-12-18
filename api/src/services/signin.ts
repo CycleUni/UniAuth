@@ -120,6 +120,9 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
     });
     throw new AppError('auth.errInvalidCredentials');
   }
+  // Only after the right password (nothing is revealed to a stranger), and before any session: an address nobody has confirmed
+  // is not an account anyone may sign in to (whoever registered it first could otherwise bind methods to it before the owner shows up).
+  if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
   // The counter was read above: a KV write (the dearest call here) only when there is something to clear.
   if (failures > 0) await clearFailures(env, email);
 

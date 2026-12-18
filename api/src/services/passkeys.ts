@@ -182,6 +182,7 @@ export async function registrationOptions(env: Env, session: AuthSession) {
 export async function registrationOptionsFor(env: Env, userId: string, caller: Caller) {
   await resolveOrigin(env, caller);
   const user = await requireLiveUser(env, userId);
+  if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
   const own = await ownPasskeys(env, user.id);
   if (own.length >= MAX_PASSKEYS) throw new AppError('auth.errPasskeyLimit');
   const { rpID, rpName } = rp(env);
@@ -214,6 +215,7 @@ export async function verifyRegistrationFor(
 ) {
   const expectedOrigin = await resolveOrigin(env, caller);
   const user = await requireLiveUser(env, userId);
+  if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
   const c = await takeChallenge(env, input.challengeId, 'reg');
   if (c.userId !== user.id) throw new AppError('auth.errPasskeyChallenge');
   const { rpID } = rp(env);

@@ -185,7 +185,7 @@ describe('school sign-in', () => {
   });
 
   it('links to an existing account with the same school address, and strips an unconfirmed look-alike password', async () => {
-    const id = await seedUser({ email: 'squat@ssou.edu.tw', password: 'attacker-chosen' });
+    const id = await seedUser({ email: 'squat@ssou.edu.tw', password: 'attacker-chosen', verified: false });
     const { cb } = await signInAt(idp, { sub: 'p-3', email: 'squat@ssou.edu.tw', name: 'Real Owner' });
     expect(cookieOf(cb, '__Secure-ua_sid')).toContain('=');
     expect(await (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json()).toMatchObject({
