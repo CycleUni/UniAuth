@@ -119,12 +119,15 @@ export async function mailIpCap(env: Env, ip: string | undefined): Promise<void>
 
 /**
  * The daily circuit breaker for mails sent because someone asked on the sign-up and forgot-password pages: when the platform has
- * already sent MAIL_DAILY_CAP (default 5000) mails in the last 24 hours, both pages answer `common.errUnavailable` until it drops
+ * already sent MAIL_DAILY_CAP mails (off by default; set a positive number to turn it on) in the last 24 hours, both pages answer `common.errUnavailable` until it drops
  * back. The count is read from `mail_sent` (every delivered mail is recorded there) and cached 60 s in KV, so the check costs one
  * KV read per request and one small query a minute; no hot counter key. Same answer for every address: nothing is revealed.
  */
 export async function mailBreaker(env: Env): Promise<void> {
-  const cap = setting(env.MAIL_DAILY_CAP, 5000);
+  const cap = Number(env.MAIL_DAILY_CAP ?? 0);
+  // Off unless MAIL_DAILY_CAP is set to a positive number: the per-address and per-IP limits already bound abuse, and a platform-wide
+  // pause would also lock out genuine users.
+  if (!Number.isFinite(cap) || cap <= 0) return;
   const cacheKey = 'mailbreaker:24h';
   const cached = await env.UNIAUTH_KV.get(cacheKey);
   let sent = cached === null ? Number.NaN : Number(cached);
