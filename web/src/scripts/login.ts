@@ -7,6 +7,7 @@ import { answerSecondFactor, finishSignIn, goto, returnTarget, type SecondFactor
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { startTurnstile } from "../lib/turnstile";
 import { leaveIfSignedIn } from "../lib/guest";
+import { validateForm } from "../lib/validate";
 
 leaveIfSignedIn();
 
@@ -95,6 +96,7 @@ const signedIn = (result: SignInResult | null) => finishSignIn(result, done, sec
 
 $("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
+  if (!validateForm($("#form"))) return;
   void run(
     async () =>
       signedIn(

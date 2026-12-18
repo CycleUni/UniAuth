@@ -1,4 +1,5 @@
 import { t } from "../i18n/runtime";
+import { validateForm } from "../lib/validate";
 import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { composeName } from "../lib/names";
@@ -25,6 +26,7 @@ if (product) {
 const token = startTurnstile($("#ts"));
 $("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
+  if (!validateForm($("#form"))) return;
   // The same request again is the resend: the server answers alike for every address and sends a fresh link (docs/00 §9).
   const body = {
     email: $<HTMLInputElement>("#email").value.trim(),

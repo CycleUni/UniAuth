@@ -76,6 +76,10 @@ export const zhHK: Record<Key, string> = {
   allow: "同意並繼續",
   continueAs: "繼續",
   working: "處理中…",
+  fieldRequired: "請填寫這個欄位。",
+  fieldEmail: "請輸入有效的電郵地址。",
+  fieldMinLength: "至少需要 {n} 個字元。",
+  fieldMaxLength: "最多 {n} 個字元。",
   reauthTitle: "請再次輸入密碼確認身分",
   checkEmail: "請查看收件箱",
   // Page titles and shared chrome

@@ -519,3 +519,12 @@ main.wide {
 .cancel-back {
   margin-top: var(--space-3);
 }
+
+.field-error {
+  margin: var(--space-1) 0 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+.field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
