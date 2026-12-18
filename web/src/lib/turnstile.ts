@@ -1,4 +1,4 @@
-import { publicConfig } from "./api";
+import { ApiError, publicConfig } from "./api";
 import { loadScript } from "./dom";
 
 /**
@@ -25,14 +25,20 @@ export async function turnstile(container: HTMLElement): Promise<() => string> {
 }
 
 /**
- * Start Turnstile for a form page and return the token getter. The getter is "" until (and unless) the widget has loaded,
- * so the caller can wire its submit handler first: an early or failed third-party load never falls back to a plain form submit.
+ * Start Turnstile for a form page and return the token getter. The getter is wired before the script loads, so an early or failed
+ * load never falls back to a plain form submit; and it never hands out an empty token: while the widget is still loading, failed to
+ * load, or not solved yet, it throws an ApiError whose code says so (auth.errTurnstileNotReady), which the page shows like any
+ * other failure instead of sending a request that is certain to be refused.
  */
 export function startTurnstile(container: HTMLElement): () => string {
-  let token = (): string => "";
+  let token: (() => string) | undefined;
   turnstile(container).then(
     (get) => (token = get),
     () => undefined,
   );
-  return () => token();
+  return () => {
+    const v = token?.() ?? "";
+    if (!v) throw new ApiError(0, { error: { code: "auth.errTurnstileNotReady" } });
+    return v;
+  };
 }

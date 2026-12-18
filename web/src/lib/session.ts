@@ -1,11 +1,9 @@
 import { api } from "./api";
+import { safeReturn } from "./return-target";
 import { getAssertion } from "./passkey";
 
-/** Where to go after signing in: only a path inside /account. */
-export function returnTarget(): string {
-  const r = new URLSearchParams(location.search).get("return");
-  return r && r.startsWith("/account") && !r.startsWith("//") && !r.includes("\\") ? r : "/account";
-}
+/** Where to go after signing in: only a path inside /account (lib/return-target.ts). */
+export const returnTarget = (): string => safeReturn(new URLSearchParams(location.search).get("return"), location.origin);
 /**
  * A local note that this browser was signed in (the session cookie itself is httpOnly, so a page cannot read it). It only decides what
  * the account page shows while the server's answer is on its way; the answer always has the last word, and a wrong note is dropped.

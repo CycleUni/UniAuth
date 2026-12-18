@@ -25,6 +25,7 @@ export const en: Record<Key, string> = {
   errInvalidCredentials: "Wrong email or password.",
   errThrottled: "Too many attempts. Please try again later.",
   errTurnstileFailed: "The human check failed. Please try again.",
+  errTurnstileNotReady: "The human check has not finished loading or has not been completed. Wait a moment, make sure it is not blocked, then try again.",
   errAccountDisabled: "This account has been disabled.",
   errSecondFactorRequired: "This account needs a passkey. Sign in with your password and follow the steps.",
   errAccountRestricted: "This account cannot sign in right now.",

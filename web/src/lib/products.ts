@@ -1,6 +1,10 @@
 /** Product names by client id (product names are not translated). */
 export const PRODUCT_NAMES: Record<string, string> = { cycleuni: "CycleUni", unibooks: "UniBooks", unicou: "UniCou" };
 
+/** The product's name for a client id, or undefined for anything that is not a product (own properties only: `toString` is not one). */
+export const productName = (id: string | null | undefined): string | undefined =>
+  id !== null && id !== undefined && Object.hasOwn(PRODUCT_NAMES, id) ? PRODUCT_NAMES[id] : undefined;
+
 /**
  * Support mailbox per product (decided 2026-12-12: appeal and support contacts are split by product). Each is support@<host of the
  * product's About address> (api/wrangler.jsonc ABOUT_*); a constant here because the message area is synchronous and the address is
@@ -19,21 +23,20 @@ export const supportOf = (clientId: string | undefined): string => (clientId !==
 const BRANDED = new Set(["unibooks", "unicou"]);
 
 /** The client id a sign-in is for, read from the `return` target when it points at the authorize page. */
-export function clientOfReturn(target: string): string | undefined {
+export function clientOfReturn(target: string, origin: string = location.origin): string | undefined {
   try {
-    const url = new URL(target, location.origin);
-    if (url.pathname !== "/account/authorize") return undefined;
+    const url = new URL(target, origin);
+    if (url.origin !== new URL(origin).origin || url.pathname !== "/account/authorize") return undefined;
     const id = url.searchParams.get("client_id") ?? "";
-    return id in PRODUCT_NAMES ? id : undefined;
+    return productName(id) ? id : undefined;
   } catch {
     return undefined;
   }
 }
 
 /** The product a sign-in is for (its name), read from the `return` target. */
-export function productOfReturn(target: string): string | undefined {
-  const id = clientOfReturn(target);
-  return id ? PRODUCT_NAMES[id] : undefined;
+export function productOfReturn(target: string, origin: string = location.origin): string | undefined {
+  return productName(clientOfReturn(target, origin));
 }
 
 /** Show which product a sign-in is for: its small mark beside the context line in the card head (#product-mark). Colors never change. */

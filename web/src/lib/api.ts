@@ -1,4 +1,5 @@
 import { errorTextOf } from "../i18n/runtime";
+import { sessionEnded } from "./session-end";
 
 const API = "/account/api";
 
@@ -20,6 +21,16 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * What a page does when its session ended while it stayed open (the API's "not signed in" answer, see session-end.ts): the account
+ * page and the staff console register a redirect to sign-in. With one registered, `api` does not settle for that call (the page is
+ * navigating away), so no call site needs its own check; without one the error is thrown as for any other failure.
+ */
+let onSessionEnd: (() => void) | undefined;
+export const setSessionEndHandler = (handler: (() => void) | undefined): void => {
+  onSessionEnd = handler;
+};
+
 // The API answers with JSON the pages do not validate; call sites say what they expect with the type argument.
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(API + path, {
@@ -30,7 +41,14 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   });
   if (res.status === 204) return null as T;
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new ApiError(res.status, data);
+  if (!res.ok) {
+    const e = new ApiError(res.status, data);
+    if (onSessionEnd && sessionEnded(e)) {
+      onSessionEnd();
+      return new Promise<T>(() => undefined); // navigating away
+    }
+    throw e;
+  }
   return data as T;
 }
 
