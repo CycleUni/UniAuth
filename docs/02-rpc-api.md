@@ -304,17 +304,17 @@ type AuthEvent =
  | { type: 'school.student_id_decided'; userId; regionCode; requestId; status: 'approved' | 'rejected'; rejectReason?: string }
  // 90 天清除（06 §5.1）後：保有校園信箱／學號副本的產品（目前只有 UniBooks）刪掉該人的副本。無個資、無快照、不是 standing 變動（08 P3）
  | { type: 'school.pii_cleared'; userId: string; clearedAt: number };
-type AuthEventMessage = AuthEvent & { eventId: string; at: number };             // at 為毫秒
+type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number };   // at 為毫秒；v 為訊息格式版本（目前 1，見 §9）
 ```
 
 - **`school.pii_cleared`**：只送給 `PII_MIRROR_PRODUCTS`（UniBooks）中、該使用者有 `user_products` 紀錄者；每人一則，用 `sendBatch`（每批 ≤ 100 則）；不經 `publishEvent`、不帶 `standing`；消費端冪等（清掉該人的 `edu_email`／`student_number`，再收一次無影響）；未知型別的舊消費端會略過。
 - **收件者**：`account.deleted`／`account.locked` 與四個 `school.*` 使用者事件只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品；`staff.changed` 只送給事件內 `product` 指定的那個產品（不看 `user_products`）。
 - **快照事件（`UA_STANDING=mirror`，預設）**：所有「關於某位使用者」的事件（`account.deleted`、`account.locked`、新的 `account.unlocked`、`sanction.created`、`sanction.lifted`、`standing.changed`、`staff.changed`、`school.verified`／`verification_revoked`／`declared`／`student_id_decided`）都帶 `standing: Standing`（該產品過濾後的快照，含 `version`）。消費端規則：**`standing.version` 大於本地才套用**（嚴格大於；相同＝重複，不做事），`tokenVersion` 另以 MAX 套用。事件型別由狀態轉換決定：未受限→受限＝`account.locked`；已受限再加＝`sanction.created`；仍受限但解除其中一筆＝`sanction.lifted`；最後一筆解除＝`account.unlocked`；員工 passkey 變動＝`standing.changed{reason:'passkey'}`；帳號合併後＝`standing.changed{reason:'resync'}`。**制裁到期不發事件**。`consent.changed` 多了 `publishedAt`（排序鍵）。內部備註、校園信箱、學號、`lock_reason` 不會出現在任何事件。`UA_STANDING=legacy`：舊形狀（無 `standing`）、不送新事件型別，供部署期間回退。
-- **去重與重送**：每則帶 `eventId`，消費端必須**冪等**。Queue 拒收的訊息不會讓原動作失敗，而是存進 `event_outbox`，存入時喚醒單一的 `OutboxRetry` Durable Object，它的 alarm 以**同一個 `eventId`** 重送（1、5、30、120、360 分鐘退避，每輪最多 100 筆），清空就停；每日 cron 再兜底一次，超過 7 天的丟棄。事件是快路徑而非唯一路徑：產品也在 refresh 時用 `checkSession` 對帳。
+- **去重與重送（交易式 outbox）**：每則帶 `eventId`，消費端必須**冪等**。改變狀態的那個 transaction（`runBatch`）同時為每個收件產品寫入一列 `event_outbox`（`attempts = 0`），列內只存事件草稿（type、userId 與該型別帶的少數 id），**不存快照**；commit 之後走快路徑：組快照、送 Queue、成功就刪列。快路徑沒跑完（Worker 在 commit 後死掉、讀快照失敗）或 Queue 拒收，列就留著，由單一的 `OutboxRetry` Durable Object alarm（1、5、30、120、360 分鐘退避，每輪最多 100 筆）與每日 cron 以**同一個 `eventId`** 重送，重送時才組快照（版本只會更新，鏡像不會倒退）。`attempts = 0` 的新列給快路徑 30 秒，之後 drain 才接手。drain 以一條 `UPDATE … WHERE (id, product) IN (SELECT … FOR UPDATE SKIP LOCKED)` 領列並設 5 分鐘租約，alarm 與 cron 同時跑也不會重複送。沒有 batch 可併的呼叫點由 `publishEvent` 先寫列再讀快照。超過 7 天未送出的列會被丟棄，但每列都先以 `console.error` 記一行 `{"metric":"uniauth.outbox.expired",…}`（應設告警）；`account.deleted` 與 `school.pii_cleared`（產品必須刪掉該人的資料）**永不丟棄**，只每輪記 `uniauth.outbox.stuck`。事件是快路徑而非唯一路徑：產品也在 refresh 時用 `checkSession` 對帳。
 - **學校事件的規則**：無序、可能重複；**驗證過期不發事件**（事件與 `getSchoolStatus` 都帶 `expiresAt`，產品自己判斷）；帳號合併提交後，UniAuth 對留下的帳號重發其所有有效驗證的 `school.verified` 與所有 `school.declared`（產品回 `ackMerge` 時學校資料還沒搬）。
 - **cron**：只有 `17 3 * * *`，每日執行 outbox 兜底、到期 suspension 結算、清理（§5.2）與學校資料維護（§5.2）。
 - **合併（目前實作）**：`POST /me/merge` 建立 `merge_requests`（1 小時逾時）。UniBooks 與 UniCou 目前沒有共同資料表，所以**第一版最多只有一個產品知道這兩個帳號**：兩個帳號都沒有產品使用紀錄時立即完成（`status:'done'`）；剛好一個產品時發 `account.merged`，等該產品 `ackMerge` 後才提交；兩個以上產品回 409 `common.errConflict`（`fields.merge='cross_product'`）；已有進行中的合併回 409（`fields.merge='pending'`）。`ackMerge(ok=false)` 或逾時 → 請求 `failed`，兩個帳號都保留。**制裁不能靠合併洗掉**：被併走的帳號有生效中的制裁（`is_active=0` 或有未解除、未到期的 `account_sanctions`）時，`POST /me/merge` 直接回 `auth.errAccountDisabled`，什麼都不動；若制裁是在請求等待產品 ack 期間才加上的，提交時把生效中的制裁**複製到留下的帳號**（新列、同種類／理由／備註／到期，留下的帳號 `is_active=0`、`token_version+1`、session 撤銷），已解除或已到期的留在舊帳號當歷史。跨產品合併（需要多個產品兩階段 ack）列 P2 之後，**規劃中（尚未實作）**；`canMerge` 詢問也沒有實作。
-- **合併是原子的**：提交時身分、passkey、同意紀錄、產品使用紀錄的搬移、被併帳號的退役、撤銷其 session，與把請求標為 `done` 在**同一個 D1 batch** 內，任一步失敗則請求仍是 `pending` 可重試。
+- **合併是原子的**：提交時身分、passkey、同意紀錄、產品使用紀錄的搬移、被併帳號的退役、撤銷其 session，與把請求標為 `done` 在**同一個資料庫 transaction**（`runBatch`）內，任一步失敗則請求仍是 `pending` 可重試。
 - **有 passkey 保護（`passkey_required`）的帳號不能被併入**：連結對方的 Google／Apple 時，或呼叫 `POST /me/merge` 時，來源帳號要求 passkey 都回 409 `auth.errPasskeyNeeded`（只憑一個 Google／Apple token 不足以吸收它）。
 
 ### 5.2 資料保留（每日 cron 清理）
@@ -468,6 +468,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number };            
 
 - RPC 方法**只增不改**：新增欄位可，改語意或移除要新開方法名（如 `exchangeCodeV2`），舊版保留到所有產品升級。
 - 兩個產品與 UniAuth 分別部署，**部署順序固定：UniAuth 先、產品後**；移除舊方法前先確認兩個產品的 binding 已不再呼叫（以 Analytics Engine 的 RPC 方法計數驗證——**規劃中（尚未實作）**，`wrangler.jsonc` 尚未設定 Analytics Engine）。
+- **事件訊息的 `v`**：`AuthEventMessage.v` 是訊息外層格式的版本（`EVENT_SCHEMA_VERSION`，目前 `1`）。加欄位、加事件型別**不升版**，消費端必須忽略不認識的欄位與型別；只有不相容的改動（改欄位語意、移除欄位）才升版，且升版前先讓所有消費端認得新版。沒有 `v` 的訊息（舊版送出、仍在 outbox 的）視為 `1`。`scripts/check-contract.mjs` 檢查程式裡的版本號與本節一致。
 - HTTP API **沒有版本前綴**；頁面與 API 同一個 Worker 同步發佈，前端與 API 一起部署，不需要多版本並存。
 
 ## 10. 註冊（已決定：統一開放）

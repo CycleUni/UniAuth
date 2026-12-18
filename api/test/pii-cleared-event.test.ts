@@ -70,10 +70,13 @@ describe('school.pii_cleared', () => {
 
     const report = await schoolHousekeeping(env, AT);
     expect(report).toMatchObject({ clearedVerifications: 4, clearedStudentNumbers: 1, piiEvents: 2 });
+    // The outbox rows written with the clearing are gone once the queue took the messages.
+    const left = await d1.prepare("SELECT COUNT(*)::int AS n FROM event_outbox WHERE id LIKE 'pii-%'").first<{ n: number }>();
+    expect(left?.n).toBe(0);
     const sent = bodies(books);
     expect(sent.map((m) => m.userId).sort()).toEqual([both, other].sort());
     for (const m of sent) {
-      expect(Object.keys(m).sort()).toEqual(['at', 'clearedAt', 'eventId', 'type', 'userId']);
+      expect(Object.keys(m).sort()).toEqual(['at', 'clearedAt', 'eventId', 'type', 'userId', 'v']);
       expect(m).toMatchObject({ type: 'school.pii_cleared', clearedAt: AT });
     }
     const raw = JSON.stringify(books.mock.calls);

@@ -16,7 +16,7 @@ import { uuidv7 } from '../lib/ids';
 import { DAY, now } from '../lib/time';
 import type { Restriction } from '../rpc/types';
 import { auditStatement } from './audit';
-import { publishEvent } from './events';
+import { eventIntent, publishEvent } from './events';
 import { restrictionOf } from './standing';
 import { findById } from './users';
 
@@ -323,6 +323,10 @@ export async function createSanction(env: Env, actorId: string, userId: string, 
   const id = uuidv7(at);
   const wasLocked = target.is_active !== 1;
   const db = createDb(env.UNIAUTH_DB);
+  const draft = wasLocked
+    ? ({ type: 'sanction.created', userId, sanctionId: id, kind: input.kind } as const)
+    : ({ type: 'account.locked', userId } as const);
+  const intent = eventIntent(env, draft);
   await runBatch(db, [
     db.insert(accountSanctions).values({
       id,
@@ -356,11 +360,9 @@ export async function createSanction(env: Env, actorId: string, userId: string, 
         detail: { sanctionId: id, kind: input.kind, reasonCode: input.reasonCode, expiresAt: input.expiresAt ?? null },
       })
     ).statement,
+    ...intent.statements,
   ]);
-  await publishEvent(
-    env,
-    wasLocked ? { type: 'sanction.created', userId, sanctionId: id, kind: input.kind } : { type: 'account.locked', userId },
-  );
+  await publishEvent(env, draft, { intent });
   return { id };
 }
 

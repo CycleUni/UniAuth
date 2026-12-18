@@ -6,6 +6,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getTableName, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as drizzleUtils from 'drizzle-orm/utils';
 import postgres from 'postgres';
@@ -169,4 +170,19 @@ export function firstRow<T>(rows: T[]): T | undefined {
 /** A unique index refused the write (Postgres error 23505). */
 export function isUnique(e: unknown): boolean {
   return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === '23505';
+}
+
+const dialect = new PgDialect();
+/**
+ * A hand-written statement (an INSERT ... SELECT, a CTE) that `runBatch` can take beside the drizzle builders. Awaited alone it runs
+ * on the request's client like any other query.
+ */
+export function rawStatement(db: Database, query: SQL): Statement {
+  const { sql: text, params } = dialect.sqlToQuery(query);
+  return {
+    _prepare: () => ({ queryString: text, params }),
+    toSQL: () => ({ sql: text, params }),
+    then: (onfulfilled: (v: unknown) => unknown, onrejected: (e: unknown) => unknown) =>
+      db.$client.unsafe(text, params as never[]).then(onfulfilled, onrejected),
+  } as unknown as Statement;
 }

@@ -22,7 +22,7 @@ import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
 import { currentVersion, DOCUMENTS } from './consents';
-import { publishEvent } from './events';
+import { eventIntent, publishEvent } from './events';
 
 const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 /** `column ILIKE 'prefix%' ESCAPE '\'`, the prefix escaped (case-insensitive, as the D1 LIKE was for ASCII). */
@@ -357,11 +357,14 @@ export async function publishTerms(env: Env, adminId: string, name: string, inpu
     .then(firstRow);
   if (exists) throw new AppError('common.errConflict', { version: 'exists' });
   const at = now();
+  const draft = { type: 'consent.changed', document, version: input.version, publishedAt: at } as const;
+  const intent = eventIntent(env, draft);
   await runBatch(db, [
     db.insert(termsVersions).values({ document, version: input.version, note: input.note ?? null, publishedBy: adminId, publishedAt: at }),
     settingStatement(env, `terms.${document}`, input.version, at, adminId),
+    ...intent.statements,
   ]);
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.terms_published', detail: { document, version: input.version } });
   // publishedAt is the order products compare: a late older event must not bring an older version back (docs/11 §4).
-  await publishEvent(env, { type: 'consent.changed', document, version: input.version, publishedAt: at });
+  await publishEvent(env, draft, { intent });
 }

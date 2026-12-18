@@ -164,16 +164,18 @@ describe('delivery order and duplicates (the consumer’s rule over what UniAuth
       product: string;
       payload: string;
     }>();
-    const stuck = results.find((r) => (JSON.parse(r.payload) as { userId: string }).userId === u.id);
+    const stuck = results.find((r) => (JSON.parse(r.payload) as { draft: { userId: string } }).draft.userId === u.id);
     expect(stuck).toBeDefined();
-    const lockedMsg = JSON.parse(stuck?.payload ?? '{}') as { type: string; eventId: string; standing: Standing };
-    expect(lockedMsg).toMatchObject({ type: 'account.locked', standing: { status: 'locked' } });
+    // The row holds the draft only (no snapshot): the snapshot is assembled when it is sent.
+    expect(JSON.parse(stuck?.payload ?? '{}')).toEqual({ intent: 1, draft: { type: 'account.locked', userId: u.id } });
+    const lockedMsg = { eventId: stuck?.id ?? '' };
     await liftSanction(env, actor.id, id, 'ok');
     const unlocked = std(ev.books.find((e) => e.type === 'account.unlocked'));
-    // cron re-sends the lock: same eventId, same (old) snapshot
+    // cron re-sends the lock: same eventId, a snapshot read now (so with the unlock's version, never an older one)
     expect(await drainOutbox(env)).toBeGreaterThanOrEqual(1);
     const resent = ev.books.find((e) => e.eventId === lockedMsg.eventId);
-    expect(resent).toMatchObject({ type: 'account.locked' });
+    expect(resent).toMatchObject({ type: 'account.locked', v: 1 });
+    expect(std(resent).version).toBe(unlocked.version);
     const m = mirror();
     m.apply(unlocked);
     m.apply(std(resent));

@@ -68,6 +68,7 @@ describe('Queue message size (docs/11 §4)', () => {
       publishedAt: 1,
       eventId: 'e',
       at: 1,
+      v: 1,
     });
 
   it('reports what the local Queue accepts and refuses around the documented 128 KB limit', async () => {

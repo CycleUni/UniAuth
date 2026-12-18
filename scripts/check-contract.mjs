@@ -114,6 +114,14 @@ if (!authEvents || authEvents.size === 0) {
 }
 
 const problems = [];
+// The envelope version `v` (docs/02-rpc-api.md §9): the number in events.ts and the one the doc states must agree.
+{
+  const code = /export const EVENT_SCHEMA_VERSION = (\d+);/.exec(read(join(root, 'api/src/services/events.ts')));
+  const doc = /目前\s*`(\d+)`/.exec(read(join(root, 'docs/02-rpc-api.md')).split('事件訊息的 `v`')[1] ?? '');
+  if (!code) problems.push('events.ts has no `export const EVENT_SCHEMA_VERSION = <n>;`');
+  else if (!doc) problems.push('docs/02-rpc-api.md §9 does not state the event schema version (目前 `n`)');
+  else if (code[1] !== doc[1]) problems.push(`event schema version: events.ts says ${code[1]}, docs/02-rpc-api.md says ${doc[1]}`);
+}
 let checked = 0;
 for (const product of PRODUCTS) {
   const dir = join(siblingsDir, product.name);

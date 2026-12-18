@@ -297,6 +297,8 @@ export const eventOutbox = pgTable(
     payload: text('payload').notNull(),
     attempts: integer('attempts').notNull().default(1),
     createdAt: ms('created_at').notNull(),
+    /** Lease of a drain that took the row (epoch ms); null when nobody holds it. */
+    claimedUntil: ms('claimed_until'),
   },
   (t) => [primaryKey({ columns: [t.id, t.product] })],
 );

@@ -38,7 +38,7 @@ import { AppError } from '../lib/errors';
 import { DAY, now } from '../lib/time';
 import { resolveMailLang } from '../mail/locales';
 import { audit } from './audit';
-import { publishEvent, publishPiiCleared } from './events';
+import { piiOutboxStatements, publishEvent, publishPiiCleared } from './events';
 import { getSchool } from './schools';
 import { deleteRequestImage, REQUEST_COLUMNS, schoolDisplayName, verificationExpiry, type RequestRow } from './school-verification';
 import { regionAllowed } from './staff';
@@ -626,38 +626,45 @@ async function clearInactivePii(
   const db = createDb(env.UNIAUTH_DB);
   const v = schoolVerifications;
   const q = studentIdRequests;
-  const [verifications, numbers] = await runBatch(db, [
+  const verificationsDue = and(
+    or(isNotNull(v.eduEmail), isNotNull(v.studentNumber), isNotNull(v.revokedReason)),
+    or(
+      and(eq(v.isActive, 0), sql`COALESCE(${v.revokedAt}, ${v.updatedAt}) < ${cut}`),
+      and(eq(v.isActive, 1), isNotNull(v.expiresAt), lt(v.expiresAt, cut)),
+    ),
+  );
+  const numbersDue = and(
+    eq(q.status, 'approved'),
+    notLike(q.studentNumber, `${CLEARED_NUMBER_PREFIX}%`),
+    sql`COALESCE(${q.reviewedAt}, ${q.updatedAt}) < ${cut}`,
+    notExists(
+      db
+        .select({ x: sql`1` })
+        .from(v)
+        .where(and(eq(v.userId, q.userId), eq(v.regionCode, q.regionCode), eq(v.studentNumber, q.studentNumber))),
+    ),
+  );
+  // The outbox rows of `school.pii_cleared` go in the same transaction and BEFORE the updates (they select the people the updates are
+  // about to change): the data cannot be cleared without the products' copies being owed an event, even if the Worker dies right after.
+  const outbox = [
+    ...piiOutboxStatements(env, at, sql`SELECT ${v.userId} FROM ${v} WHERE ${verificationsDue}`),
+    ...piiOutboxStatements(env, at, sql`SELECT ${q.userId} FROM ${q} WHERE ${numbersDue}`),
+  ];
+  const results = await runBatch(db, [
+    ...outbox,
     db
       .update(schoolVerifications)
       .set({ eduEmail: null, studentNumber: null, revokedReason: null })
-      .where(
-        and(
-          or(isNotNull(v.eduEmail), isNotNull(v.studentNumber), isNotNull(v.revokedReason)),
-          or(
-            and(eq(v.isActive, 0), sql`COALESCE(${v.revokedAt}, ${v.updatedAt}) < ${cut}`),
-            and(eq(v.isActive, 1), isNotNull(v.expiresAt), lt(v.expiresAt, cut)),
-          ),
-        ),
-      )
+      .where(verificationsDue)
       .returning({ user_id: v.userId }),
     db
       .update(q)
       .set({ studentNumber: sql`${CLEARED_NUMBER_PREFIX} || ${q.id}` })
-      .where(
-        and(
-          eq(q.status, 'approved'),
-          notLike(q.studentNumber, `${CLEARED_NUMBER_PREFIX}%`),
-          sql`COALESCE(${q.reviewedAt}, ${q.updatedAt}) < ${cut}`,
-          notExists(
-            db
-              .select({ x: sql`1` })
-              .from(v)
-              .where(and(eq(v.userId, q.userId), eq(v.regionCode, q.regionCode), eq(v.studentNumber, q.studentNumber))),
-          ),
-        ),
-      )
+      .where(numbersDue)
       .returning({ user_id: q.userId }),
   ]);
+  const verifications = results[outbox.length] as { user_id: string }[];
+  const numbers = results[outbox.length + 1] as { user_id: string }[];
   const rows = [...verifications, ...numbers];
   return {
     clearedVerifications: verifications.length,

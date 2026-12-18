@@ -10,7 +10,7 @@ import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
-import { publishEvent } from './events';
+import { eventIntent, publishEvent } from './events';
 
 export interface SchoolRecord {
   id: string;
@@ -360,15 +360,13 @@ export async function importSchools(env: Env, rawItems: unknown[], apply: boolea
       db.insert(schoolDomains).values({ domain, schoolId: s.id }),
     ),
   ]);
-  // Slices of 90 statements (D1 limits one batch); each is atomic, the whole import is not. The version was raised first, so
-  // whatever was written is already what "changed since N" returns: the products are told even when a later slice fails,
-  // and running the same import again finishes it (the writes are upserts).
-  try {
-    for (let i = 0; i < statements.length; i += 90) await runBatch(db, statements.slice(i, i + 90));
-    report.applied = true;
-  } finally {
-    await publishEvent(env, { type: 'school.changed', version });
-  }
+  // One transaction: the whole import is written or none of it, together with the outbox row of `school.changed`. The version was
+  // raised before (a failed import leaves a gap in the numbers, which "changed since N" does not mind, and no event).
+  const draft = { type: 'school.changed', version } as const;
+  const intent = eventIntent(env, draft);
+  await runBatch(db, [...statements, ...intent.statements]);
+  report.applied = true;
+  await publishEvent(env, draft, { intent });
   return report;
 }
 
