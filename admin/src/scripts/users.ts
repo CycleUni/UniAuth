@@ -1,5 +1,6 @@
 import { fmtTime, lang, onLangChange, t } from "../i18n/runtime";
 import { joinClauses, joinList } from "@web/i18n/format";
+import { httpsUrl } from "@web/lib/restriction-view";
 import { $, ask, badge, button, code, drawer, el, emptyNote, fact, reasonDialog, show, table, who } from "../lib/dom";
 import { ApiError, api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
@@ -206,9 +207,12 @@ function sanctionCard(x: Sanction, u: Record<string, string | number | null>): H
   if (x.kind !== "security_lock") fact(facts, t("sanctionPublic"), x.publicNote ?? t("sanctionNoNote"));
   // Staff only: the API sends it to users.read holders and never to the person, a product or the audit trail.
   fact(facts, t("sanctionInternal"), x.internalNote ?? t("sanctionNoNote"));
-  if (x.appealUrl) {
-    const a = el("a", x.appealUrl);
-    a.href = x.appealUrl;
+  // Written by staff: only an https link is made clickable (a javascript: or data: value is shown as plain text).
+  const appeal = httpsUrl(x.appealUrl);
+  if (x.appealUrl && !appeal) fact(facts, t("sanctionAppeal"), x.appealUrl);
+  if (appeal) {
+    const a = el("a", appeal);
+    a.href = appeal;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     fact(facts, t("sanctionAppeal"), a);

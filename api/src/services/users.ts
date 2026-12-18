@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { authSessions, createDb, firstRow, runBatch, userProducts, users } from '../db';
+import { authSessions, createDb, firstRow, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
@@ -142,6 +142,36 @@ export async function invalidateAllSessions(env: Env, userId: string): Promise<v
       .update(users)
       .set({ tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
       .where(eq(users.id, userId)),
+    db
+      .update(authSessions)
+      .set({ revokedAt: at })
+      .where(and(eq(authSessions.userId, userId), isNull(authSessions.revokedAt))),
+  ]);
+}
+
+/**
+ * The mailbox of an account that was never confirmed has just been proven by someone (a verification link, a reset link, or a
+ * provider / school that vouches for the address). Whatever was attached to the account before that moment was put there by
+ * whoever registered the address first, so it all goes in ONE batch: the password (replaced, or removed when `password` is null),
+ * every linked identity, every passkey and the passkey requirement, and every session. Nothing the pre-registrant planted survives.
+ */
+export async function claimUnverifiedAccount(env: Env, userId: string, password: { hash: string | null } | undefined): Promise<void> {
+  const at = Date.now();
+  const db = createDb(env.UNIAUTH_DB);
+  await runBatch(db, [
+    db
+      .update(users)
+      .set({
+        emailVerifiedAt: sql`COALESCE(${users.emailVerifiedAt}, ${at})`,
+        activatedAt: sql`COALESCE(${users.activatedAt}, ${at})`,
+        passkeyRequired: 0,
+        ...(password ? { passwordHash: password.hash } : {}),
+        tokenVersion: sql`${users.tokenVersion} + 1`,
+        updatedAt: at,
+      })
+      .where(eq(users.id, userId)),
+    db.delete(userIdentities).where(eq(userIdentities.userId, userId)),
+    db.delete(passkeys).where(eq(passkeys.userId, userId)),
     db
       .update(authSessions)
       .set({ revokedAt: at })

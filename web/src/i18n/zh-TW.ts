@@ -24,6 +24,7 @@ export const zhTW = {
   errInvalidCredentials: "Email 或密碼不正確。",
   errThrottled: "嘗試次數過多，請稍後再試。",
   errTurnstileFailed: "人機驗證未通過，請重試。",
+  errTurnstileNotReady: "人機驗證尚未載入或尚未完成。請稍候、確認它沒有被瀏覽器或擴充功能擋住，再試一次。",
   errAccountDisabled: "這個帳號已被停用。",
   errSecondFactorRequired: "這個帳號需要通行密鑰驗證，請改用密碼登入後依指示操作。",
   errAccountRestricted: "這個帳號目前無法登入。",

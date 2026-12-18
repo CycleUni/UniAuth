@@ -1,6 +1,8 @@
+import { count, gt } from 'drizzle-orm';
+import { createDb, mailSent } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
-import { MINUTE } from '../lib/time';
+import { DAY, HOUR, MINUTE, now } from '../lib/time';
 
 /**
  * The key an address is limited under. IPv4: the address. IPv6: its /64, because one subscriber is handed a whole /64 (or
@@ -42,8 +44,110 @@ export async function ipLimit(env: Env, ip: string | undefined): Promise<void> {
   if (!(await env.UNIAUTH_LOGIN_IP_LIMIT.limit({ key: ipKey(ip) })).success) throw new AppError('common.errThrottled');
 }
 
+/**
+ * Before the Turnstile call (an outbound request per attempt): a flood from one address stops here, without the external call.
+ * Much looser than `ipLimit` (campus NAT) and its own counter, so failed challenges do not eat the sign-in quota of everyone behind
+ * the same address.
+ */
+export async function preChallengeLimit(env: Env, ip: string | undefined): Promise<void> {
+  if (!ip) return;
+  if (!(await env.UNIAUTH_PRECHALLENGE_IP_LIMIT.limit({ key: ipKey(ip) })).success) throw new AppError('common.errThrottled');
+}
+
+/**
+ * How many failed-sign-in audit rows an address may write for accounts that do not exist (per minute): enough to see an attack,
+ * not enough to turn guesses at random addresses into database growth. Uses the 10-per-minute counter, a few KV-free calls.
+ */
+export async function auditFailureBudget(env: Env, ip: string | undefined): Promise<boolean> {
+  if (!ip) return true;
+  return (await env.UNIAUTH_LIMIT_10_PER_MIN.limit({ key: `loginfail-audit:${ipKey(ip)}` })).success;
+}
+
 export async function keyLimit(env: Env, key: string): Promise<void> {
   if (!(await env.UNIAUTH_LIMIT_10_PER_MIN.limit({ key })).success) throw new AppError('common.errThrottled');
+}
+
+/**
+ * The mailbox an address delivers to, for counting only (the stored address never changes): the `+tag` is dropped, and for Gmail the
+ * dots in the name are too (and googlemail.com is gmail.com), so `a.b+1@gmail.com` and `ab+2@gmail.com` share one cap with `ab@gmail.com`.
+ */
+export function canonicalMailbox(email: string): string {
+  const at = email.lastIndexOf('@');
+  if (at < 1) return email;
+  let local = email.slice(0, at);
+  let domain = email.slice(at + 1);
+  const plus = local.indexOf('+');
+  if (plus > 0) local = local.slice(0, plus);
+  if (domain === 'gmail.com' || domain === 'googlemail.com') {
+    domain = 'gmail.com';
+    local = local.replaceAll('.', '');
+  }
+  return `${local}@${domain}`;
+}
+
+/** Positive integer from an optional Worker var, else the default. */
+const setting = (raw: string | undefined, fallback: number): number => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+};
+
+/**
+ * Mails one client address may cause, whoever they are for: per hour and per day (IPv6: per /64). One KV key holds both windows
+ * (one read, one write per request). Config: MAIL_IP_PER_HOUR (default 10) and MAIL_IP_PER_DAY (default 50): a school's shared address
+ * registers a class at once, so these are far above one person's need but far below a mail bomber's.
+ */
+export async function mailIpCap(env: Env, ip: string | undefined): Promise<void> {
+  if (!ip) return;
+  const perHour = setting(env.MAIL_IP_PER_HOUR, 10);
+  const perDay = setting(env.MAIL_IP_PER_DAY, 50);
+  const key = `mailip:${ipKey(ip)}`;
+  const at = now();
+  let state = { h: 0, hUntil: at + HOUR, d: 0, dUntil: at + DAY };
+  try {
+    const raw = await env.UNIAUTH_KV.get(key);
+    if (raw) state = { ...state, ...(JSON.parse(raw) as typeof state) };
+  } catch {
+    /* an unreadable counter starts over */
+  }
+  if (state.hUntil <= at) state = { ...state, h: 0, hUntil: at + HOUR };
+  if (state.dUntil <= at) state = { ...state, d: 0, dUntil: at + DAY };
+  if (state.h >= perHour || state.d >= perDay) throw new AppError('common.errThrottled');
+  state.h += 1;
+  state.d += 1;
+  await env.UNIAUTH_KV.put(key, JSON.stringify(state), { expirationTtl: Math.max(60, Math.ceil((state.dUntil - at) / 1000)) });
+}
+
+/**
+ * The daily circuit breaker for mails sent because someone asked on the sign-up and forgot-password pages: when the platform has
+ * already sent MAIL_DAILY_CAP (default 5000) mails in the last 24 hours, both pages answer `common.errUnavailable` until it drops
+ * back. The count is read from `mail_sent` (every delivered mail is recorded there) and cached 60 s in KV, so the check costs one
+ * KV read per request and one small query a minute; no hot counter key. Same answer for every address: nothing is revealed.
+ */
+export async function mailBreaker(env: Env): Promise<void> {
+  const cap = setting(env.MAIL_DAILY_CAP, 5000);
+  const cacheKey = 'mailbreaker:24h';
+  const cached = await env.UNIAUTH_KV.get(cacheKey);
+  let sent = cached === null ? Number.NaN : Number(cached);
+  if (Number.isNaN(sent)) {
+    const row = await createDb(env.UNIAUTH_DB)
+      .select({ n: count() })
+      .from(mailSent)
+      .where(gt(mailSent.sentAt, now() - DAY));
+    sent = row[0]?.n ?? 0;
+    await env.UNIAUTH_KV.put(cacheKey, String(sent), { expirationTtl: 60 });
+  }
+  if (sent >= cap) throw new AppError('common.errUnavailable');
+}
+
+/**
+ * "You already have an account" notices: one per recipient per 24 hours, however often someone registers that address. True when this
+ * call may send it. The page's answer is the same either way (nothing is revealed); the owner's mailbox is not flooded.
+ */
+export async function mayNotifyExists(env: Env, email: string): Promise<boolean> {
+  const key = `notice-exists:${canonicalMailbox(email)}`;
+  if ((await env.UNIAUTH_KV.get(key)) !== null) return false;
+  await env.UNIAUTH_KV.put(key, '1', { expirationTtl: 24 * 3600 });
+  return true;
 }
 
 /**
@@ -53,7 +157,7 @@ export async function keyLimit(env: Env, key: string): Promise<void> {
  */
 export const MAILS_PER_HOUR = 6;
 export async function mailCap(env: Env, email: string): Promise<void> {
-  const key = `mailcap:${email}`;
+  const key = `mailcap:${canonicalMailbox(email)}`;
   const count = Number((await env.UNIAUTH_KV.get(key)) ?? '0');
   if (count >= MAILS_PER_HOUR) throw new AppError('common.errThrottled');
   await env.UNIAUTH_KV.put(key, String(count + 1), { expirationTtl: 3600 });

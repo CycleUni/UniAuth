@@ -4,10 +4,8 @@
 import { onLangChange, t } from "../i18n/runtime";
 import { busy } from "@web/lib/dom";
 import { $, el, show } from "./dom";
-import { ApiError, api, errorText } from "./api";
+import { ApiError, api, errorText, loginUrl } from "./api";
 import { can, type Me } from "./perm";
-
-const loginUrl = (): string => `/account/login?return=${encodeURIComponent(location.pathname)}`;
 
 function state(titleKey: string, textKey: string | undefined, actions: { key: string; href?: string; onClick?: () => void }[]): void {
   $("#boot-msg").hidden = true;
@@ -81,7 +79,6 @@ export async function enter(perm: string | null): Promise<Me | undefined> {
   try {
     profileOf = await profile();
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401) return void location.assign(loginUrl());
     if (e instanceof ApiError && e.code === "auth.errSecondFactorRequired") {
       state("stateSecondFactorTitle", "stateSecondFactorText", [{ key: "stateSignInPasskey", href: loginUrl() }]);
     } else if (e instanceof ApiError && e.status === 403) {

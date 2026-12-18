@@ -5,7 +5,7 @@ import { ApiError, api, config } from "../lib/api";
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { showError } from "../lib/restriction";
 import { goto } from "../lib/session";
-import { PRODUCT_NAMES, applyProduct } from "../lib/products";
+import { applyProduct, productName as nameOf } from "../lib/products";
 
 const msg = $("#msg");
 const q = new URLSearchParams(location.search);
@@ -21,7 +21,7 @@ const body = {
   ...(q.get("require") === "passkey" ? { require: "passkey" } : {}),
 };
 applyProduct(body.client_id);
-const productName = Object.hasOwn(PRODUCT_NAMES, body.client_id) ? PRODUCT_NAMES[body.client_id] : undefined;
+const productName = nameOf(body.client_id);
 if (productName) {
   // The title names who is asking ("UniCou wants to use your CycleUni account"); an unknown client keeps the plain "Continue".
   const title = $("#title");
@@ -74,7 +74,6 @@ $("#switch").addEventListener("click", (ev) =>
 // The documents are published on each product's About site (VitePress; Chinese at the root, English under en/). They are
 // read in a frame with ?embed, the way the apps embed them: the site hides its own navigation and posts link clicks
 // (`uc-link`) and the page title (`uc-title`) to the host, which opens links itself.
-const NAMES = PRODUCT_NAMES;
 let about: Record<string, string> = {};
 const pageUrl = (doc: string, page: string) => `${about[doc]}${document.documentElement.lang === "en" ? "en/" : ""}${page}`;
 const trusted = (origin: string) => Object.values(about).some((b) => new URL(b).origin === origin);
@@ -131,7 +130,7 @@ let passkeyTried = false;
 function askPasskey(): void {
   show(msg, "");
   void pause();
-  $("#passkey-intro").textContent = t("authorizePasskeyIntro", { product: PRODUCT_NAMES[body.client_id] ?? "CycleUni" });
+  $("#passkey-intro").textContent = t("authorizePasskeyIntro", { product: nameOf(body.client_id) ?? "CycleUni" });
   const go = $<HTMLButtonElement>("#passkey-go");
   $("#passkey-step").classList.remove("hidden");
   if (!passkeysSupported()) {
@@ -162,7 +161,7 @@ async function askConsent(documents: string[]): Promise<void> {
   void pause();
   const { terms, about: bases } = await config();
   about = bases;
-  $("#intro").textContent = t("consentIntro", { product: NAMES[body.client_id] ?? "CycleUni" });
+  $("#intro").textContent = t("consentIntro", { product: nameOf(body.client_id) ?? "CycleUni" });
   const box = $("#docs");
   box.replaceChildren();
   for (const d of documents) {
@@ -174,7 +173,7 @@ async function askConsent(documents: string[]): Promise<void> {
     check.type = "checkbox";
     check.dataset.doc = d;
     const text = document.createElement("span");
-    text.textContent = `${t("terms")} ${NAMES[d]}`;
+    text.textContent = `${t("terms")} ${nameOf(d) ?? d}`;
     label.append(check, text);
     row.append(label);
     const version = document.createElement("span");
@@ -192,7 +191,7 @@ async function askConsent(documents: string[]): Promise<void> {
       b.type = "button";
       b.className = "secondary small";
       b.textContent = t(key);
-      b.addEventListener("click", () => openReader(pageUrl(d, page), `${NAMES[d]} ${t(key)}`));
+      b.addEventListener("click", () => openReader(pageUrl(d, page), `${nameOf(d) ?? d} ${t(key)}`));
       links.append(b);
     }
     box.append(row);

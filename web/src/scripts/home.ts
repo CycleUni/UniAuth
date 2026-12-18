@@ -2,9 +2,8 @@ import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
 import { formatAgo, joinClauses, joinList } from "../i18n/format";
 import { $, busy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
-import { ApiError, api, errorText, publicConfig } from "../lib/api";
+import { ApiError, api, errorText, publicConfig, setSessionEndHandler } from "../lib/api";
 import { showError } from "../lib/restriction";
-import { sessionEnded } from "../lib/session-end";
 import { goto, setSignedInHint, signedInHint } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
@@ -99,6 +98,8 @@ function toSignIn(): void {
   setSignedInHint(false);
   goto(`/account/login?return=${encodeURIComponent("/account")}`);
 }
+// The page outlived its session: sign in again and come back here, instead of an error no retry can fix (api() does not settle then).
+setSessionEndHandler(toSignIn);
 /** Run an account change: the pressed button is busy meanwhile (no second submit), then the result shows and the page reloads its data. */
 const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"), trigger?: HTMLButtonElement | null) => {
   const run = async () => {
@@ -108,8 +109,6 @@ const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"
       show(msg, ok(), "ok");
       await load();
     } catch (e) {
-      // The page outlived its session: sign in again and come back here, instead of an error no retry can fix.
-      if (sessionEnded(e)) return toSignIn();
       if (isCancelled(e)) show(msg, t("passkeyCancelled"));
       else showError(msg, e);
     }

@@ -87,11 +87,13 @@ export async function seedUser(opts: {
   id?: string;
   active?: boolean;
   username?: string;
+  /** Default true: a seeded account has confirmed its address (sign-in is refused for an unconfirmed one). */
+  verified?: boolean;
 }): Promise<string> {
   const id = opts.id ?? crypto.randomUUID();
   await d1
     .prepare(
-      'INSERT INTO users (id, email, password_hash, username, display_name, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, 1)',
+      'INSERT INTO users (id, email, password_hash, username, display_name, is_active, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)',
     )
     .bind(
       id,
@@ -100,6 +102,7 @@ export async function seedUser(opts: {
       opts.username ?? null,
       opts.email.split('@')[0],
       opts.active === false ? 0 : 1,
+      opts.verified === false ? null : 1,
     )
     .run();
   return id;

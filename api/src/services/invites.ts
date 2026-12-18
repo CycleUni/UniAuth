@@ -128,6 +128,8 @@ export async function extendInvites(
 
 /** Audit rows are kept this long (the privacy text says so); mail ids only need to cover the queue's retries. */
 export const AUDIT_RETENTION = 365 * DAY;
+/** Failed sign-ins are the noisiest rows and only matter while an attack or a complaint is fresh: they go after 30 days, well inside the stated 365. */
+export const LOGIN_FAILED_RETENTION = 30 * DAY;
 
 /**
  * Housekeeping (daily cron), all set-based:
@@ -173,6 +175,7 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
     db.delete(auditEvents).where(lt(auditEvents.at, at - AUDIT_RETENTION)),
     db.delete(mailSent).where(lt(mailSent.sentAt, at - 7 * DAY)),
     db.delete(mergeRequests).where(and(ne(mergeRequests.status, 'pending'), lt(mergeRequests.updatedAt, at - 30 * DAY))),
+    db.delete(auditEvents).where(and(eq(auditEvents.action, 'auth.login_failed'), lt(auditEvents.at, at - LOGIN_FAILED_RETENTION))),
   ]);
   return { invites: writtenRows(results[10]) };
 }

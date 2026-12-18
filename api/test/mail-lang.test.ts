@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CATALOGS, pickMailLang, resolveMailLang, t } from '../src/mail/locales';
 import { MAIL_LANGS } from '../src/mail/types';
@@ -113,6 +114,7 @@ describe('language precedence on the senders', () => {
         },
       );
     await reg({});
+    await env.UNIAUTH_KV.delete('notice-exists:exists@example.com'); // one notice per recipient per day: start the next one afresh
     await reg({ locale: 'zh-TW' });
     expect(mail.map((m) => [m.type, m.lang])).toEqual([
       ['account_exists', 'zh-HK'],

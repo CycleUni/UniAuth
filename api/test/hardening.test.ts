@@ -67,9 +67,9 @@ describe('hardening from the review', () => {
 
   it('housekeeping removes stale unconfirmed registrations only, and old audit, mail and finished merge rows', async () => {
     const old = Date.now() - 20 * DAY;
-    const stale = await seedUser({ email: 'stale@example.com', password: 'pw-12345678' });
-    const used = await seedUser({ email: 'usedreg@example.com', password: 'pw-12345678' });
-    const fresh = await seedUser({ email: 'freshreg@example.com', password: 'pw-12345678' });
+    const stale = await seedUser({ email: 'stale@example.com', password: 'pw-12345678', verified: false });
+    const used = await seedUser({ email: 'usedreg@example.com', password: 'pw-12345678', verified: false });
+    const fresh = await seedUser({ email: 'freshreg@example.com', password: 'pw-12345678', verified: false });
     for (const id of [stale, used])
       await d1.prepare('UPDATE users SET created_at = ?, activated_at = NULL WHERE id = ?').bind(old, id).run();
     await d1.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(old, used).run();

@@ -370,6 +370,17 @@ describe('linking sign-in methods', () => {
     expect((await call('DELETE', '/me/identities/apple', undefined, a.cookie)).status).toBe(404);
   });
 
+  it('refuses to bind Google or a passkey to an account whose address was never confirmed (pre-registration takeover)', async () => {
+    const a = await account();
+    await d1.prepare('UPDATE users SET email_verified_at = NULL WHERE id = ?').bind(a.id).run();
+    const link = await send('POST', '/me/identities/google', { credential: await idp.mint(claims('pre-a')) }, a.cookie);
+    expect(link.status).toBe(403);
+    expect(await link.json()).toMatchObject({ error: { code: 'auth.errEmailUnverified' } });
+    const options = await call('POST', '/me/passkeys/register/options', undefined, a.cookie);
+    expect(options.status).toBe(403);
+    expect(await d1.prepare('SELECT COUNT(*) AS n FROM user_identities WHERE user_id = ?').bind(a.id).first()).toEqual({ n: 0 });
+  });
+
   it('reauthenticates with the linked Google account', async () => {
     const a = await account();
     await send('POST', '/me/identities/google', { credential: await idp.mint(claims('re-a')) }, a.cookie);

@@ -1,7 +1,19 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FAIL_LIMIT } from '../src/services/limits';
-import { books, captureMail, linkParams, login, post, registerRedirect, seedUser, stubTurnstile, pkce, REDIRECT } from './helpers';
+import {
+  books,
+  captureMail,
+  linkParams,
+  login,
+  post,
+  putPasskey,
+  registerRedirect,
+  seedUser,
+  stubTurnstile,
+  pkce,
+  REDIRECT,
+} from './helpers';
 import { d1 } from './pg';
 
 const signup = (over: Record<string, unknown> = {}) =>
@@ -49,9 +61,10 @@ describe('registration and e-mail confirmation', () => {
   });
 
   it('lets the mailbox owner take over an address someone else registered first', async () => {
-    await registerRedirect();
     await signup({ email: 'hijack@example.com', password: 'attacker-password' });
-    const attackerCookie = await login('hijack@example.com', 'attacker-password'); // unconfirmed accounts can sign in
+    // Nobody signs in to an account whose address was never confirmed (the right password gets a clear refusal, a wrong one the usual).
+    expect((await post('/auth/login', { email: 'hijack@example.com', password: 'attacker-password', turnstile: 'ok' })).status).toBe(403);
+    expect((await post('/auth/login', { email: 'hijack@example.com', password: 'wrong-password', turnstile: 'ok' })).status).toBe(401);
     await signup({ email: 'hijack@example.com', password: 'owner-password-1' });
     expect(mail).toHaveLength(2);
     const [first, second] = [linkParams(mail[0]), linkParams(mail[1])];
@@ -61,17 +74,64 @@ describe('registration and e-mail confirmation', () => {
 
     expect((await post('/auth/login', { email: 'hijack@example.com', password: 'attacker-password', turnstile: 'ok' })).status).toBe(401);
     expect((await login('hijack@example.com', 'owner-password-1')).length).toBeGreaterThan(0);
-    const { challenge } = await pkce();
-    const body = { client_id: 'unibooks', redirect_uri: REDIRECT, state: 's', code_challenge: challenge, code_challenge_method: 'S256' };
-    expect((await post('/authorize', body, attackerCookie)).status).toBe(401);
     const row = await d1.prepare('SELECT payload FROM one_time_tokens WHERE id = ?').bind(second.id).first<{ payload: string | null }>();
     expect(row?.payload).toBeNull();
+  });
+
+  /** What a pre-registrant could have planted before the owner showed up (rows written directly: the code paths that made them are closed now). */
+  async function plant(email: string): Promise<string> {
+    const id = (await userByEmail(email))?.id as string;
+    await d1
+      .prepare(
+        "INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('google', ?, ?, 'attacker@gmail.com', 1, 1)",
+      )
+      .bind(`g-${id}`, id)
+      .run();
+    await putPasskey(id);
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+    return id;
+  }
+  const planted = async (id: string) => ({
+    identities: (await d1.prepare('SELECT COUNT(*) AS n FROM user_identities WHERE user_id = ?').bind(id).first<{ n: number }>())?.n,
+    passkeys: (await d1.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').bind(id).first<{ n: number }>())?.n,
+    required: (await d1.prepare('SELECT passkey_required AS n FROM users WHERE id = ?').bind(id).first<{ n: number }>())?.n,
+  });
+
+  it('first confirmation removes the identities, passkeys and passkey requirement planted before it', async () => {
+    await signup({ email: 'pre1@example.com', password: 'attacker-password' });
+    const id = await plant('pre1@example.com');
+    expect(await planted(id)).toEqual({ identities: 1, passkeys: 1, required: 1 });
+    expect((await post('/auth/email/verify', linkParams(mail[0]))).status).toBe(204);
+    expect(await planted(id)).toEqual({ identities: 0, passkeys: 0, required: 0 });
+  });
+
+  it('a password reset on an unconfirmed account does the same (the reset proves the mailbox)', async () => {
+    await signup({ email: 'pre2@example.com', password: 'attacker-password' });
+    const id = await plant('pre2@example.com');
+    expect((await post('/auth/password/forgot', { email: 'pre2@example.com', turnstile: 'ok' })).status).toBe(202);
+    const reset = linkParams(mail[mail.length - 1]);
+    expect((await post('/auth/password/reset', { ...reset, password: 'owner-password-2' })).status).toBe(204);
+    expect(await planted(id)).toEqual({ identities: 0, passkeys: 0, required: 0 });
+    expect((await login('pre2@example.com', 'owner-password-2')).length).toBeGreaterThan(0);
+  });
+
+  it('keeps identities and passkeys when an already confirmed account resets its password', async () => {
+    const id = await seedUser({ email: 'conf@example.com', password: 'old-password-1' });
+    await d1
+      .prepare(
+        "INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('google', 'g-conf', ?, 'conf@example.com', 1, 1)",
+      )
+      .bind(id)
+      .run();
+    await putPasskey(id);
+    expect((await post('/auth/password/forgot', { email: 'conf@example.com', turnstile: 'ok' })).status).toBe(202);
+    expect((await post('/auth/password/reset', { ...linkParams(mail[mail.length - 1]), password: 'new-password-2' })).status).toBe(204);
+    expect(await planted(id)).toMatchObject({ identities: 1, passkeys: 1 });
   });
 
   it('keeps the password when the one who registered also confirms', async () => {
     await signup({ email: 'solo@example.com', password: 'only-password-1' });
     expect((await post('/auth/email/verify', linkParams(mail[0]))).status).toBe(204);
-    expect((await userByEmail('solo@example.com'))?.token_version).toBe(0);
     expect((await login('solo@example.com', 'only-password-1')).length).toBeGreaterThan(0);
   });
 

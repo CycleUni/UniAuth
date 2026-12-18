@@ -51,6 +51,25 @@ describe('administration', () => {
     expect((await call('GET', '/admin/users/nope', undefined, cookie)).status).toBe(404);
   });
 
+  it('records who looked at an account, and a search stores no query text', async () => {
+    const id = await seedUser({ email: 'looked-at@example.com', password: 'right-password' });
+    const count = async (action: string, target?: string) =>
+      (
+        await d1
+          .prepare(`SELECT COUNT(*) AS n FROM audit_events WHERE action = ? ${target ? 'AND target_id = ?' : ''}`)
+          .bind(...(target ? [action, target] : [action]))
+          .first<{ n: number }>()
+      )?.n;
+    await call('GET', '/admin/users?q=looked-at@exa', undefined, cookie);
+    await call('GET', `/admin/users/${id}`, undefined, cookie);
+    expect(await count('admin.users_searched')).toBeGreaterThanOrEqual(1);
+    expect(await count('admin.user_viewed', id)).toBe(1);
+    const rows = await d1
+      .prepare("SELECT detail_json FROM audit_events WHERE action = 'admin.users_searched'")
+      .all<{ detail_json: string }>();
+    expect(JSON.stringify(rows.results)).not.toContain('looked-at');
+  });
+
   it('locks an account: sessions end, products are told, it cannot sign in, and unlocking restores it', async () => {
     const id = await seedUser({ email: 'lockme@example.com', password: 'right-password' });
     await d1

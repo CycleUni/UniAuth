@@ -55,6 +55,12 @@
     // Shown as "Questions? <address>" in the mail footer when set (empty = no line). CycleUni's own mailbox; UniBooks and UniCou have
     // their own (support@unibooks.app, support@unicou.app), shown on the hosted restriction page (docs/04, docs/12 §7).
     "MAIL_SUPPORT": "support@cycleuni.com",
+    // Mail abuse limits (services/limits.ts): mails one client address may cause per hour / per day through sign-up and
+    // forgot-password (a school's shared address registers a class at once: keep these well above one classroom), and the daily
+    // platform-wide breaker that pauses both pages. Remove a line to get the default shown.
+    "MAIL_IP_PER_HOUR": "10",
+    "MAIL_IP_PER_DAY": "50",
+    "MAIL_DAILY_CAP": "5000",
   },
   // Postgres on Neon through Hyperdrive (docs/04-deployment.md §2). The config MUST be created with query caching off
   // (`wrangler hyperdrive create uniauth --connection-string=... --caching-disabled true`): Hyperdrive otherwise answers repeated
@@ -94,6 +100,8 @@
   "ratelimits": [
     // Sign-in family per client address, sized for a campus NAT on the first day of term (same figure as UniCou LOGIN_IP_LIMIT).
     { "name": "UNIAUTH_LOGIN_IP_LIMIT", "namespace_id": "3006", "simple": { "limit": 6000, "period": 60 } },
+    // Counted before the Turnstile call, so a flood from one address never reaches the external check; far above any real NAT.
+    { "name": "UNIAUTH_PRECHALLENGE_IP_LIMIT", "namespace_id": "3007", "simple": { "limit": 12000, "period": 60 } },
     { "name": "UNIAUTH_API_READ_LIMIT", "namespace_id": "3001", "simple": { "limit": 1500, "period": 60 } },
     { "name": "UNIAUTH_API_WRITE_LIMIT", "namespace_id": "3002", "simple": { "limit": 300, "period": 60 } },
     { "name": "UNIAUTH_LIMIT_10_PER_MIN", "namespace_id": "3003", "simple": { "limit": 10, "period": 60 } },

@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { createDb, firstRow, platformSettings, users } from '../db';
 import type { Env } from '../env';
@@ -9,10 +9,9 @@ import { normalizeEmail } from '../lib/validate';
 import { resolveMailLang } from '../mail/locales';
 import type { MailLang, MailMessage } from '../mail/types';
 import { audit } from './audit';
-import { ipLimit, keyLimit, mailCap } from './limits';
-import { clearFailures } from './limits';
+import { clearFailures, ipLimit, keyLimit, mailBreaker, mailCap, mailIpCap, mayNotifyExists, preChallengeLimit } from './limits';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { createUser, findById, findLiveByEmail, invalidateAllSessions } from './users';
+import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, invalidateAllSessions } from './users';
 
 /** Password policy: length only (no composition rules), within what PBKDF2 and the DB comfortably take. */
 export const passwordSchema = z.string().min(8).max(128);
@@ -38,6 +37,7 @@ export interface RegisterInput {
  */
 export async function register(env: Env, input: RegisterInput): Promise<void> {
   const email = normalizeEmail(input.email);
+  await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   if (
     (
@@ -51,8 +51,10 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     throw new AppError('common.errUnavailable');
   }
   await ipLimit(env, input.ip);
+  await mailIpCap(env, input.ip);
   await keyLimit(env, `register:${email}`);
   await mailCap(env, email);
+  await mailBreaker(env);
 
   const hint = { locale: input.locale, acceptLanguage: input.acceptLanguage };
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
@@ -61,7 +63,8 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   // A new account stores the language the request asked for; an existing one keeps its own unless the request names one.
   const lang: MailLang = resolveMailLang(hint, existing?.locale);
   if (existing?.email_verified_at) {
-    await send(env, { type: 'account_exists', to: email, name: existing.display_name, lang });
+    // One notice per recipient per 24 hours: registering the same address again and again cannot fill its owner's mailbox.
+    if (await mayNotifyExists(env, email)) await send(env, { type: 'account_exists', to: email, name: existing.display_name, lang });
     return;
   }
   let user = existing;
@@ -96,16 +99,17 @@ export async function verifyEmail(env: Env, input: { id: string; token: string }
   const user = await findById(env, spent.userId);
   if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
   const chosen = spent.payload.passwordHash;
+  if (user.email_verified_at === null) {
+    // First confirmation: the person who holds the mailbox takes the account over cleanly (see claimUnverifiedAccount).
+    await claimUnverifiedAccount(env, user.id, { hash: chosen ?? user.password_hash });
+    await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
+    return;
+  }
   const replaced = chosen !== undefined && chosen !== user.password_hash;
   const at = Date.now();
   await createDb(env.UNIAUTH_DB)
     .update(users)
-    .set({
-      emailVerifiedAt: sql`COALESCE(${users.emailVerifiedAt}, ${at})`,
-      activatedAt: sql`COALESCE(${users.activatedAt}, ${at})`,
-      ...(replaced ? { passwordHash: chosen } : {}),
-      updatedAt: at,
-    })
+    .set({ ...(replaced ? { passwordHash: chosen } : {}), updatedAt: at })
     .where(eq(users.id, user.id));
   if (replaced) await invalidateAllSessions(env, user.id);
   await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
@@ -123,10 +127,13 @@ export async function requestPasswordReset(
   },
 ): Promise<void> {
   const email = normalizeEmail(input.email);
+  await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   await ipLimit(env, input.ip);
+  await mailIpCap(env, input.ip);
   await keyLimit(env, `forgot:${email}`);
   await mailCap(env, email);
+  await mailBreaker(env);
 
   const user = await findLiveByEmail(env, email);
   if (!user || user.is_active !== 1) return;
@@ -150,16 +157,13 @@ export async function resetPassword(env: Env, input: { id: string; token: string
   if (!spent) throw new AppError('auth.errTokenInvalid');
   const user = await findById(env, spent.userId);
   if (!user || user.deleted_at !== null || user.is_active !== 1) throw new AppError('auth.errTokenInvalid');
-  const at = Date.now();
-  await createDb(env.UNIAUTH_DB)
-    .update(users)
-    .set({
-      passwordHash: await hashPassword(input.password),
-      emailVerifiedAt: sql`COALESCE(${users.emailVerifiedAt}, ${at})`,
-      updatedAt: at,
-    })
-    .where(eq(users.id, user.id));
-  await invalidateAllSessions(env, user.id);
+  const hash = await hashPassword(input.password);
+  if (user.email_verified_at === null) {
+    await claimUnverifiedAccount(env, user.id, { hash });
+  } else {
+    await createDb(env.UNIAUTH_DB).update(users).set({ passwordHash: hash, updatedAt: Date.now() }).where(eq(users.id, user.id));
+    await invalidateAllSessions(env, user.id);
+  }
   await clearFailures(env, user.email); // they just proved the mailbox: a lockout from forgetting the old password ends here
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_reset' });
 }

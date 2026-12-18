@@ -71,8 +71,22 @@ export const adminRoutes = new Hono<AppEnv>()
   .use('/admin/*', requireStaff, adminLimit)
   // Who am I and what may I do: the admin app draws only what is allowed (the server checks every route again).
   .get('/admin/me', anyStaff, async (c) => c.json(await adminMe(c.env, c.get('session').userId, c.get('staff'))))
-  .get('/admin/users', need('users.read'), async (c) => c.json({ users: await searchUsers(c.env, c.req.query('q') ?? '') }))
-  .get('/admin/users/:id', need('users.read'), async (c) => c.json(await getUserDetail(c.env, c.req.param('id'))))
+  // Reading personal data is recorded too (who looked, at whom). A search stores no query text (it is usually an address), only how many matched.
+  .get('/admin/users', need('users.read'), async (c) => {
+    const found = await searchUsers(c.env, c.req.query('q') ?? '');
+    await audit(c.env, {
+      actorId: c.get('session').userId,
+      actorKind: 'admin',
+      action: 'admin.users_searched',
+      detail: { matches: found.length },
+    });
+    return c.json({ users: found });
+  })
+  .get('/admin/users/:id', need('users.read'), async (c) => {
+    const detail = await getUserDetail(c.env, c.req.param('id'));
+    await audit(c.env, { actorId: c.get('session').userId, actorKind: 'admin', action: 'admin.user_viewed', targetId: c.req.param('id') });
+    return c.json(detail);
+  })
   .post('/admin/users/:id/lock', need('users.lock'), async (c) => {
     await onlyAdminsMayTouchStaff(c);
     const { reason } = parse(reasonBody(200), await c.req.json());

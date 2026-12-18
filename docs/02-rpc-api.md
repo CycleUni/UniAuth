@@ -440,6 +440,8 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | 範圍 | 規則 | 備註 |
 | --- | --- | --- |
 | 登入類：RPC `signInWithPassword`／`signInWithIdToken`／`rebind`／`register`／`requestPasswordReset`，HTTP `/auth/login｜google｜apple｜rebind｜register｜password/forgot`、`/auth/passkey/*`、`/auth/second-factor/verify`、`/sso/start｜callback` | per IP **6000/min**（校園 NAT，承襲 UniCou `LOGIN_IP_LIMIT`）；IPv6 以 **/64** 為單位計（`ipKey`，IPv4-mapped 位址視為其 IPv4）| RPC 的 IP 由產品以 `clientIp` 傳入（信任 binding 的呼叫者）；沒傳就不限 |
+| 寄信類（註冊、忘記密碼；RPC 與 HTTP 同） | **送 Turnstile 前**先過 `UNIAUTH_PRECHALLENGE_IP_LIMIT`（12000/分，不與登入額度共用）；每 IP（IPv6 /64）**每小時 `MAIL_IP_PER_HOUR`（預設 10）、每日 `MAIL_IP_PER_DAY`（預設 50）**封，不論寄給誰；每位址每小時 6 封，位址以 `canonicalMailbox` 計（去掉 `+tag`；Gmail 另去掉點、`googlemail.com` 視為 `gmail.com`；存的位址不變）；全平台 24 小時內已寄 `MAIL_DAILY_CAP`（預設 5000，讀 `mail_sent`、KV 快取 60 秒）封時，註冊與忘記密碼都回 503 `common.errUnavailable`；「已有帳號」通知每收件人 24 小時一封 | 三個數字是 wrangler vars（`api/wrangler.jsonc`）；校園共用 IP 一個班級同時註冊要留餘裕，調整前先看 `mailip` 被擋的比例 |
+| 登入失敗 | 不存在的位址：KV 失敗計數照舊（鎖定行為與存在的帳號不可區分），但 `auth.login_failed` 稽核列每 IP 每分鐘最多 10 筆；存在的帳號每次都記。`auth.login_failed` 保留 30 天（其他稽核仍 365 天）。`/auth/*` 請求本文上限 16 KB（413） | |
 | 密碼登入、註冊、忘記密碼 | per email **10/min**（各自獨立計數）| 另需 Turnstile（缺 token 即失敗）|
 | 密碼登入失敗 | **5 次／15 分鐘**鎖該 email 的密碼登入（KV 計數，競爭時可能多幾次）| 只有通過 Turnstile 的請求才會計入 |
 | 換綁（`rebind`）、申請改 Email（`POST /me/email`）| per user／帳號 **10/min** | |
@@ -497,7 +499,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 - **本機**：沒有 Mailjet 金鑰時，`wrangler dev` 把信件（含連結）印在主控台；正式環境只警告。
 - **信件種類**：連結類（`verifyEmail` 24 小時、`passwordReset` 1 小時、`emailChange` 1 小時，端點 `POST /me/email`＋`POST /auth/email/change` 已完成）、`account_exists`（註冊或改 Email 時地址已有帳號的通知），以及通知類（`emailChangeRequested`、`emailChanged`、`passwordChanged`、新增 passkey 通知）。
 - **註冊與確認**：確認連結帶著註冊時選的密碼雜湊，點擊時才套用；同一地址只有最新一封連結有效。因此先用別人的地址註冊（並能登入）的人，會在真正的信箱主人確認時失去密碼與 session。
-- **防列舉**：註冊與忘記密碼對任何地址都回 202 `{status:'pending'}`；已確認的地址收到 `account_exists` 通知，未確認的重寄確認信（不改密碼），不存在的地址不寄信。
+- **防列舉**：註冊與忘記密碼對任何地址都回 202 `{status:'pending'}`；已確認的地址收到 `account_exists` 通知，未確認的重寄確認信（不改密碼；未確認的帳號不能登入：密碼正確也回 `auth.errEmailUnverified`，也不能綁 Google／passkey），不存在的地址不寄信。
 
 ### 信件的版型
 
@@ -525,7 +527,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | 條款（產品畫面內同意）| `getTerms`、`acceptConsents` | `GET /config`、`/me/consents` |
 | 寄信 Queue、Mailjet、DLQ | — | — |
 
-安全處理：預先註冊攻擊（未確認的同 Email 帳號在被 Google／Apple 連結時先清除密碼並撤銷 session）；沒有確認 Email 的帳號不會被自動連結到別人的身分；`passkey_required=1` 的帳號在 passkey 流程完成前一律拒絕登入（產品 RPC 回 `auth.errSecondFactorRequired`，網頁登入頁回 `secondFactor` challenge）。
+安全處理：預先註冊攻擊（未確認的同 Email 帳號不能登入、不能綁第三方身分或 passkey；第一次確認信箱時——確認連結、重設密碼、Google／Apple／學校 SSO 擔保——在同一個 batch 清掉密碼、所有第三方身分、passkey、`passkey_required` 並撤銷 session）；沒有確認 Email 的帳號不會被自動連結到別人的身分；`passkey_required=1` 的帳號在 passkey 流程完成前一律拒絕登入（產品 RPC 回 `auth.errSecondFactorRequired`，網頁登入頁回 `secondFactor` challenge）。
 
 | 學校主檔（匯入沿用 SchoolList 格式、依 email 網域比對學校、地區與城市）| `listSchools`（`since` 增量）、`getSchool`、`matchSchoolByEmail`、`listRegions`、`listCities` | `GET /admin/schools`、`POST /admin/schools/import`（preview／apply，僅平台管理員）|
 

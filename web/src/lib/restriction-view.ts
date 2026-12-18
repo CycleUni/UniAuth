@@ -16,7 +16,8 @@ export interface RestrictionView {
 
 type Say = (key: string, vars?: Record<string, string | number>) => string;
 
-const httpsUrl = (v: unknown): string | null => {
+/** The URL when it is a well-formed https URL, else null: the only kind a staff-written link may be rendered or followed as. */
+export const httpsUrl = (v: unknown): string | null => {
   if (typeof v !== "string") return null;
   try {
     return new URL(v).protocol === "https:" ? v : null;

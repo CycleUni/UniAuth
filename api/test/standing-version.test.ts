@@ -209,7 +209,6 @@ describe('write-site inventory', () => {
     expect(found).toEqual({
       'services/accounts.ts': 2,
       'services/consents.ts': 1,
-      'services/idsignin.ts': 1,
       'services/invites.ts': 9, // the stale-account cleanup deletes the user's sanctions with the user: no standing to mirror; invite dates are not standing
       'services/merge.ts': 12, // + the sanction carry-over (insert on the survivor, switch it off); the final standing_version bump covers both
       'services/passkeys.ts': 6,
@@ -218,9 +217,9 @@ describe('write-site inventory', () => {
       'services/school-review.ts': 8,
       'services/school-verification.ts': 5, // declareSchool and the e-mail verification share one user_schools upsert
       'services/signin.ts': 3,
-      'services/sso.ts': 2,
+      'services/sso.ts': 1,
       'services/staff.ts': 7,
-      'services/users.ts': 2,
+      'services/users.ts': 4, // + claimUnverifiedAccount: the users update and the passkeys delete (the triggers bump the version)
     });
   });
 });
