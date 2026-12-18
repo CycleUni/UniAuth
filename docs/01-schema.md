@@ -329,7 +329,7 @@ CREATE TABLE platform_settings (
 );
 ```
 
-- 稽核 `detail_json` **不放密碼、token、完整 IP**；`ip_hash` 以每日輪替的鹽雜湊。
+- 稽核 `detail_json` **不放密碼、token、完整 IP**；`ip_hash` 以每週輪替的鹽雜湊（docs/13）。
 - 登入成功／失敗的活躍度另寫 Analytics Engine（`uniauth_activity`），不進資料庫。
 
 ## 6. 實作位置建議
