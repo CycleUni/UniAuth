@@ -4,6 +4,7 @@ import { $, busy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
 import { ApiError, api, errorText, publicConfig } from "../lib/api";
 import { showError } from "../lib/restriction";
+import { sessionEnded } from "../lib/session-end";
 import { goto, setSignedInHint, signedInHint } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
@@ -94,6 +95,10 @@ async function withReauth<T>(fn: () => Promise<T>): Promise<T | void> {
     return fn();
   }
 }
+function toSignIn(): void {
+  setSignedInHint(false);
+  goto(`/account/login?return=${encodeURIComponent("/account")}`);
+}
 /** Run an account change: the pressed button is busy meanwhile (no second submit), then the result shows and the page reloads its data. */
 const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"), trigger?: HTMLButtonElement | null) => {
   const run = async () => {
@@ -103,6 +108,8 @@ const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"
       show(msg, ok(), "ok");
       await load();
     } catch (e) {
+      // The page outlived its session: sign in again and come back here, instead of an error no retry can fix.
+      if (sessionEnded(e)) return toSignIn();
       if (isCancelled(e)) show(msg, t("passkeyCancelled"));
       else showError(msg, e);
     }
@@ -216,8 +223,7 @@ async function load(): Promise<void> {
     if (!(e instanceof ApiError) || e.status !== 401) reveal();
     if (e instanceof ApiError && e.status !== 401) return show(msg, `${errorText(e)} (${e.status})`, "error");
     if (!(e instanceof ApiError)) return show(msg, String(e), "error");
-    setSignedInHint(false);
-    return goto(`/account/login?return=${encodeURIComponent("/account")}`);
+    return toSignIn();
   }
   $<HTMLInputElement>("#given").value = me.givenName ?? "";
   $<HTMLInputElement>("#family").value = me.familyName ?? "";
