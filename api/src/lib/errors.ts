@@ -19,6 +19,8 @@ export const ERROR_CODES = {
   'auth.errInvalidCredentials': 401,
   'auth.errSessionExpired': 401,
   'auth.errRecentSignInRequired': 401,
+  /** The staff console's own, shorter session lifetime ran out (absolute or idle); signing in again starts a new one. */
+  'auth.errStaffSessionExpired': 401,
   'auth.errAccountDisabled': 403,
   /** A ban or suspension (or security lock) is in force; `extra` carries { kind, reasonCode, publicNote, expiresAt, appealUrl }. */
   'auth.errAccountRestricted': 403,

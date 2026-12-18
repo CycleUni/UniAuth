@@ -290,6 +290,10 @@ export const adminZhTW = {
   clientOff: "停用",
   clientRedirectsTitle: "移除 redirect URI",
   staffRevokeTitle: "撤銷員工角色",
+  stepUpTitle: "請再次確認身分",
+  stepUpText: "這項操作較敏感，請再確認一次。你在這一頁填的內容不會遺失。",
+  stepUpPasskey: "用通行密鑰確認",
+  stepUpPassword: "密碼",
 } as const;
 
 export type AdminKey = keyof typeof adminZhTW;

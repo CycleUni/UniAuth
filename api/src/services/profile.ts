@@ -20,6 +20,7 @@ import {
 } from '../db';
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
+import { staffPasskeyEnforced } from '../lib/environment';
 import { AppError } from '../lib/errors';
 import { DAY, MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
@@ -364,13 +365,43 @@ async function verifyOwnPassword(env: Env, user: UserRow, password: string | und
 export async function reauthenticate(
   env: Env,
   session: AuthSession,
-  proof: { type: 'password'; password: string } | { type: Provider; credential: string; nonce?: string | undefined },
+  proof: OwnerProof,
   audiences: Record<Provider, readonly string[]>,
 ): Promise<void> {
   const user = await requireLiveUser(env, session.userId);
   await proveOwner(env, user, proof, audiences);
-  await createDb(env.UNIAUTH_DB).update(authSessions).set({ authTime: now() }).where(eq(authSessions.sidHash, session.sidHash));
+  await markRecent(env, session);
 }
+
+/**
+ * The staff console's step-up (`POST /admin/reauth`): a passkey of the person's own, or (outside production, where staff passkeys are
+ * not enforced) the same proofs as `reauthenticate`. In production a password or a provider token alone does not refresh a staff
+ * session: the passkey is what makes staff powers count (docs/08 A1), so it is what confirms a sensitive step too.
+ */
+export async function stepUpStaff(
+  env: Env,
+  session: AuthSession,
+  proof: OwnerProof | { type: 'passkey'; challengeId: string; response: AuthenticationResponseJSON },
+  audiences: Record<Provider, readonly string[]>,
+): Promise<void> {
+  const user = await requireLiveUser(env, session.userId);
+  if (proof.type === 'passkey') {
+    await loginWithPasskey(env, proof, {}, user.id);
+  } else {
+    if (staffPasskeyEnforced(env)) throw new AppError('auth.errSecondFactorRequired');
+    await proveOwner(env, user, proof, audiences);
+  }
+  await markRecent(env, session);
+  await audit(env, {
+    actorId: user.id,
+    actorKind: 'admin',
+    action: 'admin.step_up',
+    detail: { method: proof.type === 'password' ? 'pwd' : proof.type },
+  });
+}
+
+const markRecent = (env: Env, session: AuthSession) =>
+  createDb(env.UNIAUTH_DB).update(authSessions).set({ authTime: now() }).where(eq(authSessions.sidHash, session.sidHash));
 
 type OwnerProof = { type: 'password'; password: string } | { type: Provider; credential: string; nonce?: string | undefined };
 

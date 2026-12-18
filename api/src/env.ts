@@ -34,6 +34,14 @@ export interface Env {
   MAIL_IP_PER_DAY?: string;
   /** Circuit breaker: sign-up and forgot-password answer 503 while the platform sent this many mails in the last 24 hours (default 5000). */
   MAIL_DAILY_CAP?: string;
+  /**
+   * Staff console limits (middleware/admin.ts). A staff session may be used on /admin/* for this many hours after sign-in (default 8)
+   * and this many minutes since it was last used (default 60); a sensitive route (clients, SSO secrets, role grants, student-ID photos)
+   * wants a sign-in or step-up no older than STAFF_STEPUP_MINUTES (default 15). Account (non-staff) sessions keep 30 days / 7 days idle.
+   */
+  STAFF_SESSION_HOURS?: string;
+  STAFF_IDLE_MINUTES?: string;
+  STAFF_STEPUP_MINUTES?: string;
   /** '1' = Mailjet validates but delivers nothing. */
   MAILJET_SANDBOX?: string;
 

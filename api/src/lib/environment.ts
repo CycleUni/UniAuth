@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { HOUR, MINUTE } from './time';
 
 /**
  * Whether the staff passkey rules apply (docs/08 A1, D.2): staff without a passkey are dormant, /admin needs a passkey in the session,
@@ -7,4 +8,18 @@ import type { Env } from '../env';
  */
 export function staffPasskeyEnforced(env: Pick<Env, 'ENVIRONMENT'>): boolean {
   return env.ENVIRONMENT === 'production';
+}
+
+const positive = (raw: string | undefined, fallback: number): number => {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+/** How long a staff member's session may be used on /admin/* (absolute and idle) and how fresh a sign-in a sensitive route wants, in ms. */
+export function staffLimits(env: Pick<Env, 'STAFF_SESSION_HOURS' | 'STAFF_IDLE_MINUTES' | 'STAFF_STEPUP_MINUTES'>) {
+  return {
+    ttl: positive(env.STAFF_SESSION_HOURS, 8) * HOUR,
+    idle: positive(env.STAFF_IDLE_MINUTES, 60) * MINUTE,
+    stepUp: positive(env.STAFF_STEPUP_MINUTES, 15) * MINUTE,
+  };
 }

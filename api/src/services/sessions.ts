@@ -25,6 +25,9 @@ export interface AuthSession {
   authTime: number;
   amr: Amr[];
   school?: SchoolClaims;
+  /** When the session row was made, and when it was last used before this request (read from the row; unset for a hand-built session). */
+  createdAt?: number;
+  lastSeenAt?: number;
 }
 
 type SessionMeta = { ip?: string | undefined; userAgent?: string | undefined; school?: SchoolClaims | undefined };
@@ -71,6 +74,7 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
     .select({
       user_id: s.userId,
       auth_time: s.authTime,
+      created_at: s.createdAt,
       amr: s.amr,
       last_seen_at: s.lastSeenAt,
       school_id: s.schoolId,
@@ -94,6 +98,8 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
     userId: row.user_id,
     sidHash: await sha256Hex(sid),
     authTime: row.auth_time,
+    createdAt: row.created_at,
+    lastSeenAt: row.last_seen_at,
     amr: JSON.parse(row.amr) as Amr[],
     ...(row.school_id ? { school: { schoolId: row.school_id, affiliation: row.affiliation ?? undefined } } : {}),
   };

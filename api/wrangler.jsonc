@@ -60,6 +60,11 @@
     // default) MAIL_DAILY_CAP, a platform-wide daily breaker that pauses both pages. Remove a line to get the default shown.
     "MAIL_IP_PER_HOUR": "10",
     "MAIL_IP_PER_DAY": "50",
+    // Staff console (middleware/admin.ts): hours a staff session may be used on /admin after sign-in, minutes it may sit unused, and how
+    // recent a sign-in the sensitive routes (clients, SSO, role grants, student-ID photos) want. Remove a line to get the default shown.
+    "STAFF_SESSION_HOURS": "8",
+    "STAFF_IDLE_MINUTES": "60",
+    "STAFF_STEPUP_MINUTES": "15",
   },
   // Postgres on Neon through Hyperdrive (docs/04-deployment.md §2). The config MUST be created with query caching off
   // (`wrangler hyperdrive create uniauth --connection-string=... --caching-disabled true`): Hyperdrive otherwise answers repeated
