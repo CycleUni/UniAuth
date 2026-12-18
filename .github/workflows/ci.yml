@@ -1,6 +1,8 @@
 # UniAuth CI: checks only. Deploys are Workers Builds (Git-connected), see README.
 #   api   lint, typecheck, format, tests (a real Postgres), audit, workflow lint
-#   site  web + admin: typecheck and tests (the full build runs in Workers Builds)
+#   repo  scripts/: docs check (no reference to a migration that does not exist) and the node tests of the build scripts
+#   site  web + admin: typecheck and tests; the FULL build (brand sync, build, merge:admin, verify:assets) when the logo submodule
+#         can be fetched (see the secret below), otherwise it runs in Workers Builds only
 # Not run here: `npm run check:contract` compares UniAuth with the UniCou / UniBooks checkouts next to it; run it locally.
 name: ci
 
@@ -52,8 +54,22 @@ jobs:
         with:
           args: -color
 
-  # The full build (brand sync, build, asset verification) needs the logo submodule, a private repository this job's token cannot read;
-  # Workers Builds runs that build on every push. Here: types and tests.
+  repo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - run: node scripts/check-docs.mjs
+      - run: node --test scripts/
+
+  # The full build (brand sync, build, merge:admin, asset verification) needs the logo submodule (vendor/cycleuni-logo), a PRIVATE
+  # repository that this job's GITHUB_TOKEN cannot read. To run it here, the repository owner adds a secret CYCLEUNI_LOGO_TOKEN:
+  # a read-only credential for CycleUni/CycleUni-logo only (a fine-grained personal access token with "Contents: read" on that one
+  # repository; a deploy key would also work but needs ssh and a changed submodule URL). Without the secret the full-build steps
+  # are skipped and Workers Builds (which has its own access) still builds on every push. Here: types and tests.
   site:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -72,3 +88,16 @@ jobs:
       - run: npm --prefix web test
       - run: npm --prefix admin run typecheck
       - run: npm --prefix admin test
+      - name: Logo submodule (needs the CYCLEUNI_LOGO_TOKEN secret, see above)
+        id: logo
+        env:
+          LOGO_TOKEN: ${{ secrets.CYCLEUNI_LOGO_TOKEN }}
+        run: |
+          if [ -z "$LOGO_TOKEN" ]; then echo "fetched=false" >> "$GITHUB_OUTPUT"; echo "no CYCLEUNI_LOGO_TOKEN: full build skipped"; exit 0; fi
+          git config --global url."https://x-access-token:${LOGO_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule update --init vendor/cycleuni-logo
+          git config --global --unset url."https://x-access-token:${LOGO_TOKEN}@github.com/".insteadOf
+          echo "fetched=true" >> "$GITHUB_OUTPUT"
+      - name: Full build (sync brand, web, admin, merge:admin, verify:assets)
+        if: steps.logo.outputs.fetched == 'true'
+        run: npm run build

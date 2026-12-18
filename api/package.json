@@ -6,7 +6,7 @@
   "scripts": {
     "predev": "node -e \"const f=require('fs');f.existsSync('.dev.vars')||f.copyFileSync('.dev.vars.example','.dev.vars')\" && node --env-file=.dev.vars scripts/migrate.mjs",
     "dev": "wrangler dev",
-    "deploy": "npm run migrate:remote && wrangler deploy",
+    "deploy": "node scripts/check-web-built.mjs && npm run migrate:remote && wrangler deploy",
     "migrate": "node scripts/migrate.mjs",
     "test:scripts": "node --test scripts/",
     "migrate:remote": "node --env-file=.dev.vars.neon scripts/migrate.mjs",
