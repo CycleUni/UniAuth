@@ -148,7 +148,11 @@ export const adminRoutes = new Hono<AppEnv>()
   })
   .get('/admin/clients', need('clients.read'), async (c) => c.json({ clients: await listClients(c.env) }))
   .patch('/admin/clients/:id', need('clients.write'), recent, async (c) =>
-    c.json({ client: await patchClient(c.env, c.get('session').userId, c.req.param('id'), parse(clientPatch, await c.req.json())) }),
+    c.json({
+      client: await patchClient(c.env, c.get('session').userId, c.req.param('id'), parse(clientPatch, await c.req.json()), {
+        platformAdmin: c.get('staff').grants.some((g) => g.role === 'platform_admin'),
+      }),
+    }),
   )
   .get('/admin/audit', need('audit.read'), async (c) => {
     const q = c.req.query();

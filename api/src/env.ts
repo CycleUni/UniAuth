@@ -42,6 +42,8 @@ export interface Env {
   STAFF_SESSION_HOURS?: string;
   STAFF_IDLE_MINUTES?: string;
   STAFF_STEPUP_MINUTES?: string;
+  /** Custom URL schemes a client's redirect URIs may use (an app's own scheme), `unicou=com.cycleuni.app;unibooks=...`; default none. */
+  CLIENT_APP_SCHEMES?: string;
   /** '1' = Mailjet validates but delivers nothing. */
   MAILJET_SANDBOX?: string;
 

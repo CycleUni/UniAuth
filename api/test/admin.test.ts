@@ -100,14 +100,18 @@ describe('administration', () => {
     const ok = await call(
       'PATCH',
       '/admin/clients/unibooks',
-      { redirectUris: ['https://unibooks.app/auth/callback', 'http://localhost:5173/cb'], googleAudiences: ['gid'], isActive: true },
+      {
+        redirectUris: ['https://unibooks.app/auth/callback', 'http://localhost:5173/cb'],
+        googleAudiences: ['gid.apps.googleusercontent.com'],
+        isActive: true,
+      },
       cookie,
     );
     expect(await ok.json()).toMatchObject({
       client: {
         id: 'unibooks',
         redirectUris: ['https://unibooks.app/auth/callback', 'http://localhost:5173/cb'],
-        googleAudiences: ['gid'],
+        googleAudiences: ['gid.apps.googleusercontent.com'],
       },
     });
     for (const bad of ['http://evil.test/cb', 'javascript:alert(1)', 'https://x.test/cb#frag', 'not a url']) {

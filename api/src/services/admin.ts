@@ -152,10 +152,63 @@ export { lockUser, unlockUser } from './sanctions';
 
 // ── clients ──
 
-/** https, http on localhost, or an app's own scheme (Universal Link fallbacks, `com.cycleuni.app:/sso`): never a script or data scheme. */
+/**
+ * What a client's lists may hold (docs/16-hardening.md §3). `redirect_uris` decide where a sign-in code is sent, `allowed_origins`
+ * feed WebAuthn related origins and the origins a product may ask passkeys from, `google_audiences` / `apple_audiences` decide which ID
+ * tokens count as proof of an address. So each is checked as an allow-list, never as "not obviously bad":
+ *  - https only; plain http only for localhost, 127.0.0.1 and [::1], and not in production;
+ *  - no wildcard, no credentials in the URL, no fragment, no backslash;
+ *  - origins are exactly an origin (scheme, host, port: no path, no query);
+ *  - an app's own scheme (`com.cycleuni.app:/sso`) only when it is listed for this client in CLIENT_APP_SCHEMES, or already stored
+ *    on it (so other entries can still be edited);
+ *  - audiences have the shape of the provider's own identifiers.
+ */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const GOOGLE_AUDIENCE = /^[A-Za-z0-9._-]{1,150}\.apps\.googleusercontent\.com$/;
+const APPLE_AUDIENCE = /^[A-Za-z0-9][A-Za-z0-9.-]{2,198}$/;
+const SCHEME = /^[a-z][a-z0-9+.-]*:$/;
+
+/** `CLIENT_APP_SCHEMES` = `unicou=com.cycleuni.app;unibooks=com.cycleuni.books` (several schemes per client separated by `,`). */
+function appSchemesOf(env: Env, clientId: string): string[] {
+  const out: string[] = [];
+  for (const part of (env.CLIENT_APP_SCHEMES ?? '').split(';')) {
+    const [id, list] = part.split('=');
+    if (id?.trim() === clientId) out.push(...(list ?? '').split(',').map((x) => `${x.trim().toLowerCase()}:`));
+  }
+  return out;
+}
+
+function parsed(u: string): URL | null {
+  if (
+    u.includes('*') ||
+    u.includes('\\') ||
+    u.includes('#') ||
+    /\s/.test(u) ||
+    Array.from({ length: u.length }, (_, i) => u.charCodeAt(i)).some((c) => c < 0x20)
+  )
+    return null;
+  try {
+    const x = new URL(u);
+    return x.username || x.password ? null : x;
+  } catch {
+    return null;
+  }
+}
+
+function webUrlOk(env: Env, x: URL): boolean {
+  if (x.protocol === 'https:') return true;
+  return x.protocol === 'http:' && env.ENVIRONMENT !== 'production' && LOCAL_HOSTS.has(x.hostname);
+}
+
+function redirectUriOk(env: Env, clientId: string, u: string, stored: readonly string[]): boolean {
+  const x = parsed(u);
+  if (!x) return false;
+  if (x.protocol === 'https:' || x.protocol === 'http:') return webUrlOk(env, x);
+  if (!SCHEME.test(x.protocol) || NOT_APP_SCHEMES.has(x.protocol)) return false;
+  return stored.includes(u) || appSchemesOf(env, clientId).includes(x.protocol);
+}
+
 const NOT_APP_SCHEMES = new Set([
-  'http:',
-  'https:',
   'ws:',
   'wss:',
   'javascript:',
@@ -165,30 +218,27 @@ const NOT_APP_SCHEMES = new Set([
   'about:',
   'vbscript:',
   'ftp:',
+  'chrome:',
+  'view-source:',
 ]);
-const redirect = z
-  .string()
-  .max(500)
-  .refine((u) => {
-    try {
-      const x = new URL(u);
-      if (x.protocol === 'https:') return true;
-      if (x.protocol === 'http:') return ['localhost', '127.0.0.1'].includes(x.hostname);
-      return !NOT_APP_SCHEMES.has(x.protocol);
-    } catch {
-      return false;
-    }
-  }, 'redirect')
-  .refine((u) => !u.includes('#'), 'fragment');
+
+function originOk(env: Env, u: string): boolean {
+  const x = parsed(u);
+  return x !== null && webUrlOk(env, x) && x.origin === u;
+}
+
 export const clientPatch = z
   .object({
-    redirectUris: z.array(redirect).max(20),
-    allowedOrigins: z.array(z.url().max(200)).max(20),
+    redirectUris: z.array(z.string().max(500)).max(20),
+    allowedOrigins: z.array(z.string().max(200)).max(20),
     googleAudiences: z.array(z.string().min(1).max(200)).max(10),
     appleAudiences: z.array(z.string().min(1).max(200)).max(10),
     isActive: z.boolean(),
   })
   .partial();
+
+/** The fields only a platform administrator may change: they decide which origins and which identity-provider apps the platform trusts. */
+const PLATFORM_ONLY = ['allowedOrigins', 'googleAudiences', 'appleAudiences'] as const;
 
 type ClientRow = typeof clients.$inferSelect;
 const toClient = (r: ClientRow) => ({
@@ -206,24 +256,53 @@ export async function listClients(env: Env) {
   return (await createDb(env.UNIAUTH_DB).select().from(clients).orderBy(clients.id)).map(toClient);
 }
 
-export async function patchClient(env: Env, adminId: string, id: string, patch: z.infer<typeof clientPatch>) {
+export async function patchClient(
+  env: Env,
+  adminId: string,
+  id: string,
+  patch: z.infer<typeof clientPatch>,
+  actor: { platformAdmin: boolean },
+) {
   const db = createDb(env.UNIAUTH_DB);
   const row = await db.select().from(clients).where(eq(clients.id, id)).then(firstRow);
   if (!row) throw new AppError('common.errNotFound');
+  const before = {
+    redirectUris: JSON.parse(row.redirectUris) as string[],
+    allowedOrigins: JSON.parse(row.allowedOrigins) as string[],
+    googleAudiences: JSON.parse(row.googleAudiences) as string[],
+    appleAudiences: JSON.parse(row.appleAudiences) as string[],
+    isActive: row.isActive === 1,
+  };
+  const after = { ...before, ...patch };
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  // Only what changes is checked: an entry that was stored before these rules stays editable around.
+  const added = (field: 'redirectUris' | 'allowedOrigins' | 'googleAudiences' | 'appleAudiences') =>
+    after[field].filter((v) => !before[field].includes(v));
+  const invalid: Record<string, string> = {};
+  if (added('redirectUris').some((u) => !redirectUriOk(env, id, u, before.redirectUris))) invalid.redirectUris = 'invalid';
+  if (added('allowedOrigins').some((u) => !originOk(env, u))) invalid.allowedOrigins = 'invalid';
+  if (added('googleAudiences').some((u) => !GOOGLE_AUDIENCE.test(u))) invalid.googleAudiences = 'invalid';
+  if (added('appleAudiences').some((u) => !APPLE_AUDIENCE.test(u))) invalid.appleAudiences = 'invalid';
+  if (Object.keys(invalid).length > 0) throw new AppError('common.errValidation', invalid);
+  const changed = (Object.keys(after) as (keyof typeof after)[]).filter((k) => !same(before[k], after[k]));
+  if (!actor.platformAdmin && changed.some((k) => (PLATFORM_ONLY as readonly string[]).includes(k)))
+    throw new AppError('common.errForbidden');
   const next = {
-    redirectUris: JSON.stringify(patch.redirectUris ?? JSON.parse(row.redirectUris)),
-    allowedOrigins: JSON.stringify(patch.allowedOrigins ?? JSON.parse(row.allowedOrigins)),
-    googleAudiences: JSON.stringify(patch.googleAudiences ?? JSON.parse(row.googleAudiences)),
-    appleAudiences: JSON.stringify(patch.appleAudiences ?? JSON.parse(row.appleAudiences)),
-    isActive: patch.isActive === undefined ? row.isActive : patch.isActive ? 1 : 0,
+    redirectUris: JSON.stringify(after.redirectUris),
+    allowedOrigins: JSON.stringify(after.allowedOrigins),
+    googleAudiences: JSON.stringify(after.googleAudiences),
+    appleAudiences: JSON.stringify(after.appleAudiences),
+    isActive: after.isActive ? 1 : 0,
   };
   const updated = await db.update(clients).set(next).where(eq(clients.id, id)).returning().then(firstRow);
+  // The values themselves, before and after (none of them is a secret): "who put which origin or audience where" must be answerable later.
+  const changes = Object.fromEntries(changed.map((k) => [k, { before: before[k], after: after[k] }]));
   await audit(env, {
     actorId: adminId,
     actorKind: 'admin',
     action: 'admin.client_updated',
     targetId: id,
-    detail: { fields: Object.keys(patch) },
+    detail: { fields: changed, changes },
   });
   if (!updated) throw new AppError('common.errNotFound');
   return toClient(updated);

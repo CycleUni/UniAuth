@@ -18,6 +18,9 @@ interface Client {
 
 const me = await begin("clients.read");
 const canWrite = can(me, "clients.write");
+// Origins and audiences are trust anchors (WebAuthn related origins, which ID tokens count): the server lets only a platform administrator change them.
+const isPlatform = me.roles.some((r) => r.role === "platform_admin");
+const PLATFORM_ONLY = new Set(["allowedOrigins", "googleAudiences", "appleAudiences"]);
 const msg = $("#msg");
 const panel = drawer();
 let clients: Client[] = [];
@@ -71,7 +74,7 @@ function renderDrawer(): void {
     ta.id = id;
     ta.rows = 4;
     ta.spellcheck = false;
-    ta.readOnly = !canWrite;
+    ta.readOnly = !canWrite || (PLATFORM_ONLY.has(name[0]) && !isPlatform);
     ta.value = c[name[0]].join("\n");
     field.append(label, ta, el("p", t(name[2]), "hint"));
     return field;
