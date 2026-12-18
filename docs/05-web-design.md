@@ -401,6 +401,15 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 **為什麼之後換產品風格不必動這些頁**：(1) 沒有任何元素使用產品色或產品字型；(2) 產品只透過「一個 20px 標誌＋一行字」出現，標誌來自 `public/account/brand/{unibooks,unicou}*.svg`，換標誌只換檔案、新增產品只在 `products.ts` 加一筆；(3) 頁面的「個性」只由 `tokens.css` 決定，且由 CycleUni 品牌套件定義，與產品無關。要整體換皮：改 `tokens.css` 的值（與字型檔），其餘樣式檔不必動。
 
+**帳號信件也是這套樣式**（`api/src/mail/render.ts`）：信件不能載入樣式表，所以把 `tokens.css` 的值抄成 `LIGHT`／`DARK` 兩張表，改 token 時要一起改。
+
+- 版面：紙色底（`--paper`）上方放 CycleUni 字標，下面一張白卡（`--surface`、1px `--line` 細線、4px 圓角、沒有陰影），卡片標題是信件主旨去掉「CycleUni — ／CycleUni：」，頁尾在卡片外，字級 12px、`--muted`。
+- 按鈕：主要按鈕是墨藍底、米白字（同 `button`）；次要按鈕是白底、`--line-strong` 邊（同 `button.secondary`）。都是「有底色的表格格子＋填滿的連結」，Outlook、Gmail、Apple Mail 都撐得住。
+- 通知的對象（通行密鑰名稱、遮罩後的 Email、審核理由）放在 `--sunken` 灰底框。
+- 字標：信件不顯示 SVG，所以用 PNG（`web/public/account/brand/mail/cycleuni-wordmark-{light,dark}.png`，寬 120、高 32，三倍解析度）。用 CycleUni-logo repo 的 `cycleuni-wordmark-transparent-{light,dark}.svg` 裁到 `viewBox="29 25 262 70"`，分別鋪在淺色與深色的紙色上產生；logo 改版時要重產。圖片被擋時顯示粗體的「CycleUni」替代文字。
+- 深色模式：每個格子都寫死淺色的顏色（Gmail 照原樣顯示淺色）。支援 `prefers-color-scheme` 的信箱（Apple Mail、iOS Mail、Outlook for Mac）與 Outlook.com（`[data-ogsc]`）換成 `DARK` 的值並換深色字標；會自己反轉顏色的信箱也還讀得到，因為字標 PNG 有自己的底色。
+- 純文字版不變。
+
 **實作對照**：`Layout.astro`（頁首字標＋「帳號」＋語言選單、略過連結、`<main class="narrow|wide column">`、頁尾）、`Card.astro`（產品標誌＋情境行＋標題）、`admin/src/layouts/Layout.astro`（字標＋ADMIN 標籤＋導覽列）、`scripts/sync-brand.mjs`（複製並裁切字標的 `viewBox`）、`web/public/_headers` 與 `admin/public/_headers`（`font-src 'self'` 早就存在且不需要放寬；沒有 `data:` 字型）。不變：網址、元素 id、`data-t` key、API 呼叫、CSP 的 script／style 規則。`verify-dist.mjs` 與 `admin/test/dist.test.ts` 持續檢查 CSP 無 `unsafe-inline`、沒有行內 script／style。
 
 ## 16. 實測

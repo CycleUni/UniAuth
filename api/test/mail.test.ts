@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildMail } from '../src/mail/render';
+import { buildMail, headline } from '../src/mail/render';
 import { handleMailQueue, MailjetRejected, MailNotConfigured, processMailMessage } from '../src/mail/queue';
 import type { MailMessage } from '../src/mail/types';
 import { d1 } from './pg';
@@ -61,8 +61,8 @@ describe('mail layout', () => {
   it('puts the main action in a bulletproof button, repeats the full URL, and keeps the text part link-based', () => {
     const url = 'https://cycleuni.com/account/verify-email?id=1&token=abc';
     const m = buildMail(link, site);
-    expect(m?.html).toContain('bgcolor="#1E5C46"');
-    expect(m?.html).toContain(`<a href="${url.replace('&', '&amp;')}" style="display:inline-block;padding:12px 24px`);
+    expect(m?.html).toContain('bgcolor="#1c2140"'); // the pages' primary button: navy ground
+    expect(m?.html).toContain(`<a class="btn" href="${url.replace('&', '&amp;')}" style="display:inline-block;padding:11px 24px`);
     expect(m?.html).toContain('If the button does not work, copy this link');
     expect(m?.html).toContain(`>${url.replace('&', '&amp;')}</a></p>`);
     expect(m?.text).toBe(
@@ -79,7 +79,8 @@ describe('mail layout', () => {
 
   it('gives security notices an outline reset button and account_exists a primary sign-in button', () => {
     const notice = html({ type: 'security_notice', kind: 'passwordChanged', to: 'a@example.com', name: '', lang: 'en' });
-    expect(notice).toContain('border:2px solid #1E5C46');
+    expect(notice).toContain('class="btn2"');
+    expect(notice).toContain('border:1px solid #868ca3'); // the pages' secondary button edge
     expect(notice).toContain('Reset password</a>');
     const exists = html({ type: 'account_exists', to: 'a@example.com', name: '', lang: 'zh-HK' });
     expect(exists).toContain('登入</a>');
@@ -122,7 +123,8 @@ describe('mail layout', () => {
       { type: 'passkey_added', to: '"><img src=x>@example.com', name: '', lang: 'en', passkeyName: '<b>key</b>' },
       { ...site, MAIL_SUPPORT: '<i>us</i>' },
     );
-    expect(m?.html).not.toContain('<img');
+    expect(m?.html).not.toContain('<img src=x');
+    expect(m?.html.match(/<img /g)).toHaveLength(2); // only the two wordmarks
     expect(m?.html).not.toContain('<b>key');
     expect(m?.html).not.toContain('<i>us');
     expect(m?.html).toContain('&lt;b&gt;key&lt;/b&gt;');
@@ -132,8 +134,46 @@ describe('mail layout', () => {
     const m = html(link);
     expect(m).toContain('display:none');
     expect(m).toContain('Confirm your email address to finish creating your account.');
-    expect(m).toContain('light only');
+    expect(m).toContain('<meta name="color-scheme" content="light dark">');
+    expect(m).toContain('@media (prefers-color-scheme: dark)');
     expect(m.match(/<td /g)?.length).toBe(m.match(/<td [^>]*bgcolor=/g)?.length);
+  });
+});
+
+describe('mail look (the hosted pages style)', () => {
+  const html = (m: MailMessage) => buildMail(m, site)?.html ?? '';
+
+  it('shows the CycleUni wordmark from the site, light and dark, with the brand name as alt text', () => {
+    const m = html(link);
+    expect(m).toContain('src="https://cycleuni.com/account/brand/mail/cycleuni-wordmark-light.png" width="120" height="32" alt="CycleUni"');
+    expect(m).toContain('src="https://cycleuni.com/account/brand/mail/cycleuni-wordmark-dark.png"');
+    expect(m).toContain('<!--[if !mso]><!--><img class="logo-dark"');
+  });
+
+  it('titles the card with the subject without the brand prefix', () => {
+    expect(headline('CycleUni — confirm your email address')).toBe('Confirm your email address');
+    expect(headline('CycleUni：重設密碼')).toBe('重設密碼');
+    expect(html(link)).toContain('>Confirm your email address</h1>');
+  });
+
+  it('puts the value a notice is about in its own panel, and keeps it in the text part', () => {
+    const m = buildMail({ type: 'passkey_added', to: 'a@example.com', name: '', lang: 'en', passkeyName: 'iPhone 16' }, site);
+    expect(m?.html).toContain('class="sunken"');
+    expect(m?.html).toMatch(/class="sunken"[^>]*>iPhone 16<\/td>/);
+    expect(m?.text).toContain('\niPhone 16\n');
+    const rejected = buildMail(
+      { type: 'school_notice', kind: 'studentIdRejected', to: 'a@example.com', name: '', lang: 'en', schoolName: 'NTU', reason: 'Blurry' },
+      site,
+    );
+    expect(rejected?.html).toMatch(/class="sunken"[^>]*>Reason: Blurry<\/td>/);
+    expect(rejected?.text).toContain('Reason: Blurry');
+  });
+
+  it('has dark-theme rules for clients that honour prefers-color-scheme and for Outlook.com', () => {
+    const m = html(link);
+    expect(m).toContain('.card{background-color:#171a33!important');
+    expect(m).toContain('[data-ogsc] .card{background-color:#171a33!important');
+    expect(m).toContain('.logo-light{display:none!important}');
   });
 });
 
