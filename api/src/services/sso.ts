@@ -17,6 +17,7 @@ import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
+import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
 import type { SchoolClaims } from './sessions';
 import { claimUnverifiedAccount, findById, findLiveByEmail, type UserRow } from './users';
@@ -352,6 +353,8 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
             .where(and(eq(i.userId, existing.id), eq(i.provider, 'sso')))
             .then(firstRow);
     if (other) throw new AppError('auth.errIdentityTaken');
+    // A matching address never opens an account that asks for a passkey: sign in with it first. Nothing is linked here.
+    if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
     // The school vouches for the mailbox: whatever the pre-registrant attached (password, identities, passkeys) goes.
     if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null });
     await link(env, existing.id, p);
@@ -361,7 +364,9 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
       action: 'identity.link',
       detail: { provider: 'sso', schoolId: p.school.schoolId },
     });
-    return { user: (await findById(env, existing.id)) as UserRow, created: false };
+    const linked = (await findById(env, existing.id)) as UserRow;
+    await notifyIdentityLinked(env, linked, `School sign-in (${p.school.schoolId})`);
+    return { user: linked, created: false };
   }
   const id = uuidv7();
   await db.insert(users).values({

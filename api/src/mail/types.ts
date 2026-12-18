@@ -32,11 +32,11 @@ export type MailMessage =
   | {
       /** A change to the way in (new sign-in email asked for or made, password changed): the old mailbox hears of it. */
       type: 'security_notice';
-      kind: 'emailChangeRequested' | 'emailChanged' | 'passwordChanged';
+      kind: 'emailChangeRequested' | 'emailChanged' | 'passwordChanged' | 'identityLinked';
       to: string;
       name: string;
       lang: MailLang;
-      /** The address involved (masked), for the two email changes. */
+      /** The address involved (masked) for the two email changes; the provider ("Google", "Apple", the school) for `identityLinked`. */
       detail?: string;
     }
   | {

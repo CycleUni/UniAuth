@@ -29,6 +29,7 @@ import { resolveMailLang, type LangHint } from '../mail/locales';
 import { MAIL_LANGS } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
 import { audit } from './audit';
+import { notifyIdentityLinked } from './notices';
 import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
@@ -254,6 +255,7 @@ export async function linkProvider(
     lastUsedAt: now(),
   });
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider } });
+  await notifyIdentityLinked(env, user, provider === 'google' ? 'Google' : 'Apple');
   return identitiesOf(env, user.id);
 }
 

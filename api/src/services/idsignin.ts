@@ -11,6 +11,7 @@ import type { MailLang } from '../mail/types';
 import { audit } from './audit';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { completeSignIn } from './signin';
+import { notifyIdentityLinked } from './notices';
 import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, type UserRow } from './users';
 
 export type Provider = 'google' | 'apple';
@@ -171,10 +172,19 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
         methods: await methodsOf(env, existing),
       });
     }
+    // An e-mail match alone never opens an account that asks for a passkey: the second factor comes first (the person signs in with
+    // it, then links the provider from the account page). Nothing is linked here.
+    if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
     if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null });
     await linkIdentity(env, existing.id, input.provider, v);
     const user = (await findById(env, existing.id)) as UserRow;
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider: input.provider } });
+    await notifyIdentityLinked(
+      env,
+      user,
+      input.provider === 'google' ? 'Google' : 'Apple',
+      input.locale ? { locale: input.locale } : undefined,
+    );
     await completeSignIn(env, user, input.provider, {
       ip: input.ip,
       clientId: input.clientId,
