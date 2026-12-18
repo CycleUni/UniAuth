@@ -151,7 +151,7 @@ export const authSessions = pgTable(
     schoolId: text('school_id'),
     affiliation: text('affiliation'),
   },
-  (t) => [index('ix_auth_sessions_user').on(t.userId)],
+  (t) => [index('ix_auth_sessions_user').on(t.userId), index('ix_auth_sessions_expires').on(t.expiresAt)],
 );
 
 export const regions = pgTable('regions', {
@@ -246,10 +246,14 @@ export const auditEvents = pgTable(
   (t) => [index('ix_audit_at').on(t.at), index('ix_audit_target').on(t.targetId, t.at), index('ix_audit_actor').on(t.actorId, t.at)],
 );
 
-export const mailSent = pgTable('mail_sent', {
-  messageId: text('message_id').primaryKey(),
-  sentAt: ms('sent_at').notNull(),
-});
+export const mailSent = pgTable(
+  'mail_sent',
+  {
+    messageId: text('message_id').primaryKey(),
+    sentAt: ms('sent_at').notNull(),
+  },
+  (t) => [index('ix_mail_sent_at').on(t.sentAt)],
+);
 
 export const platformSettings = pgTable('platform_settings', {
   key: text('key').primaryKey(),
@@ -317,7 +321,7 @@ export const oneTimeTokens = pgTable(
     consumedAt: ms('consumed_at'),
     createdAt: ms('created_at').notNull(),
   },
-  (t) => [index('ix_ott_user_purpose').on(t.userId, t.purpose), unique().on(t.tokenHash)],
+  (t) => [index('ix_ott_user_purpose').on(t.userId, t.purpose), index('ix_ott_expires').on(t.expiresAt), unique().on(t.tokenHash)],
 );
 
 export const userSchools = pgTable(
