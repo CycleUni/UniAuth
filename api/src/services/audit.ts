@@ -14,11 +14,15 @@ export interface AuditInput {
   detail?: Record<string, unknown>;
 }
 
-/** Daily-rotating keyed hash: enough to correlate one day's events, not to recover an address. */
+/**
+ * Keyed hash whose salt changes every week: enough to correlate one address's events within an incident (a week), not to follow a person
+ * across weeks and not to recover the address. Weeks count from the epoch (a Thursday), so the boundary falls on a Thursday 00:00 UTC.
+ * (It was daily; the privacy text in docs/13 says "a week".)
+ */
 export async function ipHash(env: Env, ip: string | undefined): Promise<string | null> {
   if (!ip) return null;
-  const day = Math.floor(now() / 86_400_000);
-  return (await sha256Hex(`${env.SECRET_KEY}:${day}:${ip}`)).slice(0, 32);
+  const week = Math.floor(now() / (7 * 86_400_000));
+  return (await sha256Hex(`${env.SECRET_KEY}:w${week}:${ip}`)).slice(0, 32);
 }
 
 /**

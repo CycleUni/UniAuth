@@ -10,6 +10,8 @@ export const ERROR_CODES = {
   'common.errValidation': 400,
   'common.errForbidden': 403,
   'common.errForbiddenOrigin': 403,
+  /** A cookie-authenticated write whose body is not application/json (middleware/origin.ts). */
+  'common.errUnsupportedMediaType': 415,
   'common.errUnauthorized': 401,
   'common.errThrottled': 429,
   'common.errConflict': 409,

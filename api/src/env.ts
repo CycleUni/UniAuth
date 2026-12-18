@@ -50,6 +50,8 @@ export interface Env {
   STAFF_STEPUP_MINUTES?: string;
   /** Custom URL schemes a client's redirect URIs may use (an app's own scheme), `unicou=com.cycleuni.app;unibooks=...`; default none. */
   CLIENT_APP_SCHEMES?: string;
+  /** '0' turns the edge cache of the public GETs off (lib/edgeCache.ts). */
+  EDGE_CACHE?: string;
   /** '1' = Mailjet validates but delivers nothing. */
   MAILJET_SANDBOX?: string;
 

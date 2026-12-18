@@ -11,6 +11,7 @@ import { parse } from '../lib/validate';
 import { ipApiLimit } from '../middleware/limit';
 import { ipLimit } from '../services/limits';
 import { COOKIE_NAME, SESSION_TTL, createSession } from '../services/sessions';
+import { edgeCached } from '../lib/edgeCache';
 import { finishSchoolSignIn, listSsoSchools, startSchoolSignIn } from '../services/sso';
 
 /** Binds a sign-in to the browser that started it; sent back on the provider's top-level redirect (SameSite=Lax). */
@@ -27,10 +28,7 @@ const callbackQuery = z.object({
 const toLogin = (error: string) => `/account/login?sso_error=${encodeURIComponent(error)}`;
 
 export const ssoRoutes = new Hono<AppEnv>()
-  .get('/sso/schools', ipApiLimit, async (c) => {
-    c.header('Cache-Control', 'public, max-age=60');
-    return c.json({ schools: await listSsoSchools(c.env) });
-  })
+  .get('/sso/schools', ipApiLimit, (c) => edgeCached(c, 'sso/schools', async () => c.json({ schools: await listSsoSchools(c.env) })))
   .get('/sso/start', async (c) => {
     try {
       await ipLimit(c.env, c.req.header('CF-Connecting-IP'));

@@ -17,6 +17,7 @@ import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
+import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
 import type { SchoolClaims } from './sessions';
@@ -176,12 +177,14 @@ export async function putSso(env: Env, schoolId: string, input: z.infer<typeof s
     action: 'admin.school_sso_updated',
     detail: { schoolId, enabled: input.enabled },
   });
+  await edgePurge(env, PURGE_SSO);
   return (await getSso(env, schoolId)) as SsoConfig;
 }
 
 export async function deleteSso(env: Env, schoolId: string, adminId: string): Promise<void> {
   await createDb(env.UNIAUTH_DB).delete(schoolSso).where(eq(schoolSso.schoolId, schoolId));
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.school_sso_deleted', detail: { schoolId } });
+  await edgePurge(env, PURGE_SSO);
 }
 
 // ── start / callback ──

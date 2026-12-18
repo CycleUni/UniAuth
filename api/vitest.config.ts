@@ -21,6 +21,8 @@ export default defineConfig({
           // wrangler.jsonc carries the production ids; tests start with every provider off.
           GOOGLE_CLIENT_IDS: '',
           // The suite's Google tokens carry no nonce (they play the native app flow); test/oidc-nonce.test.ts turns the exemption off.
+          // Reads after a database write are never stale in the suite (test/edge-cache.test.ts turns the cache on).
+          EDGE_CACHE: '0',
           GOOGLE_NATIVE_CLIENT_IDS: 'gid.apps.googleusercontent.com',
           APPLE_CLIENT_IDS: '',
           APPLE_SERVICES_ID: '',

@@ -22,6 +22,7 @@ import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
 import { currentVersion, DOCUMENTS } from './consents';
+import { edgePurge, PURGE_CONFIG } from '../lib/edgeCache';
 import { eventIntent, publishEvent } from './events';
 
 const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
@@ -446,4 +447,5 @@ export async function publishTerms(env: Env, adminId: string, name: string, inpu
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.terms_published', detail: { document, version: input.version } });
   // publishedAt is the order products compare: a late older event must not bring an older version back (docs/11 §4).
   await publishEvent(env, draft, { intent });
+  await edgePurge(env, PURGE_CONFIG); // /config carries the terms versions
 }

@@ -10,6 +10,7 @@ import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
+import { edgePurge, PURGE_SSO, schoolPaths } from '../lib/edgeCache';
 import { eventIntent, publishEvent } from './events';
 
 export interface SchoolRecord {
@@ -367,6 +368,8 @@ export async function importSchools(env: Env, rawItems: unknown[], apply: boolea
   await runBatch(db, [...statements, ...intent.statements]);
   report.applied = true;
   await publishEvent(env, draft, { intent });
+  const regionCodes = (await listRegions(env).catch(() => [])).map((r) => r.code);
+  await edgePurge(env, [...schoolPaths(regionCodes), ...PURGE_SSO]);
   return report;
 }
 

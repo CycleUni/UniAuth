@@ -30,7 +30,7 @@ describe('GET /schools', () => {
   it('is public and cacheable, lists active schools by region, names only', async () => {
     const res = await app.request(`${API}/schools?region=tw`, {}, env);
     expect(res.status).toBe(200);
-    expect(res.headers.get('cache-control')).toBe('public, max-age=300, s-maxage=300');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=300, stale-while-revalidate=3600');
     const body = await res.json<{ version: number; schools: Record<string, unknown>[] }>();
     const s = body.schools.find((x) => x.id === 'TW-PGNTU');
     expect(s).toEqual({
