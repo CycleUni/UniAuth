@@ -50,7 +50,7 @@ $<HTMLAnchorElement>("#forgot").href = `/account/forgot-password?return=${ret}`;
 if (qs.get("sso_error")) show(msg, ssoError(qs.get("sso_error")!), "error");
 
 // A failed third-party script (blocked, offline) must not stop the form, which is wired first below.
-const soft = <T,>(fn: () => Promise<T>) => fn().catch(() => undefined);
+const soft = <T>(fn: () => Promise<T>) => fn().catch(() => undefined);
 const token = startTurnstile($("#ts"));
 const done = () => goto(returnTarget());
 /** Run a sign-in step; `trigger` (the pressed button) is busy meanwhile. A cancelled passkey prompt is not an error. */
@@ -84,10 +84,11 @@ function secondStep(sf: SecondFactor): void {
   $("#second-step").hidden = false;
   show(msg, "");
   const go = $<HTMLButtonElement>("#use-passkey");
-  go.onclick = () => run(async () => {
-    await answerSecondFactor(sf);
-    done();
-  }, go);
+  go.onclick = () =>
+    run(async () => {
+      await answerSecondFactor(sf);
+      done();
+    }, go);
   title?.focus();
 }
 const signedIn = (result: SignInResult | null) => finishSignIn(result, done, secondStep);
@@ -107,15 +108,14 @@ $("#form").addEventListener("submit", (ev) => {
   );
 });
 
-// Both buttons leave for the provider; they show when the provider is configured.
-const cfg = await soft(() => publicConfig());
-for (const [id, on] of [["google", !!cfg?.google_client_ids.length], ["apple", !!cfg?.apple_services_id]] as const)
-  if (on) {
-    const b = $<HTMLButtonElement>(`#${id}`);
-    b.classList.remove("hidden");
-    b.addEventListener("click", () => startRedirect(id));
-  }
+// The two requests the buttons wait for go out together, and the area keeps its room meanwhile so the form does not jump when they land.
+const social = $("#social");
+social.style.minHeight = "7.5rem";
+type SsoSchool = { id: string; name: string; buttonLabel?: string; translations?: Record<string, { name?: string }> };
+const schoolsReq = soft(() => api<{ schools: SsoSchool[] }>("GET", "/sso/schools"));
+const configReq = soft(() => publicConfig());
 
+// Passkeys need nothing from the server: their button shows at once.
 if (passkeysSupported()) {
   const b = $<HTMLButtonElement>("#passkey");
   b.classList.remove("hidden");
@@ -131,19 +131,22 @@ if (passkeysSupported()) {
   );
 }
 
-try {
-  const { schools } = await api<{ schools: { id: string; name: string; buttonLabel?: string; translations?: Record<string, { name?: string }> }[] }>(
-    "GET",
-    "/sso/schools",
-  );
-  for (const s of schools) {
-    const a = document.createElement("a");
-    a.className = "button secondary full";
-    a.href = `/account/api/sso/start?school=${encodeURIComponent(s.id)}&return_to=${ret}`;
-    a.textContent = s.buttonLabel ?? s.translations?.[document.documentElement.lang]?.name ?? s.name;
-    $("#schools").append(a);
+// Both buttons leave for the provider; they show when the provider is configured.
+const [cfg, sso] = await Promise.all([configReq, schoolsReq]);
+for (const [id, on] of [
+  ["google", !!cfg?.google_client_ids.length],
+  ["apple", !!cfg?.apple_services_id],
+] as const)
+  if (on) {
+    const b = $<HTMLButtonElement>(`#${id}`);
+    b.classList.remove("hidden");
+    b.addEventListener("click", () => startRedirect(id));
   }
-} catch {
-  /* no school buttons */
+for (const s of sso?.schools ?? []) {
+  const a = document.createElement("a");
+  a.className = "button secondary full";
+  a.href = `/account/api/sso/start?school=${encodeURIComponent(s.id)}&return_to=${ret}`;
+  a.textContent = s.buttonLabel ?? s.translations?.[document.documentElement.lang]?.name ?? s.name;
+  $("#schools").append(a);
 }
-
+social.style.minHeight = "";
