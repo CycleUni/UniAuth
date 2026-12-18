@@ -150,10 +150,10 @@ export async function invalidateAllSessions(env: Env, userId: string): Promise<v
 }
 
 /** Live, active accounts only: what other people may see of someone (getProfiles, resolveUsername). */
-// `is_active = 1` as a literal: getProfiles binds up to D1_MAX_PARAMS ids and nothing else.
+// `is_active = 1` as a literal: getProfiles binds up to IN_LIST_CHUNK ids and nothing else.
 const visible = and(isNull(users.deletedAt), sql`${users.isActive} = 1`);
 
-/** Public display rows of the given ids; deleted and locked accounts are absent. One query per D1_MAX_PARAMS ids. */
+/** Public display rows of the given ids; deleted and locked accounts are absent. One query per IN_LIST_CHUNK ids. */
 export async function visibleProfiles(
   env: Env,
   ids: readonly string[],

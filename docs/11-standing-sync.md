@@ -12,7 +12,7 @@
 | # | 決定 | 一行理由 |
 | --- | --- | --- |
 | S1 | **每個事件都帶「該產品視角的完整 standing 快照」＋`standingVersion`**，消費端不再為事件打任何 RPC | 只帶部分狀態的事件配上版本號會在亂序時丟資料（§2-a）；完整快照讓「版本較大者勝」成立，也讓消費端 0 RPC |
-| S2 | 版本號 `users.standing_version`（整數，單調）由 **SQLite trigger** 在寫入的同一個語句／batch 內遞增 | trigger 不可能被漏掉；每次只多 1 列寫入，且發生在稀有動作上 |
+| S2 | 版本號 `users.standing_version`（整數，單調）由 **資料庫 trigger（Postgres plpgsql）** 在寫入的同一個語句／batch 內遞增 | trigger 不可能被漏掉；每次只多 1 列寫入，且發生在稀有動作上 |
 | S3 | 條款改版 **不**遞增任何人的 `standing_version`（那是 N 列寫入）。全域「現行版本」放在 `consent.changed` 事件（帶 `publishedAt` 當順序鍵）與每次 `getStanding` 回應；使用者只在**自己接受時**才遞增 | 與「最少寫入」衝突的唯一一項被偏離，原因見 §2-b；這偏離了委託清單的「consent publish affecting the user」 |
 | S4 | 事件型別依**狀態轉移**挑一個發送：`account.locked`（ok→locked）、`account.unlocked`（locked→ok）、`sanction.created`／`sanction.lifted`（仍鎖定中的增減）、`standing.changed`（其餘，如 passkey 休眠變化）；既有 `staff.changed`、`school.*`、`account.deleted` 保留並**同樣帶快照** | 一個動作只發一則（不是兩則）；舊型別名保留，舊消費端忽略多出欄位，可漸進上線 |
 | S5 | 到期的 `suspension` **不發事件**：快照帶 `restriction.expiresAt`，產品以本地時間判斷；UniAuth 惰性／cron 解除 `is_active` 時只遞增版本 | 與委託決定一致；省一則事件，且避免到期時刻的事件風暴 |
@@ -42,7 +42,7 @@
 *解法*：
 
 1. 每個使用者一個單調的 `users.standing_version`，在任何影響 standing 的寫入**同一個 batch**內遞增（§3.2，用 trigger）。
-2. **事件自帶完整快照，且快照與版本在同一個 `db.batch` 讀出**（D1 的 `batch()` 是單一交易；現有程式 `school-review.ts` 的批准流程已使用 batch 回傳值，故回傳各語句結果是確定的；「讀取不會與其他寫入交錯」依 D1 文件的交易語意，**未在本專案實測**）。所以任何一則事件都是「版本 N 時的整體狀態」，後到的 v5 不會帶來 v6 沒有的資訊——v6 的快照已包含 v5 的鎖定。
+2. **事件自帶完整快照，且快照與版本在同一個 `runBatch` 讀出**（`REPEATABLE READ READ ONLY` 的單一交易；現有程式 `school-review.ts` 的批准流程已使用 batch 回傳值，故回傳各語句結果是確定的；「讀取不會與其他寫入交錯」在本機 Postgres 已驗證（`postgres-batch.test.ts`），經 Hyperdrive 到 Neon **未驗證**）。所以任何一則事件都是「版本 N 時的整體狀態」，後到的 v5 不會帶來 v6 沒有的資訊——v6 的快照已包含 v5 的鎖定。
 3. 消費端只在 `event.version > mirror.version` 時整份覆蓋（§7.1）；重複事件、亂序事件、outbox 重送的舊事件都因版本不大於而成為 no-op。
 4. 例外只有 `tokenVersion`：它是單調整數，用 `MAX()` 套用，不受 standing 版本閘門影響（密碼變更不遞增 `standing_version`，見 §3.2）。
 
@@ -60,53 +60,16 @@
 
 ## 3. 資料模型
 
-### 3.1 UniAuth `0011_standing_version.sql`
+### 3.1 UniAuth `standing_version`（在 `0001_init.sql`；原本是 D1 時期的 0011）
 
-```sql
--- 每個影響 standing 的寫入都讓它 +1（trigger，見下）。單調；不因密碼變更而 +1（tokenVersion 用 MAX 套用）。
-ALTER TABLE users ADD COLUMN standing_version INTEGER NOT NULL DEFAULT 0 CHECK (standing_version >= 0);
+`users.standing_version BIGINT NOT NULL DEFAULT 0` 每次影響「帳號狀態快照」的寫入 +1，單調；不因密碼變更而 +1（`tokenVersion` 用 MAX 套用）。實作是 `api/src/db/migrations/0001_init.sql` 的「standing_version」一節（本文原本的 SQLite DDL 已刪，以免與實作分岔）：
 
--- users 自身：鎖定／刪除／平台管理員／passkey_required／「已詢問學校」。WHEN 只在值真的變了才算（COALESCE 的 no-op 更新不遞增）。
-CREATE TRIGGER trg_standing_users AFTER UPDATE OF is_active, deleted_at, is_platform_admin, passkey_required, school_prompted_at ON users
-WHEN OLD.is_active IS NOT NEW.is_active OR OLD.deleted_at IS NOT NEW.deleted_at OR OLD.is_platform_admin IS NOT NEW.is_platform_admin
-  OR OLD.passkey_required IS NOT NEW.passkey_required OR OLD.school_prompted_at IS NOT NEW.school_prompted_at
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id = NEW.id; END;
-
--- 員工角色（只有 INSERT／DELETE，沒有 UPDATE，見 services/staff.ts: grantRole／revokeGrant／staffPurgeStatements）
-CREATE TRIGGER trg_standing_staff_ins AFTER INSERT ON staff_roles
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id = NEW.user_id; END;
-CREATE TRIGGER trg_standing_staff_del AFTER DELETE ON staff_roles
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id = OLD.user_id; END;
-
--- 學校：宣告、驗證。`expiry_reminded_for` 之類的簿記欄位不算（所以 UPDATE 只列影響快照的欄位）。
-CREATE TRIGGER trg_standing_us_ins AFTER INSERT ON user_schools
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id = NEW.user_id; END;
-CREATE TRIGGER trg_standing_us_upd AFTER UPDATE ON user_schools
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id IN (OLD.user_id, NEW.user_id); END;  -- merge 會改 user_id
-CREATE TRIGGER trg_standing_us_del AFTER DELETE ON user_schools
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id = OLD.user_id; END;
-CREATE TRIGGER trg_standing_sv_ins AFTER INSERT ON school_verifications
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id = NEW.user_id; END;
-CREATE TRIGGER trg_standing_sv_upd AFTER UPDATE OF user_id, school_id, edu_email, method, student_number, verified_at, last_reverified_at, expires_at, is_active ON school_verifications
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id IN (OLD.user_id, NEW.user_id); END;
-CREATE TRIGGER trg_standing_sv_del AFTER DELETE ON school_verifications
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id = OLD.user_id; END;
-
--- 條款：只有「這個人自己接受」才算（INSERT OR IGNORE 沒插入就不觸發；merge 複製同意紀錄會逐列觸發，無妨）
-CREATE TRIGGER trg_standing_consent AFTER INSERT ON user_consents
-BEGIN UPDATE users SET standing_version = standing_version + 1 WHERE id = NEW.user_id; END;
-
--- passkey：只對持有員工角色的人有意義（休眠與否取決於「有沒有 passkey」）。其他人不遞增，避免一般使用者每註冊一把 passkey 就多一次寫入。
-CREATE TRIGGER trg_standing_passkey_ins AFTER INSERT ON passkeys
-BEGIN UPDATE users SET standing_version = standing_version + 1
-  WHERE id = NEW.user_id AND (is_platform_admin = 1 OR EXISTS (SELECT 1 FROM staff_roles WHERE user_id = NEW.user_id)); END;
-CREATE TRIGGER trg_standing_passkey_del AFTER DELETE ON passkeys
-BEGIN UPDATE users SET standing_version = standing_version + 1
-  WHERE id = OLD.user_id AND (is_platform_admin = 1 OR EXISTS (SELECT 1 FROM staff_roles WHERE user_id = OLD.user_id)); END;
-```
+- **`users` 自己**：`trg_standing_users`，`BEFORE UPDATE OF is_active, deleted_at, is_platform_admin, passkey_required, school_prompted_at`，`WHEN` 用 `IS DISTINCT FROM`（值真的變了才算；COALESCE 的 no-op 更新不遞增）。`BEFORE` 觸發器直接改 `NEW.standing_version`，沒有第二次 UPDATE、不遞迴（函式 `standing_bump_self`）。同一個語句裡明寫的 `standing_version = standing_version + 1`（合併用）會再多加一步。
+- **其他表遞增 owner 的版本**（函式 `standing_bump_owner`、`standing_bump_passkey_owner`）：`staff_roles`（INSERT／DELETE）、`user_schools`（INSERT／DELETE、`UPDATE OF user_id, region_code, school_id, updated_at`）、`school_verifications`（同上，監看影響快照的欄位）、`user_consents`（INSERT）、`passkeys`（INSERT／DELETE／`UPDATE OF user_id`，只對持有員工角色的人）、`account_sanctions`（INSERT、`UPDATE OF lifted_at, expires_at`）。共 11 個 `trg_standing_*`，測試守住。
+- `edu_email`、`student_number`、`expiry_reminded_for`、`last_login_at`、密碼、profile 等不在監看欄位內。
 
 - **為什麼用 trigger 而不是在每個程式位置手動 `+1`**：要遞增的寫入點散在 `admin.ts`（lock／unlock）、`staff.ts`（grant／revoke／purge）、`school-verification.ts`（宣告、驗證、解除綁定、`stampPrompted`）、`school-review.ts`（批准、撤銷、`schoolPurgeStatements`）、`merge.ts`（搬 `user_schools`、複製同意）、`profile.ts`（刪除）、`passkeys.ts`、`consents.ts`，漏一個就是「看不到更新」。trigger 與寫入同一個語句、同一個交易，**不可能忘記**，也不改任何既有寫入程式。代價：一個 batch 內多次寫入會遞增多次（版本跳號，無妨：只要求單調）、每次多 1 列 `users` 寫入（發生在稀有動作上；`getStanding` 這類讀取不受影響）。
-- **未驗證**：D1 對 `CREATE TRIGGER`（含 `AFTER UPDATE OF … WHEN`、trigger 內更新同一張表）的支援與遞迴行為。miniflare 跑真實 SQLite 所以測試會過，但**正式 D1 必須先在 production D1 的副本（04 §9.2）套用並跑 §10 的測試，再對 production 套用**。若 D1 不接受，退路是在上述各寫入點的 batch 內加入一個共用的 `bumpStanding(env, userId)` 語句（`services/standing.ts` 匯出）並用 §10 的「寫入點盤點測試」鎖住。
+- **未驗證**：Neon 上觸發器的行為（本機 Postgres 16 已驗證）；先在 Neon 副本 branch（04 §9.2）套用並跑 §10 的測試，再對 production 套用。若觸發器出問題，退路是在上述各寫入點的 batch 內加入一個共用的 `bumpStanding(env, userId)` 語句（`services/standing.ts` 匯出）並用 §10 的「寫入點盤點測試」鎖住。
 - **`token_version`** 不觸發遞增：密碼變更、全部登出、鎖定都會改它（`profile.ts:207,254,412`、`users.ts:106`、`admin.ts:83,101`、刪除與合併），但 `tokenVersion` 隨快照一起送、以 `MAX` 套用；密碼變更沒有事件，產品在下一次 refresh 的 `getStanding` 看到。
 - 回填：新欄位預設 0，所有人從 0 開始，不需資料遷移。`0012_account_sanctions` 的 trigger 見 [08](08-account-boundary.md)：`AFTER INSERT` 與 `AFTER UPDATE OF lifted_at, expires_at ON account_sanctions` 同樣遞增 `NEW.user_id`。
 
@@ -428,10 +391,10 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 
 **產品（UniBooks／UniCou 各自）**
 - **亂序**：先套 v6 再套 v5 → 鎖定仍在（v6 快照含鎖定）；v5、v6 順序顛倒結果相同。
-- **重複**：同一事件套兩次＝第二次 0 列寫入（用 D1 spy 斷言）；outbox 的舊事件不倒退。
+- **重複**：同一事件套兩次＝第二次 0 列寫入（用 query spy 斷言）；outbox 的舊事件不倒退。
 - **遺失事件**：不送事件，只做 refresh → `getStanding` 後鏡像正確、被鎖者 refresh 被拒；`ua_checked_at` 超過 `STANDING_MAX_AGE` 的列在請求路徑重驗 1 次（single-flight：10 個並行請求只 1 次 RPC）。
 - **停機寬限**：`getStanding` 一律失敗：5 小時內 refresh 照常、員工權限保留；超過 6 小時 refresh 被拒（401）、需重新登入；已鎖定的使用者**仍被拒**（不因失敗解除）。
-- **撤銷延遲**：事件到達後下一個請求即拒（所有 isolate，因為存在 D1）；事件完全遺失時，最久到該使用者下一次 refresh（用 fake timers 推進 15 分鐘）。
+- **撤銷延遲**：事件到達後下一個請求即拒（所有 isolate，因為存在資料庫）；事件完全遺失時，最久到該使用者下一次 refresh（用 fake timers 推進 15 分鐘）。
 - **請求路徑零 RPC**：假的 `env.AUTH`（`vi.fn`）：非員工、員工、匿名各 100 個請求 → `getStanding`／`getStaffScopes`／`checkSession` 呼叫數為 0。
 - **條款**：改版（`consent.changed`）後本地判定過期 → 先 RPC 確認 → 在 UniAuth 帳號中心接受後（無事件）仍能放行；`acceptConsents` 的 write-through 讓下一個請求 0 RPC 放行；晚到的舊 `consent.changed`（較小 `publishedAt`）不會蓋回新版本。
 - **本地停權聯集**：本地 `isActive=0` 與平台 `locked` 各自生效，解除其一不誤開放。
@@ -441,7 +404,7 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 ## 11. 上線順序與回滾
 
 1. **UniAuth（加法，可獨立上線）**：`0011`、`standing.ts`、`getStanding`、事件快照與新型別、write-through 欄位。舊產品對新欄位與新型別無感；`checkSession`／`getStaffScopes` 仍在。
-   *回滾*：不需要；若 trigger 在正式 D1 行為異常，新增一個 migration `DROP TRIGGER`，並改用 §3.1 的 `bumpStanding` 後備方案。
+   *回滾*：不需要；若 trigger 在 Neon 行為異常，新增一個 migration `DROP TRIGGER`，並改用 §3.1 的 `bumpStanding` 後備方案。
 2. **產品：影子模式**：套 `0015`／`0003`，部署消費端與 refresh 的 `applyStanding`，請求路徑**仍走舊 RPC＋快取**（`UA_STANDING=legacy`）。同時對 1% 請求把「鏡像推導出的結果」與「舊路徑結果」比較並記 log（不同就記 `console.warn('[standing] mismatch', …)`）。
 3. **回填**：不需要批次；鏡像列在使用者下次 refresh 或登入時自然補齊（`ua_checked_at IS NULL` 的列在請求路徑 1 次重驗，每人一次）。要在切換前暖機，可在 cron 對近 30 天活躍者分批呼叫 `getStanding`（選配）。
 4. **切換**：`UA_STANDING=mirror`。觀察 mismatch log 為 0 且 `getStanding` 呼叫量降到預期（§12）後才移除舊程式。
@@ -472,17 +435,17 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 
 | 任務 | 內容 | 檔案（獨占） |
 | --- | --- | --- |
-| **U1 核心** | `0011_standing_version.sql`（欄位＋trigger）；`services/standing.ts`（`readStandingRaw`、`standingFor`、狀態推導、休眠）；`rpc/types.ts`（`Standing`、`StandingResult`）；`rpc/index.ts`：`getStanding`、`productResult` 加 `standing`；`services/consents.ts`：單一 SQL 的 `missingConsents`；測試（§10 UniAuth 的快照、等價、trigger、往返數） | `api/src/db/migrations/0011_*.sql`、`api/src/services/standing.ts`（新）、`api/src/rpc/types.ts`、`api/src/rpc/index.ts`（getStanding／productResult 部分）、`api/src/services/consents.ts`、`api/test/standing*.test.ts` |
+| **U1 核心** | `standing_version` 欄位與 trigger（現在在 `0001_init.sql`）；`services/standing.ts`（`readStandingRaw`、`standingFor`、狀態推導、休眠）；`rpc/types.ts`（`Standing`、`StandingResult`）；`rpc/index.ts`：`getStanding`、`productResult` 加 `standing`；`services/consents.ts`：單一 SQL 的 `missingConsents`；測試（§10 UniAuth 的快照、等價、trigger、往返數） | `api/src/db/migrations/0001_init.sql`、`api/src/services/standing.ts`（新）、`api/src/rpc/types.ts`、`api/src/rpc/index.ts`（getStanding／productResult 部分）、`api/src/services/consents.ts`、`api/test/standing*.test.ts` |
 | **U2 事件** | `events.ts` 改寫（快照、新型別、轉移判斷、收件者併入同一 batch）；`unlockUser` 改 batch＋`account.unlocked`；`publishTerms` 加 `publishedAt`；`merge.ts` 提交後 `standing.changed`；`passkeys.ts` 的員工 `standing.changed` | `api/src/services/events.ts`、`api/src/services/admin.ts`（`unlockUser`、`publishTerms`）、`api/src/services/merge.ts`（僅事件呼叫）、`api/test/events*.test.ts` |
 | **U3 write-through 與休眠** | `rpc/index.ts`：`acceptConsents`、學校相關 RPC、`verifyPasskeyRegistration` 回 `standing`；`staff.ts` 休眠；`passkeys.ts` 員工 `passkey_required` 強制與「不可刪最後一把」；`docs/02-rpc-api.md` §3.2／§4.4／§5 更新 | `api/src/rpc/index.ts`（write-through 部分）、`api/src/services/staff.ts`、`api/src/services/passkeys.ts`、`docs/02-rpc-api.md` |
-| **U4（另案）處分** | [08](08-account-boundary.md) §C：`0012_account_sanctions.sql`（含 trigger）、`services/sanctions.ts`、admin 路由／後台頁；填入 `Standing.restriction` | 見 08；不在本文範圍，但 U1 的快照已預留 `restriction` 欄位與 `account_sanctions` 語句 |
-| **U5（另案）audit 索引** | `0013_audit_index.sql` | 見 [09](09-performance.md) T9 |
+| **U4（另案）處分** | [08](08-account-boundary.md) §C：`account_sanctions` 表與 trigger（現在在 `0001_init.sql`）、`services/sanctions.ts`、admin 路由／後台頁；填入 `Standing.restriction` | 見 08；不在本文範圍，但 U1 的快照已預留 `restriction` 欄位與 `account_sanctions` 語句 |
+| **U5（另案）audit 索引** | `audit_events` 索引（已併入 `0001_init.sql`） | 見 [09](09-performance.md) T9 |
 
 ### UniBooks（`server/`，分支 `feat/uniauth-integration`；**動手前先開新分支**）
 
 | 任務 | 內容 | 檔案（獨占） |
 | --- | --- | --- |
-| **B1 資料與套用** | `0015_ua_standing.sql`、`db/schema.ts`、`lib/uniauth.ts`（型別：`getStanding`、`standing`、新事件型別）、`services/accounts/standing.ts`（`applyStanding`、`rowToMirror`、`decide`、`revalidate` single-flight）、`schoolData.ts: syncSchoolMirror` 加閘門與「不變不寫」、測試（亂序、重複、閘門） | `server/src/db/migrations/0015_*`、`server/src/db/schema.ts`、`server/src/lib/uniauth.ts`、`server/src/services/accounts/standing.ts`（新）、`server/src/services/accounts/schoolData.ts` |
+| **B1 資料與套用（UniBooks）** | `0015_ua_standing.sql`、`db/schema.ts`、`lib/uniauth.ts`（型別：`getStanding`、`standing`、新事件型別）、`services/accounts/standing.ts`（`applyStanding`、`rowToMirror`、`decide`、`revalidate` single-flight）、`schoolData.ts: syncSchoolMirror` 加閘門與「不變不寫」、測試（亂序、重複、閘門） | `server/src/db/migrations/0015_*`、`server/src/db/schema.ts`、`server/src/lib/uniauth.ts`、`server/src/services/accounts/standing.ts`（新）、`server/src/services/accounts/schoolData.ts` |
 | **B2 請求與 refresh** | `middleware/auth.ts: resolveUser`／terms gate 改寫；`tokens.ts: rotateRefreshToken`；`services/accounts/uniauth.ts: mirrorUser` 寫入登入結果的 `standing`；`UA_STANDING` 旗標；刪 `uniauthStanding.ts`（最後一步） | `server/src/middleware/auth.ts`、`server/src/services/accounts/tokens.ts`、`server/src/services/accounts/uniauth.ts`、`server/src/services/accounts/uniauthStanding.ts`（刪） |
 | **B3 事件與周邊呼叫端** | `queues/uniauthEvents.ts` 改為 `applyStanding`＋保留 merge／delete 去重；`staffAuthority.ts` 縮為純函式；`users.ts:214`、`routes/chat.ts:173`、`routes/admin/users.ts:112,344`、`routes/accounts.ts:1099`；`uniauthSchool.ts` 的 write-through | `server/src/queues/uniauthEvents.ts`、`server/src/services/accounts/staffAuthority.ts`、`server/src/services/accounts/users.ts`、`server/src/routes/chat.ts`、`server/src/routes/admin/users.ts`、`server/src/routes/accounts.ts`、`server/src/services/accounts/uniauthSchool.ts` |
 | **B4（另案）** | 託管頁登入 fallback（[08](08-account-boundary.md) §D.1）；平台處分隱藏刊登的 SQL 述詞（§D.3） | 見 08 |
@@ -499,9 +462,20 @@ B1 先合併；B2、B3 依賴 B1 的 `standing.ts` 簽章。B3 與 B2 共同觸�
 
 C1→C2、C3。UniCou 的 `AUTH_BACKEND=uniauth` 切換任務（[09](09-performance.md) T15）與 C2 合併進行：**不要先做每請求 RPC 的版本**。
 
+## 14. 沒有驗證的與風險
+
+- Neon 上 trigger 的行為（§3.1）；經 Hyperdrive 的批次交易隔離與單次往返（§2-a）；Queues 單則大小上限（§4）——皆**未驗證**。
+- 所有節省數字（§12）是依 [09](09-performance.md) 的量測值與假設流量相乘的【估】，沒有真實流量。
+- refresh「約每 15 分鐘一次」是由 access token 壽命（已驗證 15 分鐘）推得；**客戶端實際的 refresh 計時器（UniBooks Angular `SessionRefreshService`、UniCou 的 App）沒有讀**，若客戶端在分頁隱藏時暫停 refresh，這些使用者的重驗改由請求路徑的 `STANDING_MAX_AGE` 接手（30 分鐘）。
+- **隱私決定（Claude 於 2026-12-11 決定，使用者可推翻）：** 事件快照與 outbox **不含** `eduEmail`、`studentNumber`，只放鏡像需要的欄位（`regionCode`、`schoolId`、`method`、`active`、`expiresAt`、`verifiedAt`）；這兩項仍只由使用者本人操作時的 `getSchoolStatus` 即時回傳。理由：資料最小化，且與隱私權聲明「批次與事件不含校園信箱與學號」一致。
+- 同一使用者在 UniAuth 側的多次寫入各自 bump 一次，版本會跳號；這只影響閘門比較（單調即可），不影響正確性。
+- 產品本地鏡像列「不存在」的人（從沒登入過該產品）收不到事件；他們首次登入時由登入結果建立，不會漏。
+- UniBooks／UniCou 兩份 `applyStanding` 有重複；是否抽成共用套件超出本文（兩個 repo 目前各自獨立）。
+- 本文沒有處理 UniCou 本地 `terms`（`POLICY.TERMS_VERSION`、`termsAcceptedAt`，`acceptInUniauth`）與 `ua_terms` 的整合細節：UniCou 目前條款閘讀本地欄位，切到 uniauth 模式時需改讀 `ua_terms`（C2 的範圍，細節於實作時定）。
+
 ## 15. UniAuth 端實作結果與假設驗證（2026-12-11）
 
-**實作：** U1 `0011_standing_version.sql`、`services/standing.ts`、`getStanding`、登入與 write-through 的 `standing`；U2 `services/events.ts`（快照事件、事件型別依轉換選、無到期事件、`UA_STANDING`）；U3 休眠角色、passkey 規則、`authorize(require=passkey)`；U4 `0012_account_sanctions.sql`、`services/sanctions.ts`、`/admin/users/{id}/sanctions`、`/admin/sanctions/{id}/lift`、`users.ban`、登入拒絕 `auth.errAccountRestricted`、cron 到期結算與 2 年清除；U5 `0013_audit_index.sql`、perf-budget 的 `getStanding` 預算。未做：`banned_email_hashes`（C5，需要 `SANCTION_HASH_KEY` 密鑰與法務確認）。管理後台（`admin/`）的制裁畫面（使用者詳情的 Sanctions 面板，提交 79c0034）與 web 託管頁的 `errAccountRestricted` 依處分類型的文案、`errStaffPasskeyRequired` 與 `require=passkey` 的 passkey 步驟（提交 cc5f5fc）**已完成**，皆有三語測試。
+**實作：** U1 `standing_version`（歷史名稱 0011，現在在 `0001_init.sql`）、`services/standing.ts`、`getStanding`、登入與 write-through 的 `standing`；U2 `services/events.ts`（快照事件、事件型別依轉換選、無到期事件、`UA_STANDING`）；U3 休眠角色、passkey 規則、`authorize(require=passkey)`；U4 `account_sanctions`（歷史名稱 0012）、`services/sanctions.ts`、`/admin/users/{id}/sanctions`、`/admin/sanctions/{id}/lift`、`users.ban`、登入拒絕 `auth.errAccountRestricted`、cron 到期結算與 2 年清除；U5 audit 索引（歷史名稱 0013）、perf-budget 的 `getStanding` 預算。未做：`banned_email_hashes`（C5，需要 `SANCTION_HASH_KEY` 密鑰與法務確認）。管理後台（`admin/`）的制裁畫面（使用者詳情的 Sanctions 面板，提交 79c0034）與 web 託管頁的 `errAccountRestricted` 依處分類型的文案、`errStaffPasskeyRequired` 與 `require=passkey` 的 passkey 步驟（提交 cc5f5fc）**已完成**，皆有三語測試。
 
 **假設驗證（原為 `d1-assumptions.test.ts`、`migration-copy.test.ts`，本機 D1；2026-12-16 起改為 `postgres-batch.test.ts`、`standing-version.test.ts`，本機 Postgres 16）：**
 
@@ -514,14 +488,3 @@ C1→C2、C3。UniCou 的 `AUTH_BACKEND=uniauth` 切換任務（[09](09-performa
 | Queue 單則 128 KB 上限 | **本機無法驗證**（200 KB 也被接受）；以最大合理 payload（每個地區都有角色、學校與驗證）量測，遠小於上限 |
 | 觸發器都存在 | 測試守住 11 個 `trg_standing_*`（Postgres 版把同表的 INSERT／DELETE 併成一個） |
 | Neon 上的觸發器行為 | **未驗證**：先在 Neon 副本 branch 套用（04 §9.2） |
-
-## 14. 沒有驗證的與風險
-
-- Neon 上 trigger 的行為（§3.1）；經 Hyperdrive 的批次交易隔離與單次往返（§2-a）；Queues 單則大小上限（§4）——皆**未驗證**。
-- 所有節省數字（§12）是依 [09](09-performance.md) 的量測值與假設流量相乘的【估】，沒有真實流量。
-- refresh「約每 15 分鐘一次」是由 access token 壽命（已驗證 15 分鐘）推得；**客戶端實際的 refresh 計時器（UniBooks Angular `SessionRefreshService`、UniCou 的 App）沒有讀**，若客戶端在分頁隱藏時暫停 refresh，這些使用者的重驗改由請求路徑的 `STANDING_MAX_AGE` 接手（30 分鐘）。
-- **隱私決定（Claude 於 2026-12-11 決定，使用者可推翻）：** 事件快照與 outbox **不含** `eduEmail`、`studentNumber`，只放鏡像需要的欄位（`regionCode`、`schoolId`、`method`、`active`、`expiresAt`、`verifiedAt`）；這兩項仍只由使用者本人操作時的 `getSchoolStatus` 即時回傳。理由：資料最小化，且與隱私權聲明「批次與事件不含校園信箱與學號」一致。
-- 同一使用者在 UniAuth 側的多次寫入各自 bump 一次，版本會跳號；這只影響閘門比較（單調即可），不影響正確性。
-- 產品本地鏡像列「不存在」的人（從沒登入過該產品）收不到事件；他們首次登入時由登入結果建立，不會漏。
-- UniBooks／UniCou 兩份 `applyStanding` 有重複；是否抽成共用套件超出本文（兩個 repo 目前各自獨立）。
-- 本文沒有處理 UniCou 本地 `terms`（`POLICY.TERMS_VERSION`、`termsAcceptedAt`，`acceptInUniauth`）與 `ua_terms` 的整合細節：UniCou 目前條款閘讀本地欄位，切到 uniauth 模式時需改讀 `ua_terms`（C2 的範圍，細節於實作時定）。

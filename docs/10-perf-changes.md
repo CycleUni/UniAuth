@@ -1,10 +1,10 @@
 # 效能變更紀錄（docs/09 的 P0 子集，`api/src` 內）
 
-> 範圍：只動 `api/src` 與 `api/test`。每項是一個獨立 commit（訊息有細節）。往返數由 `api/test/perf-budget.test.ts` 鎖住：D1 `first/all/run/raw` 各算 1、`db.batch` 算 1、KV `get/put/delete` 分開計；不含限流 binding、Durable Object、Turnstile、Queue。**界線是上限**：變便宜就在同一個 commit 調低，變貴要在 commit 說明並調高。
+> 範圍：只動 `api/src` 與 `api/test`。每項是一個獨立 commit（訊息有細節）。往返數由 `api/test/perf-budget.test.ts` 鎖住：每個單獨 await 的查詢算 1（`db`）、`runBatch`（一個 BEGIN…COMMIT）算 1（`batch`）、KV `get/put/delete` 分開計；不含限流 binding、Durable Object、Turnstile、Queue。**界線是上限**：變便宜就在同一個 commit 調低，變貴要在 commit 說明並調高。
 
 ## 前後數字（miniflare 量測，非員工、無學校資料的使用者）
 
-| 路徑 | 之前 D1 往返 | 之後 D1 往返 | 之前 KV | 之後 KV | 主要來源 |
+| 路徑 | 之前資料庫往返 | 之後資料庫往返 | 之前 KV | 之後 KV | 主要來源 |
 | --- | --- | --- | --- | --- | --- |
 | `POST /auth/login`（密碼） | 4 | **2**（1 讀＋1 batch） | get 1、delete 1 | get 1、delete **0** | #5、#4 |
 | `POST /authorize` | 8 | **4** | — | — | #1、移除 `requireLiveUser` |
@@ -35,7 +35,7 @@
 
 | 路徑 | 之前 | 之後 |
 | --- | --- | --- |
-| 產品請求路徑取得 standing（`checkSession`＋`getStaffScopes`＋`getSchoolStatus`＋條款） | 3-4 次 RPC、各 1 趟 D1 | `getStanding` 1 次 RPC、**1 趟 `db.batch`**（`perf-budget` 的 `getStanding: c(0,1)`）；消費端改為鏡像後請求路徑零 RPC |
+| 產品請求路徑取得 standing（`checkSession`＋`getStaffScopes`＋`getSchoolStatus`＋條款） | 3-4 次 RPC、各 1 趟資料庫 | `getStanding` 1 次 RPC、**1 趟 `runBatch`**（`perf-budget` 的 `getStanding: c(0,1)`）；消費端改為鏡像後請求路徑零 RPC |
 | 登入結果（`exchangeCode`、`signInWith*`） | visit batch 後各產品再問 | `ExchangeResult.standing` 的 standing 語句**併入同一個 visit batch**（往返數不變；預算沒有提高） |
 | 寫入類 RPC 的回應 | 只回 `missing` 等 | 附 `standing`（`withStanding`：寫入後多 1 趟 batch 讀快照，S9 的取捨）|
 | 事件 | 無快照；產品收到後再問 | `publishEvent` 讀一次快照（1 趟 batch）再依產品過濾；一個動作對所有產品共用一個 eventId |
@@ -43,7 +43,7 @@
 
 **行為變更：** 平台制裁（ban／suspension／security_lock）在登入當下拒絕並回 `auth.errAccountRestricted`；正式環境員工在有 passkey 前角色休眠；員工不能刪最後一把 passkey；`consent.changed` 多 `publishedAt`；制裁到期不發事件。
 
-**驗證（本機 vitest Workers／D1，見 [11](11-standing-sync.md) §14）：** 觸發器含 `AFTER UPDATE OF … WHEN`、同表 UPDATE 皆可用且不遞迴；batch 內後面的語句看得到前面的寫入、失敗整批回滾；Queue 單則 128 KB 上限在本機**無法驗證**（本機佇列接受 200 KB），以 `test/events-standing.test.ts` 量測最大合理 payload（遠小於上限）作替代。
+**驗證（本機 vitest Workers／Postgres 16，見 [11](11-standing-sync.md) §14）：** 觸發器（plpgsql）含 `UPDATE OF … WHEN`、同表更新皆可用且不遞迴；batch 內後面的語句看得到前面的寫入、失敗整批回滾；Queue 單則 128 KB 上限在本機**無法驗證**（本機佇列接受 200 KB），以 `test/events-standing.test.ts` 量測最大合理 payload（遠小於上限）作替代。
 
 ## 沒做（等設計或不在範圍）
 

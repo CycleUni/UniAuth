@@ -36,7 +36,7 @@ npm run check      # web、admin、api 的檢查（api 測試不需要 web/dist�
 
 `wrangler dev`（`.claude/launch.json` 的 `uniauth`）只在 `web/dist` 不存在時建置 web；要看管理後台請先在根目錄跑 `npm run build`，之後每次重建都要重新載入頁面。管理後台的第一位平台管理員見 [docs/04-deployment.md](docs/04-deployment.md) §5.2。
 
-第一次 `npm run dev` 會複製 `.dev.vars.example` 為 `.dev.vars` 並套用本機 D1 migration。
+第一次 `npm run dev` 會複製 `.dev.vars.example` 為 `.dev.vars`，並對 `DATABASE_URL` 指向的本機 Postgres 套用 migration（`api/scripts/migrate.mjs`）。
 
 ### web/ 結構
 

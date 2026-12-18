@@ -1,6 +1,6 @@
 # UniAuth Schema 設計
 
-> 狀態：設計稿（D1 / SQLite）。範圍與決定見 [00-concept.md](00-concept.md)。這裡只定義資料表，API／RPC 介面另文。哪些資料放 UniAuth、哪些放產品，以及哪些不得離開 UniAuth，見 [14-data-ownership.md](14-data-ownership.md)。
+> 狀態：設計稿；實作為 Neon Postgres（經 Hyperdrive），2026-12-16 起由 D1 換過來，欄位型別以 `api/src/db/migrations/0001_init.sql` 為準。範圍與決定見 [00-concept.md](00-concept.md)。這裡只定義資料表，API／RPC 介面另文。哪些資料放 UniAuth、哪些放產品，以及哪些不得離開 UniAuth，見 [14-data-ownership.md](14-data-ownership.md)。
 
 ## 0. 約定
 
@@ -14,7 +14,7 @@
 | 密碼雜湊 | 單一欄位 `password_hash`，格式 `pbkdf2_sha256$<iter>$<salt>$<hash>`（UniBooks 現行格式）。UniCou 的 `{alg,iter,salt}` 分欄格式因尚未上線，不採用。兩邊目前都是 PBKDF2-SHA256、10 萬次，之後以 `iter` 判斷是否 rehash |
 | 命名 | binding `UNIAUTH_*`、資源 `uniauth-*`、Analytics Engine `uniauth_*`；限流 namespace 從 `3001` 起 |
 | 軟刪除 | `users.deleted_at`：保留 id 與匿名化後的列（各產品外鍵仍有效），釋出 email／username |
-| Migration | `src/db/migrations/0001_init.sql` 起；Drizzle schema 與 SQL 同步，測試比對 `sqlite_master` |
+| Migration | `src/db/migrations/0001_init.sql` 起；Drizzle schema 與 SQL 同步，測試（`api/test/schema.test.ts`）比對 `information_schema` 與 `pg_index` |
 
 ## 1. 資料表總覽
 
@@ -56,7 +56,7 @@ CREATE TABLE users (
   avatar_url        TEXT,                       -- 只收 https，且主機須在允許清單（過渡期沿用 UniBooks 的 assets.unibooks.app）
   locale            TEXT NOT NULL DEFAULT 'zh-TW' CHECK (locale IN ('zh-TW','zh-HK','en')),  -- 0001 只有 zh-TW／en；0008 加入 zh-HK（見下）
   is_active         INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),   -- 0 = 有制裁在生效（account_sanctions）或舊式鎖定；見 §2.1.1
-  lock_reason       TEXT,   -- 只存生效中處分的原因代碼（列舉值），不含任何員工文字；0014 清除舊資料；刪帳時 NULL；內部備註在 account_sanctions.internal_note
+  lock_reason       TEXT,   -- 只存生效中處分的原因代碼（列舉值），不含任何員工文字；刪帳時 NULL；內部備註在 account_sanctions.internal_note
   passkey_required  INTEGER NOT NULL DEFAULT 0 CHECK (passkey_required IN (0,1)),  -- 1 = 密碼／Google／Apple／SSO 登入後還須通過 passkey
   is_platform_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_platform_admin IN (0,1)),
   token_version     INTEGER NOT NULL DEFAULT 0 CHECK (token_version >= 0),  -- 改密碼／登出所有裝置 +1
@@ -66,7 +66,7 @@ CREATE TABLE users (
   created_at        INTEGER NOT NULL,
   updated_at        INTEGER NOT NULL,
   deleted_at        INTEGER,
-  standing_version  INTEGER NOT NULL DEFAULT 0       -- 0011：每次影響「帳號狀態快照」的寫入由觸發器 +1；只增不減
+  standing_version  INTEGER NOT NULL DEFAULT 0       -- 每次影響「帳號狀態快照」的寫入由觸發器 +1；只增不減
 );
 CREATE UNIQUE INDEX ux_users_email    ON users (email)    WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX ux_users_username ON users (username) WHERE username IS NOT NULL AND deleted_at IS NULL;
@@ -80,7 +80,7 @@ CREATE INDEX ix_users_invite_expiry   ON users (invite_expires_at) WHERE activat
 - **UniBooks 的 `first_name／last_name／name`**：匯入時 `display_name = name`（為空則 `first_name + last_name`），`given_name／family_name` 原值帶入。
 - **邀請帳號**（UniCou 名冊匯入）：由 UniCou 呼叫 `AUTH.createInvite(email, product)` 建立 `activated_at IS NULL` 的列，預設 14 天到期（產品可指定到 180 天並以 `extendInvites` 延長，見 [02](02-rpc-api.md) §3.4），由 Google／Apple／SSO 認領，邏輯沿用 UniCou §6.7，清理 cron 移到 UniAuth。
 
-### 2.1.1 `account_sanctions`、`standing_version` 與觸發器（0011、0012、0013、0016）
+### 2.1.1 `account_sanctions`、`standing_version` 與觸發器
 
 ```sql
 CREATE TABLE account_sanctions (
@@ -99,11 +99,11 @@ CREATE TABLE account_sanctions (
 );
 ```
 
-- **生效**＝`lifted_at IS NULL` 且（`expires_at IS NULL` 或尚未到）。到期**不發事件**；以 `expires_at` 過期的列由登入時（惰性）與每日 cron 結算（`is_active` 轉回 1、寫稽核 `admin.sanction_expired`），結束滿 2 年的列每日 cron 刪除（帳號已刪除者：刪帳與結束較晚者之後 1 年）。**0016** 加 `reviewed_at INTEGER`（永久 `ban` 的最近複審時間；NULL＝從未，從 `starts_at` 起算；`ADD COLUMN`，觸發器不動，複審不改 `standing_version`）。0012 把既有 `is_active=0` 的帳號回填成 `security_lock`（`internal_note` = 原 `lock_reason`）。
+- **生效**＝`lifted_at IS NULL` 且（`expires_at IS NULL` 或尚未到）。到期**不發事件**；以 `expires_at` 過期的列由登入時（惰性）與每日 cron 結算（`is_active` 轉回 1、寫稽核 `admin.sanction_expired`），結束滿 2 年的列每日 cron 刪除（帳號已刪除者：刪帳與結束較晚者之後 1 年）。`reviewed_at BIGINT` 是永久 `ban` 的最近複審時間（NULL＝從未，從 `starts_at` 起算；複審不改 `standing_version`）。**沒有回填**：`0001_init.sql` 是一次建好的全新 schema；`is_active=0` 而沒有任何處分列的帳號，`statusOf` 當作舊式鎖定（`locked`，原因 `security`）。
 - **`standing_version`**：版本由 **15 個 `trg_standing_*` 觸發器**遞增（`AFTER UPDATE OF … WHEN` 只在受監看欄位真的改變時觸發；INSERT／DELETE 於 `staff_roles`、`user_schools`、`school_verifications`、`user_consents`、`account_sanctions`、員工的 `passkeys`）。`edu_email`、`student_number`、`expiry_reminded_for`、`last_login_at`、密碼、profile 等**不在**監看欄位內。版本在同一個 statement／batch 內提交，因此任何寫入點（含 SQL 手動修正）都自動帶版本。
-- **重建表會連觸發器一起丟**（SQLite 的 create／copy／drop／rename 會刪掉觸發器）：日後若重建上述任一表，須在同一個 migration 重建它的觸發器；`test/standing-version.test.ts` 會檢查 15 個觸發器都在。0008 那種「欄位換新再改名」不會丟（`test/migration-copy.test.ts` 驗過）。
-- **0008（locale）**：SQLite 無法就地改 CHECK，所以 migration 以「加新欄位 `locale_new`（CHECK 含 `zh-HK`）→ 複製 → 刪舊欄位 → 改名」處理；結果是 `users.locale` 在實體欄位順序上移到最後面（只影響 `SELECT *` 的欄位順序，不影響名稱）。上面的 DDL 寫的是效果，不是 0001 的原文。
-- **0013**：`DROP INDEX ix_audit_action`（寫入放大、沒有查詢使用）。
+- **觸發器是 plpgsql 觸發函式**（`standing_bump_self`、`standing_bump_owner`、`standing_bump_passkey_owner`，都在 `0001_init.sql`）：`ALTER TABLE` 不會丟掉它們，但 `DROP TABLE`／`DROP COLUMN`（被 `UPDATE OF` 或 `WHEN` 引用的欄位）會；`test/standing-version.test.ts` 檢查 11 個 `trg_standing_*` 都在。
+- **`users.locale`** 的 CHECK 含 `zh-HK`（Postgres 可直接 `ALTER … DROP/ADD CONSTRAINT`，不需要 D1 時代的換欄位手法）。
+- `audit_events` 沒有 `action` 索引（寫入放大、沒有查詢使用）。
 
 ### 2.2 `user_identities`
 
@@ -198,7 +198,7 @@ CREATE TABLE user_products (
 
 ## 3. 登入流程（短效資料）
 
-這些資料短命、高寫入，建議放 **KV 或 Durable Object**，不放 D1（UniBooks 的 `ChallengeStore` DO 已是同類做法）。這裡列欄位是為了介面一致；實作位置見 §6。
+這些資料短命、高寫入，建議放 **KV 或 Durable Object**，不放資料庫（UniBooks 的 `ChallengeStore` DO 已是同類做法）。這裡列欄位是為了介面一致；實作位置見 §6。
 
 ```sql
 CREATE TABLE clients (
@@ -216,7 +216,7 @@ CREATE TABLE clients (
 
 | 暫存 | 欄位 | 存放 | TTL |
 | --- | --- | --- | --- |
-| `auth_sessions`（`__Secure-ua_sid`，Path=/account）| `sid_hash`、`user_id`、`auth_time`、`amr`（pwd／google／apple／sso／passkey）、`expires_at` | D1（需可撤銷、列出裝置）| 30 天，閒置 7 天 |
+| `auth_sessions`（`__Secure-ua_sid`，Path=/account）| `sid_hash`、`user_id`、`auth_time`、`amr`（pwd／google／apple／sso／passkey）、`expires_at` | Postgres（需可撤銷、列出裝置）| 30 天，閒置 7 天 |
 | `auth_requests` | `request_id`、`client_id`、`redirect_uri`、`state`、`code_challenge`、`nonce`、`return_to` | KV | 10 分鐘 |
 | `auth_codes` | `code_hash`、`user_id`、`client_id`、`code_challenge`、`auth_time`、`amr`、`consumed_at` | DO（單次消耗要原子）| 60 秒 |
 | `webauthn_challenges` | `id`、`user_id?`、`kind`、`challenge` | DO | 5 分鐘，讀取即刪 |
@@ -330,14 +330,14 @@ CREATE TABLE platform_settings (
 ```
 
 - 稽核 `detail_json` **不放密碼、token、完整 IP**；`ip_hash` 以每日輪替的鹽雜湊。
-- 登入成功／失敗的活躍度另寫 Analytics Engine（`uniauth_activity`），不進 D1。
+- 登入成功／失敗的活躍度另寫 Analytics Engine（`uniauth_activity`），不進資料庫。
 
 ## 6. 實作位置建議
 
 | 資料 | 存放 | 原因 |
 | --- | --- | --- |
-| `users`、`user_*`、`passkeys`、`schools` 等持久資料 | D1 `uniauth` | 需要關聯與查詢 |
-| `auth_sessions` | D1 | 要列出、撤銷 |
+| `users`、`user_*`、`passkeys`、`schools` 等持久資料 | Neon Postgres（Hyperdrive `UNIAUTH_DB`） | 需要關聯與查詢 |
+| `auth_sessions` | Postgres | 要列出、撤銷 |
 | `auth_codes`、`webauthn_challenges`、限流計數 | Durable Object | 單次消耗、原子 |
 | `auth_requests`、`link_tokens`、`sso_flows`、學校快取版本 | KV | 短效、讀多 |
 | 活躍度統計 | Analytics Engine | 只寫事件 |
@@ -363,7 +363,7 @@ CREATE TABLE platform_settings (
 | --- | --- |
 | `passkey_required` | 升為 `users` 欄位，由 UniAuth 強制（§2.3）；遷移時暫設 0 |
 | `email_verified_at` 補值 | Google 綁定者視為已驗證；其餘登入時補驗，補驗前不做 Email 自動連結（§7） |
-| `auth_sessions` | 放 D1（要列出與撤銷）；寫入量成問題再評估 DO |
+| `auth_sessions` | 放 Postgres（要列出與撤銷）；寫入量成問題再評估 DO |
 | 頭像 | 過渡期存 `avatar_url`，遷移不搬檔；日後再加 `avatar_key` |
 | username 冷卻期 | 加 `users.username_changed_at`，預設 30 天，值放 `platform_settings`（`username.cooldown_days`）；首次設定不受限 |
 | 保留字清單 | 放程式內（沿用 UniCou `RESERVED_USERNAMES`，加 `account`、`cycleuni`），不放資料庫，避免管理後台誤刪 |

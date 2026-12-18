@@ -33,10 +33,10 @@ wrangler d1 execute <unibooks-db> --remote --json --command "SELECT * FROM users
 node api/scripts/migrate-unibooks.mjs users.json import.sql
 
 # 3. 先套到本機或預備環境的 UniAuth 驗證登入
-wrangler d1 execute UNIAUTH_DB --local --file import.sql
+psql "$LOCAL_DATABASE_URL" -1 -v ON_ERROR_STOP=1 -f import.sql   # 本機 Postgres
 
 # 4. 正式：UniBooks 進入維護模式 → 重新匯出 users（步驟 1–2）→ 套用到正式 UniAuth
-wrangler d1 execute UNIAUTH_DB --remote --file import.sql
+psql "$DATABASE_URL" -1 -v ON_ERROR_STOP=1 -f import.sql   # Neon 直連字串（未驗證）
 ```
 
 套用後再做：
@@ -81,8 +81,8 @@ node api/scripts/migrate-unibooks-school.mjs exports out
 #   out/school-import.sql  out/school-report.json（counts、conflicts、skippedRows、notes）  out/school-photos.json
 
 # 3. 先套到本機或預備環境驗證，再正式套用
-wrangler d1 execute UNIAUTH_DB --local --file out/school-import.sql
-wrangler d1 execute uniauth --remote --file out/school-import.sql
+psql "$LOCAL_DATABASE_URL" -1 -v ON_ERROR_STOP=1 -f out/school-import.sql
+psql "$DATABASE_URL" -1 -v ON_ERROR_STOP=1 -f out/school-import.sql
 ```
 
 `users.json` 要包含 `id`、`deleted_at`、`school_prompted_at`（`SELECT *` 即可）。
@@ -139,7 +139,7 @@ wrangler d1 execute uniauth --remote --json --command "SELECT code FROM regions"
 wrangler d1 execute uniauth --remote --json --command "SELECT id FROM schools" > exports/uniauth-schools.json
 
 node api/scripts/migrate-staff-roles.mjs exports out      # out/staff-import.sql  out/staff-report.json
-wrangler d1 execute uniauth --remote --file out/staff-import.sql
+psql "$DATABASE_URL" -1 -v ON_ERROR_STOP=1 -f out/staff-import.sql
 ```
 
 報告含 `counts`、`conflicts`、`platformAdminCandidates`、`notes`。套用後用 `GET /admin/staff` 核對；產品切換到 RPC 之前，舊的 `users.role`／`staff_managed_regions` 仍照舊運作。

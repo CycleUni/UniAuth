@@ -2,7 +2,7 @@
  * Round-trip budget (docs/09-performance.md appendix A, docs/10-perf-changes.md).
  *
  * Counts what a request costs in the two metered backends and fails when someone adds one:
- *   d1    = one per query awaited alone                 (each is a round trip to Postgres in production)
+ *   db    = one per query awaited alone                 (each is a round trip to Postgres in production)
  *   batch = one per runBatch([...])                    (one round trip however many statements)
  *   kv    = get / put / delete on UNIAUTH_KV
  * The numbers are upper bounds equal to what was measured. If a change makes a path cheaper, lower the bound in the same
@@ -16,13 +16,13 @@ import { setQueryProbe } from '../src/db';
 import { d1 } from './pg';
 
 interface Counts {
-  d1: number;
+  db: number;
   batch: number;
   kvGet: number;
   kvPut: number;
   kvDel: number;
 }
-const zero = (): Counts => ({ d1: 0, batch: 0, kvGet: 0, kvPut: 0, kvDel: 0 });
+const zero = (): Counts => ({ db: 0, batch: 0, kvGet: 0, kvPut: 0, kvDel: 0 });
 let counts = zero();
 
 type Methods = Record<string, (...a: unknown[]) => unknown>;
@@ -38,11 +38,11 @@ function installSpies(): void {
   // round trips, as D1's prepare().first/all/run were.
   setQueryProbe({
     query: () => {
-      counts.d1++;
+      counts.db++;
     },
     batch: (statements) => {
       counts.batch++;
-      counts.d1 -= statements + 2;
+      counts.db -= statements + 2;
     },
   });
   const kv = env.UNIAUTH_KV as unknown as Methods;
@@ -61,9 +61,9 @@ function installSpies(): void {
 
 /** Every counter at or under its bound (a lower number is good news: tighten the bound in the same commit). */
 function within(m: Counts, bound: Counts): void {
-  expect({ ...m, roundTrips: m.d1 + m.batch }).toEqual(
+  expect({ ...m, roundTrips: m.db + m.batch }).toEqual(
     Object.fromEntries(
-      Object.entries({ ...bound, roundTrips: bound.d1 + bound.batch }).map(([k, max]) => [
+      Object.entries({ ...bound, roundTrips: bound.db + bound.batch }).map(([k, max]) => [
         k,
         expect.toSatisfy((v: number) => v <= max, `<= ${max}`),
       ]),
@@ -169,7 +169,7 @@ describe('round-trip budget', () => {
       expect(await books().getSchoolStatus({ userId })).toMatchObject({ ok: true, data: { userId, declared: [], verifications: [] } });
       expect(await books().getSchoolStatus({ userId: 'nobody' })).toMatchObject({ ok: false, code: 'common.errNotFound' });
     });
-    within(m, { ...BUDGET.getSchoolStatus, d1: BUDGET.getSchoolStatus.d1 * 2, batch: BUDGET.getSchoolStatus.batch * 2 });
+    within(m, { ...BUDGET.getSchoolStatus, db: BUDGET.getSchoolStatus.db * 2, batch: BUDGET.getSchoolStatus.batch * 2 });
   });
 
   it('GET /admin/me', async () => {
@@ -180,7 +180,7 @@ describe('round-trip budget', () => {
   });
 });
 
-const c = (d1: number, batch: number, kvGet = 0, kvPut = 0, kvDel = 0): Counts => ({ d1, batch, kvGet, kvPut, kvDel });
+const c = (db: number, batch: number, kvGet = 0, kvPut = 0, kvDel = 0): Counts => ({ db, batch, kvGet, kvPut, kvDel });
 const BUDGET = {
   login: c(1, 1, 1, 0, 0),
   authorize: c(4, 0),

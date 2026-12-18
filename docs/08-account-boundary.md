@@ -25,7 +25,7 @@
 | **C2** | 申訴＝**只提供聯絡方式**（`appeal_url` 空時用 `clients` 設定的預設 email），**沒有申訴流程、沒有第二位覆核** | 不建立工單／佇列／事件 |
 | **C3** | **不做** `requestPlatformSanction`（沒有新 RPC、`sanction_requests` 表、`sanction.request_decided` 事件與審核佇列）。產品管理員仍用產品本地停權，需要平台處分時以 email 轉交客服 | 這是整個處分功能裡最重的一塊（RPC＋表＋事件＋後台佇列），而且低頻；日後有量再做 |
 | **C4** | 平台處分生效（三種 kind 都一樣）時，**軟隱藏**該使用者在 UniBooks 的刊登：由鏡像狀態（`ua_status='locked'` 且未過期）在查詢述詞中過濾，**解除或到期自動恢復**，不寫刊登資料、不發事件；進行中的訂單不自動取消，交產品既有流程。UniCou 的名冊／討論內容不隱藏（另案） | 不需要任何額外寫入或事件；到期靠本地時間判斷 |
-| **C5** | 保留：**處分列在結束後保留 2 年**（含內部備註，只員工可見；**2026-12-12 修訂（Claude 決定，使用者可推翻）**：已刪帳者改為「刪帳與處分結束較晚者」之後 **1 年**，常數 `DELETED_ACCOUNT_SANCTION_RETENTION`；沒有結束日的永久 `ban` 不再「永久保留」，改為**站務至少每 2 年複審**，`account_sanctions.reviewed_at`（migration 0016）與稽核 `admin.sanction_reviewed`，不新增 cron）；使用者**刪除帳號**時，僅對「刪除當下有生效中 `ban`」的人保留「加鹽的 email 雜湊」**1 年**，只用於擋重新註冊。隱私影響與 About 文案見 §D.4 | 最小化：雜湊只針對被停權者、期限短、不可逆；處分紀錄的 2 年用於申訴與累犯判斷 |
+| **C5** | 保留：**處分列在結束後保留 2 年**（含內部備註，只員工可見；**2026-12-12 修訂（Claude 決定，使用者可推翻）**：已刪帳者改為「刪帳與處分結束較晚者」之後 **1 年**，常數 `DELETED_ACCOUNT_SANCTION_RETENTION`；沒有結束日的永久 `ban` 不再「永久保留」，改為**站務至少每 2 年複審**，`account_sanctions.reviewed_at`（`0001_init.sql`，原 0016 已併入）與稽核 `admin.sanction_reviewed`，不新增 cron）；使用者**刪除帳號**時，僅對「刪除當下有生效中 `ban`」的人保留「加鹽的 email 雜湊」**1 年**，只用於擋重新註冊。隱私影響與 About 文案見 §D.4 | 最小化：雜湊只針對被停權者、期限短、不可逆；處分紀錄的 2 年用於申訴與累犯判斷 |
 | **P1** | **學號不再離開 UniAuth 的授權碼通道，也不存在 `auth_sessions`**：`exchangeCode` 的 `ctx.schoolClaims` 只剩 `affiliation`（粗略的身分別）；`student_no` 不再寫入也不再讀取 `auth_sessions`（migration `0015` 清掉既有值，欄位留著、恆為 NULL）。只有本人操作的 `getSchoolStatus` 仍回學號。驗證：UniBooks、UniCou 都不讀 `schoolClaims`（UniCou 的 `applySchoolProfile` 是它自己的本地校園 SSO 路徑，UniAuth 模式的託管登入只讀 `ctx.nonce`／`ctx.amr`）。**使用者可推翻**：若 UniCou 要照其 05 U-1 用 `schoolClaims.studentNo` 建立驗證，須先決定（建議改走 `getSchoolStatus` 或 UniAuth 內部處理，不經授權碼）；`affiliation` 是否也停送同理 | 資料最小化：沒有人讀的個資不傳、不存；授權碼經瀏覽器重導，session 列最長多留 31 天 |
 | **P2** | **刪帳＝刪列**：`deleteAccount` 在同一個 `db.batch` 刪 `auth_sessions`（原本只設 `revoked_at`）、`user_consents`、`user_products`。**保留**：`account_sanctions`（安全／防規避；`internal_note` 仍在）與 `audit_events`（只有識別碼，由既有每日 cron 的 365 天清除，沒有新增排程）；`users` 列的 `locale`、`created_at`、`last_login_at`、`activated_at` 保留（不識別個人，且 `cleanup` 的未確認註冊判斷依賴後兩者）。`account.deleted` 的收件者在 batch **之前**讀 `user_products` 並傳給 `publishEvent`（否則刪完就沒有收件者）。**使用者可推翻**：是否連 `internal_note` 一併清掉；是否把 `last_login_at` 也清掉 | 隱私文字說「刪除帳號會刪除個人資料」，登入連線（含 IP 雜湊、user agent、學校）與「用過哪些產品」不該留在匿名列 |
 | **P3** | **90 天清除要通知產品**：`clearInactivePii` 清除後發新事件 `school.pii_cleared {userId, clearedAt}`（無任何個資、無快照），**每人一則、每次執行用 `sendBatch`（每批 ≤ 100 則）送出**，只送給持有學校資料副本的產品（目前只有 UniBooks，且只送給 `user_products` 有 UniBooks 的人）；UniCou 沒有學校鏡像，不送。Queue 拒收的批次寫進 `event_outbox`。契約檢查以明確的 `PENDING_EVENTS` 白名單記錄「UniBooks 尚未加此型別」，不編輯其他 repo。**使用者可推翻**：改為 bump `standing_version`（已被 0011 刻意排除）或讓產品自己排程清除 | 產品副本（UniBooks `region_verifications.edu_email／student_number`）原本比 UniAuth 久留 |
@@ -295,7 +295,7 @@ checkSession({ userId, ref?, wantStaff?: boolean }) → {
 | `ban` | 政策違規的永久停權 | 立即、無期限 | 無（可解除）| 原因代碼＋公開說明＋申訴方式 |
 | `suspension` | 暫時停權（到期自動解除）| 立即 | 必填 `expires_at` | 同 ban，加上到期時間 |
 
-**欄位（建議 schema，migration `0012_account_sanctions.sql`；`0011` 已留給 `standing_version`，見 [11](11-standing-sync.md) §3.1；本表須加讓 `standing_version` 遞增的 trigger）**：
+**欄位（建議 schema，`0001_init.sql`（歷史上的 0012）；原 0011 留給 `standing_version`，見 [11](11-standing-sync.md) §3.1；本表須加讓 `standing_version` 遞增的 trigger）**：
 
 ```sql
 CREATE TABLE account_sanctions (

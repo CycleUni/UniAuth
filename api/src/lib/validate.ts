@@ -13,9 +13,9 @@ export function parse<S extends z.ZodType>(schema: S, input: unknown): z.infer<S
   throw new AppError('common.errValidation', fields);
 }
 
-/** D1 allows at most 100 bound parameters per query, so big IN (...) lists go in slices. */
-export const D1_MAX_PARAMS = 100;
-export function chunk<T>(items: readonly T[], size: number = D1_MAX_PARAMS): T[][] {
+/** Ids per `IN (...)` query: Postgres would take far more (65535 parameters), this keeps one statement small. */
+export const IN_LIST_CHUNK = 100;
+export function chunk<T>(items: readonly T[], size: number = IN_LIST_CHUNK): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;

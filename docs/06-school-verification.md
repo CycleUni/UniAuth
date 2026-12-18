@@ -19,7 +19,7 @@
 - UniAuth 沒有地區的 edu 後綴清單（UniBooks `regions.edu_email_suffix`）：只能回答「這個網域沒有對應學校」（`school.errNotSupported`）。UniBooks 若要區分「不是校園信箱」與「校園但學校未支援」（`acct.errEduEmail` vs `acct.errSchoolNotSupported`），自行保留事前檢查。
 - 學校主檔本來就在 UniAuth，驗證資料以 TEXT 學校 id（`TW-NTU`）關聯，UniBooks 的整數 `schools.id` 只在遷移時對應（§10）。
 
-## 2. 資料模型（migration `0009_school_verification.sql`）
+## 2. 資料模型（在 `0001_init.sql`；歷史上的 0009 已併入）
 
 時間皆 epoch 毫秒；布林 0／1 加 CHECK；使用者外鍵不用 CASCADE（使用者列本來就不硬刪，唯一的硬刪路徑 `cleanup()` 明確一併刪除，見 §8）。
 

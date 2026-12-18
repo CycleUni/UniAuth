@@ -17,7 +17,7 @@
 **程式事實**
 
 - 三種類型：`security_lock`（安全鎖定）、`ban`（停權）、`suspension`（暫停，有結束時間，最長 5 年；`services/sanctions.ts` `KINDS`、`MAX_SUSPENSION`）。原因代碼固定集合：`security`、`fraud`、`harassment`、`spam`、`illegal`、`tos`、`other`（`REASON_CODES`）。
-- 每筆處分存：類型、原因代碼、**對本人顯示的說明**（`public_note`）、**員工內部備註**（`internal_note`，最長 1000 字）、選填的申訴連結（`appeal_url`，https）、起訖時間、建立／解除的員工 id 與解除原因（`db/migrations/0012_account_sanctions.sql`）。
+- 每筆處分存：類型、原因代碼、**對本人顯示的說明**（`public_note`）、**員工內部備註**（`internal_note`，最長 1000 字）、選填的申訴連結（`appeal_url`，https）、起訖時間、建立／解除的員工 id 與解除原因（`db/migrations/0001_init.sql` 的 `account_sanctions`）。
 - `internal_note` 只存在 `account_sanctions`，**不進** RPC／事件／稽核 detail（`services/standing.ts` 只 SELECT 本人可見欄位；`test/sanctions.test.ts`）。稽核只記 `kind`、`reasonCode`、`expiresAt`（08 §C）。`security_lock` 對本人顯示固定的通用文字，不顯示 `public_note`（`services/standing.ts`）。
 - 處分會以快照（類型、原因代碼、`publicNote`、結束時間、申訴連結）傳給各產品並存進產品自己的資料庫（`ua_restriction`；`rpc/types.ts` `Restriction`），用來擋登入與隱藏刊登。
 - **申訴**：選填的 `appeal_url`（https）優先；沒有時託管頁顯示登入所屬產品的支援信箱（`support@cycleuni.com`／`support@unibooks.app`／`support@unicou.app`，使用者 2026-12-12 決定，見 [12](12-launch-runbook.md) §7）。沒有申訴「流程」，只有聯絡方式。

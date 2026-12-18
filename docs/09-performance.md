@@ -1,12 +1,14 @@
-# 低負載最佳化：Worker 呼叫、D1 往返與列數的盤點與計畫
+# 低負載最佳化：Worker 呼叫、資料庫往返與列數的盤點與計畫（歷史文件，寫於 D1 時期）
+
+> **2026-12-18 狀態註記（歷史文件）：** 這份盤點寫於 UniAuth 還在 Cloudflare D1 的時候；UniAuth 已於 2026-12-16 換成 Neon Postgres（經 Hyperdrive）。**本文提到 UniAuth 的「D1」一律讀作「UniAuth 的資料庫（Postgres）」**，往返次數的算法不變（`runBatch` 一個 BEGIN…COMMIT 算 1 趟，見 [11](11-standing-sync.md) 開頭）；提到 UniBooks／UniCou 的「本地 D1」仍是它們各自的 D1。**不再適用的部分：** D1 依列數計費的算術（§0）改為 Neon 依運算時間與儲存計費；`EXPLAIN` 是在 SQLite 做的（§0「EXPLAIN」），索引結論要用 Postgres 重做；D1 replication／Smart Placement 項目（§4）不適用；cron 已改為每日 `17 3 * * *` 加 `OutboxRetry` alarm（不再是 `*/10`）。逐項的程式位置與行號是當時的，**以現行程式為準**。
 
 > 狀態：**審計與計畫，沒有任何程式變更；§10 的政策題已由 Claude 依使用者的委託（判準：低負載）代為決定，見下方「決定表」，使用者可推翻。** 範圍：UniAuth `api/`、`web/`、`admin/`；UniBooks `server/`（分支 `feat/uniauth-integration`）；UniCou `api/`（同名分支，目前請求路徑上不呼叫 UniAuth，見 §3.9）。
-> 目標（使用者）：減少 Cloudflare Worker 呼叫、subrequest、D1 查詢與往返（`db.batch`、少語句、避免 N+1），**不犧牲正確性與安全**。
+> 目標（使用者）：減少 Cloudflare Worker 呼叫、subrequest、資料庫查詢與往返（`db.batch`、少語句、避免 N+1），**不犧牲正確性與安全**。
 > 讀法：每個發現有「位置／現況成本／提案／節省／風險／測試／優先級」。P0＝大且安全，P1＝中等或要改 schema／需政策決定，P2＝小或要先量測。§1 是結論，§9 是分階段計畫（可分給不同 agent，附檔案歸屬），§10 是要使用者決定的政策題。
 
 ## 決定表（decided by Claude on 2026-12-11, user may override）
 
-> 使用者把 §10 的政策題與其他開放項目委託給我們，判準是**低負載（最少 Worker 呼叫與 D1 往返）**。**§5 選項 C（產品本地投影）採用**，完整設計在 [11-standing-sync.md](11-standing-sync.md)；它**取代**選項 A（否定快取、`getStanding` 當 per-request 快取）與每請求 60 秒快取（UniBooks `uniauthStanding.ts`、`staffAuthority.ts`）。
+> 使用者把 §10 的政策題與其他開放項目委託給我們，判準是**低負載（最少 Worker 呼叫與 資料庫往返）**。**§5 選項 C（產品本地投影）採用**，完整設計在 [11-standing-sync.md](11-standing-sync.md)；它**取代**選項 A（否定快取、`getStanding` 當 per-request 快取）與每請求 60 秒快取（UniBooks `uniauthStanding.ts`、`staffAuthority.ts`）。
 > 題號對照：委託清單的編號與 §10 不完全一致，下表**以內容對應**——Q1–Q4 同 §10；委託的「學校 `/me`」＝§10 Q5；「audit」＝§10 Q7；「`/me` 限流、取樣、`allowed_origins`」＝§10 Q8＋Q6（§10 沒有 Q9）。
 
 | # | 決定 | 一行理由 |
@@ -46,7 +48,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 
 ### 0.2 本次實際抓取的官方文件結論【文件】
 
-1. **Service binding／RPC 不另收請求費**：「Calls from one Worker to another via a service binding don't incur extra request fees. A chained call is billed as one request for the initial invocation of Worker A, plus the total CPU time used by both Worker A and Worker B.」（Workers Standard 計價頁）。**所以減少 RPC 省的是被呼叫端的 CPU 時間、D1 往返與延遲，不是請求數。** 請求數 10M 內含、之後 $0.30／百萬；CPU 30M ms 內含、之後 $0.02／百萬 ms。Workers Logs 自 2026-12-01 起併入 Observability 計價（頁面未列費率，需另查）。
+1. **Service binding／RPC 不另收請求費**：「Calls from one Worker to another via a service binding don't incur extra request fees. A chained call is billed as one request for the initial invocation of Worker A, plus the total CPU time used by both Worker A and Worker B.」（Workers Standard 計價頁）。**所以減少 RPC 省的是被呼叫端的 CPU 時間、資料庫往返與延遲，不是請求數。** 請求數 10M 內含、之後 $0.30／百萬；CPU 30M ms 內含、之後 $0.02／百萬 ms。Workers Logs 自 2026-12-01 起併入 Observability 計價（頁面未列費率，需另查）。
 2. **`_headers`**：多條規則命中同一檔案時，同名 header 以**逗號串接**，不是覆蓋；要換值要先 `! Cache-Control`（感嘆號＋空白）剝離，且**剝離必須寫在被覆蓋的規則之後**。→ §7.1。
 3. **Durable Object `deleteAll()`**：compatibility date ≥ 2026-02-24 時「`deleteAll()` also deletes any active alarm」。UniAuth 的 compat date 是 `2026-11-01`，所以 `CodeStore.take()` 之後**不會**多一次 alarm 呼叫。（先前懷疑的「每個 code 多一次 alarm 呼叫」**不成立，已撤回**。）
 
@@ -56,8 +58,8 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 
 | # | 變更 | 位置 | 預估效果（量測值為基準） | 優先 |
 | --- | --- | --- | --- | --- |
-| 1 | **UniBooks 對「非員工」每個請求都打一次 `getStaffScopes`**（只快取「有權限」的答案，沒權限不快取）。改為「沒權限」也快取 60 秒（只會延後**新授權**，不會延長已撤銷的權限） | UniBooks `staffAuthority.ts:77-88` | 非員工每分鐘每 isolate 從 R 次降到 1 次 RPC；每次 UniAuth 3 次 D1 往返 | P0 |
-| 2 | **把 `checkSession`＋`getStaffScopes`＋學校狀態摘要合成一個 RPC `getStanding`**，UniAuth 內用**一個 `db.batch`**（現況 3＋6 次往返→1 次） | UniAuth `rpc/index.ts`、`sessions.ts`、`staff.ts`、`consents.ts` | 每個 standing 刷新：2 次 Worker 呼叫→1，D1 往返 9→1 | P0（合併）／P1（協定新增） |
+| 1 | **UniBooks 對「非員工」每個請求都打一次 `getStaffScopes`**（只快取「有權限」的答案，沒權限不快取）。改為「沒權限」也快取 60 秒（只會延後**新授權**，不會延長已撤銷的權限） | UniBooks `staffAuthority.ts:77-88` | 非員工每分鐘每 isolate 從 R 次降到 1 次 RPC；每次 UniAuth 3 次 資料庫往返 | P0 |
+| 2 | **把 `checkSession`＋`getStaffScopes`＋學校狀態摘要合成一個 RPC `getStanding`**，UniAuth 內用**一個 `db.batch`**（現況 3＋6 次往返→1 次） | UniAuth `rpc/index.ts`、`sessions.ts`、`staff.ts`、`consents.ts` | 每個 standing 刷新：2 次 Worker 呼叫→1，資料庫往返 9→1 | P0（合併）／P1（協定新增） |
 | 3 | `missingConsents` 4 次循序往返→**1 條 SQL** | UniAuth `consents.ts:16-27` | `checkSession` 6→3、`/authorize` 8→5、`exchangeCode` 9→6【量測基準】 | P0 |
 | 4 | 每個 RPC 的 `run()` 先查一次 `clients`；再加 `requiredDocuments`、`audiences`、`allowedOrigins`、`loadClient` 各查一次。改為 isolate 內 30–60 秒的 client 記憶，或併進方法的 batch | UniAuth `rpc/index.ts:353-361,374,508` 等 | 每個 RPC 少 1（最多 3）次往返；`exchangeCode` 9→7 | P0 |
 | 5 | **`GET /me` 的 `requireSession`＋`userLimit` 跑了兩次**（`.use('/me')` 與 `.use('/me/*')` 都命中 `/me`）：多 1 次 D1 讀、**限流計數雙倍扣**（60／分鐘實際只有 30） | UniAuth `routes/me.ts:59-60` | 【量測】`/me` 5 次往返，預期 4；修正後 4，帳號中心首頁每次載入少 1 次 | P0（含正確性） |
@@ -71,7 +73,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 
 ## 2. 量測結果（UniAuth 側，【量測】，非員工使用者、無學校資料）
 
-| 路徑 | D1 往返 | KV | 備註 |
+| 路徑 | 資料庫往返 | KV | 備註 |
 | --- | --- | --- | --- |
 | HTTP `POST /auth/login`（密碼） | **4** | get 1、delete 1 | `findLiveByEmail`、`UPDATE last_login_at`、`audit`、`createSession`；外加 Turnstile `fetch` 1 次、限流 binding 2 次、PBKDF2 1 次（未計） |
 | HTTP `POST /authorize` | **8** | — | `readSession`、`loadClient`、`requireLiveUser`、`missingConsents`×4、`audit`；外加 DO `put`（含 `setAlarm`） |
@@ -93,9 +95,9 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 | `GET /admin/terms` | **13** | — | 3 份文件各 3 次循序 |
 | `GET /admin/users/:id` | **10** | — | 全部循序 |
 
-帳號中心首頁（`home.ts:155-228`）依序打 `/me`、`/me/passkeys`、`/me/sessions`、`/me/school`、`/me/products`＋每頁 `/config`＝**6 次 Worker 呼叫、約 20 次 D1 往返、全循序**【量測加讀碼】。
+帳號中心首頁（`home.ts:155-228`）依序打 `/me`、`/me/passkeys`、`/me/sessions`、`/me/school`、`/me/products`＋每頁 `/config`＝**6 次 Worker 呼叫、約 20 次 資料庫往返、全循序**【量測加讀碼】。
 
-一次「密碼登入進 UniBooks（網頁 SSO）」＝login 4＋authorize 8＋exchangeCode 9＝**21 次 D1 往返、3 次 UniAuth Worker 呼叫（2 次 HTTP＋1 次 RPC）、3 次 DO 呼叫、3 筆 audit**。
+一次「密碼登入進 UniBooks（網頁 SSO）」＝login 4＋authorize 8＋exchangeCode 9＝**21 次 資料庫往返、3 次 UniAuth Worker 呼叫（2 次 HTTP＋1 次 RPC）、3 次 DO 呼叫、3 筆 audit**。
 
 ## 3. 熱路徑盤點
 
@@ -103,7 +105,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 
 流程：`authMiddleware` → `resolveUser`（`middleware/auth.ts:22-58`）→ 驗 JWT（無 I/O）→ **本地 D1 讀 `users` 1 次**（刻意：停權即時）→ `effectiveStaff`（`:38`）→ `staffAuthorityOf`（`staffAuthority.ts:69-94`）→ `standingOf`（`auth.ts:173`）→ `uniauthStanding`（`uniauthStanding.ts:36-69`）→ 條款閘 `assertTermsAccepted`。
 
-| 情境 | UniBooks 本地 D1 | RPC 次數（每請求） | UniAuth 端 D1 往返（每次 RPC） |
+| 情境 | UniBooks 本地 D1 | RPC 次數（每請求） | UniAuth 端 資料庫往返（每次 RPC） |
 | --- | --- | --- | --- |
 | 匿名（無 token 或 token 壞） | 0 | 0 | — |
 | 非員工，standing 快取命中 | 1 | **1（`getStaffScopes`，永遠不命中）** | 3 |
@@ -114,9 +116,9 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 | `/auth/me` 另加 | `refreshSchoolMirrorSoft`（3 秒合併）＋1 次 `SELECT school_prompted_at` | 1（`getSchoolStatus`） | 6（＋UniBooks 本地 `syncSchoolMirror` 批次寫入，語句數＝2×驗證數＋2×宣告數＋2～3） |
 | 列表／訂單／訊息等頁（`probeSchoolMirror`，`serialize.ts:94`、`people.ts:102`、`orders/serialize.ts:301`、`region.ts:91,130`） | 1（json_each 比對） | 每 200 個「60 秒內沒探測過」的使用者 1 次 `getSchoolStatuses` | 3（每 90 人加 2） |
 
-**關鍵事實**：`staffAuthority.ts:82-88` 只在 `value.isStaff` 時快取；檔頭註解寫「「沒有權限」的答案從不記住，這樣新授權下一個請求就生效」。代價是：**佔使用者 99% 以上的非員工，每個 API 請求都多一次 RPC、UniAuth 多 3 次 D1 往返**。這是整個系統最大的單一浪費。
+**關鍵事實**：`staffAuthority.ts:82-88` 只在 `value.isStaff` 時快取；檔頭註解寫「「沒有權限」的答案從不記住，這樣新授權下一個請求就生效」。代價是：**佔使用者 99% 以上的非員工，每個 API 請求都多一次 RPC、UniAuth 多 3 次 資料庫往返**。這是整個系統最大的單一浪費。
 
-示範算術【估；假設 10,000 位日活、每人每天 100 個已驗證請求、每分鐘 R=10 個請求時】：現況約每天 100 萬次 `getStaffScopes` RPC（＝300 萬次 D1 往返、100 萬次被呼叫端 Worker 呼叫，其 CPU 時間計入帳單，**請求數不另計**）；改為「沒權限也快取 60 秒」後，每使用者每分鐘每 isolate 最多 1 次，約降 90%（R=10 時）；與 `checkSession` 合併後再除以 2。
+示範算術【估；假設 10,000 位日活、每人每天 100 個已驗證請求、每分鐘 R=10 個請求時】：現況約每天 100 萬次 `getStaffScopes` RPC（＝300 萬次 資料庫往返、100 萬次被呼叫端 Worker 呼叫，其 CPU 時間計入帳單，**請求數不另計**）；改為「沒權限也快取 60 秒」後，每使用者每分鐘每 isolate 最多 1 次，約降 90%（R=10 時）；與 `checkSession` 合併後再除以 2。
 
 **與規格的偏離**：`docs/02-rpc-api.md` §3.2 說 `checkSession` 在 refresh 輪替時呼叫；UniBooks 實作成「每請求經 60 秒 isolate 快取」。這是產品端自行加的行為，不是 UniAuth 規格，本計畫要把它正式化成 `getStanding`（§5）並寫回 docs/02。
 
@@ -178,7 +180,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 `cleanup`（`invites.ts:50-76`，每日一次，單一 `batch` 15 條，**已是好形狀**）：
 - 刪過期未領的帳號（`ids` 子查詢重複 10 次）：【EXPLAIN】規劃器對每個 `DELETE … IN (SELECT …)` 用 `ix_users_invite_expiry` 的 MULTI-INDEX OR，**不是全掃**（在空資料統計下）。保持。
 - `DELETE one_time_tokens/auth_sessions/mail_sent/merge_requests WHERE <時間> < ?`：【EXPLAIN】都是**全表 SCAN**（無該欄索引）。**但不要加索引**：以每日一次掃描讀 N 列的成本（讀 $0.001／百萬）對照每筆 INSERT 多一個索引寫列（$1.00／百萬）。以 `auth_sessions`（每次登入 1 筆）算：假設表常駐 100,000 列，掃描每日 10 萬讀列＝每月 300 萬讀列≈$0.003；若每日 10,000 次登入，索引每月多 30 萬寫列≈$0.30。**索引貴約 100 倍，不加。**（【估】；表若長到數千萬列才反過來。）要降讀列：把 `auth_sessions` 的保留期縮短（30 天絕對到期後多留 1 天已很緊），或 `DELETE … WHERE rowid IN (SELECT rowid … LIMIT 5000)` 分批以免大批刪除阻塞。
-- `schoolHousekeeping`：`sweepOrphans`（`school-review.ts:565-580`）**每個 R2 物件一次 D1 查詢（最多 200 次／日），每次 `WHERE image_key = ?`：【EXPLAIN】全表 SCAN `student_id_requests`**＝200×表大小 讀列＋200 次往返。改成：一次 `SELECT image_key FROM student_id_requests WHERE image_key IN (SELECT value FROM json_each(?))`（1 往返、1 次掃描），或加 `ix_student_id_requests_image` 部分索引（`WHERE image_key IS NOT NULL`，只含有圖的列，量很小，寫成本低）。P1（簡單）。
+- `schoolHousekeeping`：`sweepOrphans`（`school-review.ts:565-580`）**每個 R2 物件一次 資料庫查詢（最多 200 次／日），每次 `WHERE image_key = ?`：【EXPLAIN】全表 SCAN `student_id_requests`**＝200×表大小 讀列＋200 次往返。改成：一次 `SELECT image_key FROM student_id_requests WHERE image_key IN (SELECT value FROM json_each(?))`（1 往返、1 次掃描），或加 `ix_student_id_requests_image` 部分索引（`WHERE image_key IS NOT NULL`，只含有圖的列，量很小，寫成本低）。P1（簡單）。
   `remindExpiring`：最多 50 筆，每筆 `sendSchoolNotice`（多次讀）＋`UPDATE`；上限 50 所以有界，P2。
   待處理過期 `UPDATE … WHERE status='pending' AND created_at < ?`：【EXPLAIN】走 `ux_student_id_one_pending`（掃 pending 列），有界。
 
@@ -202,7 +204,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 
 ## 4. 發現清單（逐項）
 
-格式：位置／現況／提案／節省／風險／測試／優先級。「往返」＝D1 往返。
+格式：位置／現況／提案／節省／風險／測試／優先級。「往返」＝資料庫往返。
 
 ### P0-1 非員工每請求一次 `getStaffScopes`（UniBooks）
 
@@ -310,7 +312,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 
 ### P1-3 `audit_events` 索引與冗餘 audit
 
-> **migration 編號改為 `0013_audit_index.sql`**（`0011` 已留給 `standing_version`、`0012` 留給處分，見 [11](11-standing-sync.md) S12；舊文寫 `0011` 與 T13 的 `0012` 都撞號，以此處與 11 為準）。審計完整度已決定（決定表 Q7）。
+> **migration 編號改為 0013_audit_index（歷史名稱，已併入 `0001_init.sql`）**（`0011` 已留給 `standing_version`、`0012` 留給處分，見 [11](11-standing-sync.md) S12；舊文寫 `0011` 與 T13 的 `0012` 都撞號，以此處與 11 為準）。審計完整度已決定（決定表 Q7）。
 見 #10。位置：新 migration `0011`：`DROP INDEX ix_audit_action`（【EXPLAIN】無查詢使用；`queryAudit` 的 `action LIKE` 走 `ix_audit_at`）。合併 `auth.code_issued`／`auth.code_exchanged`／`auth.login`：SSO 一次寫 3 筆（每筆 1 列＋PK 自動索引＋4 個二級索引＝6 寫列，刪索引後 5）→ 若只留 `auth.login`（`detail.client` 帶產品）＝1 筆。→ **審計完整度屬政策題（Q7）**：隱私文件寫「audit 保留 365 天」，內容範圍沒有規定到這個細度，但管理員看「這個人何時授權給哪個產品」可能有價值。節省：每次 SSO 約 18→5～14 寫列。風險：索引刪除可逆；移除 audit 種類要使用者同意。優先 P1。
 
 ### P1-4 `/me/overview` 單一請求與 `getSchoolView` N+1

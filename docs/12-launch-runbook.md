@@ -32,8 +32,7 @@
 | 產品 `UA_STANDING=mirror` | 改回 `legacy` 並重新部署（欄位只加不刪，舊程式保留，11 §11） | 無 |
 | UniAuth `UA_STANDING=mirror` | 改成 `legacy`（舊形狀事件、不送新事件型別，04 §5.2）。產品端不需動 | 已送出的快照事件收回不了（消費端以版本去重，無害） |
 | 產品 `AUTH_BACKEND=uniauth` | 改回 `local`。本地 `users.role`、`staff_managed_regions` 原樣保留（UniBooks uniauth-staff 〈Cutover order〉5） | 切換後在 UniAuth 改的角色、新註冊、改的密碼**不會回到本地**，要手動補 |
-| migration 0014、0015 | 只做 UPDATE 的資料清理（`lock_reason`、`auth_sessions.student_no`），無法還原被清掉的值（本來就是要清的）；程式回滾不需要還原 | 無 |
-| migration 0010、0011–0013 | 無反向 migration。觸發器異常：新增一支 `DROP TRIGGER trg_standing_…` 的 migration（15 個名稱見 `0011`／`0012` 檔），並改用 11 §3.1 的 `bumpStanding` 後備（需要程式改動，不是旗標） | 0012 把 `is_active=0` 的帳號回填成 `security_lock`（見 §4 步驟 3，**必須先修資料再套**）；0013 刪了 `ix_audit_action` |
+| 任何 migration（目前 `0001_init.sql`、`0002_seed_geo.sql`、`0003_outbox_claim.sql`…） | **沒有反向 migration**；migration 只加不改（expand／contract，04 §2.1）。還原靠 Neon branch／時間點還原（上面的還原點）。觸發器異常：新增一支 `DROP TRIGGER trg_standing_…` 的 migration（11 個名稱見 `0001_init.sql`），並改用 11 §3.1 的 `bumpStanding` 後備（需要程式改動，不是旗標） | 0012 把 `is_active=0` 的帳號回填成 `security_lock`（見 §4 步驟 3，**必須先修資料再套**）；0013 刪了 `ix_audit_action` |
 | UniBooks 使用者匯入 | 刪除這批 id 的 `user_products`、`user_identities`、`users` 列重跑（03 〈步驟〉回復） | 匯入後新增的帳號要排除再刪 |
 | 學校驗證匯入 | 刪 `school_verifications`（`id LIKE 'ub-rv-%'`）、清單內的 `student_id_requests`、`user_schools` 與 R2 搬入物件（03） | — |
 | 員工角色匯入 | `DELETE FROM staff_roles WHERE granted_by='migration'`（id 為 `mig-<role>-<scope>-<userId>`；執行前先 `SELECT` 確認筆數） | 觸發器會 bump `standing_version`，無害 |
@@ -112,11 +111,11 @@
 - [ ] 產生 SQL 與報告：`node api/scripts/migrate-unibooks.mjs users.json import.sql`。預期：結束碼 0（有錯誤為 1，修來源資料重跑）；報告的 `pending`、`productDisabled`、`bannedConverted`、`skipped`、`passkey-owners` 都有數字。
 - [ ] 套到 Neon **副本 branch**（04 §9.2，沒有 Worker 綁定；不是 production branch）：`psql "<副本 branch 的直連字串>" -1 -f import.sql`。預期：成功。
 - [ ] **筆數對帳**（每項寫進紀錄，差異必須能被報告解釋）：UniBooks `SELECT COUNT(*) FROM users` ＝ UniAuth `users` 新增數 ＋ 報告 `skipped`（合併後退役列、重複／格式錯誤 email）＋ 已刪除但匿名化匯入者（確認口徑，03 規則表）。另對：`user_identities`（provider='google'）數 ＝ UniBooks 有 `google_id` 者；`user_products`（unibooks）＝ 匯入使用者數。
-- [ ] **`is_active` 修正檢查（08 §C.4 第 4 點）**：匯入工具已修正（`is_active=0` 一律匯入為 1），但**如果 production 的 UniAuth 曾用舊邏輯匯入過**（**未驗證是否發生**），就有人被錯誤鎖定，而 **migration 0012 會把所有 `is_active=0`、未刪除的帳號回填成 `security_lock`**（`0012_account_sanctions.sql` 的 `INSERT … WHERE is_active = 0`），之後這些人就是「有處分的人」而不是單純資料錯誤。因此**在套 0012 之前**：
-  - [ ] 查 UniAuth：`SELECT id, email FROM users WHERE is_active = 0 AND deleted_at IS NULL`。預期：空，或每一筆都能說出是**真的**平台鎖定（有 `admin.user_locked` 稽核列：`SELECT 1 FROM audit_events WHERE action='admin.user_locked' AND target_id=<id>`）。
-  - [ ] 不是真鎖定的（UniBooks 本地 `is_active=0` 而 UniAuth 也 0、且無稽核列）：匯出名單、**人工確認**後 `UPDATE users SET is_active = 1 WHERE id IN (…)`，再套 0012。腳本現成沒有，這是 08 §C.4 的手動修正；指令由負責人逐案審過。若庫是空的（尚未匯入），此項標「不適用」。
+- [ ] **`is_active` 修正檢查（08 §C.4 第 4 點）**：匯入工具已修正（`is_active=0` 一律匯入為 1）。UniAuth 的 schema 是一次建好的（`0001_init.sql`），**沒有**把 `is_active=0` 回填成 `security_lock` 的 migration；但 `is_active=0` 而沒有處分列的帳號，`statusOf` 會當作舊式鎖定（`locked`），所以匯入後仍要查：
+  - [ ] `SELECT id, email FROM users WHERE is_active = 0 AND deleted_at IS NULL`。預期：空，或每一筆都能說出是**真的**平台鎖定（有 `account_sanctions` 列，或 `audit_events` 的 `admin.user_locked` 列）。若庫是空的（尚未匯入），此項標「不適用」。
+  - [ ] 不是真鎖定的（UniBooks 本地 `is_active=0` 而 UniAuth 也 0、且無處分列、無稽核列）：匯出名單、**人工確認**後 `UPDATE users SET is_active = 1 WHERE id IN (…)`。指令由負責人逐案審過。
 - [ ] 產品停用人數：報告的 `productDisabled` 與 UniBooks 本地 `is_active=0`（非待啟用）列數一致；匯入後 UniBooks 本地列仍擋住他們（試一位：以他的密碼登入應被 `accountDisabled` 擋下）。
-- [ ] **本地停權轉 ban 處分（決定 C7）**：報告的 `bannedConverted` 筆數 ＝ UniBooks `SELECT COUNT(*) FROM users WHERE is_banned=1 AND deleted_at IS NULL`（**要在 UniBooks migration 0016 之前查與匯出**）；UniAuth `SELECT COUNT(*) FROM account_sanctions WHERE id LIKE 'import-ban-%' AND kind='ban' AND lifted_at IS NULL` 與對應使用者 `is_active=0` 的筆數都等於該數；`SELECT COUNT(*) FROM account_sanctions WHERE id LIKE 'import-ban-%' AND internal_note != 'imported from UniBooks local ban'` 為 0；試一位：以他的密碼登入 UniAuth 應得 `auth.errAccountRestricted`（顯示通用的 `public_note`）。**前提**：UniAuth 已套 migration `0012`（匯入要寫 `account_sanctions`；0012 的回填只處理當時 `is_active=0` 的帳號，所以匯入必須在 0012 之後，否則轉換出的 ban 會被回填再補一筆 `security_lock`）。**順序**：①匯出 UniBooks users（含 is_banned）②跑匯入、套到 UniAuth（副本演練後正式）③核對上面筆數 ④之後才對 UniBooks 套 `0016`（分支 `feat/remove-is-banned`）。若先套了 0016，被停權者會以啟用帳號進來；補救只能從 0016 前的備份／Time Travel 取回 `is_banned=1` 名單。
+- [ ] **本地停權轉 ban 處分（決定 C7）**：報告的 `bannedConverted` 筆數 ＝ UniBooks `SELECT COUNT(*) FROM users WHERE is_banned=1 AND deleted_at IS NULL`（**要在 UniBooks migration 0016 之前查與匯出**）；UniAuth `SELECT COUNT(*) FROM account_sanctions WHERE id LIKE 'import-ban-%' AND kind='ban' AND lifted_at IS NULL` 與對應使用者 `is_active=0` 的筆數都等於該數；`SELECT COUNT(*) FROM account_sanctions WHERE id LIKE 'import-ban-%' AND internal_note != 'imported from UniBooks local ban'` 為 0；試一位：以他的密碼登入 UniAuth 應得 `auth.errAccountRestricted`（顯示通用的 `public_note`）。**前提**：UniAuth 已套完 migration（`account_sanctions` 在 `0001_init.sql`，沒有回填步驟，不會替轉換出的 ban 再補一筆 `security_lock`）。**順序**：①匯出 UniBooks users（含 is_banned）②跑匯入、套到 UniAuth（副本演練後正式）③核對上面筆數 ④之後才對 UniBooks 套 `0016`（分支 `feat/remove-is-banned`）。若先套了 0016，被停權者會以啟用帳號進來；補救只能從 UniBooks 在 0016 前的備份（UniBooks 自己的 D1 備份／Time Travel，那是它的庫）取回 `is_banned=1` 名單。
 - [ ] **merged／deleted**：`email LIKE 'merged+%@invalid.unibooks'` 的列**不在** UniAuth `users`（抽查 3 筆）；`deleted_at` 不為空者已匿名化、email 已釋出（`SELECT COUNT(*) FROM users WHERE deleted_at IS NOT NULL` 與預期一致，且其 email 不是原值）。
 - [ ] `passkey-owners.json` 的人數記下；通知信稿備好（§5 步驟 5 寄）。
 - [ ] 學校驗證資料（03 〈學校驗證資料〉）：先確認 UniAuth 學校主檔已用 `POST /admin/schools/import` 匯入；匯出六個檔、`node api/scripts/migrate-unibooks-school.mjs exports out`，預期結束碼 0 或衝突全部有人工決定；套 `out/school-import.sql` 到副本。`out/school-photos.json` 非空時用 03 的 `wrangler r2 object get/put` 迴圈搬圖，搬完用 `SELECT id FROM student_id_requests WHERE status='pending' AND image_key IS NOT NULL` 與 bucket 物件比對，缺圖列入清單。
@@ -153,7 +152,7 @@
 - Go：UniAuth 健康、管理後台可登入、無 5xx。Stop：5xx 或 passkey 無法登入管理後台 → `wrangler rollback`（回前一個 Worker 版本，**未在本專案驗證**，亦可重新部署前一個 commit 的建置）；資料庫已 migrate 的部分保留（加法，向下相容）。
 
 **步驟 3：匯入資料（UniBooks 仍在維護模式）**
-- [ ] 重新匯出 users（§4 前三項，用**最新**資料），套用到 production：`wrangler d1 execute uniauth --remote --file import.sql`。重做 §4 的筆數對帳與 merged／deleted 抽查。
+- [ ] 重新匯出 users（§4 前三項，用**最新**資料），套用到 production（**未驗證**；Neon 直連字串，不是 Hyperdrive；`-1` 讓整個檔案是一個交易，失敗就全部不套用）：`psql "$DATABASE_URL" -1 -v ON_ERROR_STOP=1 -f import.sql`。套用前先做 §1 的還原點。重做 §4 的筆數對帳與 merged／deleted 抽查。
 - [ ] 學校資料與照片（§4 倒數第三項）、員工角色（§4）依序套用；員工角色要在**使用者匯入之後**。
 - [ ] `GET /admin/staff` 核對每位 admin。
 - Go：對帳全部吻合、`conflicts` 為空。Stop：筆數無法解釋 → 回滾匯入（§1 表）或 Time Travel，**不要切產品**。
@@ -216,6 +215,21 @@
 - [ ] 在 Cloudflare Dashboard 為至少「Worker 錯誤率」「Queues 積壓」設通知規則並指定收件人（可選；做了就把規則名稱記進紀錄）。
 - [ ] 建一個值班表：切換日與其後 7 天，誰看、多久看一次。
 
+## 6.1 資料庫（Neon）或 UniAuth 停機：各產品的影響
+
+依程式與 [11](11-standing-sync.md) §7 的規則整理，**沒有實際演練過**（演練前不要當作保證）。前提：UniBooks、UniCou 已用 uniauth 模式（鏡像＋`getStanding`）；`STANDING_MAX_AGE`＝30 分鐘（請求路徑多久重驗一次）、`STANDING_GRACE`＝6 小時（最後一次成功重驗後，refresh 仍照常輪替、員工權限保留的上限）、產品 access token 15 分鐘、UniAuth 登入 cookie 30 天。「UniAuth 停」與「Neon 停」對產品的效果相同（`getStanding` 都失敗）；Neon 停時 UniAuth 的靜態頁面（Static Assets）仍在，但所有要讀寫資料庫的 API 都回 5xx。
+
+| 停機時間 | 已登入的一般使用者（產品內） | 員工（有產品角色） | 新登入、註冊、改密碼、重設信、SSO | UniAuth 帳號中心與管理後台 | 事件與排程 |
+| --- | --- | --- | --- | --- | --- |
+| **10 分鐘** | 照常。access token 15 分鐘內不需要 UniAuth；請求路徑的重驗失敗時沿用鏡像（鎖定中的人仍被拒，不因失敗解除） | 照常（距上次成功重驗 ≤ 6 小時，員工權限保留） | **不能**：全部要 UniAuth 的資料庫 | 不能（API 5xx）；頁面外殼可載入但沒有資料 | 不產生新事件（所有改變狀態的動作都需要資料庫）。已在 outbox 的事件延後；每日 cron（03:17 UTC）若落在期間會失敗，隔天補 |
+| **1 小時** | 照常；access token 到期後 refresh 仍輪替（fail open，最後一次成功重驗在 6 小時內） | 照常 | 同上；已寄出的信件連結此時打不開 | 同上 | 同上。UniAuth 不能新增處分，所以不會有「應鎖未鎖」的新事件，但**停機前一刻已發生而事件還沒送達的鎖定**要靠 outbox（資料庫恢復後 alarm／cron 補送，7 天內不丟） |
+| **6 小時** | 距上次成功重驗已滿 6 小時的 session：**refresh 被拒（401），要重新登入——但 UniAuth 也不能登入**，所以這些使用者被擋在產品外。仍在 access token 內的使用者撐到 token 到期 | 距上次成功重驗已滿 6 小時：**員工權限立即失效**（fail closed），refresh 被拒 | 同上 | 同上 | 同上；漏掉的每日 cron 隔天補（settleExpired／cleanup 等是冪等的；到期處分登入時也會惰性結算） |
+| **24 小時** | 實際上所有靠 refresh 維持的 session 都被登出，無法重新登入；產品公開頁面（不需登入）不受影響 | 全部失去權限 | 同上 | 同上 | 錯過一次每日 cron（排程相關事項延後一天）。恢復後：Hyperdrive 重新連線，`OutboxRetry` alarm 與下一次 cron 補送；**`account.deleted`、`school.pii_cleared` 永不因超過 7 天而丟棄**，其他事件超過 7 天會記 `uniauth.outbox.expired` 後丟棄（產品仍會在 refresh 對帳） |
+
+- 「6 小時」是**每位使用者各自**從他最後一次成功重驗起算，不是從停機起算：停機開始時剛好 refresh 過的人撐最久。
+- 不受影響的：已簽發、尚未到期的產品 access token；產品自己的資料庫與不需登入的頁面；Queue（與 Neon 獨立）。
+- **TODO（需要負責人提供事實）：** Neon 方案的 SLA 與自動容錯（是否有 HA 副本、冷啟動時間）、是否要在 6 小時前提供「維護公告」頁、`uniauth.outbox.expired` 警報的接收人。
+
 ## 7. 程式碼之外的未完成事項（上線前或上線後的責任歸屬）
 
 - [ ] **法務確認（未完成）**：處分列結束後保留 **2 年**、`internal_note` 內容、刪除帳號後仍保留處分資料，是否合乎適用法規（08 §D.4(4)）。**「email 雜湊擋重新註冊」功能沒有實作**（`banned_email_hashes`、`SANCTION_HASH_KEY` 都不存在，11 §15）；若法務同意再做，要新增 migration、secret 與檢查點，且隱私文案才能提 1 年雜湊。在此之前**不要**在隱私權聲明宣稱有雜湊保留。
@@ -249,7 +263,7 @@
 | M1 | `MAIL_SUPPORT`：有沒有真的客服信箱 | — | **是（使用者 2026-12-12 決定）** | 按產品區分：`support@cycleuni.com`、`support@unibooks.app`、`support@unicou.app`；`MAIL_SUPPORT=support@cycleuni.com` 已設。信箱要先建好能收信（§7） |
 | M2 | 申訴的聯絡方式 | 08 C2：只提供聯絡方式 | **是（使用者 2026-12-12 決定）** | 同 M1，按產品的信箱；`appealUrl`（https）優先，沒有時顯示該產品信箱（§7） |
 | M3 | 「email 雜湊擋重新註冊」要不要做 | 法務同意才做 | **不做（Claude 代為決定 2026-12-12，使用者可推翻）** | 被停權的帳號刪不掉（`deleteAccount` 先過 `requireLiveUser`，停用帳號丟 `errAccountDisabled`），原 email 的列還在、email 唯一，同 email 本來就註冊不了；換 email 雜湊也擋不住。省一個 migration、一個 secret、每次註冊一次資料庫查詢。`banned_email_hashes`、`SANCTION_HASH_KEY` 不建；隱私權文字不得提雜湊保留（[13](13-privacy-text-gaps.md)） |
-| M4 | 法務：處分保留 2 年、`internal_note`、刪帳後仍保留處分 | — | **預設已定，書面意見仍待法務（2026-12-12）** | 預設（法務沒回時）：已結束處分保留 2 年（`SANCTION_RETENTION`，1 行常數可改）；刪帳時一併清掉 `internal_note`／`public_note` 並收掉仍開啟的處分（實作中）；隱私文字用「假名化」說法，不寫「刪帳後稽核與你無關」。要問法務：(a) 2 年必要性；(b) 刪帳後是否還要保留處分骨架（類型、原因代碼、日期），不需要就直接刪列；(c) 清自由文字是否足夠；(d)「假名化」說法是否可接受。**2026-12-12 代理研究（非法律意見，條文取自全國法規資料庫，未經律師確認）**：個資法沒有規定停權紀錄保存年限，也沒有規定停權須寄信或設申訴管道，2 年要靠「處理申訴、判斷重複違規」的必要性自己說得通（個資法 5、11 III、19、20 條，施行細則 20、21 條）；`user_id` 加處分骨架仍屬可間接識別（個資法 2 I、施行細則 3 條），文案不得寫「已匿名」；法條沒有「假名化」一詞，建議寫「去除可直接辨識資訊、保留內部識別碼、仍屬個人資料」；當事人請求查閱 15 日、更正／刪除 30 日內答覆（13 條）。可選小改：永久 ban 改為定期複審、已刪帳且處分結束的列縮短或直接刪、隱私聲明補齊第 8 條告知事項。**三項小改已由 Claude 於 2026-12-12 決定並實作（使用者可推翻）**：(1) 永久 ban 改為定期複審：站務至少每 2 年複審，`account_sanctions.reviewed_at`（migration 0016）、後台「待複審的停權」清單與「已複審」動作（稽核 `admin.sanction_reviewed`），不新增 cron，靠人定期看清單；(2) 已刪帳者的處分列改為刪帳與處分結束**較晚者**之後 **1 年**刪（`DELETED_ACCOUNT_SANCTION_RETENTION`），帳號仍存在者維持 2 年；(3) 13 §8、§9 把隱私文字需要的事實（目的、類別、期限、接收者、權利行使 support@cycleuni.com：查閱 15 天、更正／刪除 30 天）與個資法第 8 條清單集中。仍待律師：2 年是否過長、生效中 ban 刪帳後的保留、2025-11 修正條文（20-1 條等，施行日未定）適用版本、處分條款是否合乎定型化契約規定、未成年註冊同意 |
+| M4 | 法務：處分保留 2 年、`internal_note`、刪帳後仍保留處分 | — | **預設已定，書面意見仍待法務（2026-12-12）** | 預設（法務沒回時）：已結束處分保留 2 年（`SANCTION_RETENTION`，1 行常數可改）；刪帳時一併清掉 `internal_note`／`public_note` 並收掉仍開啟的處分（實作中）；隱私文字用「假名化」說法，不寫「刪帳後稽核與你無關」。要問法務：(a) 2 年必要性；(b) 刪帳後是否還要保留處分骨架（類型、原因代碼、日期），不需要就直接刪列；(c) 清自由文字是否足夠；(d)「假名化」說法是否可接受。**2026-12-12 代理研究（非法律意見，條文取自全國法規資料庫，未經律師確認）**：個資法沒有規定停權紀錄保存年限，也沒有規定停權須寄信或設申訴管道，2 年要靠「處理申訴、判斷重複違規」的必要性自己說得通（個資法 5、11 III、19、20 條，施行細則 20、21 條）；`user_id` 加處分骨架仍屬可間接識別（個資法 2 I、施行細則 3 條），文案不得寫「已匿名」；法條沒有「假名化」一詞，建議寫「去除可直接辨識資訊、保留內部識別碼、仍屬個人資料」；當事人請求查閱 15 日、更正／刪除 30 日內答覆（13 條）。可選小改：永久 ban 改為定期複審、已刪帳且處分結束的列縮短或直接刪、隱私聲明補齊第 8 條告知事項。**三項小改已由 Claude 於 2026-12-12 決定並實作（使用者可推翻）**：(1) 永久 ban 改為定期複審：站務至少每 2 年複審，`account_sanctions.reviewed_at`（`0001_init.sql`，歷史上的 0016 已併入）、後台「待複審的停權」清單與「已複審」動作（稽核 `admin.sanction_reviewed`），不新增 cron，靠人定期看清單；(2) 已刪帳者的處分列改為刪帳與處分結束**較晚者**之後 **1 年**刪（`DELETED_ACCOUNT_SANCTION_RETENTION`），帳號仍存在者維持 2 年；(3) 13 §8、§9 把隱私文字需要的事實（目的、類別、期限、接收者、權利行使 support@cycleuni.com：查閱 15 天、更正／刪除 30 天）與個資法第 8 條清單集中。仍待律師：2 年是否過長、生效中 ban 刪帳後的保留、2025-11 修正條文（20-1 條等，施行日未定）適用版本、處分條款是否合乎定型化契約規定、未成年註冊同意 |
 | M5 | 真人要不要保護；預發佈方案的前提 | — | **是（使用者 2026-12-12 決定，細節由 Claude 擬定）** | 真人要保護：產品對真人維持 `AUTH_BACKEND=local`、`UA_STANDING=legacy`，到資料遷移進 UniAuth 並驗證才切換；預發佈只用測試帳號、只在 UniAuth 本身與本機雙 Worker；旗標是全域的，所以切換是「匯入＋對帳＋窗口＋可回滾」的一次動作（04 §9.2a、§5 步驟 5）。UniCou：沒有使用者匯入工具（未實作），有真人就不切。UniCou 的 production 網址 `https://unicou.app`（已決定） |
 | M6 | 測試帳號的標記與審計列清理策略 | — | **是（使用者 2026-12-12 決定）** | 取代「`uatest-` ＋ 刪 `at < 關卡時間` 的全部審計列」（那會刪掉真人的稽核紀錄）。**測試帳號只靠 id 清單辨認**（建立當下手動登記；沒有保留網域、信箱樣式或 `is_test` 欄位）；清理只刪屬於這些使用者 id 的列（含 `actor_id`／`target_id` 屬於它們的審計列），不以時間、不以信箱樣式刪（04 §9.3、§9.7）。不需要新程式 |
 

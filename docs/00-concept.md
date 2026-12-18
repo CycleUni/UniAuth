@@ -1,6 +1,6 @@
 # UniAuth 構想（CycleUni 帳號）
 
-> 狀態：構想稿，尚未開發。依據 UniBooks（已上線）與 UniCou（尚未部署遠端 D1）的現有程式與 SDD §22.15 整理。
+> 狀態：構想稿，尚未開發。依據 UniBooks（已上線）與 UniCou（當時尚未部署遠端資料庫）的現有程式與 SDD §22.15 整理。
 
 ## 1. 目標與範圍
 
@@ -14,7 +14,7 @@
 
 ```
 UniBooks Worker ──binding AUTH──┐
-                                ├─► UniAuth Worker（唯一擁有 D1 `uniauth`）
+                                ├─► UniAuth Worker（唯一擁有 Neon Postgres（經 Hyperdrive `UNIAUTH_DB`））
 UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint（給各產品後端）
                                         └─ HTTP：cycleuni.com/account（登入頁）、cycleuni.com/account/api/*（Hono API）
 ```
@@ -22,8 +22,8 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 - **網域與路徑（已決定）**：Worker 以 Workers Route `cycleuni.com/account/*` 掛在根網域下；頁面在 `/account/…`，API 一律在 `/account/api/*`（前端 Static Assets 與 API 同源，與 UniBooks／UniCou 的單一 Worker 做法一致，只有 `/account/api/*` 先跑 Worker）。
 - **後端框架（已決定）**：Hono（與兩個產品相同），RPC 的 `WorkerEntrypoint` 與 HTTP 路由共用同一組 service 層。
 
-- UniAuth 獨佔自己的 D1、KV、DO（限流、challenge）、Queue（寄信）。
-- 各產品**不**直接綁 UniAuth 的 D1：共用資料庫會讓 schema 與 migration 的擁有權糾纏。
+- UniAuth 獨佔自己的資料庫（Neon Postgres，經 Hyperdrive）、KV、DO（限流、challenge）、Queue（寄信）。
+- 各產品**不**直接連 UniAuth 的資料庫（也不拿它的連線字串）：共用資料庫會讓 schema 與 migration 的擁有權糾纏。
 - RPC 只在登入、換票、refresh 時呼叫，**不在每個請求上呼叫**。
 
 ## 3. 登入流程
@@ -129,7 +129,7 @@ UniAuth 另增資料表：`clients`（產品、redirect URI、allowed aud）、`
 
 ## 6. 上線與遷移順序
 
-UniBooks 已上線；UniCou **從未部署過遠端 D1**。
+UniBooks 已上線；UniCou 當時**從未部署過遠端資料庫**（UniBooks、UniCou 自己的資料庫仍是各自的 D1；UniAuth 的是 Neon Postgres）。
 
 1. **UniCou 先採用**：直接用 CycleUni id 當 `users.id`，沒有資料要遷移。
 2. **UniBooks 後遷移**：
@@ -156,7 +156,7 @@ UniBooks 已上線；UniCou **從未部署過遠端 D1**。
 
 | 階段 | 內容 |
 | --- | --- |
-| P0 | repo 骨架（Hono + D1 + `WorkerEntrypoint`）、schema、`clients`、密碼與 Google／Apple 登入、`exchangeCode`、`checkSession`、稽核 |
+| P0 | repo 骨架（Hono + Postgres（Drizzle，經 Hyperdrive）+ `WorkerEntrypoint`）、schema、`clients`、密碼與 Google／Apple 登入、`exchangeCode`、`checkSession`、稽核 |
 | P1 | 託管登入頁（Web）、PKCE 流程、UniCou 串接（本機以 Service Binding 對接）、rebind／merge |
 | P2 | Passkey、一次性 token 與寄信 Queue、帳號中心（登入方式、裝置、刪除帳號）|
 | P3 | UniBooks 遷移工具（匯入、雙讀、切換）、監控與回滾方案 |
