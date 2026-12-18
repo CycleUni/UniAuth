@@ -21,6 +21,7 @@ import {
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
 import { staffPasskeyEnforced } from '../lib/environment';
+import { nonceExemptOf } from '../lib/providers';
 import { AppError } from '../lib/errors';
 import { DAY, MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
@@ -223,7 +224,7 @@ export async function linkProvider(
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
   if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
-  const v = await verifyCredential(provider, credential, nonce, audiences);
+  const v = await verifyCredential(provider, credential, nonce, audiences, nonceExemptOf(env));
   const db = createDb(env.UNIAUTH_DB);
   const owner = await identityOwner(env, provider, v.sub);
   if (owner && owner.user_id !== user.id) {
@@ -414,7 +415,7 @@ async function proveOwner(env: Env, user: UserRow, proof: OwnerProof, audiences:
     await verifyOwnPassword(env, user, proof.password);
     return;
   }
-  const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type]);
+  const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type], nonceExemptOf(env));
   const owner = await identityOwner(env, proof.type, v.sub);
   if (owner?.user_id !== user.id) throw new AppError('auth.errInvalidCredentials');
 }

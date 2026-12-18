@@ -20,6 +20,8 @@ export default defineConfig({
           TURNSTILE_SECRET: 'test-turnstile-secret',
           // wrangler.jsonc carries the production ids; tests start with every provider off.
           GOOGLE_CLIENT_IDS: '',
+          // The suite's Google tokens carry no nonce (they play the native app flow); test/oidc-nonce.test.ts turns the exemption off.
+          GOOGLE_NATIVE_CLIENT_IDS: 'gid.apps.googleusercontent.com',
           APPLE_CLIENT_IDS: '',
           APPLE_SERVICES_ID: '',
         },

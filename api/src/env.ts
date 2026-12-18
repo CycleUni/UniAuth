@@ -19,6 +19,12 @@ export interface Env {
   TURNSTILE_SITE_KEY: string;
   GOOGLE_CLIENT_IDS: string;
   APPLE_CLIENT_IDS: string;
+  /**
+   * Google client ids of the native apps whose ID tokens may carry no nonce (old app versions); every other Google token needs one.
+   * Comma separated, default none. GOOGLE_NATIVE_NONCE_UNTIL (ISO date, optional) ends the exemption on that day. See lib/providers.ts.
+   */
+  GOOGLE_NATIVE_CLIENT_IDS?: string;
+  GOOGLE_NATIVE_NONCE_UNTIL?: string;
   APPLE_SERVICES_ID: string;
   /** The About sites that publish each document (terms and privacy), with a trailing slash; see routes/config.ts. */
   ABOUT_CYCLEUNI: string;

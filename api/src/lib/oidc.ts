@@ -115,11 +115,17 @@ export async function verifyIdToken(
 export const flag = (v: unknown): boolean => v === true || String(v).toLowerCase() === 'true';
 
 /**
- * Nonce binding: the client hands the provider SHA-256(hex) of a random value and sends the raw value to us. Apple always
- * requires one; Google only when the token carries a nonce (older app versions mint none).
+ * Nonce binding: the client hands the provider SHA-256(hex) of a random value and sends the raw value to us, so a token that was
+ * minted for one page cannot be replayed into another (a stolen or phished ID token is useless without the raw value). Apple always
+ * requires one. Google requires one too, except for a token issued to a native app's client id listed in GOOGLE_NATIVE_CLIENT_IDS
+ * (older app versions mint none): `exempt` is that list, empty when the exemption is off (`nonceExemptOf`).
  */
 export async function nonceBound(claim: unknown, raw: string | undefined, required: boolean): Promise<boolean> {
   if (claim === undefined) return !required;
   if (typeof claim !== 'string' || raw === undefined) return false;
   return claim.toLowerCase() === (await sha256Hex(raw));
 }
+
+/** Whether the token was issued to one of these audiences (a string `aud`, or an array holding one). */
+export const issuedTo = (aud: unknown, ids: readonly string[]): boolean =>
+  ids.some((a) => a !== '' && (aud === a || (Array.isArray(aud) && aud.includes(a))));
