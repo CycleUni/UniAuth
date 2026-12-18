@@ -12,7 +12,7 @@ import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { now } from '../lib/time';
 import { audit } from './audit';
-import { publishEvent } from './events';
+import { eventIntent, publishEvent } from './events';
 
 export type ScopeType = 'global' | 'region' | 'school';
 export type Product = 'unibooks' | 'unicou';
@@ -385,24 +385,32 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
   // Production: a person who holds a staff role and has a passkey must sign in with it (docs/08 A1). Anyone granted a role who already
   // has one gets `passkey_required` now and every earlier session of theirs ends (it was not backed by the passkey).
   const enforce = enforcePasskeyStatement(env, input.userId, at);
+  // The product's event is written by the same batch, and only if the grant really landed (a conflict writes no row and no event).
+  const product = touchesProduct(input.role);
+  const intentFor = (when: SQL) => (product ? eventIntent(env, { type: 'staff.changed', userId: input.userId, product }, { when }) : null);
+  let intent: ReturnType<typeof eventIntent> | null;
   if (input.role === 'platform_admin') {
+    id = platformAdminId(input.userId);
+    intent = intentFor(sql`EXISTS (SELECT 1 FROM users WHERE id = ${input.userId} AND is_platform_admin = 1 AND updated_at = ${at})`);
     const [res] = await runBatch(db, [
       db
         .update(users)
         .set({ isPlatformAdmin: 1, updatedAt: at })
         .where(and(eq(users.id, input.userId), sql`${users.isPlatformAdmin} = 0`)),
       enforce,
+      ...(intent?.statements ?? []),
     ]);
     if (writtenRows(res) === 0) throw new AppError('common.errConflict');
-    id = platformAdminId(input.userId);
   } else {
     id = uuidv7(at);
+    intent = intentFor(sql`EXISTS (SELECT 1 FROM staff_roles WHERE id = ${id})`);
     const [res] = await runBatch(db, [
       db
         .insert(staffRoles)
         .values({ id, userId: input.userId, role: input.role, scopeType, scopeValue, grantedBy: actorId, createdAt: at })
         .onConflictDoNothing(),
       enforce,
+      ...(intent?.statements ?? []),
     ]);
     if (writtenRows(res) === 0) throw new AppError('common.errConflict');
   }
@@ -413,8 +421,7 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
     targetId: input.userId,
     detail: { role: input.role, scopeType, scopeValue },
   });
-  const product = touchesProduct(input.role);
-  if (product) await publishEvent(env, { type: 'staff.changed', userId: input.userId, product });
+  if (product && intent) await publishEvent(env, { type: 'staff.changed', userId: input.userId, product }, { intent });
   return { id };
 }
 
@@ -424,6 +431,7 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
   let userId: string;
   let scopeType: ScopeType = 'global';
   let scopeValue = '';
+  let pending: { product: Product; intent: ReturnType<typeof eventIntent> } | null = null;
   if (grantId.startsWith('platform_admin:')) {
     userId = grantId.slice('platform_admin:'.length);
     role = 'platform_admin';
@@ -453,18 +461,25 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
       throw new AppError(found ? 'admin.errLastPlatformAdmin' : 'common.errNotFound');
     }
   } else {
+    // The row is read first: the product's event (named by the role) is written by the same batch as the delete.
     const row = await db
-      .delete(staffRoles)
+      .select({ user_id: staffRoles.userId, role: staffRoles.role, scope_type: staffRoles.scopeType, scope_value: staffRoles.scopeValue })
+      .from(staffRoles)
       .where(eq(staffRoles.id, grantId))
-      .returning({
-        user_id: staffRoles.userId,
-        role: staffRoles.role,
-        scope_type: staffRoles.scopeType,
-        scope_value: staffRoles.scopeValue,
-      })
       .then(firstRow);
     if (!row) throw new AppError('common.errNotFound');
     ({ user_id: userId, role, scope_type: scopeType, scope_value: scopeValue } = row);
+    const product = touchesProduct(role);
+    const intent = product
+      ? eventIntent(
+          env,
+          { type: 'staff.changed', userId, product },
+          { when: sql`NOT EXISTS (SELECT 1 FROM staff_roles WHERE id = ${grantId})` },
+        )
+      : null;
+    const [res] = await runBatch(db, [db.delete(staffRoles).where(eq(staffRoles.id, grantId)), ...(intent?.statements ?? [])]);
+    if (writtenRows(res) === 0) throw new AppError('common.errNotFound');
+    pending = product && intent ? { product, intent } : null;
   }
   await audit(env, {
     actorId,
@@ -473,8 +488,7 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
     targetId: userId,
     detail: { role, scopeType, scopeValue },
   });
-  const product = touchesProduct(role);
-  if (product) await publishEvent(env, { type: 'staff.changed', userId, product });
+  if (pending) await publishEvent(env, { type: 'staff.changed', userId, product: pending.product }, { intent: pending.intent });
 }
 
 /** Statements that drop a person's grants (account deletion, merge, stale-user cleanup). Returns the products to tell. */

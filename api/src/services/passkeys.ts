@@ -25,7 +25,7 @@ import { audit } from './audit';
 import { requireRecent } from './profile';
 import { refuseIfRestricted } from './sanctions';
 import { enforcePasskeyStatement, holdsStaffRole } from './staff';
-import { publishEvent } from './events';
+import { eventIntent, publishEvent } from './events';
 import type { AuthSession } from './sessions';
 import { findById, requireLiveUser, type UserRow } from './users';
 
@@ -236,6 +236,8 @@ export async function verifyRegistrationFor(
   const transports = info.credential.transports ?? input.response.response.transports;
   const name = (input.name?.trim() || (info.credentialDeviceType === 'multiDevice' ? 'Passkey (synced)' : 'Passkey')).slice(0, 60);
   const at = now();
+  // A staff member's powers wake up with the first passkey: the products' event is written by the same batch.
+  const staffIntent = (await holdsStaffRole(env, user.id)) ? eventIntent(env, passkeyDraft(user.id)) : null;
   try {
     const db = createDb(env.UNIAUTH_DB);
     await runBatch(db, [
@@ -254,6 +256,7 @@ export async function verifyRegistrationFor(
       }),
       // Staff (production): from the first passkey on the account requires it, and sessions made without one end (docs/08 D.2).
       enforcePasskeyStatement(env, user.id, at),
+      ...(staffIntent?.statements ?? []),
     ]);
   } catch {
     throw new AppError('common.errConflict', { passkey: 'exists' });
@@ -270,10 +273,11 @@ export async function verifyRegistrationFor(
   } catch (e) {
     console.error('passkey notice not queued', e instanceof Error ? e.message : 'unknown');
   }
-  // A staff member's powers wake up with the first passkey: tell the products now (their snapshot's version just went up).
-  if (await holdsStaffRole(env, user.id)) await publishEvent(env, { type: 'standing.changed', userId: user.id, reason: 'passkey' });
+  if (staffIntent) await publishEvent(env, passkeyDraft(user.id), { intent: staffIntent });
   return { id: info.credential.id, name };
 }
+
+const passkeyDraft = (userId: string) => ({ type: 'standing.changed', userId, reason: 'passkey' }) as const;
 
 export async function deletePasskey(env: Env, session: AuthSession, id: string): Promise<void> {
   requireRecent(session);
@@ -311,14 +315,16 @@ export async function deletePasskeyFor(env: Env, userId: string, id: string): Pr
   const staff = await holdsStaffRole(env, user.id);
   if (staff && staffPasskeyEnforced(env) && (others?.n ?? 0) === 0) throw new AppError('auth.errStaffPasskeyRequired');
   if ((others?.n ?? 0) + (ids?.n ?? 0) + (user.password_hash ? 1 : 0) === 0) throw new AppError('auth.errLastSignInMethod');
+  const intent = staff ? eventIntent(env, passkeyDraft(user.id)) : null;
   const statements: Statement[] = [
     db.delete(passkeys).where(eq(passkeys.id, id)),
     // Without a passkey left the second step could never be answered: switch it off rather than lock the owner out.
     ...((others?.n ?? 0) === 0 ? [db.update(users).set({ passkeyRequired: 0, updatedAt: now() }).where(eq(users.id, user.id))] : []),
+    ...(intent?.statements ?? []),
   ];
   await runBatch(db, statements);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'passkey.removed' });
-  if (staff) await publishEvent(env, { type: 'standing.changed', userId: user.id, reason: 'passkey' });
+  if (intent) await publishEvent(env, passkeyDraft(user.id), { intent });
 }
 
 export async function setPasskeyRequired(env: Env, session: AuthSession, on: boolean): Promise<void> {

@@ -27,7 +27,7 @@ import { resolveMailLang, type LangHint } from '../mail/locales';
 import { MAIL_LANGS } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
 import { audit } from './audit';
-import { publishEvent } from './events';
+import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure } from './limits';
@@ -611,6 +611,11 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
   const used = (await db.select({ client_id: userProducts.clientId }).from(userProducts).where(eq(userProducts.userId, id)))
     .map((r) => r.client_id)
     .filter(isProduct);
+  // The events are written by this batch (the recipients are known before it removes the rows they come from), so a Worker that dies
+  // right after the commit still tells the products: the drain sends them.
+  const deleted = eventIntent(env, { type: 'account.deleted', userId: id }, { recipients: used });
+  const staffEvents = staffProducts.map((product) => ({ draft: { type: 'staff.changed', userId: id, product } as const }));
+  const staffIntents = staffEvents.map((e) => eventIntent(env, e.draft));
   await runBatch(db, [
     // Staff roles never outlive the account (docs/07-admin-roles.md).
     ...staffPurgeStatements(env, id),
@@ -650,9 +655,11 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
     db.delete(authSessions).where(eq(authSessions.userId, id)),
     db.delete(userConsents).where(eq(userConsents.userId, id)),
     db.delete(userProducts).where(eq(userProducts.userId, id)),
+    ...deleted.statements,
+    ...staffIntents.flatMap((i) => i.statements),
   ]);
   await deleteStudentIdObjects(env, id, photoKeys);
   await audit(env, { actorId: id, actorKind: 'user', action: 'account.deleted' });
-  await publishEvent(env, { type: 'account.deleted', userId: id }, { recipients: used });
-  for (const product of staffProducts) await publishEvent(env, { type: 'staff.changed', userId: id, product });
+  await publishEvent(env, { type: 'account.deleted', userId: id }, { recipients: used, intent: deleted });
+  for (const [i, e] of staffEvents.entries()) await publishEvent(env, e.draft, { intent: staffIntents[i] as { id: string; at: number } });
 }

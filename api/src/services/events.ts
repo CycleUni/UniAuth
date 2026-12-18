@@ -145,7 +145,18 @@ export interface EventIntent {
  * for a platform event, otherwise the products that know the person (`user_products`, read inside the same statement; pass `recipients`
  * when that table's rows go in the same batch, as `account.deleted` does).
  */
-export function eventIntent(env: Env, draft: PublishedDraft, opts: Pick<PublishOptions, 'recipients'> = {}): EventIntent {
+export function eventIntent(
+  env: Env,
+  draft: PublishedDraft,
+  opts: Pick<PublishOptions, 'recipients'> & {
+    /**
+     * A condition evaluated INSIDE the batch, after the statements before it: the rows are written only when it holds. For an event whose
+     * existence depends on what an earlier statement of the same batch did (a lift that reopened the account, an update that matched);
+     * the caller then publishes only when its own result check says the same.
+     */
+    when?: SQL;
+  } = {},
+): EventIntent {
   const at = now();
   const id = uuidv7(at);
   const none = { id, at, statements: [] };
@@ -161,6 +172,24 @@ export function eventIntent(env: Env, draft: PublishedDraft, opts: Pick<PublishO
         : null);
   if (explicit) {
     if (explicit.length === 0) return none;
+    if (opts.when) {
+      const products = sql.join(
+        explicit.map((p) => sql`${p}`),
+        sql`, `,
+      );
+      return {
+        id,
+        at,
+        statements: [
+          rawStatement(
+            db,
+            sql`INSERT INTO event_outbox (id, product, payload, attempts, created_at)
+                SELECT ${id}::text, p, ${payload}::text, 0, ${at}::bigint FROM unnest(ARRAY[${products}]::text[]) AS p
+                WHERE ${opts.when} ON CONFLICT DO NOTHING`,
+          ),
+        ],
+      };
+    }
     const rows = explicit.map((product) => ({ id, product, payload, attempts: 0, createdAt: at }));
     return { id, at, statements: [db.insert(eventOutbox).values(rows).onConflictDoNothing()] };
   }
@@ -177,7 +206,7 @@ export function eventIntent(env: Env, draft: PublishedDraft, opts: Pick<PublishO
         db,
         sql`INSERT INTO event_outbox (id, product, payload, attempts, created_at)
             SELECT ${id}::text, client_id, ${payload}::text, 0, ${at}::bigint FROM user_products
-            WHERE user_id = ${draft.userId} AND client_id IN (${names}) ON CONFLICT DO NOTHING`,
+            WHERE user_id = ${draft.userId} AND client_id IN (${names})${opts.when ? sql` AND ${opts.when}` : sql``} ON CONFLICT DO NOTHING`,
       ),
     ],
   };

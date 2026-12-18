@@ -387,6 +387,17 @@ export async function liftSanction(env: Env, actorId: string, sanctionId: string
   if (row.lifted_at !== null) throw new AppError('common.errConflict', { sanction: 'already_lifted' });
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
+  // The event's type depends on what the reopen statement does in this very batch, so both candidates are prepared and each one's
+  // outbox rows are written only if the account really is open (`reopened`) or not, as the batch left it; the one that matches is sent.
+  // Both only when this batch is the one that lifted it (a concurrent lift writes 0 rows and throws below).
+  const ours = sql`EXISTS (SELECT 1 FROM account_sanctions WHERE id = ${sanctionId} AND lifted_at = ${at} AND lifted_by = ${actorId})`;
+  const reopened = reopenedBy(row.user_id, at);
+  const unlocked = eventIntent(env, { type: 'account.unlocked', userId: row.user_id }, { when: sql`${ours} AND ${reopened}` });
+  const lifted = eventIntent(
+    env,
+    { type: 'sanction.lifted', userId: row.user_id, sanctionId },
+    { when: sql`${ours} AND NOT (${reopened})` },
+  );
   const results = await runBatch(db, [
     db
       .update(accountSanctions)
@@ -402,14 +413,21 @@ export async function liftSanction(env: Env, actorId: string, sanctionId: string
         detail: { sanctionId, kind: row.kind },
       })
     ).statement,
+    ...unlocked.statements,
+    ...lifted.statements,
   ]);
   if (writtenRows(results[0]) === 0) throw new AppError('common.errConflict', { sanction: 'already_lifted' });
   const opened = writtenRows(results[1]) > 0;
   await publishEvent(
     env,
     opened ? { type: 'account.unlocked', userId: row.user_id } : { type: 'sanction.lifted', userId: row.user_id, sanctionId },
+    { intent: opened ? unlocked : lifted },
   );
 }
+
+/** True inside a lift's batch once its reopen statement has switched the account on (it stamps `updated_at` with the batch's time). */
+const reopenedBy = (userId: string, at: number) =>
+  sql`EXISTS (SELECT 1 FROM users WHERE id = ${userId} AND is_active = 1 AND updated_at = ${at})`;
 
 /**
  * The old "unlock" shortcut: lifts the security locks only (and an old-style lock that has no row). A ban or suspension stays: lifting
@@ -420,6 +438,25 @@ export async function unlockUser(env: Env, adminId: string, userId: string): Pro
   if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
+  // The sanction ids this shortcut can lift are read first (the event names one), and the event's rows are written by the batch only
+  // when what they say happened there (see `liftSanction`).
+  const locks = await db
+    .select({ id: S.id })
+    .from(S)
+    .where(and(eq(S.userId, userId), eq(S.kind, 'security_lock'), isNull(S.liftedAt)))
+    .orderBy(S.id);
+  const firstLock = locks[0]?.id;
+  const reopened = reopenedBy(userId, at);
+  const unlocked = eventIntent(env, { type: 'account.unlocked', userId }, { when: reopened });
+  const liftedIntent = firstLock
+    ? eventIntent(
+        env,
+        { type: 'sanction.lifted', userId, sanctionId: firstLock },
+        {
+          when: sql`NOT (${reopened}) AND EXISTS (SELECT 1 FROM account_sanctions WHERE id = ${firstLock} AND lifted_at = ${at} AND lifted_by = ${adminId})`,
+        },
+      )
+    : null;
   const results = await runBatch(db, [
     db
       .update(accountSanctions)
@@ -428,10 +465,17 @@ export async function unlockUser(env: Env, adminId: string, userId: string): Pro
       .returning({ id: S.id }),
     reopenStatement(env, userId, at),
     (await auditStatement(env, { actorId: adminId, actorKind: 'admin', action: 'admin.user_unlocked', targetId: userId })).statement,
+    ...unlocked.statements,
+    ...(liftedIntent?.statements ?? []),
   ]);
   const lifted = results[0][0]?.id;
-  if (writtenRows(results[1]) > 0) return publishEvent(env, { type: 'account.unlocked', userId }).then(() => undefined);
-  if (lifted) return publishEvent(env, { type: 'sanction.lifted', userId, sanctionId: lifted }).then(() => undefined);
+  if (writtenRows(results[1]) > 0)
+    return publishEvent(env, { type: 'account.unlocked', userId }, { intent: unlocked }).then(() => undefined);
+  if (lifted && liftedIntent) {
+    return publishEvent(env, { type: 'sanction.lifted', userId, sanctionId: firstLock as string }, { intent: liftedIntent }).then(
+      () => undefined,
+    );
+  }
   // Nothing here could lift it. Still locked means a ban or suspension is in force: say so instead of answering "done".
   if ((await findById(env, userId))?.is_active !== 1) throw new AppError('common.errConflict', { user: 'locked_by_other_sanction' });
 }
