@@ -30,7 +30,7 @@ import { audit } from './audit';
 import { publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
-import { assertNotLockedOut, clearFailures, keyLimit, recordFailure } from './limits';
+import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure } from './limits';
 import { loginWithPasskey, type Caller } from './passkeys';
 import { refuseIfRestricted } from './sanctions';
 import type { AuthSession } from './sessions';
@@ -489,7 +489,7 @@ export async function requestEmailChange(env: Env, session: AuthSession, rawEmai
   const lang = resolveMailLang(hint, user.locale);
   if (await findLiveByEmail(env, email)) {
     // Not an error on the page (it would reveal who has an account); the address's owner is told instead.
-    await env.UNIAUTH_MAIL_QUEUE.send({ type: 'account_exists', to: email, name: '', lang });
+    if (await mayNotifyExists(env, email)) await env.UNIAUTH_MAIL_QUEUE.send({ type: 'account_exists', to: email, name: '', lang });
     return;
   }
   await voidTokens(env, 'email_change', user.id);

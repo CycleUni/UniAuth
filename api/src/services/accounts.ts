@@ -9,8 +9,7 @@ import { normalizeEmail } from '../lib/validate';
 import { resolveMailLang } from '../mail/locales';
 import type { MailLang, MailMessage } from '../mail/types';
 import { audit } from './audit';
-import { ipLimit, keyLimit, mailCap } from './limits';
-import { clearFailures } from './limits';
+import { clearFailures, ipLimit, keyLimit, mailBreaker, mailCap, mailIpCap, mayNotifyExists, preChallengeLimit } from './limits';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, invalidateAllSessions } from './users';
 
@@ -38,6 +37,7 @@ export interface RegisterInput {
  */
 export async function register(env: Env, input: RegisterInput): Promise<void> {
   const email = normalizeEmail(input.email);
+  await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   if (
     (
@@ -51,8 +51,10 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     throw new AppError('common.errUnavailable');
   }
   await ipLimit(env, input.ip);
+  await mailIpCap(env, input.ip);
   await keyLimit(env, `register:${email}`);
   await mailCap(env, email);
+  await mailBreaker(env);
 
   const hint = { locale: input.locale, acceptLanguage: input.acceptLanguage };
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
@@ -61,7 +63,8 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   // A new account stores the language the request asked for; an existing one keeps its own unless the request names one.
   const lang: MailLang = resolveMailLang(hint, existing?.locale);
   if (existing?.email_verified_at) {
-    await send(env, { type: 'account_exists', to: email, name: existing.display_name, lang });
+    // One notice per recipient per 24 hours: registering the same address again and again cannot fill its owner's mailbox.
+    if (await mayNotifyExists(env, email)) await send(env, { type: 'account_exists', to: email, name: existing.display_name, lang });
     return;
   }
   let user = existing;
@@ -124,10 +127,13 @@ export async function requestPasswordReset(
   },
 ): Promise<void> {
   const email = normalizeEmail(input.email);
+  await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   await ipLimit(env, input.ip);
+  await mailIpCap(env, input.ip);
   await keyLimit(env, `forgot:${email}`);
   await mailCap(env, email);
+  await mailBreaker(env);
 
   const user = await findLiveByEmail(env, email);
   if (!user || user.is_active !== 1) return;

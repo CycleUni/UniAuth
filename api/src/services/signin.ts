@@ -9,7 +9,7 @@ import { normalizeEmail } from '../lib/validate';
 import type { Amr } from '../rpc/types';
 import { audit, auditStatement } from './audit';
 import { refuseIfRestricted } from './sanctions';
-import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
+import { assertNotLockedOut, auditFailureBudget, clearFailures, ipLimit, keyLimit, preChallengeLimit, recordFailure } from './limits';
 import { findLiveByEmail, type UserRow } from './users';
 
 export interface PasswordLoginInput {
@@ -100,6 +100,7 @@ export async function recordSignIn(
 export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promise<UserRow> {
   const email = normalizeEmail(input.email);
 
+  await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   await ipLimit(env, input.ip);
   await keyLimit(env, `login:${email}`);
@@ -111,13 +112,18 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
     : (await dummyVerify(input.password), false);
   if (!user || !matches) {
     await recordFailure(env, email);
-    await audit(env, {
-      actorId: user?.id ?? null,
-      actorKind: 'user',
-      ...(input.clientId ? { clientId: input.clientId } : {}),
-      action: 'auth.login_failed',
-      ...(input.ip ? { ip: input.ip } : {}),
-    });
+    // A failure against a real account is always recorded (it is what an owner or an investigator looks for). A failure against an
+    // address with no account is only worth a row within a small per-address budget: otherwise guessing random addresses writes
+    // one database row per guess.
+    if (user || (await auditFailureBudget(env, input.ip))) {
+      await audit(env, {
+        actorId: user?.id ?? null,
+        actorKind: 'user',
+        ...(input.clientId ? { clientId: input.clientId } : {}),
+        action: 'auth.login_failed',
+        ...(input.ip ? { ip: input.ip } : {}),
+      });
+    }
     throw new AppError('auth.errInvalidCredentials');
   }
   // Only after the right password (nothing is revealed to a stranger), and before any session: an address nobody has confirmed

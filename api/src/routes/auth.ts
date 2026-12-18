@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import type { Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
@@ -76,7 +77,17 @@ async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], 
   return c.json({ user: toAuthUser(user) });
 }
 
+/** Every /auth body is a few hundred bytes (the largest, a WebAuthn response or an ID token, a few KB): anything bigger is refused unread. */
+export const AUTH_BODY_LIMIT = 16 * 1024;
+
 export const authRoutes = new Hono<AppEnv>()
+  .use(
+    '/auth/*',
+    bodyLimit({
+      maxSize: AUTH_BODY_LIMIT,
+      onError: (c) => c.json({ error: { code: 'common.errValidation', fields: { _: 'too_big' } } }, 413),
+    }),
+  )
   .post('/auth/login', async (c) => {
     const body = parse(loginBody, await c.req.json());
     const pending: Statement[] = [];

@@ -29,6 +29,11 @@ export interface Env {
   MAIL_FROM_NAME: string;
   /** Support address shown in the mail footer; empty = none shown (never invented). */
   MAIL_SUPPORT?: string;
+  /** Mails one client address (IPv6: /64) may cause through sign-up and forgot-password: per hour (default 10) and per day (default 50). */
+  MAIL_IP_PER_HOUR?: string;
+  MAIL_IP_PER_DAY?: string;
+  /** Circuit breaker: sign-up and forgot-password answer 503 while the platform sent this many mails in the last 24 hours (default 5000). */
+  MAIL_DAILY_CAP?: string;
   /** '1' = Mailjet validates but delivers nothing. */
   MAILJET_SANDBOX?: string;
 
@@ -55,6 +60,8 @@ export interface Env {
   UNIAUTH_EVENTS_UNIBOOKS: Queue<AuthEventMessage>;
   UNIAUTH_EVENTS_UNICOU: Queue<AuthEventMessage>;
   UNIAUTH_LOGIN_IP_LIMIT: RateLimit;
+  /** Looser than UNIAUTH_LOGIN_IP_LIMIT and counted before the Turnstile call (see limits.ts preChallengeLimit). */
+  UNIAUTH_PRECHALLENGE_IP_LIMIT: RateLimit;
   UNIAUTH_API_READ_LIMIT: RateLimit;
   UNIAUTH_API_WRITE_LIMIT: RateLimit;
   UNIAUTH_LIMIT_10_PER_MIN: RateLimit;
