@@ -38,7 +38,7 @@ import { AppError } from '../lib/errors';
 import { DAY, now } from '../lib/time';
 import { resolveMailLang } from '../mail/locales';
 import { audit } from './audit';
-import { piiOutboxStatements, publishEvent, publishPiiCleared } from './events';
+import { eventIntent, piiOutboxStatements, publishEvent, publishPiiCleared } from './events';
 import { getSchool } from './schools';
 import { deleteRequestImage, REQUEST_COLUMNS, schoolDisplayName, verificationExpiry, type RequestRow } from './school-verification';
 import { regionAllowed } from './staff';
@@ -283,6 +283,28 @@ export async function approveStudentIdRequest(env: Env, adminId: string, id: str
   const expires = verificationExpiry(at);
   // The approved row, once this batch has marked it: the writes below copy from it, and do nothing if it was decided meanwhile.
   const guard = sql`FROM student_id_requests WHERE id = ${id} AND status = 'approved' AND reviewed_at = ${at} AND reviewed_by = ${adminId}`;
+  // The three events join the batch, each only if this batch is the one that approved the request (`guard`).
+  const when = sql`EXISTS (SELECT 1 ${guard})`;
+  const verifiedDraft = {
+    type: 'school.verified',
+    userId: r.user_id,
+    regionCode: r.region_code,
+    schoolId: r.school_id,
+    method: 'student_id',
+    verifiedAt: at,
+    expiresAt: expires,
+  } as const;
+  const declaredDraft = { type: 'school.declared', userId: r.user_id, regionCode: r.region_code, schoolId: r.school_id } as const;
+  const decidedDraft = {
+    type: 'school.student_id_decided',
+    userId: r.user_id,
+    regionCode: r.region_code,
+    requestId: id,
+    status: 'approved',
+  } as const;
+  const verifiedIntent = eventIntent(env, verifiedDraft, { when });
+  const declaredIntent = declaredBefore?.school_id !== r.school_id ? eventIntent(env, declaredDraft, { when }) : null;
+  const decidedIntent = eventIntent(env, decidedDraft, { when });
   const pendingRow = alias(studentIdRequests, 'pending_row');
   let results: unknown[];
   try {
@@ -346,6 +368,9 @@ export async function approveStudentIdRequest(env: Env, adminId: string, id: str
         .update(users)
         .set({ schoolPromptedAt: sql`COALESCE(${users.schoolPromptedAt}, ${at})` })
         .where(eq(users.id, sql`(SELECT user_id ${guard})`)),
+      ...verifiedIntent.statements,
+      ...(declaredIntent?.statements ?? []),
+      ...decidedIntent.statements,
     ]);
   } catch (e) {
     if (isUnique(e)) throw new AppError('school.errStudentNumberTaken');
@@ -360,35 +385,35 @@ export async function approveStudentIdRequest(env: Env, adminId: string, id: str
     targetId: id,
     detail: { userId: r.user_id, regionCode: r.region_code, schoolId: r.school_id },
   });
-  await publishEvent(env, {
-    type: 'school.verified',
-    userId: r.user_id,
-    regionCode: r.region_code,
-    schoolId: r.school_id,
-    method: 'student_id',
-    verifiedAt: at,
-    expiresAt: verificationExpiry(at),
-  });
-  if (declaredBefore?.school_id !== r.school_id)
-    await publishEvent(env, { type: 'school.declared', userId: r.user_id, regionCode: r.region_code, schoolId: r.school_id });
-  await publishEvent(env, {
-    type: 'school.student_id_decided',
-    userId: r.user_id,
-    regionCode: r.region_code,
-    requestId: id,
-    status: 'approved',
-  });
-  await sendSchoolNotice(env, r.user_id, r.school_id, 'studentIdApproved', { expiresAt: verificationExpiry(at) });
+  await publishEvent(env, verifiedDraft, { intent: verifiedIntent });
+  if (declaredIntent) await publishEvent(env, declaredDraft, { intent: declaredIntent });
+  await publishEvent(env, decidedDraft, { intent: decidedIntent });
+  await sendSchoolNotice(env, r.user_id, r.school_id, 'studentIdApproved', { expiresAt: expires });
 }
 
 export async function rejectStudentIdRequest(env: Env, adminId: string, id: string, reason: string, regions: Regions): Promise<void> {
   const r = await loadRequest(env, id, regions);
   if (r.status !== 'pending') throw new AppError('school.errAlreadyDecided');
   const at = now();
-  const res = await createDb(env.UNIAUTH_DB)
-    .update(studentIdRequests)
-    .set({ status: 'rejected', rejectReason: reason, imageKey: null, reviewedBy: adminId, reviewedAt: at, updatedAt: at })
-    .where(and(eq(studentIdRequests.id, id), eq(studentIdRequests.status, 'pending')));
+  const db = createDb(env.UNIAUTH_DB);
+  const draft = {
+    type: 'school.student_id_decided',
+    userId: r.user_id,
+    regionCode: r.region_code,
+    requestId: id,
+    status: 'rejected',
+    rejectReason: reason,
+  } as const;
+  const intent = eventIntent(env, draft, {
+    when: sql`EXISTS (SELECT 1 FROM student_id_requests WHERE id = ${id} AND status = 'rejected' AND reviewed_at = ${at} AND reviewed_by = ${adminId})`,
+  });
+  const [res] = await runBatch(db, [
+    db
+      .update(studentIdRequests)
+      .set({ status: 'rejected', rejectReason: reason, imageKey: null, reviewedBy: adminId, reviewedAt: at, updatedAt: at })
+      .where(and(eq(studentIdRequests.id, id), eq(studentIdRequests.status, 'pending'))),
+    ...intent.statements,
+  ]);
   if (writtenRows(res) === 0) throw new AppError('school.errAlreadyDecided');
   await deleteRequestImage(env, id, r.image_key);
   await audit(env, {
@@ -398,14 +423,7 @@ export async function rejectStudentIdRequest(env: Env, adminId: string, id: stri
     targetId: id,
     detail: { userId: r.user_id, regionCode: r.region_code, schoolId: r.school_id },
   });
-  await publishEvent(env, {
-    type: 'school.student_id_decided',
-    userId: r.user_id,
-    regionCode: r.region_code,
-    requestId: id,
-    status: 'rejected',
-    rejectReason: reason,
-  });
+  await publishEvent(env, draft, { intent });
   await sendSchoolNotice(env, r.user_id, r.school_id, 'studentIdRejected', { reason });
 }
 
@@ -478,10 +496,9 @@ export async function revokeSchoolVerification(env: Env, adminId: string, id: st
   }
   const at = now();
   const row = await db
-    .update(schoolVerifications)
-    .set({ isActive: 0, revokedAt: at, revokedBy: adminId, revokedReason: reason, updatedAt: at })
+    .select({ user_id: v.userId, region_code: v.regionCode, school_id: v.schoolId })
+    .from(v)
     .where(and(eq(v.id, id), eq(v.isActive, 1)))
-    .returning({ user_id: v.userId, region_code: v.regionCode, school_id: v.schoolId })
     .then(firstRow);
   if (!row) {
     const found = await db
@@ -491,6 +508,24 @@ export async function revokeSchoolVerification(env: Env, adminId: string, id: st
       .then(firstRow);
     throw new AppError(found ? 'school.errNotVerified' : 'common.errNotFound');
   }
+  const draft = {
+    type: 'school.verification_revoked',
+    userId: row.user_id,
+    regionCode: row.region_code,
+    schoolId: row.school_id,
+    reason: 'admin',
+  } as const;
+  const intent = eventIntent(env, draft, {
+    when: sql`EXISTS (SELECT 1 FROM school_verifications WHERE id = ${id} AND is_active = 0 AND revoked_at = ${at} AND revoked_by = ${adminId})`,
+  });
+  const [res] = await runBatch(db, [
+    db
+      .update(schoolVerifications)
+      .set({ isActive: 0, revokedAt: at, revokedBy: adminId, revokedReason: reason, updatedAt: at })
+      .where(and(eq(v.id, id), eq(v.isActive, 1))),
+    ...intent.statements,
+  ]);
+  if (writtenRows(res) === 0) throw new AppError('school.errNotVerified');
   await audit(env, {
     actorId: adminId,
     actorKind: 'admin',
@@ -498,13 +533,7 @@ export async function revokeSchoolVerification(env: Env, adminId: string, id: st
     targetId: id,
     detail: { userId: row.user_id, regionCode: row.region_code, schoolId: row.school_id },
   });
-  await publishEvent(env, {
-    type: 'school.verification_revoked',
-    userId: row.user_id,
-    regionCode: row.region_code,
-    schoolId: row.school_id,
-    reason: 'admin',
-  });
+  await publishEvent(env, draft, { intent });
   await sendSchoolNotice(env, row.user_id, row.school_id, 'verificationRevoked', { reason });
 }
 

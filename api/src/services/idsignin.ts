@@ -3,13 +3,15 @@ import { createDb, firstRow, runBatch, type Statement, userIdentities } from '..
 import type { Env } from '../env';
 import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
-import { APPLE, GOOGLE, flag, nonceBound, verifyIdToken } from '../lib/oidc';
+import { APPLE, GOOGLE, flag, issuedTo, nonceBound, verifyIdToken } from '../lib/oidc';
+import { nonceExemptOf } from '../lib/providers';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import type { MailLang } from '../mail/types';
 import { audit } from './audit';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { completeSignIn } from './signin';
+import { notifyIdentityLinked } from './notices';
 import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, type UserRow } from './users';
 
 export type Provider = 'google' | 'apple';
@@ -51,11 +53,14 @@ export async function verifyCredential(
   credential: string,
   nonce: string | undefined,
   audiences: readonly string[],
+  /** Google client ids whose tokens may omit the nonce (`nonceExemptOf(env)`); a call that passes none requires the nonce. */
+  nonceExempt: readonly string[] = [],
 ): Promise<Verified> {
   if (audiences.filter(Boolean).length === 0) throw new AppError('auth.errProviderNotConfigured');
   const cfg = provider === 'google' ? GOOGLE : APPLE;
   const claims = await verifyIdToken(credential, { certsUrl: cfg.certsUrl, issuers: cfg.issuers, audiences });
-  if (!(await nonceBound(claims.nonce, nonce, provider === 'apple'))) throw new AppError('auth.errIdTokenInvalid');
+  const required = provider === 'apple' || !issuedTo(claims.aud, nonceExempt);
+  if (!(await nonceBound(claims.nonce, nonce, required))) throw new AppError('auth.errIdTokenInvalid');
   const email = typeof claims.email === 'string' ? normalizeEmail(claims.email) : null;
   return {
     sub: claims.sub,
@@ -125,7 +130,7 @@ async function methodsOf(env: Env, user: UserRow): Promise<string[]> {
  */
 export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ user: UserRow; created: boolean }> {
   await ipLimit(env, input.ip);
-  const v = await verifyCredential(input.provider, input.credential, input.nonce, input.audiences);
+  const v = await verifyCredential(input.provider, input.credential, input.nonce, input.audiences, nonceExemptOf(env));
 
   const ownerId = await identityOwner(env, input.provider, v.sub);
   if (ownerId) {
@@ -167,10 +172,19 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
         methods: await methodsOf(env, existing),
       });
     }
+    // An e-mail match alone never opens an account that asks for a passkey: the second factor comes first (the person signs in with
+    // it, then links the provider from the account page). Nothing is linked here.
+    if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
     if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null });
     await linkIdentity(env, existing.id, input.provider, v);
     const user = (await findById(env, existing.id)) as UserRow;
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider: input.provider } });
+    await notifyIdentityLinked(
+      env,
+      user,
+      input.provider === 'google' ? 'Google' : 'Apple',
+      input.locale ? { locale: input.locale } : undefined,
+    );
     await completeSignIn(env, user, input.provider, {
       ip: input.ip,
       clientId: input.clientId,
@@ -238,7 +252,7 @@ export async function rebind(
       if (failures > 0) await clearFailures(env, user.email);
     } else await recordFailure(env, user.email);
   } else {
-    const v = await verifyCredential(proof.type, proof.credential, proof.nonce, input.audiences[proof.type]);
+    const v = await verifyCredential(proof.type, proof.credential, proof.nonce, input.audiences[proof.type], nonceExemptOf(env));
     proven = (await identityOwner(env, proof.type, v.sub)) === user.id && !(proof.type === grant.provider && v.sub === grant.sub);
   }
   if (!proven) throw new AppError('auth.errInvalidCredentials');

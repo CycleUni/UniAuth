@@ -30,7 +30,8 @@ import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { HOUR, MINUTE, now } from '../lib/time';
 import { audit } from './audit';
-import { publishEvent } from './events';
+import { eventIntent, publishEvent } from './events';
+import { isProduct } from './standing';
 import { requireRecent } from './profile';
 import type { AuthSession } from './sessions';
 import { republishSchoolState } from './school-verification';
@@ -107,20 +108,26 @@ export async function requestMerge(
 
   const id = uuidv7();
   const at = now();
-  await db.insert(mergeRequests).values({
-    id,
-    fromUserId: from.id,
-    toUserId: to.id,
-    status: 'pending',
-    products: JSON.stringify(products),
-    createdAt: at,
-    updatedAt: at,
-  });
+  const draft = { type: 'account.merged', requestId: id, fromUserId: from.id, toUserId: to.id } as const;
+  // The request and the event that asks the product to move its data are one batch (the products are the ones read above).
+  const intent = products.length > 0 ? eventIntent(env, draft, { recipients: products.filter(isProduct) }) : null;
+  await runBatch(db, [
+    db.insert(mergeRequests).values({
+      id,
+      fromUserId: from.id,
+      toUserId: to.id,
+      status: 'pending',
+      products: JSON.stringify(products),
+      createdAt: at,
+      updatedAt: at,
+    }),
+    ...(intent?.statements ?? []),
+  ]);
   if (products.length === 0) {
     await commit(env, id);
     return { requestId: id, status: 'done' };
   }
-  await publishEvent(env, { type: 'account.merged', requestId: id, fromUserId: from.id, toUserId: to.id });
+  await publishEvent(env, draft, intent ? { intent } : {});
   return { requestId: id, status: 'pending' };
 }
 
@@ -194,6 +201,12 @@ async function commit(env: Env, requestId: string): Promise<void> {
     sql`(SELECT ${sv.regionCode} FROM ${sv} WHERE ${sv.userId} = ${userId}${where ? sql` AND ${where}` : sql``})`;
   const fromPrompted = sql`(SELECT ${users.schoolPromptedAt} FROM ${users} WHERE ${users.id} = ${from})`;
   const s = alias(accountSanctions, 's');
+  // The events join the batch: the product-side `staff.changed` ones (the products are read above) and the surviving account's resync,
+  // whose recipients are read inside the batch after the moves (the last statements), so it reaches the products of both people.
+  const staffDrafts = staffProducts.map((product) => ({ type: 'staff.changed', userId: from, product }) as const);
+  const staffIntents = staffDrafts.map((d) => eventIntent(env, d));
+  const resyncDraft = { type: 'standing.changed', userId: to, reason: 'resync' } as const;
+  const resync = eventIntent(env, resyncDraft);
   await runBatch(db, [
     // Staff roles are never moved to the surviving account: a merge must not hand privileges over (docs/07-admin-roles.md §8).
     ...staffPurgeStatements(env, from),
@@ -303,11 +316,13 @@ async function commit(env: Env, requestId: string): Promise<void> {
       .update(mergeRequests)
       .set({ status: 'done', updatedAt: at })
       .where(and(eq(mergeRequests.id, requestId), eq(mergeRequests.status, 'pending'))),
+    ...staffIntents.flatMap((i) => i.statements),
+    ...resync.statements,
   ]);
   await audit(env, { actorId: to, actorKind: 'user', action: 'account.merge', detail: { from, requestId } });
   for (const d of doomed) await deleteRequestImage(env, d.id, d.image_key);
-  for (const product of staffProducts) await publishEvent(env, { type: 'staff.changed', userId: from, product });
+  for (const [i, d] of staffDrafts.entries()) await publishEvent(env, d, { intent: staffIntents[i] as { id: string; at: number } });
   // The products acked before this moved: tell them what the surviving account's school state is now (and its whole standing).
   if ((hadSchoolData?.n ?? 0) > 0) await republishSchoolState(env, to);
-  await publishEvent(env, { type: 'standing.changed', userId: to, reason: 'resync' });
+  await publishEvent(env, resyncDraft, { intent: resync });
 }

@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../env';
-import { staffPasskeyEnforced } from '../lib/environment';
+import { staffLimits, staffPasskeyEnforced } from '../lib/environment';
+import { now } from '../lib/time';
 import { AppError } from '../lib/errors';
 import { isAdminPermission, loadGrants, scopesOf, type Permission } from '../services/staff';
 import { requireSession } from './session';
@@ -15,7 +16,18 @@ export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
     const grants = await loadGrants(c.env, c.get('session').userId);
     const perms = scopesOf(grants);
     if (![...perms.keys()].some(isAdminPermission)) throw new AppError('common.errForbidden');
-    if (staffPasskeyEnforced(c.env) && !c.get('session').amr.includes('passkey')) throw new AppError('auth.errSecondFactorRequired');
+    const session = c.get('session');
+    if (staffPasskeyEnforced(c.env) && !session.amr.includes('passkey')) throw new AppError('auth.errSecondFactorRequired');
+    // Staff sessions are shorter than the account's 30 days / 7 days idle: the console wants a sign-in from this work shift. Only /admin
+    // is refused; the account page keeps working, and signing in again starts a new session.
+    const limits = staffLimits(c.env);
+    const at = now();
+    if (
+      (session.createdAt !== undefined && at - session.createdAt > limits.ttl) ||
+      (session.lastSeenAt !== undefined && at - session.lastSeenAt > limits.idle)
+    ) {
+      throw new AppError('auth.errStaffSessionExpired');
+    }
     c.set('staff', { grants, perms });
     await next();
   });
@@ -36,6 +48,16 @@ export const requirePermission = (permission: Permission): MiddlewareHandler<App
     await next();
   };
   return Object.assign(handler, { [PERMISSION_TAG]: permission });
+};
+
+/**
+ * For the sensitive routes (client settings, SSO secrets, role grants, student-ID photos), after `requirePermission`: the sign-in
+ * (or the last step-up through POST /admin/reauth) must be at most STAFF_STEPUP_MINUTES old. The console answers the refusal with a
+ * dialog and repeats the call, so nothing the person typed is lost.
+ */
+export const requireRecentAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (now() - c.get('session').authTime > staffLimits(c.env).stepUp) throw new AppError('auth.errRecentSignInRequired');
+  await next();
 };
 
 /** Any signed-in staff member (the admin app asks "who am I and what may I do"). */

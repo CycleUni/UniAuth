@@ -9,6 +9,9 @@ describe("sessionEnded", () => {
   it("is the API's 'not signed in' answer", () => {
     expect(sessionEnded(answer(401, "common.errUnauthorized"))).toBe(true);
   });
+  it("is the staff console's shorter session running out", () => {
+    expect(sessionEnded(answer(401, "auth.errStaffSessionExpired"))).toBe(true);
+  });
   it("is not a request to confirm the password again, a wrong password, or any other failure", () => {
     expect(sessionEnded(answer(401, "auth.errRecentSignInRequired"))).toBe(false);
     expect(sessionEnded(answer(401, "auth.errInvalidCredentials"))).toBe(false);

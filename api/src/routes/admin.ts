@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
-import { anyStaff, requirePermission as need, requireStaff } from '../middleware/admin';
+import { anyStaff, requirePermission as need, requireRecentAuth as recent, requireStaff } from '../middleware/admin';
 import { adminLimit } from '../middleware/limit';
 import { audit } from '../services/audit';
 import {
@@ -41,6 +41,9 @@ import {
   sanctionKindOf,
   type SanctionKind,
 } from '../services/sanctions';
+import { audiencesOf, proofBody } from '../lib/providers';
+import { asAuthentication, authenticationResponse } from '../services/passkeys';
+import { stepUpStaff } from '../services/profile';
 import { adminMe, grantRole, holdsStaffRole, listStaff, regionsOf, revokeGrant, roleCatalogue } from '../services/staff';
 import { AppError } from '../lib/errors';
 
@@ -72,6 +75,20 @@ export const adminRoutes = new Hono<AppEnv>()
   // Who am I and what may I do: the admin app draws only what is allowed (the server checks every route again).
   .get('/admin/me', anyStaff, async (c) => c.json(await adminMe(c.env, c.get('session').userId, c.get('staff'))))
   // Reading personal data is recorded too (who looked, at whom). A search stores no query text (it is usually an address), only how many matched.
+  // Step-up for the sensitive routes (middleware/admin.ts requireRecentAuth): a fresh passkey assertion (challenge from /auth/passkey/options),
+  // or outside production the password / a provider token. It only refreshes the sign-in time of THIS session.
+  .post('/admin/reauth', anyStaff, async (c) => {
+    const body = parse(
+      z.discriminatedUnion('type', [
+        ...proofBody.options,
+        z.object({ type: z.literal('passkey'), challengeId: z.string().min(1).max(128), response: authenticationResponse }),
+      ]),
+      await c.req.json(),
+    );
+    const proof = body.type === 'passkey' ? { ...body, response: asAuthentication(body.response) } : body;
+    await stepUpStaff(c.env, c.get('session'), proof, audiencesOf(c.env));
+    return c.body(null, 204);
+  })
   .get('/admin/users', need('users.read'), async (c) => {
     const found = await searchUsers(c.env, c.req.query('q') ?? '');
     await audit(c.env, {
@@ -130,8 +147,12 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .get('/admin/clients', need('clients.read'), async (c) => c.json({ clients: await listClients(c.env) }))
-  .patch('/admin/clients/:id', need('clients.write'), async (c) =>
-    c.json({ client: await patchClient(c.env, c.get('session').userId, c.req.param('id'), parse(clientPatch, await c.req.json())) }),
+  .patch('/admin/clients/:id', need('clients.write'), recent, async (c) =>
+    c.json({
+      client: await patchClient(c.env, c.get('session').userId, c.req.param('id'), parse(clientPatch, await c.req.json()), {
+        platformAdmin: c.get('staff').grants.some((g) => g.role === 'platform_admin'),
+      }),
+    }),
   )
   .get('/admin/audit', need('audit.read'), async (c) => {
     const q = c.req.query();
@@ -166,10 +187,10 @@ export const adminRoutes = new Hono<AppEnv>()
     if (!config) throw new AppError('common.errNotFound');
     return c.json({ sso: config });
   })
-  .put('/admin/schools/:id/sso', need('schools.sso'), async (c) =>
+  .put('/admin/schools/:id/sso', need('schools.sso'), recent, async (c) =>
     c.json({ sso: await putSso(c.env, c.req.param('id'), parse(ssoInput, await c.req.json()), c.get('session').userId) }),
   )
-  .delete('/admin/schools/:id/sso', need('schools.sso'), async (c) => {
+  .delete('/admin/schools/:id/sso', need('schools.sso'), recent, async (c) => {
     await deleteSso(c.env, c.req.param('id'), c.get('session').userId);
     return c.body(null, 204);
   })
@@ -193,7 +214,7 @@ export const adminRoutes = new Hono<AppEnv>()
   .get('/admin/student-id-requests/:id', need('student_id.review'), async (c) =>
     c.json(await getStudentIdRequest(c.env, c.req.param('id'), regionsOf(c.get('scope')))),
   )
-  .get('/admin/student-id-requests/:id/image', need('student_id.review'), async (c) => {
+  .get('/admin/student-id-requests/:id/image', need('student_id.review'), recent, async (c) => {
     const obj = await readStudentIdImage(c.env, c.get('session').userId, c.req.param('id'), regionsOf(c.get('scope')));
     // A private photo: never cached, never sniffed, never allowed to run anything even if the bytes were not an image.
     return new Response(obj.body, {
@@ -241,7 +262,7 @@ export const adminRoutes = new Hono<AppEnv>()
   .get('/admin/staff', need('staff.read'), async (c) =>
     c.json({ staff: await listStaff(c.env, { user: c.req.query('user'), role: c.req.query('role') }) }),
   )
-  .post('/admin/staff', need('staff.manage'), async (c) => {
+  .post('/admin/staff', need('staff.manage'), recent, async (c) => {
     const body = parse(
       z.object({
         userId: z.string().min(1).max(64),
@@ -253,7 +274,7 @@ export const adminRoutes = new Hono<AppEnv>()
     );
     return c.json(await grantRole(c.env, c.get('session').userId, body), 201);
   })
-  .delete('/admin/staff/:id', need('staff.manage'), async (c) => {
+  .delete('/admin/staff/:id', need('staff.manage'), recent, async (c) => {
     await revokeGrant(c.env, c.get('session').userId, decodeURIComponent(c.req.param('id')));
     return c.body(null, 204);
   })

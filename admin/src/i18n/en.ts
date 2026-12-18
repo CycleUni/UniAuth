@@ -291,4 +291,8 @@ export const adminEn: Record<AdminKey, string> = {
   clientOff: "Turn off",
   clientRedirectsTitle: "Remove redirect URIs",
   staffRevokeTitle: "Revoke staff role",
+  stepUpTitle: "Confirm it is you again",
+  stepUpText: "This action is sensitive: confirm your identity again. What you typed on this page is kept.",
+  stepUpPasskey: "Confirm with a passkey",
+  stepUpPassword: "Password",
 };

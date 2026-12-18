@@ -20,6 +20,8 @@ import {
 } from '../db';
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
+import { staffPasskeyEnforced } from '../lib/environment';
+import { nonceExemptOf } from '../lib/providers';
 import { AppError } from '../lib/errors';
 import { DAY, MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
@@ -27,7 +29,8 @@ import { resolveMailLang, type LangHint } from '../mail/locales';
 import { MAIL_LANGS } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
 import { audit } from './audit';
-import { publishEvent } from './events';
+import { notifyIdentityLinked } from './notices';
+import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure } from './limits';
@@ -222,7 +225,7 @@ export async function linkProvider(
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
   if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
-  const v = await verifyCredential(provider, credential, nonce, audiences);
+  const v = await verifyCredential(provider, credential, nonce, audiences, nonceExemptOf(env));
   const db = createDb(env.UNIAUTH_DB);
   const owner = await identityOwner(env, provider, v.sub);
   if (owner && owner.user_id !== user.id) {
@@ -252,6 +255,7 @@ export async function linkProvider(
     lastUsedAt: now(),
   });
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider } });
+  await notifyIdentityLinked(env, user, provider === 'google' ? 'Google' : 'Apple');
   return identitiesOf(env, user.id);
 }
 
@@ -364,13 +368,43 @@ async function verifyOwnPassword(env: Env, user: UserRow, password: string | und
 export async function reauthenticate(
   env: Env,
   session: AuthSession,
-  proof: { type: 'password'; password: string } | { type: Provider; credential: string; nonce?: string | undefined },
+  proof: OwnerProof,
   audiences: Record<Provider, readonly string[]>,
 ): Promise<void> {
   const user = await requireLiveUser(env, session.userId);
   await proveOwner(env, user, proof, audiences);
-  await createDb(env.UNIAUTH_DB).update(authSessions).set({ authTime: now() }).where(eq(authSessions.sidHash, session.sidHash));
+  await markRecent(env, session);
 }
+
+/**
+ * The staff console's step-up (`POST /admin/reauth`): a passkey of the person's own, or (outside production, where staff passkeys are
+ * not enforced) the same proofs as `reauthenticate`. In production a password or a provider token alone does not refresh a staff
+ * session: the passkey is what makes staff powers count (docs/08 A1), so it is what confirms a sensitive step too.
+ */
+export async function stepUpStaff(
+  env: Env,
+  session: AuthSession,
+  proof: OwnerProof | { type: 'passkey'; challengeId: string; response: AuthenticationResponseJSON },
+  audiences: Record<Provider, readonly string[]>,
+): Promise<void> {
+  const user = await requireLiveUser(env, session.userId);
+  if (proof.type === 'passkey') {
+    await loginWithPasskey(env, proof, {}, user.id);
+  } else {
+    if (staffPasskeyEnforced(env)) throw new AppError('auth.errSecondFactorRequired');
+    await proveOwner(env, user, proof, audiences);
+  }
+  await markRecent(env, session);
+  await audit(env, {
+    actorId: user.id,
+    actorKind: 'admin',
+    action: 'admin.step_up',
+    detail: { method: proof.type === 'password' ? 'pwd' : proof.type },
+  });
+}
+
+const markRecent = (env: Env, session: AuthSession) =>
+  createDb(env.UNIAUTH_DB).update(authSessions).set({ authTime: now() }).where(eq(authSessions.sidHash, session.sidHash));
 
 type OwnerProof = { type: 'password'; password: string } | { type: Provider; credential: string; nonce?: string | undefined };
 
@@ -383,7 +417,7 @@ async function proveOwner(env: Env, user: UserRow, proof: OwnerProof, audiences:
     await verifyOwnPassword(env, user, proof.password);
     return;
   }
-  const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type]);
+  const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type], nonceExemptOf(env));
   const owner = await identityOwner(env, proof.type, v.sub);
   if (owner?.user_id !== user.id) throw new AppError('auth.errInvalidCredentials');
 }
@@ -611,6 +645,11 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
   const used = (await db.select({ client_id: userProducts.clientId }).from(userProducts).where(eq(userProducts.userId, id)))
     .map((r) => r.client_id)
     .filter(isProduct);
+  // The events are written by this batch (the recipients are known before it removes the rows they come from), so a Worker that dies
+  // right after the commit still tells the products: the drain sends them.
+  const deleted = eventIntent(env, { type: 'account.deleted', userId: id }, { recipients: used });
+  const staffEvents = staffProducts.map((product) => ({ draft: { type: 'staff.changed', userId: id, product } as const }));
+  const staffIntents = staffEvents.map((e) => eventIntent(env, e.draft));
   await runBatch(db, [
     // Staff roles never outlive the account (docs/07-admin-roles.md).
     ...staffPurgeStatements(env, id),
@@ -650,9 +689,11 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
     db.delete(authSessions).where(eq(authSessions.userId, id)),
     db.delete(userConsents).where(eq(userConsents.userId, id)),
     db.delete(userProducts).where(eq(userProducts.userId, id)),
+    ...deleted.statements,
+    ...staffIntents.flatMap((i) => i.statements),
   ]);
   await deleteStudentIdObjects(env, id, photoKeys);
   await audit(env, { actorId: id, actorKind: 'user', action: 'account.deleted' });
-  await publishEvent(env, { type: 'account.deleted', userId: id }, { recipients: used });
-  for (const product of staffProducts) await publishEvent(env, { type: 'staff.changed', userId: id, product });
+  await publishEvent(env, { type: 'account.deleted', userId: id }, { recipients: used, intent: deleted });
+  for (const [i, e] of staffEvents.entries()) await publishEvent(env, e.draft, { intent: staffIntents[i] as { id: string; at: number } });
 }

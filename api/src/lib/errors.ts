@@ -10,6 +10,8 @@ export const ERROR_CODES = {
   'common.errValidation': 400,
   'common.errForbidden': 403,
   'common.errForbiddenOrigin': 403,
+  /** A cookie-authenticated write whose body is not application/json (middleware/origin.ts). */
+  'common.errUnsupportedMediaType': 415,
   'common.errUnauthorized': 401,
   'common.errThrottled': 429,
   'common.errConflict': 409,
@@ -19,6 +21,8 @@ export const ERROR_CODES = {
   'auth.errInvalidCredentials': 401,
   'auth.errSessionExpired': 401,
   'auth.errRecentSignInRequired': 401,
+  /** The staff console's own, shorter session lifetime ran out (absolute or idle); signing in again starts a new one. */
+  'auth.errStaffSessionExpired': 401,
   'auth.errAccountDisabled': 403,
   /** A ban or suspension (or security lock) is in force; `extra` carries { kind, reasonCode, publicNote, expiresAt, appealUrl }. */
   'auth.errAccountRestricted': 403,

@@ -17,6 +17,8 @@ import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
+import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
+import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
 import type { SchoolClaims } from './sessions';
 import { claimUnverifiedAccount, findById, findLiveByEmail, type UserRow } from './users';
@@ -175,12 +177,14 @@ export async function putSso(env: Env, schoolId: string, input: z.infer<typeof s
     action: 'admin.school_sso_updated',
     detail: { schoolId, enabled: input.enabled },
   });
+  await edgePurge(env, PURGE_SSO);
   return (await getSso(env, schoolId)) as SsoConfig;
 }
 
 export async function deleteSso(env: Env, schoolId: string, adminId: string): Promise<void> {
   await createDb(env.UNIAUTH_DB).delete(schoolSso).where(eq(schoolSso.schoolId, schoolId));
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.school_sso_deleted', detail: { schoolId } });
+  await edgePurge(env, PURGE_SSO);
 }
 
 // ── start / callback ──
@@ -352,6 +356,8 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
             .where(and(eq(i.userId, existing.id), eq(i.provider, 'sso')))
             .then(firstRow);
     if (other) throw new AppError('auth.errIdentityTaken');
+    // A matching address never opens an account that asks for a passkey: sign in with it first. Nothing is linked here.
+    if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
     // The school vouches for the mailbox: whatever the pre-registrant attached (password, identities, passkeys) goes.
     if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null });
     await link(env, existing.id, p);
@@ -361,7 +367,9 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
       action: 'identity.link',
       detail: { provider: 'sso', schoolId: p.school.schoolId },
     });
-    return { user: (await findById(env, existing.id)) as UserRow, created: false };
+    const linked = (await findById(env, existing.id)) as UserRow;
+    await notifyIdentityLinked(env, linked, `School sign-in (${p.school.schoolId})`);
+    return { user: linked, created: false };
   }
   const id = uuidv7();
   await db.insert(users).values({

@@ -1,5 +1,6 @@
 ---
 // Label + input pair. `tkey` is the dictionary key of the label (translated by the page script).
+// The error line under the input is filled by lib/validate.ts; the input points at it with aria-describedby (and gets aria-invalid then).
 import { zhTW as zh, type Key } from "../i18n/zh-TW";
 interface Props {
   id: string;
@@ -14,5 +15,14 @@ const { id, tkey, type = "text", autocomplete, required = false, minlength, maxl
 ---
 
 <div class="field">
-  <label for={id} data-t={tkey}>{zh[tkey]}</label><input {id} {type} {autocomplete} {required} {minlength} {maxlength} />
+  <label for={id} data-t={tkey}>{zh[tkey]}</label><input
+    {id}
+    {type}
+    {autocomplete}
+    {required}
+    {minlength}
+    {maxlength}
+    aria-describedby={`${id}-err`}
+  />
+  <p class="field-error" id={`${id}-err`} role="alert" hidden></p>
 </div>

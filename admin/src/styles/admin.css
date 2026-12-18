@@ -313,6 +313,21 @@ header.site .column {
 .admin-table.clickable tbody tr {
   cursor: pointer;
 }
+.admin-table button.row-open {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line, currentColor);
+  text-underline-offset: 3px;
+}
+.admin-table button.row-open:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
 .admin-table tbody tr:hover {
   background: var(--sunken);
 }

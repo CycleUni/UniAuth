@@ -15,6 +15,7 @@ import {
   stubIdp,
   stubTurnstile,
   acceptAll,
+  captureMail,
   REDIRECT,
   type Idp,
 } from './helpers';
@@ -194,6 +195,28 @@ describe('school sign-in', () => {
       emailVerified: true,
     });
     expect((await post('/auth/login', { email: 'squat@ssou.edu.tw', password: 'attacker-chosen', turnstile: 'ok' })).status).toBe(401);
+  });
+
+  it("tells the account's own address when a school sign-in is linked to it, and never links into an account that asks for a passkey", async () => {
+    const mail = captureMail();
+    const id = await seedUser({ email: 'linknote@ssou.edu.tw', password: 'right-password' });
+    await d1.prepare("UPDATE users SET locale = 'zh-TW' WHERE id = ?").bind(id).run();
+    const { cb } = await signInAt(idp, { sub: 'p-link', email: 'linknote@ssou.edu.tw', name: 'N' });
+    expect(cookieOf(cb, '__Secure-ua_sid')).toContain('=');
+    expect(mail.filter((m) => m.type === 'security_notice')).toMatchObject([
+      { kind: 'identityLinked', to: 'linknote@ssou.edu.tw', lang: 'zh-TW', detail: `School sign-in (${SCHOOL})` },
+    ]);
+
+    mail.length = 0;
+    const locked = await seedUser({ email: 'needspk@ssou.edu.tw', password: 'right-password' });
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(locked).run();
+    const refused = await signInAt(idp, { sub: 'p-pk', email: 'needspk@ssou.edu.tw', name: 'N' });
+    expect(refused.cb.headers.get('location')).toContain('sso_error=auth.errSecondFactorRequired');
+    expect(cookieOf(refused.cb, '__Secure-ua_sid')).toBe('');
+    expect((await d1.prepare('SELECT COUNT(*) AS n FROM user_identities WHERE user_id = ?').bind(locked).first<{ n: number }>())?.n).toBe(
+      0,
+    );
+    expect(mail).toEqual([]);
   });
 
   it('does not take over an account through an address outside the school’s own domains', async () => {

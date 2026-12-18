@@ -1,4 +1,5 @@
 import { t } from "../i18n/runtime";
+import { validateForm } from "../lib/validate";
 import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { showSent } from "../lib/sent";
@@ -15,6 +16,7 @@ if (ret) for (const id of ["#login", "#back"]) $<HTMLAnchorElement>(id).href = `
 const token = startTurnstile($("#ts"));
 $("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
+  if (!validateForm($("#form"))) return;
   const email = $<HTMLInputElement>("#email").value.trim();
   // The answer is the same whether the address has an account, so the text says "if" (no account is revealed).
   const send = () => api("POST", "/auth/password/forgot", { email, turnstile: token() });

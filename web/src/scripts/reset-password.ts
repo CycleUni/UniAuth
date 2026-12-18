@@ -1,4 +1,5 @@
 import { t } from "../i18n/runtime";
+import { validateForm } from "../lib/validate";
 import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 
@@ -6,6 +7,7 @@ const msg = $("#msg");
 const q = new URLSearchParams(location.search);
 $("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
+  if (!validateForm($("#form"))) return;
   void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
     try {
       show(msg, "");

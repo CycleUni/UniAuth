@@ -19,6 +19,12 @@ export interface Env {
   TURNSTILE_SITE_KEY: string;
   GOOGLE_CLIENT_IDS: string;
   APPLE_CLIENT_IDS: string;
+  /**
+   * Google client ids of the native apps whose ID tokens may carry no nonce (old app versions); every other Google token needs one.
+   * Comma separated, default none. GOOGLE_NATIVE_NONCE_UNTIL (ISO date, optional) ends the exemption on that day. See lib/providers.ts.
+   */
+  GOOGLE_NATIVE_CLIENT_IDS?: string;
+  GOOGLE_NATIVE_NONCE_UNTIL?: string;
   APPLE_SERVICES_ID: string;
   /** The About sites that publish each document (terms and privacy), with a trailing slash; see routes/config.ts. */
   ABOUT_CYCLEUNI: string;
@@ -34,6 +40,18 @@ export interface Env {
   MAIL_IP_PER_DAY?: string;
   /** Circuit breaker: sign-up and forgot-password answer 503 while the platform sent this many mails in the last 24 hours (default 5000). */
   MAIL_DAILY_CAP?: string;
+  /**
+   * Staff console limits (middleware/admin.ts). A staff session may be used on /admin/* for this many hours after sign-in (default 8)
+   * and this many minutes since it was last used (default 60); a sensitive route (clients, SSO secrets, role grants, student-ID photos)
+   * wants a sign-in or step-up no older than STAFF_STEPUP_MINUTES (default 15). Account (non-staff) sessions keep 30 days / 7 days idle.
+   */
+  STAFF_SESSION_HOURS?: string;
+  STAFF_IDLE_MINUTES?: string;
+  STAFF_STEPUP_MINUTES?: string;
+  /** Custom URL schemes a client's redirect URIs may use (an app's own scheme), `unicou=com.cycleuni.app;unibooks=...`; default none. */
+  CLIENT_APP_SCHEMES?: string;
+  /** '0' turns the edge cache of the public GETs off (lib/edgeCache.ts). */
+  EDGE_CACHE?: string;
   /** '1' = Mailjet validates but delivers nothing. */
   MAILJET_SANDBOX?: string;
 

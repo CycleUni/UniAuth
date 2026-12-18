@@ -18,6 +18,18 @@ export const audiencesOf = (
   apple: [...ids(env.APPLE_CLIENT_IDS), ...ids(env.APPLE_SERVICES_ID)],
 });
 
+/**
+ * The Google client ids whose tokens may omit the nonce: the old native app flow (docs/16-hardening.md §4). Default none, so every
+ * web flow (the hosted page, linking, rebind, a product's RPC) needs a nonce. Sunset: empty GOOGLE_NATIVE_CLIENT_IDS, or set
+ * GOOGLE_NATIVE_NONCE_UNTIL (an ISO date) and the exemption ends by itself on that day.
+ */
+export function nonceExemptOf(env: Pick<Env, 'GOOGLE_NATIVE_CLIENT_IDS' | 'GOOGLE_NATIVE_NONCE_UNTIL'>, at: number = Date.now()): string[] {
+  const list = ids(env.GOOGLE_NATIVE_CLIENT_IDS ?? '');
+  const until = env.GOOGLE_NATIVE_NONCE_UNTIL ? Date.parse(env.GOOGLE_NATIVE_NONCE_UNTIL) : Infinity;
+  // An unreadable date ends the exemption: failing closed is the safe way to be wrong about a sunset.
+  return at < until ? list : [];
+}
+
 /** Proof of who is asking, for re-authentication (/me/reauth) and for rebinding a provider (/auth/rebind): the password or a fresh ID token. */
 export const proofBody = z.discriminatedUnion('type', [
   z.object({ type: z.literal('password'), password: z.string().min(1).max(256) }),
