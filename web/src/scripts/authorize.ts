@@ -1,5 +1,5 @@
 // The browser entry products send people to: GET /account/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256[&nonce][&prompt=login][&max_age]
-import { t } from "../i18n/runtime";
+import { onLangChange, t } from "../i18n/runtime";
 import { $, busy, show } from "../lib/dom";
 import { ApiError, api, config } from "../lib/api";
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
@@ -22,12 +22,41 @@ const body = {
 };
 applyProduct(body.client_id);
 const productName = nameOf(body.client_id);
-if (productName) {
-  // The title names who is asking ("UniCou wants to use your CycleUni account"); an unknown client keeps the plain "Continue".
+// The title names who is asking ("UniCou wants to use your CycleUni account"); an unknown client keeps the plain "Continue".
+const drawTitle = () => {
   const title = $("#title");
   title.removeAttribute("data-t");
-  title.textContent = t("authorizeHeading", { product: productName });
-}
+  title.textContent = t("authorizeHeading", { product: productName ?? "" });
+};
+if (productName) drawTitle();
+// A language change redraws what the script wrote itself (the page is not reloaded: a reload would send the authorization again).
+let redrawMsg: (() => void) | undefined;
+let passkeyShown = false;
+let drawConsent: (() => void) | undefined;
+const fail = (e: unknown) => {
+  redrawMsg = () => showError(msg, e, body.client_id);
+  redrawMsg();
+};
+/** The message line, by i18n key: remembered so a language change can write it again. An empty key clears it. */
+const say = (key: string, kind: "info" | "error" | "loading" = "info") => {
+  redrawMsg = key ? () => show(msg, t(key), kind) : undefined;
+  show(msg, key ? t(key) : "", kind);
+};
+const drawCancel = () =>
+  ($("#cancel").textContent = t("cancelBack", {
+    product: productName ?? "CycleUni",
+  }));
+const drawPasskeyIntro = () =>
+  ($("#passkey-intro").textContent = t("authorizePasskeyIntro", {
+    product: nameOf(body.client_id) ?? "CycleUni",
+  }));
+onLangChange(() => {
+  if (productName) drawTitle();
+  drawCancel();
+  if (passkeyShown) drawPasskeyIntro();
+  drawConsent?.();
+  redrawMsg?.();
+});
 const here = () => `/account/login?return=${encodeURIComponent(location.pathname + location.search)}`;
 
 /**
@@ -49,7 +78,7 @@ async function pause(canCancel = true): Promise<void> {
     paused = false; // no row; the switch would only lead to the sign-in page anyway
   }
 }
-$("#cancel").textContent = t("cancelBack", { product: productName ?? "CycleUni" });
+drawCancel();
 $("#cancel").addEventListener("click", (ev) =>
   busy(ev.currentTarget as HTMLButtonElement, t("working"), async () => {
     try {
@@ -60,7 +89,7 @@ $("#cancel").addEventListener("click", (ev) =>
       });
       location.replace(redirect);
     } catch (e) {
-      showError(msg, e, body.client_id);
+      fail(e);
     }
   }),
 );
@@ -111,7 +140,7 @@ async function attempt(): Promise<void> {
     const { redirect } = await api<{ redirect: string }>("POST", "/authorize", body);
     location.replace(redirect);
   } catch (e) {
-    if (!(e instanceof ApiError)) return show(msg, t("errInternal"), "error");
+    if (!(e instanceof ApiError)) return say("errInternal", "error");
     if (e.code === "common.errUnauthorized" || e.code === "auth.errSessionExpired") return goto(here());
     if (e.code === "auth.errRecentSignInRequired") {
       await api("POST", "/auth/logout").catch(() => undefined); // the product asked for a fresh sign-in
@@ -120,7 +149,7 @@ async function attempt(): Promise<void> {
     if (e.code === "auth.errConsentRequired") return askConsent(e.body.documents ?? []);
     // require=passkey and the session was not proven with one: ask for it once, then continue. A second refusal is shown, not looped.
     if (e.code === "auth.errSecondFactorRequired" && body.require === "passkey" && !passkeyTried) return askPasskey();
-    showError(msg, e, body.client_id);
+    fail(e);
     void pause(e.code !== "auth.errInvalidRedirect");
   }
 }
@@ -128,80 +157,93 @@ async function attempt(): Promise<void> {
 let passkeyTried = false;
 /** The product asked for `require=passkey` (docs/08 §D.1): sign in with a passkey on this site's own origin, then run the authorization again. */
 function askPasskey(): void {
-  show(msg, "");
+  say("");
   void pause();
-  $("#passkey-intro").textContent = t("authorizePasskeyIntro", { product: nameOf(body.client_id) ?? "CycleUni" });
+  passkeyShown = true;
+  drawPasskeyIntro();
   const go = $<HTMLButtonElement>("#passkey-go");
   $("#passkey-step").classList.remove("hidden");
   if (!passkeysSupported()) {
     go.classList.add("hidden");
-    return show(msg, t("authorizePasskeyUnsupported"), "error");
+    return say("authorizePasskeyUnsupported", "error");
   }
   go.onclick = () =>
     busy(go, t("working"), async () => {
-      show(msg, "");
+      say("");
       try {
         const { challengeId, options } = await api("POST", "/auth/passkey/options", {});
-        await api("POST", "/auth/passkey/verify", { challenge_id: challengeId, response: await getAssertion(options) });
+        await api("POST", "/auth/passkey/verify", {
+          challenge_id: challengeId,
+          response: await getAssertion(options),
+        });
         passkeyTried = true;
         $("#passkey-step").classList.add("hidden");
-        show(msg, t("working"), "loading");
+        say("working", "loading");
         await attempt();
       } catch (e) {
         // A cancelled browser prompt is a DOMException, not an ApiError: say so plainly, it is not a failure.
-        if (e instanceof ApiError) showError(msg, e, body.client_id);
-        else if (isCancelled(e)) show(msg, t("passkeyCancelled"));
-        else show(msg, t("errPasskeyFailed"), "error");
+        if (e instanceof ApiError) fail(e);
+        else if (isCancelled(e)) say("passkeyCancelled");
+        else say("errPasskeyFailed", "error");
       }
     });
 }
 
+const box0 = () => $("#docs");
 async function askConsent(documents: string[]): Promise<void> {
-  show(msg, "");
+  say("");
   void pause();
   const { terms, about: bases } = await config();
   about = bases;
-  $("#intro").textContent = t("consentIntro", { product: nameOf(body.client_id) ?? "CycleUni" });
-  const box = $("#docs");
-  box.replaceChildren();
-  for (const d of documents) {
-    const row = document.createElement("div");
-    row.className = "doc-row";
-    const label = document.createElement("label");
-    label.className = "check";
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.dataset.doc = d;
-    const text = document.createElement("span");
-    text.textContent = `${t("terms")} ${nameOf(d) ?? d}`;
-    label.append(check, text);
-    row.append(label);
-    const version = document.createElement("span");
-    version.className = "doc-version";
-    version.textContent = t("termsVersion", { version: terms[d] ?? "" });
-    label.append(version);
-    const links = document.createElement("div");
-    links.className = "doc-links";
-    row.append(links);
-    for (const [page, key] of [
-      ["terms", "readTerms"],
-      ["privacy", "readPrivacy"],
-    ]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "secondary small";
-      b.textContent = t(key);
-      b.addEventListener("click", () => openReader(pageUrl(d, page), `${nameOf(d) ?? d} ${t(key)}`));
-      links.append(b);
+  // Drawn again on a language change; what was ticked stays ticked.
+  drawConsent = () => {
+    const ticked = new Set([...box0().querySelectorAll("input:checked")].map((i) => (i as HTMLInputElement).dataset.doc));
+    $("#intro").textContent = t("consentIntro", {
+      product: nameOf(body.client_id) ?? "CycleUni",
+    });
+    const box = box0();
+    box.replaceChildren();
+    for (const d of documents) {
+      const row = document.createElement("div");
+      row.className = "doc-row";
+      const label = document.createElement("label");
+      label.className = "check";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.dataset.doc = d;
+      const text = document.createElement("span");
+      text.textContent = `${t("terms")} ${nameOf(d) ?? d}`;
+      label.append(check, text);
+      row.append(label);
+      const version = document.createElement("span");
+      version.className = "doc-version";
+      version.textContent = t("termsVersion", { version: terms[d] ?? "" });
+      label.append(version);
+      const links = document.createElement("div");
+      links.className = "doc-links";
+      row.append(links);
+      for (const [page, key] of [
+        ["terms", "readTerms"],
+        ["privacy", "readPrivacy"],
+      ]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "secondary small";
+        b.textContent = t(key);
+        b.addEventListener("click", () => openReader(pageUrl(d, page), `${nameOf(d) ?? d} ${t(key)}`));
+        links.append(b);
+      }
+      box.append(row);
     }
-    box.append(row);
-  }
+    for (const i of box0().querySelectorAll("input")) i.checked = ticked.has(i.dataset.doc);
+  };
+  drawConsent();
   $("#consents").classList.remove("hidden");
   const agree = $<HTMLButtonElement>("#agree");
   agree.onclick = () =>
     busy(agree, t("working"), async () => {
-      const boxes = [...box.querySelectorAll("input")];
-      if (!boxes.every((b) => b.checked)) return show(msg, t("errConsentRequired"), "error");
+      const boxes = [...box0().querySelectorAll("input")];
+      if (!boxes.every((b) => b.checked)) return say("errConsentRequired", "error");
       try {
         for (const b of boxes)
           await api("POST", "/consents", {
@@ -211,10 +253,10 @@ async function askConsent(documents: string[]): Promise<void> {
         $("#consents").classList.add("hidden");
         await attempt();
       } catch (e) {
-        showError(msg, e, body.client_id);
+        fail(e);
       }
     });
 }
 
-show(msg, t("working"), "loading");
+say("working", "loading");
 await attempt();
