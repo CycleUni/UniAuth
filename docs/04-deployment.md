@@ -39,7 +39,13 @@
    wrangler hyperdrive create uniauth --connection-string="postgres://<user>:<password>@<pooler 以外的 Neon host>/uniauth?sslmode=require" --caching-disabled true
    ```
    把回傳的 id 填進 `api/wrangler.jsonc` 的 `hyperdrive[0].id`（取代 `TODO_HYPERDRIVE_ID`）。連線字串用 Neon 的**直連**位址（不要 `-pooler`，Hyperdrive 自己就是連線池）。**為什麼關快取**：Hyperdrive 預設把相同的讀取查詢快取 60 秒，停權、撤銷 session、standing 版本都可能被讀到舊值；程式沒有辦法逐查詢關掉，只能整個設定關。日後若要給唯讀資料（例如學校清單）用快取，另建第二個有快取的 Hyperdrive 設定與 binding，只給那些查詢用。
-3. **Migration**：`cd api && DATABASE_URL='<Neon 直連字串>' npm run migrate`。它依序套用 `src/db/migrations/*.sql`，每個檔案一個交易，記錄在 `schema_migrations`，已套用的跳過。`npm run deploy`（在自己的電腦上）會先跑 `npm run migrate:remote`，讀 `api/.dev.vars.neon` 的 `DATABASE_URL`（Neon 直連字串，不進 repo）；Workers Builds 等沒有這個檔案的環境，改在建置環境變數放 `DATABASE_URL`，部署指令用 `npm run migrate && wrangler deploy`。連線字串只放在執行指令的環境變數，不進 repo、不進 `wrangler.jsonc`。
+3. **Migration**：`cd api && DATABASE_URL='<Neon 直連字串>' npm run migrate`。它依序套用 `src/db/migrations/*.sql`，每個檔案一個交易，記錄在 `schema_migrations`，已套用的跳過。`npm run deploy`（在自己的電腦上）會先檢查 `web/dist` 不比 `web/src`、`admin/src` 舊（`api/scripts/check-web-built.mjs`，否則拒絕，先在 repo 根跑 `npm run build:production`），再跑 `npm run migrate:remote`，讀 `api/.dev.vars.neon` 的 `DATABASE_URL`（Neon 直連字串，不進 repo）；Workers Builds 等沒有這個檔案的環境，改在建置環境變數放 `DATABASE_URL`，部署指令用 `npm run migrate && wrangler deploy`。連線字串只放在執行指令的環境變數，不進 repo、不進 `wrangler.jsonc`。
+
+   **migration 的執行方式與相容規則：**
+   - **一次只跑一個**：`api/scripts/migrations.mjs` 整個套用過程持有 `pg_advisory_lock`（同一條連線；呼叫端必須是 `max: 1`，否則拒絕執行），兩個部署或部署加手動 `migrate` 會互相等待，不會同時套同一個檔案。
+   - **不得改已套用的檔案**：每個檔案的 SHA-256 存在 `schema_migrations.checksum`，套用後讀回核對；之後檔案內容變了，下一次 `migrate` 直接失敗（要改就新增一個檔案）。有 checksum 之前的舊列在第一次執行時補上（信任當時的檔案內容）。
+   - **expand／contract（向下相容）**：`npm run deploy` 與建議的 Workers Builds 指令都是**先 migrate、再 deploy**，所以 migration 套用完、新 Worker 上線之前（以及 `wrangler rollback` 之後），**舊版 Worker 會對著新 schema 跑**。因此每個 migration 必須讓舊版程式照常運作：只新增欄位（可為 NULL 或有預設）、新增表、新增索引（`IF NOT EXISTS`）；**不要在同一次發佈**改名、刪欄位、收緊 CHECK／NOT NULL、改欄位型別。要做這類破壞性改動就拆兩次發佈：先發一版程式不再使用舊欄位（expand 之後），下一次 migration 才刪（contract）。審 migration 的人要回答：「前一版 Worker 對這個 schema 還行嗎？」
+   - 事件 outbox 的 `claimed_until`（`0003_outbox_claim.sql`）、清理用索引（`0004_cleanup_indexes.sql`）都是這種純新增。
 4. **本機**：裝 Postgres 16，建 `uniauth_dev`（`createdb uniauth_dev`），`.dev.vars` 的 `DATABASE_URL` 與 `wrangler.jsonc` 的 `localConnectionString` 指向它；`npm run dev` 會先套 migration。測試用另一個資料庫 `uniauth_test`（`TEST_DATABASE_URL`，預設 `postgres://dev:dev@127.0.0.1:5432/uniauth_test`），每次跑測試都會重建。
 
 免費方案的用量：Hyperdrive 免費方案每天約 10 萬次查詢（**以 Cloudflare 現行價目為準**）；`runBatch` 把一組語句併成一次往返，但每個語句仍算一次查詢。

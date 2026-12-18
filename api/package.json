@@ -8,13 +8,14 @@
     "dev": "wrangler dev",
     "deploy": "npm run migrate:remote && wrangler deploy",
     "migrate": "node scripts/migrate.mjs",
+    "test:scripts": "node --test scripts/",
     "migrate:remote": "node --env-file=.dev.vars.neon scripts/migrate.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "check": "npm run lint && npm run typecheck && npm run format:check && npm test"
+    "check": "npm run lint && npm run typecheck && npm run format:check && npm run test:scripts && npm test"
   },
   "engines": {
     "node": ">=22"
