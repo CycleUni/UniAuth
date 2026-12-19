@@ -21,22 +21,22 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@simplewebauthn/server": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "drizzle-orm": "^0.45.4",
-    "hono": "^5.0.1",
+    "hono": "^5.0.3",
     "postgres": "^3.4.11",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.8.5",
-    "@cloudflare/workers-types": "^5.20261119.1",
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@cloudflare/workers-types": "^5.20261214.1",
     "@eslint/js": "^9.39.5",
     "eslint": "^9.39.5",
     "globals": "^17.14.0",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.3",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.73.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^4.1.12",
-    "wrangler": "^4.165.0"
+    "wrangler": "^4.173.1"
   }
 }
