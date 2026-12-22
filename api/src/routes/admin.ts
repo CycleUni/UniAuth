@@ -55,6 +55,8 @@ const numberOrUndefined = (v: string | undefined): number | undefined => {
 };
 const importBody = z.object({ action: z.enum(['preview', 'apply']), items: z.array(z.unknown()).min(1).max(500) });
 
+const isPlatformAdmin = (c: Context<AppEnv>): boolean => c.get('staff').grants.some((g) => g.role === 'platform_admin');
+
 /** Locking ends a person's powers (no grants for a locked account), so a lower role must not be able to lock staff: that takes `staff.manage`. */
 async function onlyAdminsMayTouchStaff(c: Context<AppEnv>, userId: string = c.req.param('id') ?? ''): Promise<void> {
   if (!c.get('staff').perms.has('staff.manage') && (await holdsStaffRole(c.env, userId))) {
@@ -89,15 +91,17 @@ export const adminRoutes = new Hono<AppEnv>()
     await stepUpStaff(c.env, c.get('session'), proof, audiencesOf(c.env));
     return c.body(null, 204);
   })
+  // A platform administrator reads the whole list; the others who hold users.read only search it (services/admin.ts searchUsers).
   .get('/admin/users', need('users.read'), async (c) => {
-    const found = await searchUsers(c.env, c.req.query('q') ?? '');
+    const { q, state, cursor } = c.req.query();
+    const found = await searchUsers(c.env, { q, state, cursor }, isPlatformAdmin(c));
     await audit(c.env, {
       actorId: c.get('session').userId,
       actorKind: 'admin',
-      action: 'admin.users_searched',
-      detail: { matches: found.length },
+      action: q?.trim() ? 'admin.users_searched' : 'admin.users_listed',
+      detail: { matches: found.users.length, ...(state ? { state } : {}) },
     });
-    return c.json({ users: found });
+    return c.json(found);
   })
   .get('/admin/users/:id', need('users.read'), async (c) => {
     const detail = await getUserDetail(c.env, c.req.param('id'));
@@ -150,7 +154,7 @@ export const adminRoutes = new Hono<AppEnv>()
   .patch('/admin/clients/:id', need('clients.write'), recent, async (c) =>
     c.json({
       client: await patchClient(c.env, c.get('session').userId, c.req.param('id'), parse(clientPatch, await c.req.json()), {
-        platformAdmin: c.get('staff').grants.some((g) => g.role === 'platform_admin'),
+        platformAdmin: isPlatformAdmin(c),
       }),
     }),
   )

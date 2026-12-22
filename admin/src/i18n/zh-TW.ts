@@ -111,6 +111,8 @@ export const adminZhTW = {
   colActions: "操作",
   usersSearch: "搜尋（Email 開頭、使用者名稱開頭或帳號 ID）",
   usersTooShort: "請至少輸入 2 個字。",
+  usersCount: "顯示 {shown} / {total} 位使用者",
+  userLoading: "正在載入使用者資料…",
   userDetail: "使用者",
   userDeleted: "已刪除",
   userLocked: "已鎖定",

@@ -75,7 +75,8 @@ CREATE TABLE staff_roles (
 | `GET /admin/staff?user=&role=`                                                     | `staff.read`                          | 列出授權（含平台管理員）                |
 | `POST /admin/staff`                                                                | `staff.manage`                        | 授予                                    |
 | `DELETE /admin/staff/{id}`                                                         | `staff.manage`                        | 撤銷；id 可為 `platform_admin:<userId>` |
-| `GET /admin/users`、`/admin/users/{id}`                                            | `users.read`                          | —                                       |
+| `GET /admin/users`                                                                 | `users.read`                          | 只有 `platform_admin` 能不搜尋就列出全部帳號（分頁、總數、狀態篩選）；`user_support`、`auditor` 必須以 2 字以上搜尋，最多 50 筆，伺服器強制（見 [02](02-rpc-api.md) §6.4） |
+| `GET /admin/users/{id}`                                                            | `users.read`                          | —                                       |
 | `POST /admin/users/{id}/lock｜unlock`                                              | `users.lock`                          | —                                       |
 | `GET /admin/users/{id}/sanctions`                                                  | `users.read`                          | —                                       |
 | `POST /admin/users/{id}/sanctions`、`POST /admin/sanctions/{id}/lift`              | `security_lock`：`users.lock`；`ban`／`suspension`：`users.ban` | 對員工帳號另需 `staff.manage`；對自己 409 |

@@ -430,7 +430,8 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 |
 | --- | --- |
-| `GET /admin/users?q=`、`GET /admin/users/{id}` | `users.read`。查詢（Email／username／id）；**不顯示密碼雜湊與 token** |
+| `GET /admin/users?q=&state=&cursor=` | `users.read`。**`platform_admin`**：不帶 `q` 就是全部帳號，依建立時間新到舊（同一毫秒再依 id）每頁 50 筆，`q`（Email 開頭／username 開頭／id，至少 2 字）與 `state`（`active`／`locked`／`deleted`）縮小同一份清單；回 `{users, total, nextCursor}`，下一頁把 `nextCursor` 帶進 `cursor`（之後的頁不再回 `total`，最後一頁 `nextCursor` 為 `null`）。**其他持有者**（`user_support`、`auditor`）：一定要有 2 字以上的 `q`（否則 400 `fields.q='too_short'`），只回 `{users}`、最新 50 筆；帶 `state` 或 `cursor` 回 403。稽核 `admin.users_listed`（沒有 `q`）或 `admin.users_searched`，只記筆數與 `state`，不記查詢文字與游標 |
+| `GET /admin/users/{id}` | `users.read`。單一帳號；**不顯示密碼雜湊與 token**。稽核 `admin.user_viewed` |
 | `POST /admin/users/{id}/lock｜unlock` | `users.lock`。舊入口保留：lock 建立 `security_lock`（內部備註 `{reason}`，稽核不含原因），unlock 只解除 security_lock（沒有可解除的，或仍有其他制裁而維持鎖定 → 409 `common.errConflict`，`fields.user='locked_by_other_sanction'`）|
 | `GET /admin/users/{id}/sanctions` | `users.read`。含 `internalNote` 的員工檢視 |
 | `POST /admin/users/{id}/sanctions` `{kind, reasonCode, publicNote?, internalNote?, expiresAt?, appealUrl?}` | `security_lock` 需 `users.lock`；`ban`／`suspension` 需 `users.ban`（`platform_admin`、`user_support`）。ban／suspension 必填 `publicNote`；suspension 必填 `expiresAt`（> 現在 60 秒、≤ 5 年）；對員工帳號另需 `staff.manage`；對自己 → 409；最後一位平台管理員 → 409 `admin.errLastPlatformAdmin`。同一個 batch：寫制裁、`is_active=0`、`token_version+1`、結束 session、寫稽核；之後發事件 |
