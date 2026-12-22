@@ -147,7 +147,9 @@ describe('signInWithIdToken', () => {
     const profile = { displayName: '恭煥 周', givenName: '恭煥', familyName: '周', avatarUrl: 'https://img.test/a.png' };
     expect(await ask(await idp.mint(google('typed', claims)))).toMatchObject({ ok: true, data: { user: profile } });
     // Neither the old confirmation link nor another sign-up on the now confirmed address brings a typed name back.
-    await post('/auth/email/verify', linkParams(mail[0]));
+    // The link is dead too: it carries the password chosen at sign-up, which must never open the claimed account.
+    expect((await post('/auth/email/verify', linkParams(mail[0]))).status).toBe(400);
+    expect((await post('/auth/login', { email, password: 'long-enough-pw', turnstile: 'ok' })).status).toBe(401);
     await books().register({
       email,
       password: 'long-enough-pw',

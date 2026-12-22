@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { authSessions, createDb, firstRow, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
+import { authSessions, createDb, firstRow, oneTimeTokens, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
@@ -238,6 +238,11 @@ export async function claimUnverifiedAccount(
       .where(eq(users.id, userId)),
     db.delete(userIdentities).where(eq(userIdentities.userId, userId)),
     db.delete(passkeys).where(eq(passkeys.userId, userId)),
+    // An unspent confirmation link carries the password its sign-up chose: it must not be applied to the claimed account later.
+    db
+      .update(oneTimeTokens)
+      .set({ consumedAt: at, payload: null })
+      .where(and(eq(oneTimeTokens.userId, userId), eq(oneTimeTokens.purpose, 'verify_email'), isNull(oneTimeTokens.consumedAt))),
     db
       .update(authSessions)
       .set({ revokedAt: at })
