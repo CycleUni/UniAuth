@@ -23,7 +23,10 @@ export const sameOriginGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
       if (origin === undefined && site === undefined && /\bMozilla\//.test(c.req.header('User-Agent') ?? '')) {
         throw new AppError('common.errForbiddenOrigin');
       }
-      if (c.req.raw.body !== null && !/^application\/json\s*(;|$)/i.test(c.req.header('Content-Type') ?? '')) {
+      // An empty body carries nothing to forge: browsers send Content-Length: 0 (and no Content-Type) for a bodyless
+      // write such as sign-out, while the runtime still exposes a body stream — that must not read as a form post.
+      const hasBody = c.req.raw.body !== null && c.req.header('Content-Length') !== '0';
+      if (hasBody && !/^application\/json\s*(;|$)/i.test(c.req.header('Content-Type') ?? '')) {
         throw new AppError('common.errUnsupportedMediaType');
       }
     }

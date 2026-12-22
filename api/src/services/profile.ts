@@ -41,7 +41,7 @@ import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from '
 import { isProduct } from './standing';
 import { productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { findById, findLiveByEmail, invalidateAllSessions, requireLiveUser, toAuthUser, type UserRow } from './users';
+import { fillMissingNames, findById, findLiveByEmail, invalidateAllSessions, requireLiveUser, toAuthUser, type UserRow } from './users';
 
 /** How fresh a sign-in must be for the sensitive operations marked ✔ in the design table. */
 export const RECENT_WINDOW = 10 * MINUTE;
@@ -238,7 +238,10 @@ export async function linkProvider(
     // The credential just proved the other account too: offer to fold it into this one (POST /me/merge).
     throw new AppError('auth.errIdentityTaken', undefined, { mergeToken: await issueMergeToken(env, user.id, owner.user_id) });
   }
-  if (owner) return identitiesOf(env, user.id);
+  if (owner) {
+    await fillMissingNames(env, user, v);
+    return identitiesOf(env, user.id);
+  }
   const have = await db
     .select({ x: sql`1` })
     .from(userIdentities)
@@ -254,6 +257,7 @@ export async function linkProvider(
     createdAt: now(),
     lastUsedAt: now(),
   });
+  await fillMissingNames(env, user, v);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider } });
   await notifyIdentityLinked(env, user, provider === 'google' ? 'Google' : 'Apple');
   return identitiesOf(env, user.id);
@@ -521,9 +525,12 @@ export async function requestEmailChange(env: Env, session: AuthSession, rawEmai
   const email = normalizeEmail(rawEmail);
   if (email === user.email) throw new AppError('common.errValidation', { email: 'same' });
   const lang = resolveMailLang(hint, user.locale);
-  if (await findLiveByEmail(env, email)) {
-    // Not an error on the page (it would reveal who has an account); the address's owner is told instead.
-    if (await mayNotifyExists(env, email)) await env.UNIAUTH_MAIL_QUEUE.send({ type: 'account_exists', to: email, name: '', lang });
+  const owner = await findLiveByEmail(env, email);
+  if (owner) {
+    // Not an error on the page (it would reveal who has an account); the address's owner is told instead, in the owner's
+    // stored language: the applicant's language must not decide a mail to someone else.
+    if (await mayNotifyExists(env, email))
+      await env.UNIAUTH_MAIL_QUEUE.send({ type: 'account_exists', to: email, name: '', lang: resolveMailLang(hint, owner.locale) });
     return;
   }
   await voidTokens(env, 'email_change', user.id);

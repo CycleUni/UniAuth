@@ -33,11 +33,15 @@ export const setSessionEndHandler = (handler: (() => void) | undefined): void =>
 
 // The API answers with JSON the pages do not validate; call sites say what they expect with the type argument.
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  // A write with no payload still sends an empty JSON object: the API's CSRF guard requires application/json on
+  // cookie-authenticated writes, and a bodyless POST/DELETE (sign-out, removing a device) carries no Content-Type
+  // for it to accept — the guard refused those, so sign-out silently never cleared the session.
+  const payload = body === undefined && method !== "GET" && method !== "HEAD" ? {} : body;
   const res = await fetch(API + path, {
     method,
     credentials: "same-origin",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: payload === undefined ? {} : { "Content-Type": "application/json" },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
   });
   if (res.status === 204) return null as T;
   const data = await res.json().catch(() => null);

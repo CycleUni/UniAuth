@@ -6,7 +6,7 @@ import { hashPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { verifyTurnstile } from '../lib/turnstile';
 import { normalizeEmail } from '../lib/validate';
-import { resolveMailLang } from '../mail/locales';
+import { pickMailLang, resolveMailLang, resolveUnclaimedMailLang } from '../mail/locales';
 import type { MailLang, MailMessage } from '../mail/types';
 import { audit } from './audit';
 import { clearFailures, ipLimit, keyLimit, mailBreaker, mailCap, mailIpCap, mayNotifyExists, preChallengeLimit } from './limits';
@@ -24,7 +24,7 @@ export interface RegisterInput {
   displayName: string;
   turnstileToken?: string | undefined;
   ip?: string | undefined;
-  /** Explicit language the product asks for; wins over the stored one. */
+  /** The language the person is registering in; it becomes a new account's stored locale and the mail's language. */
   locale?: string | undefined;
   /** Raw Accept-Language (HTTP routes): the last fallback. */
   acceptLanguage?: string | undefined;
@@ -60,8 +60,12 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
   const existing = await findLiveByEmail(env, email);
 
-  // A new account stores the language the request asked for; an existing one keeps its own unless the request names one.
-  const lang: MailLang = resolveMailLang(hint, existing?.locale);
+  // A confirmed account's stored locale is its owner's choice and wins over the requester's language. A new account stores
+  // the language the request asked for, and an unclaimed one (a roster invite, an unconfirmed sign-up) has only a provisional
+  // locale, so the language of the person registering now decides the mail and is stored when they claim the account.
+  const lang: MailLang = existing?.email_verified_at
+    ? resolveMailLang(hint, existing.locale)
+    : resolveUnclaimedMailLang(hint, existing?.locale);
   if (existing?.email_verified_at) {
     // One notice per recipient per 24 hours: registering the same address again and again cannot fill its owner's mailbox.
     if (await mayNotifyExists(env, email)) await send(env, { type: 'account_exists', to: email, name: existing.display_name, lang });
@@ -93,15 +97,21 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.register', ...(input.ip ? { ip: input.ip } : {}) });
 }
 
-export async function verifyEmail(env: Env, input: { id: string; token: string }): Promise<void> {
+export async function verifyEmail(env: Env, input: { id: string; token: string; locale?: string | undefined }): Promise<void> {
   const spent = await consumeToken(env, 'verify_email', input.id, input.token);
   if (!spent) throw new AppError('auth.errTokenInvalid');
   const user = await findById(env, spent.userId);
   if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
   const chosen = spent.payload.passwordHash;
   if (user.email_verified_at === null) {
-    // First confirmation: the person who holds the mailbox takes the account over cleanly (see claimUnverifiedAccount).
-    await claimUnverifiedAccount(env, user.id, { hash: chosen ?? user.password_hash });
+    // First confirmation: the person who holds the mailbox takes the account over cleanly (see claimUnverifiedAccount), in
+    // the language they are claiming it in when the page named one.
+    await claimUnverifiedAccount(
+      env,
+      user.id,
+      { hash: chosen ?? user.password_hash },
+      input.locale ? pickMailLang(input.locale) : undefined,
+    );
     await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
     return;
   }
@@ -143,7 +153,9 @@ export async function requestPasswordReset(
     kind: 'passwordReset',
     to: email,
     name: user.display_name,
-    lang: resolveMailLang(input, user.locale),
+    // The recipient's stored preference wins over the requester's page language; an unclaimed account has none yet, so the
+    // page language is the fallback that also gets stored when the reset link claims the account.
+    lang: user.email_verified_at ? resolveMailLang(input, user.locale) : resolveUnclaimedMailLang(input, user.locale),
     path: `/account/reset-password?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
   });
 }
@@ -152,14 +164,17 @@ export async function requestPasswordReset(
  * Spend a reset link and set the new password. Following the link proves the mailbox, so the address becomes confirmed; every
  * UniAuth session ends and every product refuses its next refresh (token_version).
  */
-export async function resetPassword(env: Env, input: { id: string; token: string; password: string }): Promise<void> {
+export async function resetPassword(
+  env: Env,
+  input: { id: string; token: string; password: string; locale?: string | undefined },
+): Promise<void> {
   const spent = await consumeToken(env, 'reset_password', input.id, input.token);
   if (!spent) throw new AppError('auth.errTokenInvalid');
   const user = await findById(env, spent.userId);
   if (!user || user.deleted_at !== null || user.is_active !== 1) throw new AppError('auth.errTokenInvalid');
   const hash = await hashPassword(input.password);
   if (user.email_verified_at === null) {
-    await claimUnverifiedAccount(env, user.id, { hash });
+    await claimUnverifiedAccount(env, user.id, { hash }, input.locale ? pickMailLang(input.locale) : undefined);
   } else {
     await createDb(env.UNIAUTH_DB).update(users).set({ passwordHash: hash, updatedAt: Date.now() }).where(eq(users.id, user.id));
     await invalidateAllSessions(env, user.id);

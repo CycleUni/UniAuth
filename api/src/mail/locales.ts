@@ -43,6 +43,7 @@ export const CATALOGS: Record<MailLang, Record<string, string>> = {
     'notice.emailChanged.intro': 'The sign-in email of your CycleUni account was changed to:',
     'notice.identityLinked.subject': 'CycleUni — a new sign-in method was linked to your account',
     'notice.identityLinked.intro': 'This sign-in method can now be used to sign in to your CycleUni account:',
+    'notice.identityLinked.school': 'School sign-in ({school})',
     'notice.passwordChanged.subject': 'CycleUni — your password was changed',
     'notice.passwordChanged.intro': 'The password of your CycleUni account was just changed.',
     'notice.notYou': 'If this was not you, reset your password right away:',
@@ -113,6 +114,7 @@ export const CATALOGS: Record<MailLang, Record<string, string>> = {
     'notice.emailChanged.intro': '你的 CycleUni 帳號登入 Email 已改為：',
     'notice.identityLinked.subject': 'CycleUni：你的帳號連結了新的登入方式',
     'notice.identityLinked.intro': '以下登入方式現在可以用來登入你的 CycleUni 帳號：',
+    'notice.identityLinked.school': '學校登入（{school}）',
     'notice.passwordChanged.subject': 'CycleUni：你的密碼已變更',
     'notice.passwordChanged.intro': '你的 CycleUni 帳號密碼剛剛被變更。',
     'notice.notYou': '如果不是你本人操作，請立刻重設密碼：',
@@ -183,6 +185,7 @@ export const CATALOGS: Record<MailLang, Record<string, string>> = {
     'notice.emailChanged.intro': '你的 CycleUni 帳戶登入電郵地址已更改為：',
     'notice.identityLinked.subject': 'CycleUni：你的帳戶連結了新的登入方式',
     'notice.identityLinked.intro': '以下登入方式現在可以用來登入你的 CycleUni 帳戶：',
+    'notice.identityLinked.school': '學校登入（{school}）',
     'notice.passwordChanged.subject': 'CycleUni：你的密碼已更改',
     'notice.passwordChanged.intro': '你的 CycleUni 帳戶密碼剛剛被更改。',
     'notice.notYou': '如果並非你本人操作，請立即重設密碼：',
@@ -230,9 +233,9 @@ export function pickMailLang(raw: string | null | undefined): MailLang {
   return parts.slice(1).some((p) => p === 'hk' || p === 'mo') ? 'zh-HK' : 'zh-TW';
 }
 
-/** Where a mail's language can come from, strongest first: what the product asked for, what the person chose, the browser. */
+/** Where a mail's language can come from. The recipient's stored preference is strongest; a request hint never overrides it. */
 export interface LangHint {
-  /** A per-request language the product passes (RPC / HTTP `locale`). */
+  /** A per-request language (RPC / HTTP `locale`): the page or product language of whoever asked, used only as a fallback. */
   locale?: string | null | undefined;
   /** The raw Accept-Language header, HTTP routes only. */
   acceptLanguage?: string | null | undefined;
@@ -240,10 +243,26 @@ export interface LangHint {
 
 const given = (v: string | null | undefined): v is string => typeof v === 'string' && v.trim() !== '';
 
-/** explicit `locale` → the account's stored locale → Accept-Language → en. */
+/**
+ * The recipient's stored locale → explicit `locale` → Accept-Language → en. Mail follows the recipient: when the requester is
+ * someone else (a password reset for another person, an address that belongs to another account), their language must not
+ * decide the language of a mail they will never read. Callers pass the recipient's stored locale, never the requester's.
+ */
 export function resolveMailLang(hint: LangHint | undefined, stored?: string | null): MailLang {
-  if (given(hint?.locale)) return pickMailLang(hint.locale);
   if (given(stored)) return pickMailLang(stored);
+  if (given(hint?.locale)) return pickMailLang(hint.locale);
+  if (given(hint?.acceptLanguage)) return pickMailLang(hint.acceptLanguage);
+  return 'en';
+}
+
+/**
+ * For an account nobody has claimed yet (a roster invite, an unconfirmed sign-up): its stored locale is provisional (the invite
+ * source's language, or the column default), not the recipient's choice, so the language of the person claiming it now wins.
+ * Explicit `locale` → the provisional stored locale → Accept-Language → en. Claiming the account stores the result.
+ */
+export function resolveUnclaimedMailLang(hint: LangHint | undefined, provisional?: string | null): MailLang {
+  if (given(hint?.locale)) return pickMailLang(hint.locale);
+  if (given(provisional)) return pickMailLang(provisional);
   if (given(hint?.acceptLanguage)) return pickMailLang(hint.acceptLanguage);
   return 'en';
 }

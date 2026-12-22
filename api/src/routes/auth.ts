@@ -27,6 +27,7 @@ import type { Amr } from '../rpc/types';
 import { ipLimit } from '../services/limits';
 import { confirmSchoolEmail } from '../services/school-verification';
 import { getSchool, toPublicSchool } from '../services/schools';
+import { publishEvent } from '../services/events';
 
 const loginBody = z.object({
   email: z.string().min(3).max(254),
@@ -45,12 +46,22 @@ const forgotBody = z.object({
   turnstile: z.string().max(2048).optional(),
   locale: z.string().max(16).optional(),
 });
-const resetBody = z.object({ id: z.string().min(1).max(64), token: z.string().min(1).max(256), password: passwordSchema });
-const verifyBody = z.object({ id: z.string().min(1).max(64), token: z.string().min(1).max(256) });
+const resetBody = z.object({
+  id: z.string().min(1).max(64),
+  token: z.string().min(1).max(256),
+  password: passwordSchema,
+  locale: z.string().max(16).optional(),
+});
+const verifyBody = z.object({
+  id: z.string().min(1).max(64),
+  token: z.string().min(1).max(256),
+  locale: z.string().max(16).optional(),
+});
 const credentialBody = z.object({
   credential: z.string().min(1).max(8192),
   nonce: z.string().max(256).optional(),
   name: z.string().max(100).optional(),
+  locale: z.string().max(16).optional(),
 });
 const rebindBody = z.object({ rebind_token: z.string().min(1).max(256), proof: proofBody });
 
@@ -109,7 +120,7 @@ export const authRoutes = new Hono<AppEnv>()
       ...body,
       audiences: audiencesOf(c.env).google,
       ip: ipOf(c),
-      locale: localeOf(c),
+      locale: body.locale ? pickMailLang(body.locale) : localeOf(c),
       deferSecondFactor: true,
       pending,
     });
@@ -123,7 +134,7 @@ export const authRoutes = new Hono<AppEnv>()
       ...body,
       audiences: audiencesOf(c.env).apple,
       ip: ipOf(c),
-      locale: localeOf(c),
+      locale: body.locale ? pickMailLang(body.locale) : localeOf(c),
       deferSecondFactor: true,
       pending,
     });
@@ -211,7 +222,10 @@ export const authRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .post('/auth/logout-all', requireSession, async (c) => {
-    await invalidateAllSessions(c.env, c.get('session').userId);
+    const userId = c.get('session').userId;
+    await invalidateAllSessions(c.env, userId);
+    // Products end their sessions now, not at the next refresh (publishEvent never throws).
+    await publishEvent(c.env, { type: 'account.signed_out', userId, scope: 'all' });
     deleteCookie(c, COOKIE_NAME, COOKIE);
     return c.body(null, 204);
   })

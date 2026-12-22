@@ -27,7 +27,16 @@ import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { DAY, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
+import { pickMailLang } from '../mail/locales';
 import { findLiveByEmail, touchProduct } from './users';
+
+/**
+ * A pending invite's locale is provisional, never the recipient's choice: the product passes the language it knows from the
+ * invite source (the course's or the inviter's language) when it has one, and the column default stands in when it does not.
+ * `users.locale` stays NOT NULL with its default, so existing rows need no migration; the pending state itself (never
+ * activated, never confirmed, no password) is the "not set yet" marker, mail to an unclaimed account lets the claiming
+ * person's language win, and claiming the account stores that language (see claimUnverifiedAccount).
+ */
 
 export const INVITE_TTL = 14 * DAY;
 /** The furthest a product can push an invite out (UniCou keeps invitations for a term). */
@@ -47,7 +56,14 @@ const inviteTarget = (at: number, expiresAt: number | undefined) => Math.min(exp
 
 export async function createInvite(
   env: Env,
-  input: { email: string; displayName?: string | undefined; expiresAt?: number | undefined; clientId: string },
+  input: {
+    email: string;
+    displayName?: string | undefined;
+    expiresAt?: number | undefined;
+    /** The invite source's language (course or inviter), when the product knows it; provisional until the account is claimed. */
+    locale?: string | undefined;
+    clientId: string;
+  },
 ): Promise<{ userId: string; created: boolean; activated: boolean; expiresAt: number | null }> {
   const email = normalizeEmail(input.email);
   const at = now();
@@ -59,7 +75,8 @@ export async function createInvite(
     // A real (non-pending) account matches nothing.
     const row = await createDb(env.UNIAUTH_DB)
       .update(users)
-      .set({ inviteExpiresAt: extended(target), updatedAt: at })
+      // A still-pending invite takes the newer source language; a claimed account matches nothing here and keeps its own.
+      .set({ inviteExpiresAt: extended(target), updatedAt: at, ...(input.locale ? { locale: pickMailLang(input.locale) } : {}) })
       .where(and(eq(users.id, existing.id), PENDING))
       .returning({ invite_expires_at: users.inviteExpiresAt })
       .then(firstRow);
@@ -73,7 +90,8 @@ export async function createInvite(
       id,
       email,
       displayName: (input.displayName?.trim() || email.split('@')[0] || 'User').slice(0, 50),
-      locale: 'zh-TW',
+      // The invite source's language when known; otherwise the column default as a placeholder until the account is claimed.
+      ...(input.locale ? { locale: pickMailLang(input.locale) } : {}),
       inviteExpiresAt: target,
       createdAt: at,
       updatedAt: at,

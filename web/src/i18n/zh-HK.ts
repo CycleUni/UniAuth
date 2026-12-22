@@ -230,6 +230,7 @@ export const zhHK: Record<Key, string> = {
   usePasskey: "使用通行密鑰",
   passkeyHelp: "用不了通行密鑰？聯絡客服",
   passkeyCancelled: "已取消，可再試一次。",
+  signInCancelled: "已取消登入，可再試一次。",
   linkGoogle: "連結 Google 帳戶",
   passkeyMetaUnused: "建立於 {created}，尚未使用",
   ssoAccount: "校園帳戶",

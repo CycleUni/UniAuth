@@ -1,4 +1,4 @@
-import { t } from "../i18n/runtime";
+import { lang, t } from "../i18n/runtime";
 import { validateForm } from "../lib/validate";
 import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
@@ -32,6 +32,8 @@ $("#form").addEventListener("submit", (ev) => {
     email: $<HTMLInputElement>("#email").value.trim(),
     password: $<HTMLInputElement>("#password").value,
     display_name: composeName($<HTMLInputElement>("#given").value, $<HTMLInputElement>("#family").value),
+    // The page language: a new account stores it and the confirmation mail is sent in it.
+    locale: lang,
   };
   const send = () => api("POST", "/auth/register", { ...body, turnstile: token() });
   void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {

@@ -10,7 +10,9 @@ import type { UserRow } from './users';
 export async function notifyIdentityLinked(
   env: Env,
   user: Pick<UserRow, 'email' | 'display_name' | 'locale'>,
-  provider: string,
+  // A provider name ("Google", "Apple") is language-neutral; a school sign-in passes its school id and is rendered from the
+  // mail catalog, so the line follows the recipient's language instead of being fixed English.
+  provider: string | { schoolId: string },
   hint?: LangHint,
 ): Promise<void> {
   try {
@@ -20,7 +22,9 @@ export async function notifyIdentityLinked(
       to: user.email,
       name: user.display_name,
       lang: resolveMailLang(hint, user.locale),
-      detail: provider,
+      ...(typeof provider === 'string'
+        ? { detail: provider }
+        : { detail: provider.schoolId, detailKey: 'schoolSignIn' as const }),
     });
   } catch (e) {
     console.error('identity link notice not queued', e instanceof Error ? e.message : 'unknown');

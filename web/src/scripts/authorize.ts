@@ -100,7 +100,8 @@ $("#switch").addEventListener("click", (ev) =>
   }),
 );
 
-// The documents are published on each product's About site (VitePress; Chinese at the root, English under en/). They are
+// The documents are published on each product's About site (VitePress; Chinese at the root, English under en/; no zh-HK
+// document, so zh-HK reads the root Chinese document as an explicit fallback). They are
 // read in a frame with ?embed, the way the apps embed them: the site hides its own navigation and posts link clicks
 // (`uc-link`) and the page title (`uc-title`) to the host, which opens links itself.
 let about: Record<string, string> = {};

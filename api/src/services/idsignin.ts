@@ -12,7 +12,7 @@ import { audit } from './audit';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { completeSignIn } from './signin';
 import { notifyIdentityLinked } from './notices';
-import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, type UserRow } from './users';
+import { claimUnverifiedAccount, createUser, fillMissingNames, findById, findLiveByEmail, type UserRow } from './users';
 
 export type Provider = 'google' | 'apple';
 
@@ -38,6 +38,9 @@ export interface Verified {
   email: string | null;
   emailVerified: boolean;
   name: string | null;
+  /** Google's given_name/family_name claims; Apple ID tokens carry neither. */
+  givenName: string | null;
+  familyName: string | null;
   picture: string | null;
   /** Google's hosted-domain claim (a Workspace account); null for a personal account. */
   hostedDomain: string | null;
@@ -67,6 +70,8 @@ export async function verifyCredential(
     email,
     emailVerified: email !== null && flag(claims.email_verified),
     name: typeof claims.name === 'string' ? claims.name : null,
+    givenName: typeof claims.given_name === 'string' && claims.given_name.trim() ? claims.given_name.trim() : null,
+    familyName: typeof claims.family_name === 'string' && claims.family_name.trim() ? claims.family_name.trim() : null,
     picture: typeof claims.picture === 'string' && claims.picture.startsWith('https://') ? claims.picture : null,
     hostedDomain: typeof claims.hd === 'string' && claims.hd ? claims.hd.toLowerCase() : null,
   };
@@ -138,7 +143,8 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     if (!user || user.deleted_at !== null) throw new AppError('auth.errIdTokenInvalid');
     // A binding on an account whose address was never confirmed was planted by whoever registered it; it opens nothing.
     if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
-    await completeSignIn(env, user, input.provider, {
+    const filled = await fillMissingNames(env, user, v);
+    await completeSignIn(env, filled, input.provider, {
       ip: input.ip,
       clientId: input.clientId,
       deferSecondFactor: input.deferSecondFactor,
@@ -148,7 +154,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
       .update(userIdentities)
       .set({ lastUsedAt: now() })
       .where(and(eq(userIdentities.provider, input.provider), eq(userIdentities.subject, v.sub)));
-    return { user, created: false };
+    return { user: filled, created: false };
   }
 
   if (!v.email || !v.emailVerified) throw new AppError('auth.errEmailUnverified');
@@ -175,9 +181,9 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     // An e-mail match alone never opens an account that asks for a passkey: the second factor comes first (the person signs in with
     // it, then links the provider from the account page). Nothing is linked here.
     if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
-    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null });
+    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, input.locale);
     await linkIdentity(env, existing.id, input.provider, v);
-    const user = (await findById(env, existing.id)) as UserRow;
+    const user = await fillMissingNames(env, (await findById(env, existing.id)) as UserRow, v);
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider: input.provider } });
     await notifyIdentityLinked(
       env,
@@ -197,6 +203,8 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
   const user = await createUser(env, {
     email: v.email,
     displayName: (input.name ?? v.name ?? v.email.split('@')[0] ?? 'User').trim(),
+    givenName: v.givenName,
+    familyName: v.familyName,
     emailVerified: true,
     locale: input.locale ?? 'zh-TW',
     avatarUrl: v.picture,

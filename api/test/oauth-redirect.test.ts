@@ -101,6 +101,30 @@ describe('Apple / Google sign-in by redirect', () => {
     expect(none).toBe(0);
   });
 
+  it('callback: cancelling at the provider goes back as cancelled, not as a verification failure, and sets no session', async () => {
+    for (const [provider, error] of [
+      ['google', 'access_denied'],
+      ['apple', 'user_cancelled_authorize'],
+    ] as const) {
+      const { cookie, bound } = bind(await start(provider));
+      const res = await callback(provider, cookie, { error, state: bound.state });
+      expect(res.status).toBe(303);
+      expect(res.headers.get('Location')).toContain('/account/login?');
+      expect(res.headers.get('Location')).toContain('auth_error=cancelled');
+      expect(cookieOf(res, '__Secure-ua_sid')).toBeUndefined();
+    }
+    // The same refusal reported by redirect (GET) instead of form_post.
+    const { cookie, bound } = bind(await start('google'));
+    const res = await app.request(`${API}/auth/google/callback?error=access_denied&state=${bound.state}`, { headers: { Cookie: cookie } }, e);
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toContain('auth_error=cancelled');
+    expect(cookieOf(res, '__Secure-ua_sid')).toBeUndefined();
+    // A forged state is still a failure, even when it claims a cancellation.
+    const forged = bind(await start('google'));
+    const bad = await callback('google', forged.cookie, { error: 'access_denied', state: 'forged' });
+    expect(bad.headers.get('Location')).toContain('auth_error=auth.errIdTokenInvalid');
+  });
+
   it('return is only ever one of our own account paths', async () => {
     const { cookie, bound } = bind(await start('google', 'https://evil.example/'));
     const res = await callback('google', cookie, { id_token: '', state: bound.state });

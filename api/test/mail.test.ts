@@ -42,6 +42,49 @@ describe('mail rendering', () => {
     expect(m?.text).toContain('https://cycleuni.com/account/login');
     expect(m?.text).toContain('https://cycleuni.com/account/forgot-password');
   });
+
+  it('renders a school sign-in detail from the catalog in the mail language', () => {
+    const notice = (lang: 'en' | 'zh-TW' | 'zh-HK') =>
+      buildMail(
+        {
+          type: 'security_notice',
+          kind: 'identityLinked',
+          to: 'a@example.com',
+          name: '',
+          lang,
+          detail: 'TW-ONU',
+          detailKey: 'schoolSignIn',
+        },
+        site,
+      );
+    expect(notice('en')?.text).toContain('School sign-in (TW-ONU)');
+    expect(notice('zh-TW')?.text).toContain('學校登入（TW-ONU）');
+    expect(notice('zh-TW')?.text).not.toContain('School sign-in');
+    expect(notice('zh-HK')?.text).toContain('學校登入（TW-ONU）');
+    // A provider name stays as it is in every language.
+    const google = buildMail(
+      { type: 'security_notice', kind: 'identityLinked', to: 'a@example.com', name: '', lang: 'zh-HK', detail: 'Google' },
+      site,
+    );
+    expect(google?.text).toContain('Google');
+  });
+
+  it('keeps an admin-written reason verbatim inside a frame in the recipient language', () => {
+    const m = buildMail(
+      {
+        type: 'school_notice',
+        kind: 'studentIdRejected',
+        to: 'a@example.com',
+        name: '',
+        lang: 'en',
+        schoolName: 'On University',
+        reason: '照片不清楚，請重新上傳',
+      },
+      site,
+    );
+    expect(m?.subject).toBe('CycleUni — your student ID was not approved');
+    expect(m?.text).toContain('Reason: 照片不清楚，請重新上傳');
+  });
 });
 
 describe('mail layout', () => {
@@ -61,8 +104,8 @@ describe('mail layout', () => {
   it('puts the main action in a bulletproof button, repeats the full URL, and keeps the text part link-based', () => {
     const url = 'https://cycleuni.com/account/verify-email?id=1&token=abc';
     const m = buildMail(link, site);
-    expect(m?.html).toContain('bgcolor="#1E5C46"');
-    expect(m?.html).toContain(`<a href="${url.replace('&', '&amp;')}" style="display:inline-block;padding:12px 24px`);
+    expect(m?.html).toContain('bgcolor="#1c2140"');
+    expect(m?.html).toContain(`<a class="btn1" href="${url.replace('&', '&amp;')}" style="display:inline-block;padding:10px 20px`);
     expect(m?.html).toContain('If the button does not work, copy this link');
     expect(m?.html).toContain(`>${url.replace('&', '&amp;')}</a></p>`);
     expect(m?.text).toBe(
@@ -79,7 +122,9 @@ describe('mail layout', () => {
 
   it('gives security notices an outline reset button and account_exists a primary sign-in button', () => {
     const notice = html({ type: 'security_notice', kind: 'passwordChanged', to: 'a@example.com', name: '', lang: 'en' });
-    expect(notice).toContain('border:2px solid #1E5C46');
+    expect(notice).toContain('border:1px solid #868ca3');
+    expect(notice).toContain('class="btn2"');
+    expect(notice).not.toContain('#1E5C46'); // the old green frame is gone
     expect(notice).toContain('Reset password</a>');
     const exists = html({ type: 'account_exists', to: 'a@example.com', name: '', lang: 'zh-HK' });
     expect(exists).toContain('登入</a>');
@@ -94,8 +139,14 @@ describe('mail layout', () => {
     expect(en).toContain('href="https://cycleuni.com/about/en/privacy"');
     expect(html(link, { MAIL_SUPPORT: '' })).not.toContain('Questions?');
     const hk = html({ ...link, lang: 'zh-HK' });
+    // No zh-HK terms/privacy document exists: the zh-HK footer label links to the root Chinese document as a fallback.
     expect(hk).toContain('href="https://cycleuni.com/about/terms"');
+    expect(hk).toContain('href="https://cycleuni.com/about/privacy"');
+    expect(hk).not.toContain('/about/zh-HK/');
     expect(hk).toContain('私隱聲明</a>');
+    const tw = html({ ...link, lang: 'zh-TW' });
+    expect(tw).toContain('href="https://cycleuni.com/about/terms"');
+    expect(tw).toContain('隱私權政策</a>');
     expect(html(link, { MAIL_SUPPORT: 'help@cycleuni.com' })).toContain('Questions? <a href="mailto:help@cycleuni.com"');
     expect(html(link, { ABOUT_CYCLEUNI: 'http://insecure.test/about/' })).not.toContain('insecure.test');
   });
@@ -132,7 +183,27 @@ describe('mail layout', () => {
     const m = html(link);
     expect(m).toContain('display:none');
     expect(m).toContain('Confirm your email address to finish creating your account.');
-    expect(m).toContain('light only');
+    expect(m).toContain('content="light dark"');
+    // The hosted pages' design language: paper ground, white hairline card, brand mark beside the ink wordmark.
+    expect(m).toContain('bgcolor="#f5f6f8"');
+    expect(m).toContain('border:1px solid #dfe2ea;border-radius:4px');
+    // Inline SVG mark, geometry verbatim from vendor/cycleuni-logo/cycleuni-icon-transparent-light.svg: the open C arc
+    // and the tomato dot, viewBox cropped to the ink so 32px is the visible height (--logo-h on the hosted pages).
+    // Decorative (aria-hidden); the text wordmark is the readable brand name and stays complete in clients that
+    // strip inline SVG. It is set in the logo's own type (vendor/cycleuni-logo/README.md): Plus Jakarta Sans first
+    // in the stack, "Cycle" ExtraBold 800 and "Uni" Medium 500, as in the outlined lockup.
+    expect(m).toContain('<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="25 25 70 70" width="32" height="32"');
+    expect(m).toContain('role="presentation" aria-hidden="true"');
+    expect(m).toContain('<path class="logo-arc" d="M76.01 39.51 A26 26 0 1 0 76.01 80.49" fill="none" stroke="#1c2140" stroke-width="14" stroke-linecap="round"/>');
+    expect(m).toContain('<circle cx="86" cy="60" r="7" fill="#e5533c"/></svg>');
+    expect(m).toContain("font-family:'Plus Jakarta Sans',ui-sans-serif");
+    expect(m).toContain('<span style="font-weight:800">Cycle</span><span style="font-weight:500">Uni</span></span></td></tr>');
+    expect(m).not.toContain('font-weight:700;letter-spacing:-0.01em'); // the old uniform-weight wordmark is gone
+    expect(m).toContain('.logo-arc{stroke:#f5f1e8!important}'); // dark mark arc, from the dark icon
+    expect(m).toContain('@media (prefers-color-scheme:dark)');
+    expect(m).toContain('.paper{background-color:#0f1226!important}');
+    expect(m).not.toContain('#1E5C46');
+    expect(m).not.toContain('border-radius:14px');
     expect(m.match(/<td /g)?.length).toBe(m.match(/<td [^>]*bgcolor=/g)?.length);
   });
 });

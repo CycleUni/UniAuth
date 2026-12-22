@@ -1,7 +1,7 @@
 // Browser side: picks the language (?lang=, the saved choice, the browser), translates the `data-t` / `data-tp` / `data-tl` / `data-tt`
 // elements and the document title once, and wires the header language switcher.
 // Importing this module is what applies the translation, so it must be the first import of a page script.
-import { LANG_STORAGE_KEY, asLang, errorTextFor, resolveLang, ssoErrorText, translate, type Lang } from "./index";
+import { LANG_STORAGE_KEY, asLang, errorTextFor, localeWriteBack, resolveLang, ssoErrorText, translate, type Lang } from "./index";
 import { formatTime } from "./format";
 
 const saved = (): string | null => {
@@ -41,10 +41,35 @@ const listeners: (() => unknown)[] = [];
 /** A page that can redraw its own dynamic text registers here; without one, a language change reloads the page. */
 export const onLangChange = (fn: () => unknown): void => void listeners.push(fn);
 
+/**
+ * A signed-in switch also writes the account locale (PATCH /me), so mail does not stay in the old language while the page
+ * moved. The signed-in note is lib/session.ts's localStorage key, read directly here because that module imports this one.
+ * keepalive lets the request finish across the reload a switch usually causes; a failure leaves localStorage as the record
+ * and the next switch (or the profile form) writes it again. Signed out, nothing is sent.
+ */
+function writeBack(chosen: Lang): void {
+  let signedIn = false;
+  try {
+    signedIn = localStorage.getItem("ua-signed-in") === "1";
+  } catch {
+    signedIn = false;
+  }
+  const req = localeWriteBack(chosen, signedIn);
+  if (!req) return;
+  void fetch(req.path, {
+    method: req.method,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req.body),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
 /** Switch language and remember the choice. */
 export function setLang(next: string, persist = true): void {
   const chosen = asLang(next);
   if (!chosen) return;
+  if (persist) writeBack(chosen);
   if (persist)
     try {
       localStorage.setItem(LANG_STORAGE_KEY, chosen);

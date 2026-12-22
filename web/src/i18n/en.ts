@@ -226,6 +226,7 @@ export const en: Record<Key, string> = {
   usePasskey: "Use a passkey",
   passkeyHelp: "Can't use your passkey? Contact support",
   passkeyCancelled: "Cancelled. You can try again.",
+  signInCancelled: "Sign-in cancelled. You can try again.",
   linkGoogle: "Link a Google account",
   passkeyMetaUnused: "Added {created}, not used yet",
   ssoAccount: "School account",

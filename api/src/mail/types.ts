@@ -36,8 +36,10 @@ export type MailMessage =
       to: string;
       name: string;
       lang: MailLang;
-      /** The address involved (masked) for the two email changes; the provider ("Google", "Apple", the school) for `identityLinked`. */
+      /** The address involved (masked) for the two email changes; the provider ("Google", "Apple") or the school id for `identityLinked`. */
       detail?: string;
+      /** `schoolSignIn`: `detail` is a school id and the line is rendered from the catalog, so it follows the mail language. */
+      detailKey?: 'schoolSignIn';
     }
   | {
       /** Someone tried to register an address that already has an account: a notice instead of a "that address is taken" answer. */

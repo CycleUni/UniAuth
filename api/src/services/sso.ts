@@ -16,6 +16,7 @@ import { s256 } from '../lib/pkce';
 import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
+import type { MailLang } from '../mail/types';
 import { audit } from './audit';
 import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { notifyIdentityLinked } from './notices';
@@ -195,6 +196,8 @@ interface Flow {
   verifier: string;
   bindingHash: string;
   returnTo: string;
+  /** The language of the page that started the sign-in; stored when this sign-in creates or claims the account. */
+  locale?: MailLang;
 }
 
 const flowStub = async (env: Env, state: string) =>
@@ -209,7 +212,7 @@ export function safeReturnTo(raw: string | undefined): string {
 
 export async function startSchoolSignIn(
   env: Env,
-  input: { schoolId: string; returnTo?: string | undefined },
+  input: { schoolId: string; returnTo?: string | undefined; locale?: MailLang | undefined },
 ): Promise<{ location: string; binding: string }> {
   const { config } = await loadEnabled(env, input.schoolId);
   const state = randomToken();
@@ -222,6 +225,7 @@ export async function startSchoolSignIn(
     verifier,
     bindingHash: await sha256Hex(binding),
     returnTo: safeReturnTo(input.returnTo),
+    ...(input.locale ? { locale: input.locale } : {}),
   };
   await (await flowStub(env, state)).put(JSON.stringify(flow), FLOW_TTL);
   const u = new URL(config.authorizationEndpoint);
@@ -331,7 +335,7 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
 }
 
 /** The account for this school identity: the one already linked, else the same-domain e-mail's account, else a new one. */
-async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserRow; created: boolean }> {
+async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Promise<{ user: UserRow; created: boolean }> {
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
   const i = userIdentities;
@@ -359,8 +363,9 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
     // A matching address never opens an account that asks for a passkey: sign in with it first. Nothing is linked here.
     if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
     // The school vouches for the mailbox: whatever the pre-registrant attached (password, identities, passkeys) goes.
-    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null });
+    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, locale);
     await link(env, existing.id, p);
+    // The linked notice below reads the fresh row, so a just-claimed account is told in the language it was claimed in.
     await audit(env, {
       actorId: existing.id,
       actorKind: 'user',
@@ -368,7 +373,7 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
       detail: { provider: 'sso', schoolId: p.school.schoolId },
     });
     const linked = (await findById(env, existing.id)) as UserRow;
-    await notifyIdentityLinked(env, linked, `School sign-in (${p.school.schoolId})`);
+    await notifyIdentityLinked(env, linked, { schoolId: p.school.schoolId });
     return { user: linked, created: false };
   }
   const id = uuidv7();
@@ -377,7 +382,8 @@ async function resolveAccount(env: Env, p: SchoolProfile): Promise<{ user: UserR
     email: p.email,
     emailVerifiedAt: at,
     displayName: p.displayName || 'User',
-    locale: 'zh-TW',
+    // The language of the page that started the sign-in; the column default only when no page named one.
+    ...(locale ? { locale } : {}),
     activatedAt: at,
     createdAt: at,
     updatedAt: at,
@@ -420,6 +426,8 @@ export async function finishSchoolSignIn(
     error?: string | undefined;
     binding?: string | undefined;
     ip?: string | undefined;
+    /** Accept-Language of the callback, used only when the starting page named no language. */
+    locale?: MailLang | undefined;
   },
 ): Promise<SsoResult> {
   if (!input.state) throw failed();
@@ -441,7 +449,7 @@ export async function finishSchoolSignIn(
   if (secret) body.set('client_secret', secret); // client_secret_post
   const tokens = await post(config.tokenEndpoint, body);
   const profile = profileOf(config, await readPerson(config, tokens, flow.nonce));
-  const { user } = await resolveAccount(env, profile);
+  const { user } = await resolveAccount(env, profile, flow.locale ?? input.locale);
   await completeSignIn(env, user, 'sso', { ip: input.ip, deferSecondFactor: true });
   return { user, returnTo: flow.returnTo, school: profile.school, needsSecondFactor: user.passkey_required === 1 };
 }

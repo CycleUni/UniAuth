@@ -32,6 +32,21 @@ describe('CSRF guard on cookie-authenticated writes', () => {
     // another origin is still refused
     expect((await send('/me', { ...base, headers: { ...json, Origin: 'https://evil.example' } })).status).toBe(403);
   });
+
+  it('lets a bodyless write through: sign-out carries no Content-Type and must still clear the session', async () => {
+    await seedUser({ email: 'signout@example.com', password: 'right-password' });
+    const cookie = await login('signout@example.com', 'right-password');
+    // What the account page sends: POST, cookie, Origin, Content-Length: 0, no Content-Type.
+    const res = await send('/auth/logout', {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: env.SITE_ORIGIN, 'Content-Length': '0', 'User-Agent': 'Mozilla/5.0 (Linux; Android)' },
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get('Set-Cookie')).toContain('__Secure-ua_sid=;');
+    expect(res.headers.get('Set-Cookie')).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/);
+    // The session is gone server-side too, so the sign-in page will not bounce back to the account page.
+    expect((await send('/me', { headers: { Cookie: cookie } })).status).toBe(401);
+  });
 });
 
 describe('edge cache of the public GETs', () => {

@@ -39,10 +39,14 @@ export async function googleButton(
   return true;
 }
 
-/** Wire the "Sign in with Apple" button (Apple JS, popup). `onCredential(identityToken, rawNonce, name)`. Returns false when off. */
+/**
+ * Wire the "Sign in with Apple" button (Apple JS, popup). `onCredential(identityToken, rawNonce, name)`. Returns false when off.
+ * Cancelling or closing the popup calls `onCancel` (so the caller can clear any busy state and say so) instead of throwing.
+ */
 export async function appleButton(
   button: HTMLElement,
   onCredential: (identityToken: string, nonce: string, name: string | undefined) => unknown,
+  onCancel?: () => unknown,
 ): Promise<boolean> {
   const { apple_services_id: servicesId } = await publicConfig();
   if (!servicesId) return false;
@@ -62,8 +66,13 @@ export async function appleButton(
       const name = r.user?.name ? [r.user.name.firstName, r.user.name.lastName].filter(Boolean).join(" ") : undefined;
       await onCredential(r.authorization.id_token, n.raw, name);
     } catch (e) {
-      // Closing the popup is not an error worth showing.
-      if ((e as { error?: string })?.error !== "popup_closed_by_user") throw e;
+      // Closing or cancelling the popup is not an error worth a red message, but the caller still has to hear about it:
+      // swallowing it silently leaves any busy/redirecting state the caller set up spinning forever. Apple JS rejects with
+      // { error: "popup_closed_by_user" } (the system sheet's cancel surfaces the same way); accept the other spellings too.
+      const err = e as { error?: string; code?: string; message?: string } | undefined;
+      const code = err?.error ?? err?.code ?? err?.message ?? "";
+      if (!/popup_closed_by_user|user_cancelled/.test(code)) throw e;
+      await onCancel?.();
     }
   });
   return true;

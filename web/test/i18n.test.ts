@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 /// <reference types="vite/client" />
-import { DICTS, LANGS, asLang, errorTextFor, format, pickLang, resolveLang, ssoErrorText, translate } from "../src/i18n";
+import {
+  DICTS,
+  LANGS,
+  asLang,
+  errorTextFor,
+  format,
+  localeWriteBack,
+  pickLang,
+  resolveLang,
+  ssoErrorText,
+  translate,
+} from "../src/i18n";
 
 describe("dictionaries", () => {
   it("has zh-TW, zh-HK and en", () => {
@@ -72,6 +83,24 @@ describe("resolveLang", () => {
     expect(resolveLang({ query: "<x>", stored: "junk", browser: "zh-HK" })).toBe("zh-HK");
     expect(asLang("ZH-hk")).toBe("zh-HK");
     expect(asLang("zh")).toBeUndefined();
+  });
+});
+
+describe("localeWriteBack", () => {
+  it("writes a header switch to the account only when signed in", () => {
+    expect(localeWriteBack("en", true)).toEqual({ method: "PATCH", path: "/account/api/me", body: { locale: "en" } });
+    expect(localeWriteBack("zh-HK", true)?.body).toEqual({ locale: "zh-HK" });
+    expect(localeWriteBack("en", false)).toBeNull();
+  });
+
+  it("register and forgot-password send the page locale with the request", () => {
+    const scripts = import.meta.glob("../src/scripts/{register,forgot-password}.ts", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }) as Record<string, string>;
+    expect(Object.keys(scripts)).toHaveLength(2);
+    for (const [file, source] of Object.entries(scripts)) expect([file, source]).toEqual([file, expect.stringContaining("locale: lang")]);
   });
 });
 

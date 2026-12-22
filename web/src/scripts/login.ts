@@ -1,4 +1,4 @@
-import { errorTextOf, ssoError, t } from "../i18n/runtime";
+import { errorTextOf, lang, ssoError, t } from "../i18n/runtime";
 import { applyProduct, clientOfReturn, productOfReturn, supportOf } from "../lib/products";
 import { $, busy, show } from "../lib/dom";
 import { api, publicConfig } from "../lib/api";
@@ -22,25 +22,81 @@ if (product) {
 }
 /**
  * Apple / Google sign in by full-page redirect (api/src/routes/oauthRedirect.ts). Say so instead of flashing the form: only the notice
- * stays until the browser leaves for the provider.
+ * stays until the browser leaves for the provider. Every way back that does not sign in — cancelling at the provider, the browser's
+ * back button, stopping the navigation — must give the form back instead of leaving the spinner up (`restoreSignIn`).
  */
+let redirecting = false;
+let redirectStartedAt = 0;
+let redirectTimer: ReturnType<typeof setTimeout> | undefined;
+let returnTimer: ReturnType<typeof setTimeout> | undefined;
+let hiddenDuringRedirect = false;
+/** Undo `startRedirect` (and any busy button a cache restore froze mid-work): the page is operable again. */
+function restoreSignIn(cancelled: boolean): void {
+  redirecting = false;
+  hiddenDuringRedirect = false;
+  clearTimeout(redirectTimer);
+  clearTimeout(returnTimer);
+  for (const id of ["#form", "#links", "#or", "#social"]) $(id).hidden = false;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[aria-busy='true']")) {
+    b.disabled = false;
+    b.removeAttribute("aria-busy");
+    if (b.dataset.t) b.textContent = t(b.dataset.t);
+  }
+  show(msg, cancelled ? t("signInCancelled") : "");
+}
 function startRedirect(provider: "apple" | "google"): void {
+  redirecting = true;
+  hiddenDuringRedirect = false;
+  redirectStartedAt = Date.now();
   for (const id of ["#form", "#second-step", "#links", "#or", "#social"]) $(id).hidden = true;
   show(msg, t("redirectingTo", { provider: provider === "apple" ? "Apple" : "Google" }), "loading");
-  location.assign(`/account/api/auth/${provider}/start?return=${ret}`);
+  // Still on this page seconds after asking to leave means the navigation never committed (stopped, blocked, the start route
+  // hanging, or — on Apple devices — the system Sign in with Apple sheet was cancelled, which neither navigates back nor fires
+  // pageshow: this page simply stays up behind the sheet). Do not spin: give the form back. Leaving for the provider unloads
+  // or freezes this page, so the timer only fires while stuck here; if the navigation does commit after all, the browser
+  // simply leaves from the restored form.
+  clearTimeout(redirectTimer);
+  redirectTimer = setTimeout(() => {
+    if (redirecting && document.visibilityState === "visible") restoreSignIn(true);
+  }, 6_000);
+  location.assign(`/account/api/auth/${provider}/start?return=${ret}&lang=${encodeURIComponent(lang)}`);
 }
-// Back from the provider restores this page from the cache with the notice still up: show the form again.
-addEventListener("pageshow", (e) => {
-  if (!e.persisted) return;
-  for (const id of ["#form", "#links", "#or", "#social"]) $(id).hidden = false;
-  show(msg, "");
+/**
+ * The person is back on this page while a redirect is still marked in flight: the provider sheet was dismissed, or they
+ * returned to a tab that never left. Restore promptly instead of waiting out the stuck timer. A short delay lets a navigation
+ * that is genuinely committing win; restoring first is harmless either way (the browser still leaves).
+ */
+function backOnPage(): void {
+  if (!redirecting || Date.now() - redirectStartedAt < 800) return;
+  clearTimeout(returnTimer);
+  returnTimer = setTimeout(() => {
+    if (redirecting && document.visibilityState === "visible") restoreSignIn(true);
+  }, 600);
+}
+// Back from the provider may restore this page from the back/forward cache with the notice still up and the form hidden.
+addEventListener("pageshow", () => {
+  if (redirecting) restoreSignIn(true);
 });
+// The Apple system sheet hides or unfocuses this page; cancelling it brings visibility/focus back without any navigation.
+document.addEventListener("visibilitychange", () => {
+  if (!redirecting) return;
+  if (document.visibilityState === "hidden") hiddenDuringRedirect = true;
+  else if (hiddenDuringRedirect) backOnPage();
+});
+addEventListener("focus", backOnPage);
 // A product may ask for one way in first (`method=apple|google|passkey` in the return URL): that button moves above the form.
 const wanted = new URLSearchParams(returnTarget().split("?")[1] ?? "").get("method");
 // apple / google go straight to the provider by full-page redirect (api/src/routes/oauthRedirect.ts); a failed attempt comes back
-// as ?auth_error=<code>, which is shown instead of starting again.
+// as ?auth_error=<code>, which is shown instead of starting again. Cancelling at the provider is not a failure: it comes back as
+// ?auth_error=cancelled and reads as a plain notice.
 const authError = qs.get("auth_error");
-if (authError) show(msg, errorTextOf(authError), "error");
+// Back from the provider does not always restore the cache: on a fresh load the navigation type is the only sign the person
+// already went and came back. Starting again then would trap them — back, redirect, back — with the spinner each time — so a
+// back/forward arrival shows the form (the wanted button still sits above it) and lets them choose.
+const cameBack = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "back_forward";
+if (authError === "cancelled") show(msg, t("signInCancelled"));
+else if (authError) show(msg, errorTextOf(authError), "error");
+else if ((wanted === "apple" || wanted === "google") && cameBack) show(msg, t("signInCancelled"));
 else if (wanted === "apple" || wanted === "google") startRedirect(wanted);
 if (wanted === "apple" || wanted === "google" || wanted === "passkey") {
   $("#social").prepend($(`#${wanted}`));
@@ -147,7 +203,7 @@ for (const [id, on] of [
 for (const s of sso?.schools ?? []) {
   const a = document.createElement("a");
   a.className = "button secondary full";
-  a.href = `/account/api/sso/start?school=${encodeURIComponent(s.id)}&return_to=${ret}`;
+  a.href = `/account/api/sso/start?school=${encodeURIComponent(s.id)}&return_to=${ret}&lang=${encodeURIComponent(lang)}`;
   a.textContent = s.buttonLabel ?? s.translations?.[document.documentElement.lang]?.name ?? s.name;
   $("#schools").append(a);
 }

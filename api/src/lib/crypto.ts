@@ -1,9 +1,15 @@
 /**
- * Password hashing, byte-compatible with UniBooks (so its hashes import unchanged):
+ * Password hashing:
  *   pbkdf2_sha256$<iterations>$<salt>$<hash, standard base64>
- * the salt is a random alphanumeric string used as its UTF-8 bytes. 100 000 is the most the Workers runtime accepts.
+ * the salt is a random alphanumeric string used as its UTF-8 bytes. OWASP asks 600 000 iterations for
+ * PBKDF2-HMAC-SHA256, but the Workers Free plan's per-request CPU budget cannot carry that (one deriveBits
+ * call also accepts at most 100 000), so new hashes stay at 100 000 until the account is on a paid plan.
+ * Verification still accepts stored totals above that via chained rounds (each round feeds its output in
+ * as the next round's key material), so raising PBKDF2_ITERATIONS later needs no format change.
  */
 export const PBKDF2_ITERATIONS = 100_000;
+const MAX_STORED_ITERATIONS = 600_000;
+const MAX_ROUND_ITERATIONS = 100_000;
 const SALT_LENGTH = 22;
 const SALT_ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const HASH_BYTES = 32;
@@ -25,13 +31,21 @@ function randomSalt(): string {
 }
 
 async function pbkdf2(password: string, salt: string, iterations: number): Promise<Uint8Array> {
-  const material = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations },
-    material,
-    HASH_BYTES * 8,
-  );
-  return new Uint8Array(bits);
+  let material = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  let remaining = iterations;
+  let out: Uint8Array | null = null;
+  while (remaining > 0) {
+    const round = Math.min(remaining, MAX_ROUND_ITERATIONS);
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: round },
+      material,
+      HASH_BYTES * 8,
+    );
+    out = new Uint8Array(bits);
+    remaining -= round;
+    if (remaining > 0) material = await crypto.subtle.importKey('raw', out, 'PBKDF2', false, ['deriveBits']);
+  }
+  return out as Uint8Array;
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -43,7 +57,7 @@ function parse(stored: string): { iterations: number; salt: string; hash: Uint8A
   const [algorithm, rawIterations, salt, hash, ...rest] = stored.split('$');
   const iterations = Number(rawIterations);
   if (algorithm !== ALGORITHM || rest.length || !salt || !hash) return null;
-  if (!Number.isInteger(iterations) || iterations < 1 || iterations > PBKDF2_ITERATIONS) return null;
+  if (!Number.isInteger(iterations) || iterations < 1 || iterations > MAX_STORED_ITERATIONS) return null;
   try {
     return { iterations, salt, hash: unb64(hash) };
   } catch {

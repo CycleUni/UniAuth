@@ -118,8 +118,15 @@ const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"
 const submitter = (ev: Event): HTMLButtonElement | null => ((ev as SubmitEvent).submitter as HTMLButtonElement | null) ?? null;
 
 async function signOutHere(): Promise<void> {
+  try {
+    await api("POST", "/auth/logout");
+  } catch (e) {
+    // Stay and say so: leaving for the sign-in page with the session still valid only bounces straight back here
+    // (the sign-in page sends a signed-in visitor on to the account page), which reads as sign-out doing nothing.
+    showError(msg, e);
+    return;
+  }
   setSignedInHint(false);
-  await api("POST", "/auth/logout").catch(() => undefined); // the cookie is cleared either way on the next page
   goto("/account/login");
 }
 

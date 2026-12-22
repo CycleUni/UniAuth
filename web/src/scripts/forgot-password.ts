@@ -1,4 +1,4 @@
-import { t } from "../i18n/runtime";
+import { lang, t } from "../i18n/runtime";
 import { validateForm } from "../lib/validate";
 import { $, busy, show } from "../lib/dom";
 import { api, errorText } from "../lib/api";
@@ -19,7 +19,8 @@ $("#form").addEventListener("submit", (ev) => {
   if (!validateForm($("#form"))) return;
   const email = $<HTMLInputElement>("#email").value.trim();
   // The answer is the same whether the address has an account, so the text says "if" (no account is revealed).
-  const send = () => api("POST", "/auth/password/forgot", { email, turnstile: token() });
+  // The page language is only a fallback: the recipient's stored preference decides the mail language server-side.
+  const send = () => api("POST", "/auth/password/forgot", { email, turnstile: token(), locale: lang });
   void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
     try {
       show(msg, "");

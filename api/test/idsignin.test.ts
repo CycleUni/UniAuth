@@ -39,6 +39,25 @@ describe('signInWithIdToken', () => {
     expect(again).toMatchObject({ ok: true, data: { isNewToProduct: false, user: { id } } });
   });
 
+  it('stores Google given/family name in the name fields, backfills them later, and never overwrites typed values', async () => {
+    const claims = { name: '恭煥 周', given_name: '恭煥', family_name: '周' };
+    const first = await ask(await idp.mint(google('gn', claims)));
+    expect(first).toMatchObject({ ok: true, data: { user: { displayName: '恭煥 周', givenName: '恭煥', familyName: '周' } } });
+    const id = first.ok ? first.data.user.id : '';
+    // An account created before the claims were read: the next Google sign-in fills the empty fields.
+    await d1.prepare('UPDATE users SET given_name = NULL, family_name = NULL WHERE id = ?').bind(id).run();
+    expect(await ask(await idp.mint(google('gn', claims)))).toMatchObject({
+      ok: true,
+      data: { user: { givenName: '恭煥', familyName: '周' } },
+    });
+    // Values the person typed themselves win over the provider profile.
+    await d1.prepare("UPDATE users SET given_name = '自訂' WHERE id = ?").bind(id).run();
+    expect(await ask(await idp.mint(google('gn', claims)))).toMatchObject({
+      ok: true,
+      data: { user: { givenName: '自訂', familyName: '周' } },
+    });
+  });
+
   it('refuses a token that is not valid for this product', async () => {
     const bad = { ok: false, code: 'auth.errIdTokenInvalid', status: 401 };
     expect(await ask(await idp.mint(google('a', { aud: 'someone-else' })))).toMatchObject(bad);

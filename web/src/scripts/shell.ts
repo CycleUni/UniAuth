@@ -9,7 +9,9 @@ let base = "";
 
 function fill(): void {
   if (!base || !terms || !privacy) return;
-  const prefix = lang === "en" ? "en/" : ""; // the About site has Chinese at the root and English under en/
+  // The About site has Chinese at the root and English under en/; there is no zh-HK document, so zh-HK falls back to the
+  // root (zh-TW) document explicitly instead of linking to a path that does not exist.
+  const prefix = lang === "en" ? "en/" : "";
   terms.href = `${base}${prefix}terms`;
   privacy.href = `${base}${prefix}privacy`;
   terms.hidden = privacy.hidden = false;

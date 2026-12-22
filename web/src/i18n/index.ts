@@ -33,6 +33,14 @@ export const pickLang = (browserLanguage: string | undefined): Lang => {
 export const asLang = (value: string | null | undefined): Lang | undefined =>
   LANGS.find((l) => l.toLowerCase() === value?.toLowerCase());
 
+/**
+ * Writing a header language switch back to the account, so mail follows the page instead of a stale stored locale. Only a
+ * signed-in browser writes (the local signed-in note in lib/session.ts says so); signed out, the choice stays in
+ * localStorage and is sent with sign-up instead.
+ */
+export const localeWriteBack = (lang: Lang, signedIn: boolean): { method: "PATCH"; path: string; body: { locale: Lang } } | null =>
+  signedIn ? { method: "PATCH", path: "/account/api/me", body: { locale: lang } } : null;
+
 /** The language of a page view: ?lang= first, then the saved choice, then the browser's language. */
 export const resolveLang = (input: { query?: string | null; stored?: string | null; browser?: string | undefined }): Lang =>
   asLang(input.query) ?? asLang(input.stored) ?? pickLang(input.browser);

@@ -47,6 +47,7 @@ import {
 import { checkProductStaff, productStaff } from '../services/staff';
 import { readStanding, readStandingRaw, standingResultFor } from '../services/standing';
 import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
+import { pickMailLang } from '../mail/locales';
 import { MAIL_LANGS } from '../mail/types';
 import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
 import { idTokenSignIn, rebind, type Provider } from '../services/idsignin';
@@ -75,6 +76,8 @@ const idTokenInput = z.object({
   nonce: z.string().max(256).optional(),
   name: z.string().max(100).optional(),
   clientIp: z.string().max(64).optional(),
+  // The language the person is signing in in; stored when this sign-in creates or claims the account.
+  locale: z.string().max(16).optional(),
 });
 const proofSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('password'), password: z.string().min(1).max(256) }),
@@ -145,6 +148,8 @@ const inviteInput = z.object({
   email: z.string().min(3).max(254),
   displayName: z.string().max(50).optional(),
   expiresAt: z.number().int().positive().optional(),
+  // The invite source's language (the course's or the inviter's), when the product knows it.
+  locale: z.string().max(16).optional(),
 });
 const extendInvitesInput = z.object({ userIds: z.array(userIdField).max(500), expiresAt: z.number().int() });
 const consentsInput = z.object({
@@ -435,6 +440,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
         audiences,
         ip: i.clientIp,
         clientId: this.clientId,
+        ...(i.locale ? { locale: pickMailLang(i.locale) } : {}),
       });
       return this.productResult(user, i.provider);
     });
@@ -533,7 +539,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Call at refresh-token rotation: ban/locked/deleted status, token version, outdated terms, fresh profile mirror. (Superseded by `getStanding`.) */
   checkSession(input: unknown): Promise<Result<SessionCheck>> {
-    return this.run(async () => checkSession(this.env, parse(idInput, input).userId, this.clientId));
+    return this.run(async () => checkSession(this.env, parse(idInput, input).userId, this.clientId, this.clientId));
   }
 
   /** Public display data of other people (no e-mail). Unknown, deleted and locked accounts are simply absent. */
@@ -602,11 +608,21 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.run(async () => matchSchoolByEmail(this.env, parse(emailInput, input).email));
   }
 
-  /** A roster invite: creates (or extends) a pending account for the address, claimed when its owner proves the mailbox. */
+  /**
+   * A roster invite: creates (or extends) a pending account for the address, claimed when its owner proves the mailbox.
+   * `locale` is the invite source's language (the course's or the inviter's) when the product knows it; it is provisional
+   * until the account is claimed, and a claimed account's own locale is never overwritten by an invite.
+   */
   createInvite(input: unknown) {
     return this.run(async () => {
       const i = parse(inviteInput, input);
-      return createInvite(this.env, { email: i.email, displayName: i.displayName, expiresAt: i.expiresAt, clientId: this.clientId });
+      return createInvite(this.env, {
+        email: i.email,
+        displayName: i.displayName,
+        expiresAt: i.expiresAt,
+        locale: i.locale,
+        clientId: this.clientId,
+      });
     });
   }
 

@@ -69,13 +69,19 @@ export type AuthEventDraft =
    * copy drops it. Carries NO personal data and no snapshot (it is not a standing change); sent only to `PII_MIRROR_PRODUCTS`, in
    * batches, by `publishPiiCleared` (never through `publishEvent`).
    */
-  | { type: 'school.pii_cleared'; userId: string; clearedAt: number };
+  | { type: 'school.pii_cleared'; userId: string; clearedAt: number }
+  /**
+   * The person signed out everywhere in the account centre (logout-all): products end every session of theirs now
+   * instead of at the next refresh. No standing snapshot (signing out changes no standing, and a snapshot version
+   * gate could swallow it). Single-session sign-out does not send this: there is no product-session mapping.
+   */
+  | { type: 'account.signed_out'; userId: string; scope: 'all' };
 
 /** What `publishEvent` takes: everything but the batch-only event. */
 export type PublishedDraft = Exclude<AuthEventDraft, { type: 'school.pii_cleared' }>;
 
 /** Events about one person carry a snapshot (merge, the platform-wide events and `school.pii_cleared` do not). */
-type WithStanding = Exclude<Extract<AuthEventDraft, { userId: string }>, { type: 'school.pii_cleared' }>;
+type WithStanding = Exclude<Extract<AuthEventDraft, { userId: string }>, { type: 'school.pii_cleared' } | { type: 'account.signed_out' }>;
 export type AuthEvent = Exclude<AuthEventDraft, WithStanding> | (WithStanding & { standing: Standing });
 export type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number };
 
@@ -87,12 +93,13 @@ const QUEUES = { unibooks: 'UNIAUTH_EVENTS_UNIBOOKS', unicou: 'UNIAUTH_EVENTS_UN
 /** Event types that exist only with the standing snapshot (the old consumers ignore unknown types; in `legacy` mode they are not sent). */
 const STANDING_ONLY = new Set<AuthEventDraft['type']>(['account.unlocked', 'sanction.created', 'sanction.lifted', 'standing.changed']);
 
-const hasUser = (e: AuthEventDraft): e is WithStanding => 'userId' in e;
+const hasUser = (e: AuthEventDraft): e is WithStanding => 'userId' in e && e.type !== 'account.signed_out';
 
 /** Products that must hear: the product a role belongs to, the products that know the person, or every product (platform events). */
 function recipientsOf(event: AuthEventDraft, raw: StandingRaw | null, merged: string[]): Product[] {
   if (event.type === 'staff.changed') return [event.product];
-  const names = !hasUser(event) ? (event.type === 'account.merged' ? merged : Object.keys(QUEUES)) : (raw?.products ?? []);
+  const names =
+    event.type === 'account.signed_out' ? (raw?.products ?? []) : !hasUser(event) ? (event.type === 'account.merged' ? merged : Object.keys(QUEUES)) : (raw?.products ?? []);
   return names.filter(isProduct);
 }
 
@@ -167,7 +174,7 @@ export function eventIntent(
     opts.recipients ??
     (draft.type === 'staff.changed'
       ? [draft.product]
-      : !hasUser(draft) && draft.type !== 'account.merged'
+      : !hasUser(draft) && draft.type !== 'account.merged' && draft.type !== 'account.signed_out'
         ? Object.keys(QUEUES).filter(isProduct)
         : null);
   if (explicit) {
@@ -193,7 +200,7 @@ export function eventIntent(
     const rows = explicit.map((product) => ({ id, product, payload, attempts: 0, createdAt: at }));
     return { id, at, statements: [db.insert(eventOutbox).values(rows).onConflictDoNothing()] };
   }
-  if (!hasUser(draft)) return none; // account.merged: two people; publishEvent writes its rows after reading who they share
+  if (!hasUser(draft) && draft.type !== 'account.signed_out') return none; // account.merged: two people; publishEvent writes its rows after reading who they share
   const names = sql.join(
     Object.keys(QUEUES).map((p) => sql`${p}`),
     sql`, `,
@@ -269,7 +276,7 @@ async function publish(
 
   let recipients: Product[];
   let raw: StandingRaw | null = null;
-  if (!hasUser(event)) {
+  if (!hasUser(event) && event.type !== 'account.signed_out') {
     // Platform-wide, or a merge (two people, no snapshot): tell the products that know them.
     const merged = event.type === 'account.merged' ? await productsOf(env, [event.fromUserId, event.toUserId]) : [];
     recipients = recipientsOf(event, null, merged);

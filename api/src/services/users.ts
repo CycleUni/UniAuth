@@ -104,11 +104,25 @@ export async function touchProduct(env: Env, userId: string, clientId: string, a
   return inserted?.first_seen_at === at;
 }
 
+/**
+ * Backfill the product mark when a product proves it holds a live session for this person (checkSession ok):
+ * accounts created before the mark existed, or mirrored without a product sign-in, would otherwise never hear
+ * account.deleted/locked. Insert-only, so a refresh does not cost a write once the row exists.
+ */
+export async function ensureProduct(env: Env, userId: string, clientId: string, at: number): Promise<void> {
+  await createDb(env.UNIAUTH_DB)
+    .insert(userProducts)
+    .values({ userId, clientId, firstSeenAt: at, lastSeenAt: at })
+    .onConflictDoNothing();
+}
+
 export async function createUser(
   env: Env,
   u: {
     email: string;
     displayName: string;
+    givenName?: string | null;
+    familyName?: string | null;
     passwordHash?: string | null;
     emailVerified: boolean;
     locale: MailLang;
@@ -125,12 +139,36 @@ export async function createUser(
       emailVerifiedAt: u.emailVerified ? at : null,
       passwordHash: u.passwordHash ?? null,
       displayName: u.displayName.slice(0, 50) || 'User',
+      givenName: u.givenName?.trim().slice(0, 50) || null,
+      familyName: u.familyName?.trim().slice(0, 50) || null,
       avatarUrl: u.avatarUrl ?? null,
       locale: u.locale,
       createdAt: at,
       updatedAt: at,
     });
   return (await findById(env, id)) as UserRow;
+}
+
+/**
+ * Backfill given/family name from a provider profile (Google's given_name/family_name claims) where the account has
+ * none yet: accounts created before those claims were read, or linked after registering, show empty name fields in the
+ * account centre otherwise. A value the person typed themselves is never overwritten. Returns the fresh row when a
+ * write happened, else the row as passed.
+ */
+export async function fillMissingNames(
+  env: Env,
+  user: UserRow,
+  names: { givenName: string | null; familyName: string | null },
+): Promise<UserRow> {
+  const set: Partial<typeof users.$inferInsert> = {};
+  if (!user.given_name?.trim() && names.givenName?.trim()) set.givenName = names.givenName.trim().slice(0, 50);
+  if (!user.family_name?.trim() && names.familyName?.trim()) set.familyName = names.familyName.trim().slice(0, 50);
+  if (Object.keys(set).length === 0) return user;
+  await createDb(env.UNIAUTH_DB)
+    .update(users)
+    .set({ ...set, updatedAt: Date.now() })
+    .where(eq(users.id, user.id));
+  return (await findById(env, user.id)) as UserRow;
 }
 
 /** Sign every browser out of UniAuth and make every product refuse its next refresh: password change, takeover protection. */
@@ -155,7 +193,12 @@ export async function invalidateAllSessions(env: Env, userId: string): Promise<v
  * whoever registered the address first, so it all goes in ONE batch: the password (replaced, or removed when `password` is null),
  * every linked identity, every passkey and the passkey requirement, and every session. Nothing the pre-registrant planted survives.
  */
-export async function claimUnverifiedAccount(env: Env, userId: string, password: { hash: string | null } | undefined): Promise<void> {
+export async function claimUnverifiedAccount(
+  env: Env,
+  userId: string,
+  password: { hash: string | null } | undefined,
+  locale?: MailLang | undefined,
+): Promise<void> {
   const at = Date.now();
   const db = createDb(env.UNIAUTH_DB);
   await runBatch(db, [
@@ -165,6 +208,9 @@ export async function claimUnverifiedAccount(env: Env, userId: string, password:
         emailVerifiedAt: sql`COALESCE(${users.emailVerifiedAt}, ${at})`,
         activatedAt: sql`COALESCE(${users.activatedAt}, ${at})`,
         passkeyRequired: 0,
+        // The stored locale of an unclaimed account is provisional (an invite source's language or the column default), so
+        // claiming it with a language of the person's own replaces it; without one it stays as the fallback it was.
+        ...(locale ? { locale } : {}),
         ...(password ? { passwordHash: password.hash } : {}),
         tokenVersion: sql`${users.tokenVersion} + 1`,
         updatedAt: at,

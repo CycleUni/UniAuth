@@ -5,7 +5,7 @@ import { randomToken, sha256Hex } from '../lib/crypto';
 import { DAY, now } from '../lib/time';
 import type { Amr, SessionCheck } from '../rpc/types';
 import { missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
-import { findByIdStatement, toAuthUser, type UserRow } from './users';
+import { ensureProduct, findByIdStatement, toAuthUser, type UserRow } from './users';
 import { ipHash } from './audit';
 
 /** UniAuth's own SSO sign-in (cookie `__Secure-ua_sid`), not the products' sessions. 30 days absolute, 7 days idle. */
@@ -113,7 +113,7 @@ export async function revokeSession(env: Env, sid: string): Promise<void> {
 }
 
 /** Products call this when they rotate a refresh token (docs/02-rpc-api.md §3.2). */
-export async function checkSession(env: Env, userId: string, clientDocument: ConsentDocument): Promise<SessionCheck> {
+export async function checkSession(env: Env, userId: string, clientDocument: ConsentDocument, clientId?: string): Promise<SessionCheck> {
   // The account row and the terms check in one round trip; the terms are simply not looked at for a missing, deleted or locked account.
   const [account, terms] = await runBatch(createDb(env.UNIAUTH_DB), [
     findByIdStatement(env, userId),
@@ -124,6 +124,10 @@ export async function checkSession(env: Env, userId: string, clientDocument: Con
   if (user.deleted_at !== null) return { status: 'deleted', tokenVersion: user.token_version, consentsOutdated: false };
   if (user.is_active !== 1) return { status: 'locked', tokenVersion: user.token_version, consentsOutdated: false };
   const missing = missingFromRows(terms, clientDocument);
+  // The calling product holds a live session for this person: make sure it is marked as knowing them, or
+  // account.deleted/locked events would never reach it (orphan mirror). Best effort: a failed backfill
+  // must not fail the refresh.
+  if (clientId) await ensureProduct(env, userId, clientId, now()).catch(() => undefined);
   return { status: 'ok', tokenVersion: user.token_version, consentsOutdated: missing.length > 0, user: toAuthUser(user) };
 }
 

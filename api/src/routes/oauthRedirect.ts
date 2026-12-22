@@ -5,6 +5,7 @@
  * The provider's POST is cross-site, so these two routes sit outside sameOriginGuard; what protects them is the `state`
  * bound by a SameSite=None cookie set at /start, and the nonce inside the id token (the same checks as the popup flow).
  * Any failure sends the browser back to the login page with `auth_error=<code>`; the page then shows the error and does not start again.
+ * Cancelling at the provider is not a failure: it comes back as `auth_error=cancelled`, which the page shows as a plain notice.
  */
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -30,6 +31,22 @@ const safeReturn = (r: string | undefined): string =>
   r && r.startsWith('/account') && !r.startsWith('//') && !r.includes('\\') ? r : '/account';
 const loginWithError = (c: Ctx, ret: string, code: string) =>
   c.redirect(`/account/login?return=${encodeURIComponent(ret)}&auth_error=${encodeURIComponent(code)}`, 303);
+/** The person said no at the provider: Google's `access_denied`, Apple's `user_cancelled_authorize`. Not an error worth a red message. */
+const providerCancelled = (error: string): boolean =>
+  error === 'access_denied' || error === 'user_cancelled_authorize' || error === 'user_cancelled';
+/** Read and clear the /start binding; `ret` is already narrowed to this site's own account paths. */
+const boundOf = (
+  c: Ctx,
+): { bound: { provider: string; state: string; nonce: string; ret: string; lang?: string } | undefined; ret: string } => {
+  let bound: { provider: string; state: string; nonce: string; ret: string; lang?: string } | undefined;
+  try {
+    bound = JSON.parse(getCookie(c, BIND_COOKIE) ?? '') as typeof bound;
+  } catch {
+    bound = undefined;
+  }
+  deleteCookie(c, BIND_COOKIE, { path: BIND_PATH, secure: true });
+  return { bound, ret: safeReturn(bound?.ret) };
+};
 
 export const oauthRedirectRoutes = new Hono<AppEnv>()
   .get('/auth/:provider/start', ipApiLimit, async (c) => {
@@ -40,7 +57,9 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
     if (!clientId) return loginWithError(c, ret, 'common.errNotFound');
     const state = randomToken();
     const nonce = randomToken();
-    setCookie(c, BIND_COOKIE, JSON.stringify({ provider, state, nonce, ret }), {
+    // The page language rides in the binding: a sign-in that creates or claims the account stores it as the locale.
+    const lang = c.req.query('lang')?.slice(0, 16);
+    setCookie(c, BIND_COOKIE, JSON.stringify({ provider, state, nonce, ret, ...(lang ? { lang } : {}) }), {
       path: BIND_PATH,
       httpOnly: true,
       secure: true,
@@ -64,22 +83,28 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
     params.set('prompt', 'select_account');
     return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`, 302);
   })
+  // A provider that reports the refusal by redirect instead of form_post still lands somewhere useful. This never signs in:
+  // an id_token in a URL query would end up in logs, so only the error side is handled here.
+  .get('/auth/:provider/callback', ipApiLimit, (c) => {
+    const provider = c.req.param('provider');
+    if (!isProvider(provider)) return c.notFound();
+    const { bound, ret } = boundOf(c);
+    const state = c.req.query('state') ?? '';
+    if (!bound || bound.provider !== provider || !state || state !== bound.state) return loginWithError(c, ret, 'auth.errIdTokenInvalid');
+    return loginWithError(c, ret, providerCancelled(c.req.query('error') ?? '') ? 'cancelled' : 'auth.errIdTokenInvalid');
+  })
   .post('/auth/:provider/callback', ipApiLimit, async (c) => {
     const provider = c.req.param('provider');
     if (!isProvider(provider)) return c.notFound();
-    let bound: { provider: string; state: string; nonce: string; ret: string } | undefined;
-    try {
-      bound = JSON.parse(getCookie(c, BIND_COOKIE) ?? '') as typeof bound;
-    } catch {
-      bound = undefined;
-    }
-    deleteCookie(c, BIND_COOKIE, { path: BIND_PATH, secure: true });
-    const ret = safeReturn(bound?.ret);
+    const { bound, ret } = boundOf(c);
     const form = await c.req.parseBody();
     const idToken = typeof form.id_token === 'string' ? form.id_token : '';
     const state = typeof form.state === 'string' ? form.state : '';
     if (!bound || bound.provider !== provider || !state || state !== bound.state) return loginWithError(c, ret, 'auth.errIdTokenInvalid');
-    // Closing or refusing at the provider comes back as `error` (Google) / no id_token.
+    // Refusing at the provider comes back as `error` with no id_token (Google `access_denied`, Apple `user_cancelled_authorize`):
+    // a cancellation, shown as a notice the person can simply retry from — not a verification failure.
+    const providerError = typeof form.error === 'string' ? form.error : '';
+    if (providerCancelled(providerError)) return loginWithError(c, ret, 'cancelled');
     if (!idToken) return loginWithError(c, ret, 'auth.errIdTokenInvalid');
     let name: string | undefined;
     if (provider === 'apple' && typeof form.user === 'string') {
@@ -100,7 +125,7 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
         ...(name ? { name } : {}),
         audiences: audiencesOf(c.env)[provider],
         ip,
-        locale: pickMailLang(c.req.header('Accept-Language')?.split(',')[0]),
+        locale: bound.lang ? pickMailLang(bound.lang) : pickMailLang(c.req.header('Accept-Language')?.split(',')[0]),
         deferSecondFactor: true,
         pending,
       });
