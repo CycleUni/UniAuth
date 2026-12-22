@@ -115,7 +115,11 @@ describe('Apple / Google sign-in by redirect', () => {
     }
     // The same refusal reported by redirect (GET) instead of form_post.
     const { cookie, bound } = bind(await start('google'));
-    const res = await app.request(`${API}/auth/google/callback?error=access_denied&state=${bound.state}`, { headers: { Cookie: cookie } }, e);
+    const res = await app.request(
+      `${API}/auth/google/callback?error=access_denied&state=${bound.state}`,
+      { headers: { Cookie: cookie } },
+      e,
+    );
     expect(res.status).toBe(303);
     expect(res.headers.get('Location')).toContain('auth_error=cancelled');
     expect(cookieOf(res, '__Secure-ua_sid')).toBeUndefined();

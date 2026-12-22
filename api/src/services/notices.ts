@@ -22,9 +22,7 @@ export async function notifyIdentityLinked(
       to: user.email,
       name: user.display_name,
       lang: resolveMailLang(hint, user.locale),
-      ...(typeof provider === 'string'
-        ? { detail: provider }
-        : { detail: provider.schoolId, detailKey: 'schoolSignIn' as const }),
+      ...(typeof provider === 'string' ? { detail: provider } : { detail: provider.schoolId, detailKey: 'schoolSignIn' as const }),
     });
   } catch (e) {
     console.error('identity link notice not queued', e instanceof Error ? e.message : 'unknown');

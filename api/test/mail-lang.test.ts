@@ -151,12 +151,9 @@ describe('language precedence on the senders', () => {
     // An unclaimed account has no preference yet: the page language is the fallback.
     const pending = data(await cou().createInvite({ email: 'forgot-pending@example.com', locale: 'zh-HK' }));
     expect(pending.created).toBe(true);
-    await post(
-      '/auth/password/forgot',
-      { email: 'forgot-pending@example.com', turnstile: 'ok', locale: 'en' },
-      undefined,
-      { 'Accept-Language': 'zh-TW' },
-    );
+    await post('/auth/password/forgot', { email: 'forgot-pending@example.com', turnstile: 'ok', locale: 'en' }, undefined, {
+      'Accept-Language': 'zh-TW',
+    });
     expect(mail.at(-1)?.lang).toBe('en');
     await post('/auth/password/forgot', { email: 'forgot-pending@example.com', turnstile: 'ok' }, undefined, {
       'Accept-Language': 'en',

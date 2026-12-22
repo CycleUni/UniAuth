@@ -147,14 +147,14 @@ describe('mail layout', () => {
     const tw = html({ ...link, lang: 'zh-TW' });
     expect(tw).toContain('href="https://cycleuni.com/about/terms"');
     expect(tw).toContain('隱私權政策</a>');
-    expect(html(link, { MAIL_SUPPORT: 'help@cycleuni.com' })).toContain('Questions? <a href="mailto:help@cycleuni.com"');
+    expect(html(link, { MAIL_SUPPORT: 'help@cycleuni.com' })).toContain('Questions? <a class="foot-lnk" href="mailto:help@cycleuni.com"');
     expect(html(link, { ABOUT_CYCLEUNI: 'http://insecure.test/about/' })).not.toContain('insecure.test');
   });
 
   it('the configured support mailbox (wrangler vars: support@cycleuni.com) shows in every language', () => {
     expect(env.MAIL_SUPPORT).toBe('support@cycleuni.com');
     for (const lang of ['en', 'zh-TW', 'zh-HK'] as const) {
-      expect(html({ ...link, lang })).toContain('<a href="mailto:support@cycleuni.com"');
+      expect(html({ ...link, lang })).toContain('<a class="foot-lnk" href="mailto:support@cycleuni.com"');
     }
   });
 
@@ -194,7 +194,9 @@ describe('mail layout', () => {
     // in the stack, "Cycle" ExtraBold 800 and "Uni" Medium 500, as in the outlined lockup.
     expect(m).toContain('<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="25 25 70 70" width="32" height="32"');
     expect(m).toContain('role="presentation" aria-hidden="true"');
-    expect(m).toContain('<path class="logo-arc" d="M76.01 39.51 A26 26 0 1 0 76.01 80.49" fill="none" stroke="#1c2140" stroke-width="14" stroke-linecap="round"/>');
+    expect(m).toContain(
+      '<path class="logo-arc" d="M76.01 39.51 A26 26 0 1 0 76.01 80.49" fill="none" stroke="#1c2140" stroke-width="14" stroke-linecap="round"/>',
+    );
     expect(m).toContain('<circle cx="86" cy="60" r="7" fill="#e5533c"/></svg>');
     expect(m).toContain("font-family:'Plus Jakarta Sans',ui-sans-serif");
     expect(m).toContain('<span style="font-weight:800">Cycle</span><span style="font-weight:500">Uni</span></span></td></tr>');

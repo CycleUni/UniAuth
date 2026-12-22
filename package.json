@@ -13,6 +13,6 @@
     "check:admin": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('admin/package.json')){console.log('admin/: no project yet, skipped');process.exit(0)}cp.execSync('npm --prefix admin run check',{stdio:'inherit'})\"",
     "check": "npm run sync:brand && npm --prefix web run check && npm run check:admin && npm run verify:assets && npm run check:contract && npm run check:docs && npm run test:scripts && npm --prefix api run check",
     "check:docs": "node scripts/check-docs.mjs",
-    "test:scripts": "node --test scripts/"
+    "test:scripts": "node --test 'scripts/*.test.mjs'"
   }
 }

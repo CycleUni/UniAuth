@@ -18,7 +18,17 @@ export default defineConfig({
           ABOUT_UNICOU: 'https://unicou.app/about/',
           MAIL_SUPPORT: 'support@cycleuni.com',
           TURNSTILE_SECRET: 'test-turnstile-secret',
-          // wrangler.jsonc carries the production ids; tests start with every provider off.
+          // wrangler.jsonc carries the production ids, and .dev.vars may carry local overrides; pin all test bindings here.
+          SITE_ORIGIN: 'https://cycleuni.com',
+          RP_ID: 'cycleuni.com',
+          MAIL_FROM: 'services@cycleuni.com',
+          MAIL_FROM_NAME: 'CycleUni',
+          MAILJET_API_KEY: '',
+          MAILJET_SECRET_KEY: '',
+          MAILJET_SANDBOX: '',
+          SECRET_KEY_ID: 'k1',
+          SECRET_KEY_PREVIOUS: '',
+          SECRET_KEY_PREVIOUS_ID: '',
           GOOGLE_CLIENT_IDS: '',
           // The suite's Google tokens carry no nonce (they play the native app flow); test/oidc-nonce.test.ts turns the exemption off.
           // Reads after a database write are never stale in the suite (test/edge-cache.test.ts turns the cache on).

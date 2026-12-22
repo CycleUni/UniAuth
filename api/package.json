@@ -8,7 +8,7 @@
     "dev": "wrangler dev",
     "deploy": "node scripts/check-web-built.mjs && npm run migrate:remote && wrangler deploy",
     "migrate": "node scripts/migrate.mjs",
-    "test:scripts": "node --test scripts/",
+    "test:scripts": "node --test 'scripts/*.test.mjs'",
     "migrate:remote": "node --env-file=.dev.vars.neon scripts/migrate.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

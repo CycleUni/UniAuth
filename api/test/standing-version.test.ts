@@ -219,7 +219,7 @@ describe('write-site inventory', () => {
       'services/signin.ts': 3,
       'services/sso.ts': 1,
       'services/staff.ts': 7,
-      'services/users.ts': 4, // + claimUnverifiedAccount: the users update and the passkeys delete (the triggers bump the version)
+      'services/users.ts': 5, // + claimUnverifiedAccount + fillMissingNames (profile name columns only, not standing)
     });
   });
 });

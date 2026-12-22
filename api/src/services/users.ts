@@ -110,10 +110,7 @@ export async function touchProduct(env: Env, userId: string, clientId: string, a
  * account.deleted/locked. Insert-only, so a refresh does not cost a write once the row exists.
  */
 export async function ensureProduct(env: Env, userId: string, clientId: string, at: number): Promise<void> {
-  await createDb(env.UNIAUTH_DB)
-    .insert(userProducts)
-    .values({ userId, clientId, firstSeenAt: at, lastSeenAt: at })
-    .onConflictDoNothing();
+  await createDb(env.UNIAUTH_DB).insert(userProducts).values({ userId, clientId, firstSeenAt: at, lastSeenAt: at }).onConflictDoNothing();
 }
 
 export async function createUser(
@@ -197,7 +194,7 @@ export async function claimUnverifiedAccount(
   env: Env,
   userId: string,
   password: { hash: string | null } | undefined,
-  locale?: MailLang | undefined,
+  locale?: MailLang,
 ): Promise<void> {
   const at = Date.now();
   const db = createDb(env.UNIAUTH_DB);

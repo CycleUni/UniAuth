@@ -99,7 +99,13 @@ const hasUser = (e: AuthEventDraft): e is WithStanding => 'userId' in e && e.typ
 function recipientsOf(event: AuthEventDraft, raw: StandingRaw | null, merged: string[]): Product[] {
   if (event.type === 'staff.changed') return [event.product];
   const names =
-    event.type === 'account.signed_out' ? (raw?.products ?? []) : !hasUser(event) ? (event.type === 'account.merged' ? merged : Object.keys(QUEUES)) : (raw?.products ?? []);
+    event.type === 'account.signed_out'
+      ? (raw?.products ?? [])
+      : !hasUser(event)
+        ? event.type === 'account.merged'
+          ? merged
+          : Object.keys(QUEUES)
+        : (raw?.products ?? []);
   return names.filter(isProduct);
 }
 

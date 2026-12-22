@@ -13,10 +13,13 @@ const hasJsonHelpers = (): boolean =>
 type Obj = Record<string, unknown>;
 const asObj = (v: unknown): Obj => (typeof v === "object" && v !== null ? (v as Obj) : {});
 
-function b64urlToBytes(text: string): Uint8Array {
+function b64urlToBytes(text: string): Uint8Array<ArrayBuffer> {
   const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
   const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-  return Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0));
+  const raw = atob(padded);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
 }
 function bytesToB64url(bytes: ArrayBuffer | null | undefined): string {
   if (!bytes) return "";
@@ -51,9 +54,13 @@ function requestOptions(o: unknown): PublicKeyCredentialRequestOptions {
 function creationOptions(o: unknown): PublicKeyCredentialCreationOptions {
   const v = asObj(o);
   const user = asObj(v.user);
+  const rp = asObj(v.rp);
   return {
     challenge: b64urlToBytes(String(v.challenge)),
-    rp: asObj(v.rp) as PublicKeyCredentialRpEntity,
+    rp: {
+      name: String(rp.name ?? ""),
+      ...(typeof rp.id === "string" ? { id: rp.id } : {}),
+    },
     user: {
       id: b64urlToBytes(String(user.id)),
       name: String(user.name ?? ""),

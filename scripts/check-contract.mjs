@@ -28,12 +28,21 @@ const SCHOOL_LITERALS = ['email', 'google', 'staff', 'student_id'];
 //   school.pii_cleared: sent only to UniBooks (it keeps campus address / student number copies, and lists the type); UniCou has no
 //   school mirror and is never sent it.
 const PENDING_EVENTS = {
+  UniBooks: { 'account.signed_out': 'added in 2026-12-19; UniBooks consumer sync pending' },
   UniCou: { 'school.pii_cleared': 'never sent to UniCou: it holds no school data copy' },
 };
 
 // Types UniAuth exports that a product has not copied yet, per product, with the reason. Same rules as PENDING_EVENTS: a notice, and a
 // stale entry (the product has the copy now, or UniAuth dropped the type) is reported as drift.
-const PENDING_TYPES = {};
+const PENDING_TYPES = {
+  UniCou: {
+    ConsentDocument: 'UniCou uses checkSession and reads only standing.version on events',
+    Scope: 'UniCou uses checkSession and reads only standing.version on events',
+    Restriction: 'UniCou uses checkSession and reads only standing.version on events',
+    Standing: 'UniCou uses checkSession and reads only standing.version on events',
+    StandingResult: 'UniCou uses checkSession and reads only standing.version on events',
+  },
+};
 
 const PRODUCTS = [
   {
@@ -45,7 +54,7 @@ const PRODUCTS = [
     name: 'UniCou',
     omitted: { why: 'school data is carried as unknown (UniCou does not mirror it yet)', keys: SCHOOL_KEYS, literals: SCHOOL_LITERALS },
     types: 'api/src/lib/uniauth.ts',
-    events: { file: 'api/src/queues/uniauthEvents.ts', from: /type StandingEventType\s*=/, to: /export type UniAuthEventMessage/ },
+    events: { file: 'api/src/queues/uniauthEvents.ts', from: /const handledEvent\s*=/, to: /const HANDLED_TYPES/ },
   },
 ];
 

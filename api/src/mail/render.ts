@@ -80,7 +80,10 @@ const MAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
 function footer({ lang, to, env, origin }: Pick<Frame, 'lang' | 'to' | 'env' | 'origin'>): string {
   const cell = `font-size:13px;line-height:1.6;color:${BRAND.muted}`;
-  const auto = escapeHtml(t(lang, 'mail.footer.auto')).replace('{email}', `<strong class="ink" style="color:${BRAND.ink}">${escapeHtml(to)}</strong>`);
+  const auto = escapeHtml(t(lang, 'mail.footer.auto')).replace(
+    '{email}',
+    `<strong class="ink" style="color:${BRAND.ink}">${escapeHtml(to)}</strong>`,
+  );
   const about = env.ABOUT_CYCLEUNI.startsWith('https://') ? env.ABOUT_CYCLEUNI.replace(/\/*$/, '/') : null;
   // The About site publishes the documents in English (en/) and Chinese at the root; there is no zh-HK document, so a zh-HK
   // mail links to the root (zh-TW) document as an explicit fallback rather than to a zh-HK path that does not exist.
@@ -89,7 +92,9 @@ function footer({ lang, to, env, origin }: Pick<Frame, 'lang' | 'to' | 'env' | '
         ['terms', 'mail.footer.terms'],
         ['privacy', 'mail.footer.privacy'],
       ]
-        .map(([page, key]) => link(`${about}${lang === 'en' ? 'en/' : ''}${page}`, t(lang, key as string), 'foot-lnk', `color:${BRAND.ink2}`))
+        .map(([page, key]) =>
+          link(`${about}${lang === 'en' ? 'en/' : ''}${page}`, t(lang, key as string), 'foot-lnk', `color:${BRAND.ink2}`),
+        )
         .join(' · ')}</p>`
     : '';
   const support = oneLine(env.MAIL_SUPPORT);

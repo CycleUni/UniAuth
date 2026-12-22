@@ -204,7 +204,7 @@ describe('school sign-in', () => {
     const { cb } = await signInAt(idp, { sub: 'p-link', email: 'linknote@ssou.edu.tw', name: 'N' });
     expect(cookieOf(cb, '__Secure-ua_sid')).toContain('=');
     expect(mail.filter((m) => m.type === 'security_notice')).toMatchObject([
-      { kind: 'identityLinked', to: 'linknote@ssou.edu.tw', lang: 'zh-TW', detail: `School sign-in (${SCHOOL})` },
+      { kind: 'identityLinked', to: 'linknote@ssou.edu.tw', lang: 'zh-TW', detail: SCHOOL, detailKey: 'schoolSignIn' },
     ]);
 
     mail.length = 0;
