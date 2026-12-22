@@ -113,6 +113,16 @@ main.narrow {
 #google-link {
   color-scheme: light;
 }
+/* Google draws a stand-in until its iframe has loaded, styled by an inline <style> our CSP blocks: its logo would fill the card. */
+.google-fedcm {
+  height: 40px;
+  overflow: hidden;
+}
+.google-fedcm svg,
+#google-link svg {
+  width: 18px;
+  height: 18px;
+}
 /* Laid out like Google's own button, which stands among these where the browser has FedCM: the icon at the left edge, the label centred
    in what is left. The icon is a pseudo-element because the scripts replace the button's text (language, "Working…"). */
 .social button,
