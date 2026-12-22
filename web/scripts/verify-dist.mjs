@@ -7,7 +7,7 @@ import { en } from '../src/i18n/en.ts';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
 const problems = [];
-const pages = ['authorize', 'confirm-email', 'forgot-password', 'login', 'register', 'reset-password', 'verify-email', 'verify-school-email'];
+const pages = ['authorize', 'confirm-email', 'fedcm', 'forgot-password', 'login', 'register', 'reset-password', 'verify-email', 'verify-school-email'];
 
 for (const p of pages) if (!existsSync(join(dist, 'account', `${p}.html`))) problems.push(`missing account/${p}.html`);
 if (!existsSync(join(dist, 'account.html'))) problems.push('missing account.html (the /account page)');

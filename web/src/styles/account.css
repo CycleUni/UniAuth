@@ -105,7 +105,8 @@ main.narrow {
 #ts:empty {
   display: none;
 }
-#google {
+#google,
+.google-fedcm:not(.hidden) {
   display: flex;
   justify-content: center;
 }

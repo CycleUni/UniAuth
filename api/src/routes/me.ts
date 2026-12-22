@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { deleteCookie } from 'hono/cookie';
+import { getCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { audiencesOf, proofBody } from '../lib/providers';
@@ -37,13 +37,17 @@ import {
   setPasskeyRequired,
   verifyRegistration,
 } from '../services/passkeys';
+import { announceSession, clearSessionCookie } from '../lib/sessionCookie';
 import { COOKIE_NAME } from '../services/sessions';
 
 const credential = z.object({ credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() });
 export const meRoutes = new Hono<AppEnv>()
   // One registration: '/me/*' also matches '/me' itself, so a second one for '/me' ran the session read and the limiter twice.
   .use('/me/*', requireSession, userLimit)
-  .get('/me', async (c) => c.json(await getMe(c.env, c.get('session').userId)))
+  .get('/me', async (c) => {
+    announceSession(c, getCookie(c, COOKIE_NAME) ?? '');
+    return c.json(await getMe(c.env, c.get('session').userId));
+  })
   .patch('/me', async (c) => c.json({ user: await updateProfile(c.env, c.get('session').userId, parse(profilePatch, await c.req.json())) }))
   .put('/me/username', async (c) => {
     const { username } = parse(z.object({ username: z.string().max(40).nullable() }), await c.req.json());
@@ -56,6 +60,7 @@ export const meRoutes = new Hono<AppEnv>()
   // The account page's data in one request (it used to be five reads in a row).
   .get('/me/overview', async (c) => {
     const session = c.get('session');
+    announceSession(c, getCookie(c, COOKIE_NAME) ?? '');
     // One after another on purpose: the same reads awaited together left this request pending in production (one connection per request).
     const me = await getMe(c.env, session.userId);
     const school = await getSchoolView(c.env, session.userId).catch(() => null);
@@ -153,6 +158,6 @@ export const meRoutes = new Hono<AppEnv>()
   })
   .delete('/me', async (c) => {
     await deleteAccount(c.env, c.get('session'));
-    deleteCookie(c, COOKIE_NAME, { path: '/account', httpOnly: true, secure: true, sameSite: 'Lax' });
+    clearSessionCookie(c);
     return c.body(null, 204);
   });

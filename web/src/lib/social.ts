@@ -27,6 +27,7 @@ export async function googleButton(
   window.google!.accounts.id.initialize({
     client_id: ids[0],
     nonce: n.hashed,
+    use_fedcm_for_button: true, // the browser's own account chooser where it has one; Google's popup elsewhere
     callback: (r: { credential: string }) => onCredential(r.credential, n.raw),
   });
   window.google!.accounts.id.renderButton(container, {

@@ -10,7 +10,8 @@ import { AppError } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { ipApiLimit } from '../middleware/limit';
 import { ipLimit } from '../services/limits';
-import { COOKIE_NAME, SESSION_TTL, createSession } from '../services/sessions';
+import { setSessionCookie } from '../lib/sessionCookie';
+import { createSession } from '../services/sessions';
 import { edgeCached } from '../lib/edgeCache';
 import { pickMailLang } from '../mail/locales';
 import { finishSchoolSignIn, listSsoSchools, startSchoolSignIn } from '../services/sso';
@@ -66,7 +67,7 @@ export const ssoRoutes = new Hono<AppEnv>()
       });
       if (res.needsSecondFactor) return await toSecondStep(c, res.user, 'sso', res.returnTo, res.school);
       const sid = await createSession(c.env, res.user.id, ['sso'], { ip, userAgent: c.req.header('User-Agent'), school: res.school });
-      setCookie(c, COOKIE_NAME, sid, { ...BINDING_COOKIE, maxAge: SESSION_TTL / 1000 });
+      setSessionCookie(c, sid);
       return c.redirect(res.returnTo, 302);
     } catch (e) {
       if (!(e instanceof AppError)) throw e;

@@ -7,6 +7,8 @@ import { answerSecondFactor, finishSignIn, goto, returnTarget, type SecondFactor
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { startTurnstile } from "../lib/turnstile";
 import { leaveIfSignedIn } from "../lib/guest";
+import { fedcmButtonSupported } from "../lib/fedcm";
+import { googleButton } from "../lib/social";
 import { validateForm } from "../lib/validate";
 
 leaveIfSignedIn();
@@ -106,6 +108,7 @@ else if ((wanted === "apple" || wanted === "google") && cameBack) show(msg, t("s
 else if (wanted === "apple" || wanted === "google") startRedirect(wanted);
 if (wanted === "apple" || wanted === "google" || wanted === "passkey") {
   $("#social").prepend($(`#${wanted}`));
+  if (wanted === "google") $("#social").prepend($("#google-fedcm"));
   $("#form").before($("#social"), $("#or"));
 }
 $<HTMLAnchorElement>("#reg").href = `/account/register?return=${ret}`;
@@ -207,10 +210,28 @@ if (passkeysSupported()) {
   );
 }
 
-// Both buttons leave for the provider; they show when the provider is configured.
+/**
+ * Google's own button, which opens the browser's account chooser over this page (FedCM). False when it cannot be shown (script blocked,
+ * browser without it): the button that leaves for Google by redirect is shown then.
+ */
+async function googleFedcm(): Promise<boolean> {
+  if (!fedcmButtonSupported()) return false;
+  const box = $("#google-fedcm");
+  box.classList.remove("hidden");
+  const shown = await soft(() =>
+    googleButton(box, (credential, nonce) =>
+      run(async () => signedIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce, locale: lang }))),
+    ),
+  );
+  if (!shown) box.classList.add("hidden");
+  return !!shown;
+}
+
+// Both buttons leave for the provider (Google's only without FedCM); they show when the provider is configured.
 const [cfg, sso] = await Promise.all([configReq, schoolsReq]);
+const googleShown = !!cfg?.google_client_ids.length && (await googleFedcm());
 for (const [id, on] of [
-  ["google", !!cfg?.google_client_ids.length],
+  ["google", !!cfg?.google_client_ids.length && !googleShown],
   ["apple", !!cfg?.apple_services_id],
 ] as const)
   if (on) {

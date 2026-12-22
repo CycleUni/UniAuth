@@ -282,6 +282,25 @@ UniAuth 自己的帳號中心則用「**10 分鐘內算最近登入**」（`RECE
 - 產品要改這些欄位，導向帳號中心（`/account`）；之後下一次 `checkSession` 以 `profileVersion` 發現異動並更新鏡像。
 - 這些欄位在產品的 `users` 表是 UniAuth 的快取，不是來源；遷移時 UniBooks 現有欄位自然成為初始鏡像。
 
+### 4.5 FedCM（瀏覽器的帳號選擇視窗）
+
+產品網頁可以請瀏覽器顯示「目前在 CycleUni 登入的帳號」，使用者選了就登入，不必離開頁面。UniAuth 是 FedCM 的身分提供者（`api/src/routes/fedcm.ts`）；瀏覽器不支援或使用者關掉視窗時，產品照舊走 §4.1 的轉址。
+
+| 端點 | 作用 |
+|---|---|
+| `GET /.well-known/web-identity` | 指向唯一的設定檔。必須在 `cycleuni.com` 根網域，`wrangler.jsonc` 有獨立路由並列入 `run_worker_first` |
+| `GET /account/api/fedcm/config.json` | 其餘端點、登入頁與圖示 |
+| `GET /account/api/fedcm/accounts` | 這個瀏覽器登入的帳號（沒有登入回 401）；瀏覽器不會透露是哪個產品在問 |
+| `GET /account/api/fedcm/client-metadata` | 產品的條款與隱私權頁 |
+| `POST /account/api/fedcm/assertion` | 使用者選了帳號：`params`（JSON）帶 `redirect_uri`、`code_challenge`、`nonce?`，回 `{token}`。`token` 就是 §4.1 的授權碼，產品用同一個 `exchangeCode` 兌換；`redirect_uri` 必須已登記，且來源等於發問頁面的 `Origin` |
+
+- 有條款還沒同意時，回 `{continue_on}`：瀏覽器用小視窗開 `/account/authorize?…&fedcm=1`，同意後把授權碼交回產品頁。
+- 瀏覽器發這些請求時只帶 `SameSite=None` 的 cookie。`__Secure-ua_sid` 維持 `Lax`；另有同值的 `__Secure-ua_fedcm`，路徑只限 `/account/api/fedcm`，其他路由不讀它。帳號與換碼端點只接受 `Sec-Fetch-Dest: webidentity`，網頁無法自己送出這個標頭。
+- 登入、登出時回 `Set-Login`，讓瀏覽器知道有沒有人登入；沒人登入就不會來問。
+- 產品頁的 CSP `connect-src` 要允許 `https://cycleuni.com`。
+
+UniAuth 登入頁自己的 Google 登入也用 FedCM（Google 的按鈕，`use_fedcm_for_button`；Chrome／Edge 125 以上），其他瀏覽器維持轉址。
+
 ## 5. UniAuth → 產品的事件
 
 不做反向 binding（避免循環相依與部署順序問題），改用 **每個產品一條 Queue**（UniAuth 是 producer，`wrangler.jsonc` 不列 consumer，由各產品 Worker 的 `queue()` 消費）：

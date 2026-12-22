@@ -1,8 +1,9 @@
 /**
- * Hono app. Everything lives under /account/api; the rest of /account/* is static pages (added with web/). The one path
- * outside /account is /.well-known/webauthn (related origins for passkeys).
+ * Hono app. Everything lives under /account/api; the rest of /account/* is static pages (added with web/). The
+ * paths outside /account are /.well-known/webauthn (related origins for passkeys) and /.well-known/web-identity (FedCM).
  */
 import { Hono } from 'hono';
+import type { MiddlewareHandler } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import type { AppEnv } from './env';
 import { errorHandler, notFound } from './middleware/error';
@@ -12,8 +13,10 @@ import { authRoutes } from './routes/auth';
 import { meRoutes } from './routes/me';
 import { ssoRoutes } from './routes/sso';
 import { authorizeRoutes } from './routes/authorize';
+import { fedcmRoutes, webIdentity } from './routes/fedcm';
 import { oauthRedirectRoutes } from './routes/oauthRedirect';
 import { configRoutes } from './routes/config';
+import { FEDCM_PATH } from './lib/sessionCookie';
 import { edgeCached } from './lib/edgeCache';
 import { ipApiLimit } from './middleware/limit';
 import { relatedOrigins } from './services/wellknown';
@@ -30,9 +33,16 @@ function executionCtxOf(c: { readonly executionCtx: { waitUntil(p: Promise<unkno
   }
 }
 
+const crossOriginResource: MiddlewareHandler<AppEnv> = async (c, next) => {
+  await next();
+  c.header('Cross-Origin-Resource-Policy', 'cross-origin');
+};
+
 const api = new Hono<AppEnv>()
   // The providers' redirect callbacks are cross-site POSTs: they are bound by state, not by origin (routes/oauthRedirect.ts).
   .route('/', oauthRedirectRoutes)
+  // The browser's own FedCM requests are cross-site by design; routes/fedcm.ts has its own checks.
+  .route('/', fedcmRoutes)
   .use('*', sameOriginGuard)
   .route('/', configRoutes)
   .route('/', authRoutes)
@@ -45,6 +55,9 @@ const api = new Hono<AppEnv>()
 export const app = new Hono<AppEnv>()
   // One database client per request (src/db/index.ts), closed after the response.
   .use('*', (c, next) => withDb(executionCtxOf(c), next))
+  // Outside secureHeaders, whose same-origin resource policy would stop the browser from using these answers for a product's page.
+  .use(`${FEDCM_PATH}/*`, crossOriginResource)
+  .use('/.well-known/web-identity', crossOriginResource)
   .use('*', secureHeaders())
   .use('*', async (c, next) => {
     await next();
@@ -54,6 +67,11 @@ export const app = new Hono<AppEnv>()
   .get('/.well-known/webauthn', ipApiLimit, (c) =>
     edgeCached(c, 'well-known/webauthn', async () => c.json({ origins: await relatedOrigins(c.env) }), 'public, max-age=300'),
   )
+  // Where a browser checks that cycleuni.com stands behind the FedCM config file (routes/fedcm.ts). Must be on the registrable domain.
+  .get('/.well-known/web-identity', ipApiLimit, (c) => {
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.json(webIdentity(c.env));
+  })
   .route(API_PREFIX, api);
 
 app.onError(errorHandler);

@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Context } from 'hono';
-import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { getCookie } from 'hono/cookie';
+import { clearSessionCookie, setSessionCookie } from '../lib/sessionCookie';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { pickMailLang } from '../mail/locales';
@@ -21,15 +22,7 @@ import {
   resumeSecondFactor,
 } from '../services/passkeys';
 import { idTokenSignIn, rebind } from '../services/idsignin';
-import {
-  SESSION_TTL,
-  COOKIE_NAME,
-  commitSession,
-  revokeSession,
-  sessionStatement,
-  type SchoolClaims,
-  type Statement,
-} from '../services/sessions';
+import { COOKIE_NAME, commitSession, revokeSession, sessionStatement, type SchoolClaims, type Statement } from '../services/sessions';
 import { passwordSignIn, recordSignIn } from '../services/signin';
 import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/users';
 import type { Amr } from '../rpc/types';
@@ -80,7 +73,6 @@ const credentialBody = z.object({
 const rebindBody = z.object({ rebind_token: z.string().min(1).max(256), proof: proofBody });
 
 const passkeyBody = z.object({ challenge_id: z.string().min(1).max(128), response: authenticationResponse });
-const COOKIE = { path: '/account', httpOnly: true, secure: true, sameSite: 'Lax' } as const;
 
 type Ctx = Context<AppEnv>;
 const ipOf = (c: Ctx) => c.req.header('CF-Connecting-IP');
@@ -99,7 +91,7 @@ async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], 
     school,
   });
   await commitSession(c.env, [...pending, statement]);
-  setCookie(c, COOKIE_NAME, sid, { ...COOKIE, maxAge: SESSION_TTL / 1000 });
+  setSessionCookie(c, sid);
   return c.json({ user: toAuthUser(user) });
 }
 
@@ -250,12 +242,12 @@ export const authRoutes = new Hono<AppEnv>()
     await invalidateAllSessions(c.env, userId);
     // Products end their sessions now, not at the next refresh (publishEvent never throws).
     await publishEvent(c.env, { type: 'account.signed_out', userId, scope: 'all' });
-    deleteCookie(c, COOKIE_NAME, COOKIE);
+    clearSessionCookie(c);
     return c.body(null, 204);
   })
   .post('/auth/logout', async (c) => {
     const sid = getCookie(c, COOKIE_NAME);
     if (sid) await revokeSession(c.env, sid);
-    deleteCookie(c, COOKIE_NAME, COOKIE);
+    clearSessionCookie(c);
     return c.body(null, 204);
   });

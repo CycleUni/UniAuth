@@ -14,11 +14,12 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AppEnv } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { setSessionCookie } from '../lib/sessionCookie';
 import { audiencesOf } from '../lib/providers';
 import { ipApiLimit } from '../middleware/limit';
 import { pickMailLang } from '../mail/locales';
 import { idTokenSignIn } from '../services/idsignin';
-import { SESSION_TTL, COOKIE_NAME, commitSession, sessionStatement, type Statement } from '../services/sessions';
+import { commitSession, sessionStatement, type Statement } from '../services/sessions';
 import { toSecondStep } from './secondStep';
 
 const BIND_COOKIE = '__Secure-ua_oauth';
@@ -138,7 +139,7 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
         userAgent: c.req.header('User-Agent'),
       });
       await commitSession(c.env, [...pending, statement]);
-      setCookie(c, COOKIE_NAME, sid, { path: '/account', httpOnly: true, secure: true, sameSite: 'Lax', maxAge: SESSION_TTL / 1000 });
+      setSessionCookie(c, sid);
       return c.redirect(ret, 303);
     } catch (e) {
       if (e instanceof AppError) return loginWithError(c, ret, e.code);

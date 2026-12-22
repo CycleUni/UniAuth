@@ -423,11 +423,12 @@ DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
 
 ## 10. `cycleuni.com/.well-known` 的歸屬（共用網域）
 
-`cycleuni.com` 根網域不是 UniAuth 獨佔：之後會有另一個專案（官方網站）擁有網域其餘部分。所以 UniAuth 的 Worker **不宣告 `/.well-known/*` 萬用字元**，只用明確路由（`api/wrangler.jsonc` 的 `routes`，`scripts/verify-assets.mjs` 會檢查「恰好這三條、沒有萬用字元」）。Cloudflare 的路由比對是最長（最具體）pattern 優先，所以這三條明確路由永遠勝過官方網站那邊可能宣告的 `cycleuni.com/*`；反過來，官方網站**不得**宣告 `/.well-known/*` 或下表之外的 UniAuth 路徑覆蓋，也不得自己提供這三個檔案。
+`cycleuni.com` 根網域不是 UniAuth 獨佔：之後會有另一個專案（官方網站）擁有網域其餘部分。所以 UniAuth 的 Worker **不宣告 `/.well-known/*` 萬用字元**，只用明確路由（`api/wrangler.jsonc` 的 `routes`，`scripts/verify-assets.mjs` 會檢查「恰好這四條、沒有萬用字元」）。Cloudflare 的路由比對是最長（最具體）pattern 優先，所以這四條明確路由永遠勝過官方網站那邊可能宣告的 `cycleuni.com/*`；反過來，官方網站**不得**宣告 `/.well-known/*` 或下表之外的 UniAuth 路徑覆蓋，也不得自己提供這四個檔案。
 
 | 路徑 | 類型 | 內容與來源 | 負責 |
 | --- | --- | --- | --- |
 | `/.well-known/webauthn` | 動態（Worker，`run_worker_first`） | Related Origin Requests；來自資料庫 `clients.allowed_origins`（`services/wellknown.ts`），CDN 快取 5 分鐘 | UniAuth |
+| `/.well-known/web-identity` | 動態（Worker，`run_worker_first`） | FedCM：指向 UniAuth 的設定檔（[02](02-rpc-api.md) §4.5） | UniAuth |
 | `/.well-known/assetlinks.json` | 靜態（Static Assets，**不**經 Worker） | Chrome「seamless credential sharing」：`web/site-affiliations.json` 的 `sites` 於建置時由 `web/scripts/well-known.mjs` 寫成 `dist/.well-known/assetlinks.json`；`Content-Type: application/json`、`Cache-Control: public, max-age=3600`（`web/public/_headers`） | UniAuth |
 | `/.well-known/change-password` | 靜態重新導向（`web/public/_redirects`） | `302` → `/account`（帳號設定頁，內含密碼區）。只轉址、沒有表單 | UniAuth |
 

@@ -4,6 +4,7 @@ import { $, busy, show } from "../lib/dom";
 import { ApiError, api, config } from "../lib/api";
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { showError } from "../lib/restriction";
+import { closeFedcmWindow, resolveFedcm } from "../lib/fedcm";
 import { goto } from "../lib/session";
 import { applyProduct, productName as nameOf } from "../lib/products";
 
@@ -20,6 +21,7 @@ const body = {
   ...(q.get("max_age") ? { max_age: Number(q.get("max_age")) } : {}),
   ...(q.get("require") === "passkey" ? { require: "passkey" } : {}),
 };
+const fedcm = q.get("fedcm") === "1";
 applyProduct(body.client_id);
 const productName = nameOf(body.client_id);
 // The title names who is asking ("UniCou wants to use your CycleUni account"); an unknown client keeps the plain "Continue".
@@ -81,6 +83,7 @@ async function pause(canCancel = true): Promise<void> {
 drawCancel();
 $("#cancel").addEventListener("click", (ev) =>
   busy(ev.currentTarget as HTMLButtonElement, t("working"), async () => {
+    if (fedcm) closeFedcmWindow();
     try {
       const { redirect } = await api<{ redirect: string }>("POST", "/authorize/cancel", {
         client_id: body.client_id,
@@ -139,6 +142,9 @@ window.addEventListener("message", (e) => {
 async function attempt(): Promise<void> {
   try {
     const { redirect } = await api<{ redirect: string }>("POST", "/authorize", body);
+    // A window the browser opened for FedCM (routes/fedcm.ts): the page that asked is still open and takes the code itself.
+    const code = new URL(redirect).searchParams.get("code");
+    if (fedcm && code) return void ((await resolveFedcm(code)) || say("errInternal", "error"));
     location.replace(redirect);
   } catch (e) {
     if (!(e instanceof ApiError)) return say("errInternal", "error");
