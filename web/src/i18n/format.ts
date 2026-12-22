@@ -13,6 +13,9 @@ export const joinClauses = (lang: Lang, parts: readonly string[]): string => par
 export const formatTime = (lang: Lang, ms: number, timeZone?: string): string =>
   new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", ...(timeZone ? { timeZone } : {}) }).format(ms);
 
+/** A date alone ("2026年12月15日" / "Dec 15, 2026"), where the minute says nothing. */
+export const formatDay = (lang: Lang, ms: number, timeZone?: string): string => new Intl.DateTimeFormat(lang, { dateStyle: "medium", ...(timeZone ? { timeZone } : {}) }).format(ms);
+
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["day", 86_400_000],
   ["hour", 3_600_000],
@@ -20,10 +23,10 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 ];
 const WEEK = 7 * 86_400_000;
 
-/** How long ago, for a time in the last 7 days ("3 小時前" / "3 hours ago"); the date and time otherwise, and for a future time. */
+/** How long ago, for a time in the last 7 days ("3 小時前" / "3 hours ago"); the date otherwise, and for a future time. */
 export function formatAgo(lang: Lang, ms: number, now = Date.now(), timeZone?: string): string {
   const ago = now - ms;
-  if (ago < 0 || ago >= WEEK) return formatTime(lang, ms, timeZone);
+  if (ago < 0 || ago >= WEEK) return formatDay(lang, ms, timeZone);
   const rtf = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
   for (const [unit, size] of UNITS) if (ago >= size) return rtf.format(-Math.floor(ago / size), unit);
   return rtf.format(0, "second");
