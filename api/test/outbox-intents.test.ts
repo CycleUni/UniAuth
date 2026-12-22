@@ -1,4 +1,5 @@
 import { env } from 'cloudflare:workers';
+import postgres from 'postgres';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DAY } from '../src/lib/time';
 import { issueMergeToken, requestMerge } from '../src/services/merge';
@@ -113,6 +114,37 @@ describe('events written by the batch that changes the state (the Worker dies be
     await outbox(u);
     await deleteAccount(env, session(u));
     expect(await outbox(u)).toEqual(['account.deleted:unibooks', 'staff.changed:unicou']);
+  });
+
+  it.each([
+    ['refuses the send: the event waits in the outbox', false],
+    ['takes the send: it goes out at once and nothing is left', true],
+  ])('deleteAccount: a product signed in to while the deletion starts hears it too; the queue %s', async (_n, up) => {
+    const u = await person(['unibooks']);
+    const send = vi.spyOn(env.UNIAUTH_EVENTS_UNICOU, 'send');
+    if (up) {
+      send.mockResolvedValue(undefined as never);
+      vi.spyOn(env.UNIAUTH_EVENTS_UNIBOOKS, 'send').mockResolvedValue(undefined as never);
+    }
+    // The sign-in's transaction has written the product row but not committed when the deletion begins: no read before the
+    // deletion's own transaction can see it.
+    const signIn = postgres(env.UNIAUTH_DB.connectionString, { max: 1, fetch_types: false });
+    let deletion: Promise<void> | undefined;
+    try {
+      await signIn.begin(async (tx) => {
+        await tx`INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (${u}, 'unicou', 1, 2)`;
+        deletion = deleteAccount(env, session(u));
+        deletion.catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+    } finally {
+      await signIn.end();
+    }
+    await deletion;
+    expect(await d1.prepare('SELECT client_id FROM user_products WHERE user_id = ?').bind(u).first()).toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'account.deleted', userId: u }));
+    expect(await outbox(u)).toEqual(up ? [] : ['account.deleted:unibooks', 'account.deleted:unicou']);
   });
 
   it('requestMerge: account.merged is written with the request', async () => {

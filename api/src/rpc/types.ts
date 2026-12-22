@@ -36,6 +36,11 @@ export interface SessionCheck {
   tokenVersion: number;
   consentsOutdated: boolean;
   user?: AuthUser;
+  /**
+   * Only with status 'deleted', and only when it is certain: the person deleted the account ('account'), or it was folded into another
+   * one ('merged'; its data belongs to the surviving account). Absent = not known. A product may delete its data on 'account' alone.
+   */
+  deletion?: 'account' | 'merged';
 }
 
 export type ClientId = 'unibooks' | 'unicou';

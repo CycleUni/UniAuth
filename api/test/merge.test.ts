@@ -81,6 +81,10 @@ describe('merging accounts', () => {
     expect((await call('GET', '/me', undefined, p.goneCookie)).status).toBe(401);
     const row = await d1.prepare('SELECT deleted_at FROM users WHERE id = ?').bind(p.gone).first<{ deleted_at: number | null }>();
     expect(row?.deleted_at).not.toBeNull();
+    // A product must not take the retired account for a deleted one, also after the request row was cleaned up (30 days).
+    expect(await cou().checkSession({ userId: p.gone })).toMatchObject({ data: { status: 'deleted', deletion: 'merged' } });
+    await d1.prepare('DELETE FROM merge_requests WHERE from_user_id = ?').bind(p.gone).run();
+    expect(await cou().checkSession({ userId: p.gone })).toMatchObject({ data: { status: 'deleted', deletion: 'merged' } });
     expect(
       (
         await app.request(

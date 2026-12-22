@@ -138,7 +138,7 @@ function messageFor(
 export interface PublishOptions {
   /**
    * Who to tell instead of reading `user_products`: for an event sent after the caller deleted that table's rows
-   * (`account.deleted` removes them, so the caller reads the list first).
+   * (`account.deleted` removes them, and its batch hands back the list).
    */
   recipients?: readonly Product[];
   /** The outbox rows the caller's own batch wrote (`eventIntent`); without it `publishEvent` writes them first. */
@@ -155,8 +155,8 @@ export interface EventIntent {
 /**
  * The outbox rows for an event, to join the batch that changes the state (so the event exists exactly when the change does), then
  * `publishEvent(env, draft, { intent, recipients })` after it. Recipients: the explicit ones, the product of a staff role, every product
- * for a platform event, otherwise the products that know the person (`user_products`, read inside the same statement; pass `recipients`
- * when that table's rows go in the same batch, as `account.deleted` does).
+ * for a platform event, otherwise the products that know the person (`user_products`, read inside the same statement: a batch
+ * that also removes that table's rows puts these statements before that delete, as `deleteAccount` does).
  */
 export function eventIntent(
   env: Env,

@@ -12,6 +12,7 @@ import {
   passkeys,
   platformSettings,
   runBatch,
+  type Statement,
   userConsents,
   userIdentities,
   userProducts,
@@ -670,17 +671,18 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
   const id = user.id;
   const photoKeys = await studentIdKeysOf(env, id);
   const staffProducts = await productsWithRoles(env, id);
-  // Read before the batch removes the rows: they decide who hears `account.deleted`.
   const db = createDb(env.UNIAUTH_DB);
-  const used = (await db.select({ client_id: userProducts.clientId }).from(userProducts).where(eq(userProducts.userId, id)))
-    .map((r) => r.client_id)
-    .filter(isProduct);
-  // The events are written by this batch (the recipients are known before it removes the rows they come from), so a Worker that dies
-  // right after the commit still tells the products: the drain sends them.
-  const deleted = eventIntent(env, { type: 'account.deleted', userId: id }, { recipients: used });
+  // The events are written by this batch, so a Worker that dies right after the commit still tells the products: the drain sends them.
+  // Who hears `account.deleted` is read from `user_products` inside the batch, just before it removes those rows.
+  const deleted = eventIntent(env, { type: 'account.deleted', userId: id });
   const staffEvents = staffProducts.map((product) => ({ draft: { type: 'staff.changed', userId: id, product } as const }));
   const staffIntents = staffEvents.map((e) => eventIntent(env, e.draft));
-  await runBatch(db, [
+  // The rows it removes are exactly the products the outbox rows were written for: nobody adds one in between (the lock below).
+  const forgetProducts = db.delete(userProducts).where(eq(userProducts.userId, id)).returning({ client_id: userProducts.clientId });
+  const statements: Statement[] = [
+    // First: waits for a product sign-in that is adding its `user_products` row (its foreign key holds a KEY SHARE lock on the account)
+    // and holds off later ones until the commit. The UPDATE below would not: it takes a weaker lock.
+    db.select({ id: users.id }).from(users).where(eq(users.id, id)).for('update'),
     // Staff roles never outlive the account (docs/07-admin-roles.md).
     ...staffPurgeStatements(env, id),
     // School data goes with the account: the campus address and the student number are released (docs/06-school-verification.md §5).
@@ -718,10 +720,12 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
     db.delete(oneTimeTokens).where(eq(oneTimeTokens.userId, id)),
     db.delete(authSessions).where(eq(authSessions.userId, id)),
     db.delete(userConsents).where(eq(userConsents.userId, id)),
-    db.delete(userProducts).where(eq(userProducts.userId, id)),
     ...deleted.statements,
+    forgetProducts,
     ...staffIntents.flatMap((i) => i.statements),
-  ]);
+  ];
+  const results = await runBatch(db, statements);
+  const used = (results[statements.indexOf(forgetProducts)] as { client_id: string }[]).map((r) => r.client_id).filter(isProduct);
   await deleteStudentIdObjects(env, id, photoKeys);
   await audit(env, { actorId: id, actorKind: 'user', action: 'account.deleted' });
   await publishEvent(env, { type: 'account.deleted', userId: id }, { recipients: used, intent: deleted });
