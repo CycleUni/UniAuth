@@ -9,10 +9,7 @@ import { zhTW as zh } from "../i18n/zh-TW";
 
 <Layout titleKey="notFoundTitle" noindex>
   <Card tkey="notFoundTitle">
-    <p class="muted" data-t="notFoundText">{zh.notFoundText}</p>
-    <div class="links">
-      <a href="/account/login" data-t="signIn">{zh.signIn}</a>
-      <a href="/account" data-t="notFoundHome">{zh.notFoundHome}</a>
-    </div>
+    <p class="lead" data-t="notFoundText">{zh.notFoundText}</p>
+    <a class="button full" href="/account" data-t="notFoundHome">{zh.notFoundHome}</a>
   </Card>
 </Layout>

@@ -13,6 +13,8 @@ interface Props {
   wide?: boolean;
   noindex?: boolean;
 }
+// The footer's links are complete in the HTML when the build knows the address (scripts/shell.ts adapts them to the language).
+const about = typeof __PUBLIC_CONFIG__ !== "undefined" ? (__PUBLIC_CONFIG__?.about.cycleuni ?? "") : "";
 const { titleKey, wide = false, noindex = false } = Astro.props;
 ---
 
@@ -59,8 +61,8 @@ const { titleKey, wide = false, noindex = false } = Astro.props;
           <span class="tagline" data-t="footerTagline">{zh.footerTagline}</span>
         </div>
         <div class="foot-links">
-          <a id="foot-terms" href="/account" data-t="readTerms" target="_blank" rel="noopener noreferrer" hidden>{zh.readTerms}</a>
-          <a id="foot-privacy" href="/account" data-t="readPrivacy" target="_blank" rel="noopener noreferrer" hidden>{zh.readPrivacy}</a>
+          <a id="foot-terms" href={about ? `${about}terms` : "/account"} data-t="readTerms" target="_blank" rel="noopener noreferrer" hidden={!about}>{zh.readTerms}</a>
+          <a id="foot-privacy" href={about ? `${about}privacy` : "/account"} data-t="readPrivacy" target="_blank" rel="noopener noreferrer" hidden={!about}>{zh.readPrivacy}</a>
         </div>
       </div>
     </footer>

@@ -26,9 +26,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <button class="full" id="submit" data-t="register">{zh.register}</button>
     </form>
     <Msg />
-    <div class="links" id="links">
-      <a id="login" href="/account/login" data-t="signIn">{zh.signIn}</a>
-    </div>
+    <p class="card-foot" id="links"><span data-t="haveAccount">{zh.haveAccount}</span> <a id="login" href="/account/login" data-t="signIn">{zh.signIn}</a></p>
   </Card>
   <script>
     import "../../scripts/register";

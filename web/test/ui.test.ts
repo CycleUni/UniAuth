@@ -20,14 +20,14 @@ function fakeButton(text = "Send") {
 }
 
 describe("busy", () => {
-  it("disables the button, marks it busy and shows the working label until the work ends", async () => {
+  it("disables the button and marks it busy until the work ends; the label (and so the width) stays", async () => {
     const b = fakeButton("Sign in");
     let release!: () => void;
     const work = new Promise<void>((r) => (release = r));
     const run = busy(b, "Working…", () => work);
     expect(b.disabled).toBe(true);
     expect(b.attrs.get("aria-busy")).toBe("true");
-    expect(b.textContent).toBe("Working…");
+    expect(b.textContent).toBe("Sign in");
     release();
     await run;
     expect(b.disabled).toBe(false);
@@ -124,8 +124,8 @@ describe("time format", () => {
   it("says how long ago for the last 7 days, and the date before that or in the future", () => {
     expect(formatAgo("en", at - 3 * 3_600_000, at, "UTC")).toBe("3 hours ago");
     expect(formatAgo("zh-TW", at - 3 * 86_400_000, at, "UTC")).toBe("3 天前");
-    expect(formatAgo("en", at - 8 * 86_400_000, at, "UTC")).toBe("Dec 7, 2026, 7:04 AM");
-    expect(formatAgo("en", at + 3_600_000, at, "UTC")).toBe("Dec 15, 2026, 8:04 AM");
+    expect(formatAgo("en", at - 8 * 86_400_000, at, "UTC")).toBe("Dec 7, 2026");
+    expect(formatAgo("en", at + 3_600_000, at, "UTC")).toBe("Dec 15, 2026");
   });
 });
 

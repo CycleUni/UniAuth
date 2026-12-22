@@ -1,8 +1,8 @@
 import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
-import { formatAgo, joinClauses, joinList } from "../i18n/format";
+import { formatAgo, formatDay, joinClauses, joinList } from "../i18n/format";
 import { $, busy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
-import { ApiError, api, errorText, publicConfig, setSessionEndHandler } from "../lib/api";
+import { ApiError, api, publicConfig, setSessionEndHandler } from "../lib/api";
 import { showError } from "../lib/restriction";
 import { goto, setSignedInHint, signedInHint } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
@@ -11,6 +11,8 @@ import { productMark } from "../lib/products";
 import { drawAvatar } from "../lib/avatar";
 import { canRemoveMethod } from "../lib/methods";
 import { cleanUsername, composeName } from "../lib/names";
+import { endEdit, fadeIn, settle, startEdit, syncList, visible, type Item } from "../lib/lists";
+import { readShape, writeShape } from "../lib/shape";
 import { validateForm } from "../lib/validate";
 import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
 
@@ -53,10 +55,30 @@ const METHOD_KEY = { email: "methodEmail", google: "methodGoogle", staff: "metho
 const REQUEST_KEY = { pending: "statusPending", approved: "statusApproved", rejected: "statusRejected", cancelled: "statusCancelled" } as const;
 
 const msg = $("#msg");
+const shell = $("#shell");
+/** What the server last said; undefined until the first answer. */
+let data: Overview | undefined;
 let me: Me;
-let schoolView: SchoolView | undefined;
-/** Recent times read "3 hours ago"; older ones and missing ones go through fmtTime. */
+/** Recent times read "3 hours ago", older ones are a date; a missing one goes through fmtTime. */
 const ago = (ms?: number | null): string => (ms ? formatAgo(lang, ms) : fmtTime(ms));
+const day = (ms?: number | null): string => (ms ? formatDay(lang, ms) : fmtTime(ms));
+
+/**
+ * A result, in the line beside what was pressed (or in the page's own `msg`). One that needs nothing more from the person leaves by
+ * itself; an error stays until the next try, and so does one that says what to do next (`stay`).
+ */
+const leaving = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+function put(line: HTMLElement, text: string, kind: "info" | "ok" | "loading" = "info", stay = kind === "loading"): void {
+  clearTimeout(leaving.get(line));
+  show(line, text, kind);
+  if (text && !stay) leaving.set(line, setTimeout(() => settle(shell, () => put(line, "")), 6000));
+}
+function putError(line: HTMLElement, e: unknown): void {
+  clearTimeout(leaving.get(line));
+  showError(line, e);
+}
+/** The line of the group an element stands in; the page's own when a redraw has taken the element away meanwhile. */
+const lineOf = (el: Element): HTMLElement => el.closest("[data-acts]")?.querySelector<HTMLElement>("[data-state]") ?? msg;
 
 /** `detail`: the quiet lines under the title; an empty one is left out. */
 function row(title: string, detail: string | string[], ...buttons: HTMLElement[]): HTMLElement {
@@ -79,7 +101,7 @@ function emptyNote(text: string): HTMLElement {
   return p;
 }
 /** A row button. `aria` names the act and its object for screen readers ("Remove passkey iPhone"), where the visible label is short. */
-function button(label: string, onClick: (b: HTMLButtonElement) => unknown, cls = "secondary", aria?: string): HTMLButtonElement {
+function button(label: string, onClick: (b: HTMLButtonElement) => unknown, cls = "secondary small", aria?: string): HTMLButtonElement {
   const b = document.createElement("button");
   b.className = cls;
   b.type = "button";
@@ -88,6 +110,8 @@ function button(label: string, onClick: (b: HTMLButtonElement) => unknown, cls =
   b.addEventListener("click", () => onClick(b));
   return b;
 }
+/** Show the items of a list, or one plain line when there are none. */
+const drawList = (list: string, items: Item[], none: string): void => syncList($(list), items.length || !none ? items : [{ key: "none", state: none, draw: () => emptyNote(none) }]);
 /** Ask first, in the page's own dialog, for an act that cannot be taken back with one press. */
 const sure = (title: string, text: string, ok: string): Promise<boolean> => confirmDialog({ title, text, ok, cancel: t("cancel") });
 
@@ -119,45 +143,83 @@ async function withReauth(fn: () => Promise<unknown>): Promise<boolean> {
     return true;
   }
 }
-function toSignIn(): void {
+/** Leave for the sign-in page; what this browser remembered about the signed-in person goes. */
+function leave(path = "/account/login"): void {
   setSignedInHint(false);
-  goto(`/account/login?return=${encodeURIComponent("/account")}`);
+  writeShape(null);
+  goto(path);
 }
+/** After `leave` the page only waits to be replaced: nothing that would follow the action may run. */
+const gone = (): Promise<never> => new Promise(() => undefined);
+const toSignIn = () => leave(`/account/login?return=${encodeURIComponent("/account")}`);
 // The page outlived its session: sign in again and come back here, instead of an error no retry can fix (api() does not settle then).
 setSessionEndHandler(toSignIn);
 /**
- * Run an account change: the pressed button is busy meanwhile (no second submit), then the result shows and the page reloads its data.
- * True when the change was made.
+ * A busy button is disabled and so loses the focus, and the row it stood in may be gone. Give the focus back: to the button, else to its
+ * row as it is now, the row that took its place, or the heading of the section. Only when the focus is nowhere, never away from a field.
  */
-const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"), trigger?: HTMLButtonElement | null): Promise<boolean> => {
+function keepFocus(trigger: HTMLElement): () => void {
+  const row = trigger.closest<HTMLElement>("[data-key]");
+  const list = row?.parentElement;
+  const index = row && list ? [...list.children].indexOf(row) : -1;
+  const fold = trigger.closest("details");
+  const heading = trigger.closest(".block")?.querySelector("h2");
+  return () => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const rows = [...(list?.children ?? [])] as HTMLElement[];
+    const near = rows.find((r) => r.dataset.key === row?.dataset.key) ?? rows[index] ?? rows[index - 1];
+    const target = [trigger, fold?.querySelector("summary"), near?.querySelector("button"), heading].find((el) => el?.isConnected && visible(el));
+    if (target === heading) heading?.setAttribute("tabindex", "-1");
+    target?.focus({ preventScroll: true });
+  };
+}
+/**
+ * Run an account change started from `from`: a button is busy meanwhile (no second submit), anything else has "Working…" in its line.
+ * Then the data is loaded again and the result shows in the line of the group. True when the change was made.
+ */
+async function act(from: HTMLElement, fn: () => Promise<unknown>, ok: () => string = () => t("done"), stay = false): Promise<boolean> {
+  const line = lineOf(from);
+  const say = (text: string, kind?: "loading") => settle(shell, () => put(line, text, kind));
   const run = async () => {
     try {
-      show(msg, "");
-      if (!(await withReauth(fn))) return false;
-      show(msg, ok(), "ok");
-      await load();
-      return true;
+      if (!(await withReauth(fn))) return say(""), false;
     } catch (e) {
-      if (isCancelled(e)) show(msg, t("passkeyCancelled"));
-      else showError(msg, e);
+      if (isCancelled(e)) say(t("passkeyCancelled"));
+      else {
+        settle(shell, () => putError(line, e));
+        line.scrollIntoView({ block: "nearest" }); // under a long list it may be out of sight, and nothing else tells of the failure
+      }
       return false;
     }
+    await load(() => put(line, ok(), "ok", stay));
+    return true;
   };
-  return (await (trigger ? busy(trigger, t("working"), run) : run())) ?? false;
-};
-const submitter = (ev: Event): HTMLButtonElement | null => ((ev as SubmitEvent).submitter as HTMLButtonElement | null) ?? null;
+  if (!(from instanceof HTMLButtonElement)) {
+    say(t("working"), "loading");
+    return run();
+  }
+  if (from.disabled) return false;
+  say("");
+  const refocus = keepFocus(from);
+  const made = (await busy(from, t("working"), run)) ?? false;
+  refocus();
+  return made;
+}
+/** The pressed button of a form, or its first one (Enter in a field). */
+const submitter = (ev: Event): HTMLButtonElement => ((ev as SubmitEvent).submitter as HTMLButtonElement | null) ?? $("button", ev.target as HTMLElement);
 
-async function signOutHere(): Promise<void> {
+async function signOutHere(from: HTMLElement): Promise<void> {
   try {
     await api("POST", "/auth/logout");
   } catch (e) {
     // Stay and say so: leaving for the sign-in page with the session still valid only bounces straight back here
     // (the sign-in page sends a signed-in visitor on to the account page), which reads as sign-out doing nothing.
-    showError(msg, e);
+    settle(shell, () => putError(lineOf(from), e));
+    lineOf(from).scrollIntoView({ block: "nearest" });
     return;
   }
-  setSignedInHint(false);
-  goto("/account/login");
+  leave();
+  await gone();
 }
 
 function line(label: string, ...parts: (string | Node)[]): HTMLElement {
@@ -179,50 +241,57 @@ function stateBadge(text: string, kind?: "ok" | "bad"): HTMLElement {
 }
 
 /** Read-only school section: per region the declared school, the verification (method, dates, state) and the newest student-ID request. */
-function renderSchools(view: SchoolView | undefined): void {
-  const list = $("#school-list");
-  list.replaceChildren();
-  if (!view) return void list.append(emptyNote(t("schoolLoadFailed")));
+function drawSchools(view: SchoolView | null): void {
+  if (!view) return drawList("#school-list", [], t("schoolLoadFailed"));
   const regions = [...new Set([...view.declared, ...view.verifications, ...view.studentIdRequests].map((x) => x.regionCode))].sort();
-  if (!regions.length) return void list.append(emptyNote(t("schoolEmpty")));
-  const nameOf = (id: string) => schoolName(view.schools[id], lang, t("schoolUnknown"));
-  for (const region of regions) {
-    const declared = view.declared.find((d) => d.regionCode === region);
-    const ver = view.verifications.find((v) => v.regionCode === region);
-    const req = view.studentIdRequests.find((r) => r.regionCode === region);
-    const card = document.createElement("div");
-    card.className = "school-card";
-    const head = document.createElement("div");
-    head.className = "school-head";
-    const title = document.createElement("strong");
-    title.textContent = nameOf((declared ?? ver ?? req!).schoolId);
-    head.append(title, stateBadge(region));
-    card.append(head);
-    if (declared) card.append(line(t("schoolDeclared"), nameOf(declared.schoolId)));
-    if (ver) {
-      const expired = ver.active && !ver.live;
-      const state = !ver.active ? t("stateRevoked") : expired ? t("stateExpired") : t("stateActive");
-      const detail = [t("schoolVerifiedVia", { method: t(METHOD_KEY[ver.method]), time: fmtTime(ver.verifiedAt) }), ver.expiresAt ? t("schoolExpiresAt", { time: fmtTime(ver.expiresAt) }) : t("schoolNoExpiry")];
-      const campus = maskEmail(ver.eduEmail);
-      if (campus) detail.push(t("schoolCampusEmail", { email: campus }));
-      card.append(line(t("schoolVerification"), stateBadge(state, ver.live ? "ok" : "bad"), " ", joinClauses(lang, detail)));
-    } else card.append(line(t("schoolVerification"), t("schoolNotVerified")));
-    if (req) {
-      const text = [t("schoolIdRequestAt", { status: t(REQUEST_KEY[req.status]), time: fmtTime(req.createdAt) })];
-      if (req.status === "rejected" && req.rejectReason) text.push(t("schoolIdRejected", { reason: req.rejectReason }));
-      card.append(line(t("schoolIdRequest"), stateBadge(t(REQUEST_KEY[req.status]), req.status === "approved" ? "ok" : req.status === "rejected" ? "bad" : undefined), " ", joinClauses(lang, text)));
-    }
-    list.append(card);
-  }
+  drawList(
+    "#school-list",
+    regions.map((region) => {
+      const declared = view.declared.find((d) => d.regionCode === region);
+      const ver = view.verifications.find((v) => v.regionCode === region);
+      const req = view.studentIdRequests.find((r) => r.regionCode === region);
+      return { key: region, state: [declared, ver, req, view.schools, lang], draw: () => schoolCard(view, region, declared, ver, req) };
+    }),
+    t("schoolEmpty"),
+  );
 }
-
-// The overview lists every way into the account in one line: linked providers, password, passkeys.
-let methodNames: string[] = [];
-let passkeyTotal = 0;
-function renderMethodsOverview(): void {
-  const parts = [...methodNames];
-  if (passkeyTotal > 0) parts.push(t("passkeyCount", { count: passkeyTotal }));
-  $("#ov-methods").textContent = joinList(lang, parts) || t("noneYet");
+function schoolCard(
+  view: SchoolView,
+  region: string,
+  declared: SchoolView["declared"][number] | undefined,
+  ver: SchoolView["verifications"][number] | undefined,
+  req: SchoolView["studentIdRequests"][number] | undefined,
+): HTMLElement {
+  const nameOf = (id: string) => schoolName(view.schools[id], lang, t("schoolUnknown"));
+  const main = (declared ?? ver ?? req!).schoolId;
+  /** The title names the school; a line names it again only when it is about another one. */
+  const other = (id: string) => (id === main ? "" : nameOf(id));
+  const card = document.createElement("div");
+  card.className = "school-card";
+  const head = document.createElement("div");
+  head.className = "school-head";
+  const title = document.createElement("strong");
+  title.textContent = nameOf(main);
+  const where = document.createElement("span");
+  where.className = "muted";
+  where.textContent = region;
+  head.append(title, where);
+  card.append(head);
+  if (declared && [ver, req].some((x) => x && x.schoolId !== main)) card.append(line(t("schoolDeclared"), nameOf(main)));
+  if (ver) {
+    const expired = ver.active && !ver.live;
+    const state = !ver.active ? t("stateRevoked") : expired ? t("stateExpired") : t("stateActive");
+    const detail = [other(ver.schoolId), t("schoolVerifiedVia", { method: t(METHOD_KEY[ver.method]), time: day(ver.verifiedAt) }), ver.expiresAt ? t("schoolExpiresAt", { time: day(ver.expiresAt) }) : t("schoolNoExpiry")];
+    const campus = maskEmail(ver.eduEmail);
+    if (campus) detail.push(t("schoolCampusEmail", { email: campus }));
+    card.append(line(t("schoolVerification"), stateBadge(state, ver.live ? "ok" : "bad"), joinClauses(lang, detail)));
+  } else card.append(line(t("schoolVerification"), t("schoolNotVerified")));
+  if (req) {
+    const text = [other(req.schoolId), t("schoolIdRequestAt", { status: t(REQUEST_KEY[req.status]), time: day(req.createdAt) })];
+    if (req.status === "rejected" && req.rejectReason) text.push(t("schoolIdRejected", { reason: req.rejectReason }));
+    card.append(line(t("schoolIdRequest"), stateBadge(t(REQUEST_KEY[req.status]), req.status === "approved" ? "ok" : req.status === "rejected" ? "bad" : undefined), joinClauses(lang, text)));
+  }
+  return card;
 }
 
 type Overview = {
@@ -261,11 +330,14 @@ function passkeyIcon(k: Passkey): Element {
   return picture;
 }
 
-/** The passkey whose Rename button takes the focus when the list is drawn again: the one just renamed. */
-let renamed: string | undefined;
+const passkeyLines = (k: Passkey, removable: boolean): string[] => [
+  k.provider && k.provider !== k.name ? k.provider : "",
+  k.lastUsedAt ? t("passkeyMeta", { created: day(k.createdAt), used: ago(k.lastUsedAt) }) : t("passkeyMetaUnused", { created: day(k.createdAt) }),
+  removable ? "" : t("onlyMethod"),
+];
 let editors = 0;
 function passkeyRow(k: Passkey, removable: boolean): HTMLElement {
-  const rename = button(t("rename"), () => r.replaceWith(renameForm(k, r, rename)), "secondary", t("renamePasskey", { name: k.name }));
+  const rename = button(t("rename"), () => startEdit(r, renameForm(k)), "secondary small", t("renamePasskey", { name: k.name }));
   const actions = document.createElement("div");
   actions.className = "actions";
   actions.append(rename);
@@ -275,31 +347,19 @@ function passkeyRow(k: Passkey, removable: boolean): HTMLElement {
         t("remove"),
         async (b) => {
           if (await sure(t("removePasskeyTitle", { name: k.name }), t("removePasskeyText"), t("remove")))
-            await act(() => api("DELETE", `/me/passkeys/${encodeURIComponent(k.id)}`), undefined, b);
+            await act(b, () => api("DELETE", `/me/passkeys/${encodeURIComponent(k.id)}`));
         },
-        "secondary",
+        "secondary small",
         t("removePasskey", { name: k.name }),
       ),
     );
-  const r = row(
-    k.name,
-    [
-      k.provider && k.provider !== k.name ? k.provider : "",
-      k.lastUsedAt ? t("passkeyMeta", { created: ago(k.createdAt), used: ago(k.lastUsedAt) }) : t("passkeyMetaUnused", { created: ago(k.createdAt) }),
-      removable ? "" : t("onlyMethod"),
-    ],
-    actions,
-  );
+  const r = row(k.name, passkeyLines(k, removable), actions);
   r.classList.add("passkey");
   r.prepend(passkeyIcon(k));
-  if (renamed === k.id) {
-    renamed = undefined;
-    queueMicrotask(() => rename.focus()); // once the row is in the page
-  }
   return r;
 }
 /** The row's place while its name is edited. Enter saves, Escape cancels; a name that could not be saved stays in the field. */
-function renameForm(k: Passkey, shownRow: HTMLElement, opener: HTMLButtonElement): HTMLFormElement {
+function renameForm(k: Passkey): HTMLFormElement {
   const id = `passkey-name-${++editors}`;
   const form = document.createElement("form");
   form.className = "row rename";
@@ -308,7 +368,7 @@ function renameForm(k: Passkey, shownRow: HTMLElement, opener: HTMLButtonElement
   field.className = "field";
   const label = document.createElement("label");
   label.htmlFor = id;
-  label.textContent = t("passkeyName");
+  label.textContent = t((label.dataset.t = "passkeyName")); // data-t: a language change reaches an open form too
   const input = document.createElement("input");
   input.id = id;
   input.type = "text";
@@ -324,15 +384,17 @@ function renameForm(k: Passkey, shownRow: HTMLElement, opener: HTMLButtonElement
   error.hidden = true;
   field.append(label, input, error);
   const save = document.createElement("button");
-  save.textContent = t("save");
+  save.className = "small";
+  save.textContent = t((save.dataset.t = "save"));
   const cancel = () => {
     if (save.disabled) return; // already on its way
-    form.replaceWith(shownRow);
-    opener.focus();
+    endEdit(form).querySelector("button")?.focus(); // Rename, the first button of the row
   };
   const actions = document.createElement("div");
   actions.className = "actions";
-  actions.append(save, button(t("cancel"), cancel));
+  const back = button(t("cancel"), cancel);
+  back.dataset.t = "cancel";
+  actions.append(save, back);
   form.append(field, actions);
   form.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || ev.isComposing) return; // Escape also closes an input method's list
@@ -345,12 +407,13 @@ function renameForm(k: Passkey, shownRow: HTMLElement, opener: HTMLButtonElement
     const name = input.value.trim();
     if (name === k.name) return cancel();
     const saved = await act(
+      save,
       async () => {
         await api("PATCH", `/me/passkeys/${encodeURIComponent(k.id)}`, { name });
-        renamed = k.id;
+        k.name = name;
+        endEdit(form);
       },
       () => t("passkeyRenamed"),
-      save,
     );
     if (!saved) input.focus();
   });
@@ -367,39 +430,51 @@ function drawTwoStep(hasPasskey: boolean): void {
   input.setAttribute("aria-describedby", hasPasskey ? "required-text" : "required-text required-hint"); // a hidden hint would still be read out
 }
 
-/** The sign-in check is done: the page replaces the "working" line. */
-function reveal(): void {
-  $("#shell").classList.remove("shell-wait");
-  document.querySelector("#shell-loading")?.remove();
+/** A form field takes the server's value unless the person has changed it and not saved yet: saving one form keeps what is typed in another. */
+const kept = new Map<string, string>();
+function fill(id: string, value: string): void {
+  const input = $<HTMLInputElement | HTMLSelectElement>(id);
+  if (!kept.has(id) || input.value === kept.get(id)) input.value = value;
+  kept.set(id, value);
+}
+/** What is in these fields is saved now: the next `fill` may replace it (the server trims). */
+function saved(...ids: string[]): void {
+  for (const id of ids) kept.set(id, $<HTMLInputElement>(id).value);
 }
 
-let checked = false;
-async function load(): Promise<void> {
-  // One request for everything the page shows, and also the sign-in check. The first time, the local note decides what shows
-  // meanwhile: a browser known to be signed in shows the page with its quiet placeholder bars at once; otherwise the spinner
-  // waits for the answer.
-  let data: Overview;
-  try {
-    if (!checked) {
-      checked = true;
-      if (signedInHint()) reveal();
-    }
-    data = await api<Overview>("GET", "/me/overview");
-    me = data.me;
-    setSignedInHint(true);
-    reveal();
-  } catch (e) {
-    // Only "not signed in" leads to the sign-in page; any other failure is shown here (a redirect would loop for someone who is signed in).
-    if (!(e instanceof ApiError) || e.status !== 401) reveal();
-    if (e instanceof ApiError && e.status !== 401) return show(msg, `${errorText(e)} (${e.status})`, "error");
-    if (!(e instanceof ApiError)) return show(msg, String(e), "error");
-    return toSignIn();
+/** Google's own button to link an account. Nothing waits for Google's script; without it (off, blocked) the row goes. */
+let googleIn: string | undefined; // the language it was drawn in
+let googleOff = false;
+async function drawGoogle(): Promise<void> {
+  const wrap = $("#google-link-wrap");
+  const box = $("#google-link");
+  const wanted = !googleOff && !me.identities.some((i) => i.provider === "google");
+  wrap.classList.toggle("hidden", !wanted);
+  if (!wanted) {
+    googleIn = undefined;
+    return box.replaceChildren();
   }
-  $<HTMLInputElement>("#given").value = me.givenName ?? "";
-  $<HTMLInputElement>("#family").value = me.familyName ?? "";
-  $<HTMLSelectElement>("#locale").value = lang;
-  $<HTMLInputElement>("#username").value = me.username ?? "";
-  $("#email").textContent = me.email;
+  if (googleIn === lang) return;
+  googleIn = lang;
+  box.replaceChildren();
+  const link = (credential: string, nonce: string) =>
+    act(box, async () => {
+      googleIn = undefined; // this button's nonce is spent
+      await api("POST", "/me/identities/google", { credential, nonce });
+    });
+  if (await googleButton(box, link, "continue_with").catch(() => false)) return;
+  googleOff = true;
+  settle(shell, () => wrap.classList.add("hidden"));
+  remember();
+}
+
+/** Everything the server's answer decides, in the language of the page. Safe to call again: what did not change stays as it is. */
+function draw({ passkeys, sessions, school, products }: Overview): void {
+  fill("#given", me.givenName ?? "");
+  fill("#family", me.familyName ?? "");
+  fill("#locale", lang);
+  fill("#username", me.username ?? "");
+  $("#email").textContent = $("#email-now").textContent = me.email;
   const verified = $("#verified");
   verified.textContent = me.emailVerified ? t("emailVerified") : t("emailUnverified");
   verified.classList.toggle("ok", me.emailVerified);
@@ -408,101 +483,231 @@ async function load(): Promise<void> {
   $("#header-name").title = me.email;
   $("#account-menu").hidden = false;
   drawAvatar($("#avatar"), me.displayName, me.avatarUrl);
-  $("#current-wrap").classList.toggle("hidden", !me.hasPassword);
+
   // A way in can be removed while another remains; the only one says why it cannot.
-  const removable = canRemoveMethod({ identities: me.identities, hasPassword: me.hasPassword, passkeys: data.passkeys });
+  const removable = canRemoveMethod({ identities: me.identities, hasPassword: me.hasPassword, passkeys });
   const onlyNote = removable ? "" : t("onlyMethod");
+  $("#password-now").textContent = me.hasPassword ? onlyNote || t("isSet") : t("notSet");
+  const change = $("#password-act");
+  change.textContent = t((change.dataset.t = me.hasPassword ? "change" : "setPassword"));
+  $("#current-wrap").classList.toggle("hidden", !me.hasPassword);
+  $<HTMLInputElement>("#current").required = me.hasPassword;
   $("#drop-password-wrap").classList.toggle("hidden", !me.hasPassword || !removable);
-  schoolView = data.school ?? undefined;
 
-  const methods = $("#method-list");
-  methods.replaceChildren();
-  const names: string[] = [];
-  if (me.hasPassword) {
-    methods.append(row(t("password"), onlyNote));
-    names.push(t("password"));
-  }
-  for (const i of me.identities) {
-    // A school sign-in shows the school's name (never its internal id); the generic word when the name is not known here.
-    const known = i.provider === "sso" && i.schoolId ? schoolView?.schools[i.schoolId] : undefined;
-    const name = i.provider === "sso" ? (known ? schoolName(known, lang, t("ssoAccount")) : t("ssoAccount")) : (PROVIDERS[i.provider] ?? i.provider);
-    names.push(name);
-    const remove = button(
-      t("remove"),
-      async (b) => {
-        if (await sure(t("removeMethodTitle", { name }), t("removeMethodText", { name }), t("remove")))
-          await act(() => api("DELETE", `/me/identities/${i.provider}`), undefined, b);
+  const names = me.hasPassword ? [t("password")] : [];
+  drawList(
+    "#method-list",
+    me.identities.map((i) => {
+      // A school sign-in shows the school's name (never its internal id); the generic word when the name is not known here.
+      const known = i.provider === "sso" && i.schoolId ? school?.schools[i.schoolId] : undefined;
+      const name = i.provider === "sso" ? (known ? schoolName(known, lang, t("ssoAccount")) : t("ssoAccount")) : (PROVIDERS[i.provider] ?? i.provider);
+      names.push(name);
+      const remove = () =>
+        button(
+          t("remove"),
+          async (b) => {
+            if (await sure(t("removeMethodTitle", { name }), t("removeMethodText", { name }), t("remove"))) await act(b, () => api("DELETE", `/me/identities/${i.provider}`));
+          },
+          "secondary small",
+          t("removeMethod", { name }),
+        );
+      return { key: `${i.provider}:${i.schoolId ?? ""}:${i.email ?? ""}`, state: [name, removable, lang], draw: () => row(name, [i.email ?? "", onlyNote], ...(removable ? [remove()] : [])) };
+    }),
+    "", // the password row above stands for "none"
+  );
+  if (passkeys.length) names.push(t("passkeyCount", { count: passkeys.length }));
+  $("#ov-methods").textContent = joinList(lang, names) || t("noneYet");
+  drawList(
+    "#passkey-list",
+    passkeys.map((k) => ({ key: k.id, state: [k.name, passkeyLines(k, removable), k.iconLight, k.iconDark, lang], draw: () => passkeyRow(k, removable) })),
+    t("passkeyEmpty"),
+  );
+  drawTwoStep(passkeys.length > 0);
+
+  drawList(
+    "#device-list",
+    sessions.map((s) => {
+      const name = s.label || t("unknownDevice");
+      const detail = joinClauses(lang, [s.current ? t("thisDevice") : "", s.lastSeenAt ? t("lastActive", { time: ago(s.lastSeenAt) }) : ""]);
+      // Signing a session out is what removing it means, so the button says so. This device: a plain sign-out, no question.
+      const out = async (b: HTMLButtonElement) => {
+        if (s.current) await busy(b, t("working"), () => signOutHere(b));
+        else if (await sure(t("signOutDeviceTitle", { name }), t("signOutDeviceText"), t("signOut"))) await act(b, () => api("DELETE", `/me/sessions/${s.id}`));
+      };
+      return { key: s.id, state: [name, detail, lang], draw: () => row(name, detail, button(t("signOut"), out, "secondary small", t("signOutDevice", { name: s.current ? t("thisDevice") : name }))) };
+    }),
+    "",
+  );
+  drawSchools(school);
+  drawList(
+    "#product-list",
+    products.map((p) => ({
+      key: p.name,
+      state: p.name,
+      draw: () => {
+        const r = row(p.name, "");
+        const mark = productMark(p.name);
+        if (mark) r.firstElementChild?.prepend(mark);
+        return r;
       },
-      "secondary",
-      t("removeMethod", { name }),
-    );
-    methods.append(row(name, [i.email ?? "", onlyNote], ...(removable ? [remove] : [])));
-  }
-  methodNames = names;
-  const list = $("#passkey-list");
-  list.replaceChildren();
-  passkeyTotal = data.passkeys.length;
-  renderMethodsOverview();
-  if (!data.passkeys.length) list.append(emptyNote(t("passkeyEmpty")));
-  for (const k of data.passkeys) list.append(passkeyRow(k, removable));
-  drawTwoStep(data.passkeys.length > 0);
-  $("#add-passkey").classList.toggle("hidden", !passkeysSupported());
-
-  const devices = $("#device-list");
-  devices.replaceChildren();
-  const sessions = data.sessions;
-  for (const s of sessions) {
-    const name = s.label || t("unknownDevice");
-    const active = s.lastSeenAt ? t("lastActive", { time: ago(s.lastSeenAt) }) : "";
-    devices.append(
-      row(
-        name,
-        joinClauses(lang, [s.current ? t("thisDevice") : "", active]),
-        // Signing a session out is what removing it means, so the button says so. This device: a plain sign-out, no question.
-        s.current
-          ? button(t("signOut"), (b) => busy(b, t("working"), signOutHere), "secondary", t("signOutDevice", { name: t("thisDevice") }))
-          : button(
-              t("signOut"),
-              async (b) => {
-                if (await sure(t("signOutDeviceTitle", { name }), t("signOutDeviceText"), t("signOut")))
-                  await act(() => api("DELETE", `/me/sessions/${s.id}`), undefined, b);
-              },
-              "secondary",
-              t("signOutDevice", { name }),
-            ),
-      ),
-    );
-  }
-
-  renderSchools(schoolView);
-
-  const products = data.products;
-  const used = $("#product-list");
-  used.replaceChildren();
-  if (!products.length) used.append(emptyNote(t("productsEmpty")));
-  for (const p of products) {
-    const r = row(p.name, "");
-    const mark = productMark(p.name);
-    if (mark) r.firstElementChild?.prepend(mark);
-    used.append(r);
-  }
+    })),
+    t("productsEmpty"),
+  );
   $("#ov-products").textContent = joinList(lang, products.map((p) => p.name)) || t("noneYet");
-
-  // Last: it waits for Google's script, and nothing else on the page should.
-  const link = $("#google-link");
-  link.replaceChildren();
-  const linkWrap = $("#google-link-wrap");
-  linkWrap.classList.add("hidden");
-  if (!me.identities.some((i) => i.provider === "google")) {
-    const shown = await googleButton(link, (credential, nonce) => act(() => api("POST", "/me/identities/google", { credential, nonce })), "continue_with").catch(() => false);
-    linkWrap.classList.toggle("hidden", !shown);
-  }
+  void drawGoogle();
 }
 
-$("#profile-form").addEventListener("submit", (ev) => {
+// ---------- Loading: placeholders in the shape of the page, then the data in their place ----------
+
+/** The lists, with the rows to expect in each when this browser has not shown the page before. */
+const LISTS: Record<string, number> = { "method-list": 1, "passkey-list": 1, "device-list": 2, "school-list": 1, "product-list": 1 };
+/** Values whose height depends on how they wrap. */
+const VALUES = ["who-name", "facts", "email-now", "password-now"];
+/** Parts that not every account has. */
+const PARTS = ["account-menu", "google-link-wrap", "required-hint"];
+const byId = (id: string) => $(`#${id}`);
+const isShown = (el: HTMLElement) => !el.hidden && !el.classList.contains("hidden");
+
+function placeholder(list: string, height?: number): HTMLElement {
+  const r = row("", "");
+  r.classList.add("placeholder");
+  r.setAttribute("aria-hidden", "true");
+  if (list === "passkey-list") {
+    const icon = document.createElement("span");
+    icon.className = "passkey-icon bar";
+    r.classList.add("passkey");
+    r.prepend(icon);
+  }
+  const text = r.querySelector("div")!;
+  const title = document.createElement("span");
+  title.className = "bar";
+  const small = document.createElement("small");
+  const detail = document.createElement("span");
+  detail.className = "bar";
+  small.append(detail);
+  text.append(title);
+  if (list !== "product-list") text.append(small);
+  if (height) r.style.height = `${height}px`;
+  return r;
+}
+function drawPlaceholders(): void {
+  const shape = readShape();
+  const sized = shape?.width === innerWidth; // another width wraps differently: only the number of rows holds then
+  for (const [id, usual] of Object.entries(LISTS)) {
+    const rows = shape?.rows[id] ?? Array<number>(usual).fill(0);
+    byId(id).replaceChildren(...rows.map((h) => placeholder(id, sized ? h : 0)));
+  }
+  for (const id of VALUES) byId(id).style.minHeight = sized ? `${shape.rows[id]?.[0] ?? 0}px` : "";
+  for (const id of PARTS)
+    if (shape?.parts.includes(id)) {
+      byId(id).hidden = false;
+      byId(id).classList.remove("hidden");
+    }
+}
+/** Keep the shape for the next visit. */
+function remember(): void {
+  const height = (el: Element) => Math.round(el.getBoundingClientRect().height * 100) / 100;
+  const rows: Record<string, number[]> = {};
+  for (const id of Object.keys(LISTS)) rows[id] = [...byId(id).children].map(height);
+  for (const id of VALUES) rows[id] = [height(byId(id))];
+  writeShape({ width: innerWidth, rows, parts: PARTS.filter((id) => isShown(byId(id))) });
+}
+
+const loadBox = $("#shell-loading");
+const loadMsg = $("#load-msg");
+const retry = $<HTMLButtonElement>("#load-retry");
+const blocks = [...document.querySelectorAll<HTMLElement>(".block")];
+
+/** The page, instead of the "Loading…" line over an empty one; the line goes on for screen readers. */
+function reveal(): void {
+  shell.hidden = false;
+  shell.classList.remove("shell-wait", "held");
+  loadBox.classList.add("sr-only");
+}
+/** The first answer: the placeholders give their place to the data. */
+function arrive(answer: Overview): void {
+  const placed = !shell.hidden && !shell.classList.contains("held");
+  for (const id of VALUES) byId(id).style.minHeight = "";
+  shell.classList.remove("filling");
+  shell.removeAttribute("aria-busy");
+  for (const b of blocks) b.inert = false;
+  reveal();
+  draw(answer);
+  fadeIn(placed ? shell.querySelectorAll("#who-name, #avatar, .facts dd, .list, .schools, summary small, .field input, .field select") : [shell]);
+  retry.hidden = true;
+  show(loadMsg, t("loaded"));
+  setTimeout(() => loadBox.remove(), 3000); // heard by then
+  if (!placed && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+}
+/** Nothing to show yet: the reason and a way to try again, instead of a page of empty forms. */
+function failed(e: unknown): void {
+  shell.hidden = true;
+  loadBox.classList.remove("sr-only");
+  showError(loadMsg, e);
+  retry.hidden = false;
+}
+/** The change was made but the newest data did not come: what stands on the page may be old. */
+function stale(): void {
+  clearTimeout(leaving.get(msg));
+  show(msg, t("refreshFailed"), "error");
+  const again = button(t("tryAgain"), async (b) => {
+    await busy(b, t("loading"), () => load());
+    focusPage();
+  });
+  msg.append(again);
+}
+/** For a button that is gone once it has worked. */
+const focusPage = (): void => {
+  if (!document.activeElement || document.activeElement === document.body) $("#main").focus({ preventScroll: true });
+};
+
+let asked = 0;
+/** One request for everything the page shows, which is also the sign-in check. `result` shows together with the new data. */
+async function load(result?: () => void): Promise<void> {
+  const mine = ++asked;
+  let answer: Overview;
+  try {
+    answer = await api<Overview>("GET", "/me/overview");
+  } catch (e) {
+    // Only "not signed in" leads to the sign-in page; any other failure is shown here (a redirect would loop for someone who is signed in).
+    if (e instanceof ApiError && e.status === 401) {
+      toSignIn();
+      return gone();
+    }
+    if (!data) return failed(e);
+    return settle(shell, () => {
+      result?.();
+      stale();
+    });
+  }
+  if (mine !== asked) return result?.(); // a later request has the newer answer
+  const first = !data;
+  data = answer;
+  me = answer.me;
+  setSignedInHint(true);
+  if (first) arrive(answer);
+  else
+    settle(shell, () => {
+      result?.();
+      if (msg.classList.contains("error")) put(msg, "");
+      draw(answer);
+    });
+  remember();
+}
+retry.addEventListener("click", async () => {
+  show(loadMsg, t("loading"), "loading");
+  retry.hidden = true;
+  await load();
+  if (data) focusPage();
+  else retry.focus();
+});
+
+const profileForm = $<HTMLFormElement>("#profile-form");
+profileForm.addEventListener("submit", (ev) => {
   ev.preventDefault();
+  if (!validateForm(profileForm)) return;
   const chosen = $<HTMLSelectElement>("#locale").value;
-  act(async () => {
+  void act(submitter(ev), async () => {
     const given = $<HTMLInputElement>("#given").value;
     const family = $<HTMLInputElement>("#family").value;
     await api("PATCH", "/me", {
@@ -513,17 +718,15 @@ $("#profile-form").addEventListener("submit", (ev) => {
       locale: chosen,
     });
     setLang(chosen); // the pages follow the saved choice at once
-  }, undefined, submitter(ev));
+    saved("#given", "#family", "#locale");
+  });
 });
 $("#username-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  act(() =>
-    api("PUT", "/me/username", {
-      username: cleanUsername($<HTMLInputElement>("#username").value) || null,
-    }),
-    undefined,
-    submitter(ev),
-  );
+  void act(submitter(ev), async () => {
+    await api("PUT", "/me/username", { username: cleanUsername($<HTMLInputElement>("#username").value) || null });
+    saved("#username");
+  });
 });
 // The "@" in front of the field is not part of the name: one that is typed, dropped or pasted goes away. A paste is cleaned before the
 // length limit applies, or "@" and 20 characters would lose the last one.
@@ -541,28 +744,50 @@ $<HTMLInputElement>("#username").addEventListener("paste", (ev) => {
   const room = input.maxLength - (input.value.length - (to - from));
   input.setRangeText(cleanUsername(text).slice(0, room), from, to, "end");
 });
-$("#email-form").addEventListener("submit", (ev) => {
+/** A form behind a row has done its work: empty it and close the row. */
+function fold(form: HTMLFormElement): void {
+  form.reset();
+  form.closest("details")!.open = false;
+}
+const emailForm = $<HTMLFormElement>("#email-form");
+emailForm.addEventListener("submit", (ev) => {
   ev.preventDefault();
+  if (!validateForm(emailForm)) return;
   const email = $<HTMLInputElement>("#new-email").value.trim();
-  act(() => api("POST", "/me/email", { email }), () => t("emailChangeSent", { email }), submitter(ev));
-});
-$("#password-form").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  act(() =>
-    api("PUT", "/me/password", {
-      password: $<HTMLInputElement>("#newpw").value,
-      ...(me.hasPassword ? { current_password: $<HTMLInputElement>("#current").value } : {}),
-    }),
-    undefined,
+  void act(
     submitter(ev),
+    async () => {
+      await api("POST", "/me/email", { email });
+      fold(emailForm);
+    },
+    () => t("emailChangeSent", { email }),
+    true,
   );
 });
-$("#drop-password").addEventListener("click", async (ev) => {
-  if (!(await sure(t("removePasswordTitle"), t("removePasswordText"), t("removePassword")))) return;
-  await act(() => api("DELETE", "/me/password", { current_password: $<HTMLInputElement>("#current").value }), undefined, ev.currentTarget as HTMLButtonElement);
+const passwordForm = $<HTMLFormElement>("#password-form");
+passwordForm.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (!validateForm(passwordForm)) return;
+  void act(submitter(ev), async () => {
+    await api("PUT", "/me/password", {
+      password: $<HTMLInputElement>("#newpw").value,
+      ...(me.hasPassword ? { current_password: $<HTMLInputElement>("#current").value } : {}),
+    });
+    fold(passwordForm);
+  });
 });
+$("#drop-password").addEventListener("click", async (ev) => {
+  const pressed = ev.currentTarget as HTMLButtonElement; // null once the handler has waited
+  if (!validateForm($("#current-wrap"))) return;
+  if (!(await sure(t("removePasswordTitle"), t("removePasswordText"), t("removePassword")))) return;
+  await act(pressed, async () => {
+    await api("DELETE", "/me/password", { current_password: $<HTMLInputElement>("#current").value });
+    fold(passwordForm);
+  });
+});
+$("#add-passkey").classList.toggle("hidden", !passkeysSupported());
 $("#add-passkey").addEventListener("click", (ev) =>
-  act(async () => {
+  act(ev.currentTarget as HTMLButtonElement, async () => {
     const { challengeId, options } = await api("POST", "/me/passkeys/register/options", {});
     const response = await createCredential(options);
     await api("POST", "/me/passkeys/register/verify", {
@@ -570,7 +795,7 @@ $("#add-passkey").addEventListener("click", (ev) =>
       response,
       name: undefined,
     });
-  }, undefined, ev.currentTarget as HTMLButtonElement),
+  }),
 );
 // The switch goes back at once and moves only when the server has agreed, so a cancelled question, a cancelled re-authentication, a
 // failure or leaving for the sign-in page all end with the true state showing.
@@ -585,6 +810,7 @@ $("#required").addEventListener("change", async (ev) => {
   try {
     if (!required && !(await sure(t("twoStepOffTitle"), t("twoStepOffText"), t("twoStepOffOk")))) return;
     await act(
+      input,
       async () => {
         await api("PUT", "/me/passkey-required", { required });
         me.passkeyRequired = input.checked = required;
@@ -597,19 +823,20 @@ $("#required").addEventListener("change", async (ev) => {
   }
 });
 $("#logout-all").addEventListener("click", async (ev) => {
+  const pressed = ev.currentTarget as HTMLButtonElement;
   if (!(await sure(t("signOutAllTitle"), t("signOutAllText"), t("signOutAll")))) return;
-  await act(
-    async () => {
-      await api("POST", "/auth/logout-all");
-      setSignedInHint(false);
-      goto("/account/login");
-    },
-    undefined,
-    ev.currentTarget as HTMLButtonElement,
-  );
+  await act(pressed, async () => {
+    await api("POST", "/auth/logout-all");
+    leave();
+    await gone();
+  });
 });
-$("#sign-out").addEventListener("click", (ev) => busy(ev.currentTarget as HTMLButtonElement, t("working"), signOutHere));
+$("#sign-out").addEventListener("click", (ev) => {
+  const pressed = ev.currentTarget as HTMLButtonElement;
+  void busy(pressed, t("working"), () => signOutHere(pressed));
+});
 $("#delete").addEventListener("click", async (ev) => {
+  const pressed = ev.currentTarget as HTMLButtonElement;
   const ok = await confirmDialog({
     title: t("deleteTitle"),
     text: `${t("deleteNote")} ${t("deleteConfirm")}`,
@@ -618,15 +845,11 @@ $("#delete").addEventListener("click", async (ev) => {
     phrase: { label: t("deleteTypeLabel"), accepted: [me.email, t("deleteWord")] },
   });
   if (!ok) return;
-  await act(
-    async () => {
-      await api("DELETE", "/me");
-      setSignedInHint(false);
-      goto("/account/login");
-    },
-    undefined,
-    ev.currentTarget as HTMLButtonElement,
-  );
+  await act(pressed, async () => {
+    await api("DELETE", "/me");
+    leave();
+    await gone();
+  });
 });
 
 // The School note names the products inside its sentence; each name links to the product's own site once the server's
@@ -663,9 +886,6 @@ publicConfig()
   })
   .catch(() => undefined);
 
-onLangChange(() => load());
-await load();
-
 // The page navigation marks the section being read (aria-current), as a table of contents does.
 const links = [...document.querySelectorAll<HTMLAnchorElement>(".side a")];
 const sections = links.map((a) => document.querySelector(a.hash)).filter((el): el is Element => !!el);
@@ -679,3 +899,18 @@ const spy = new IntersectionObserver(
   { rootMargin: "-10% 0px -70% 0px" },
 );
 for (const s of sections) spy.observe(s);
+
+onLangChange(() => {
+  if (!data) return;
+  for (const line of document.querySelectorAll<HTMLElement>("[data-state], #msg")) put(line, ""); // written in the other language
+  draw(data);
+  remember();
+});
+
+// A browser known to be signed in shows the page with its placeholders at once; otherwise the "Loading…" line waits for the answer.
+loadBox.classList.add("live");
+drawPlaceholders();
+for (const b of blocks) b.inert = true;
+if (signedInHint()) reveal();
+else shell.classList.add("held"); // it takes its room already, so the footer does not jump
+await load();

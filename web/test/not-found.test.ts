@@ -11,7 +11,7 @@ describe.skipIf(!html)("dist/404.html (served with status 404 for unknown /accou
     expect(html).not.toMatch(/<style\b|\sstyle\s*=|\son[a-z]+\s*=/i);
   });
   it("uses only absolute URLs (it is served at any depth)", () => {
-    for (const m of html.matchAll(/\s(?:href|src|srcset)="([^"]+)"/g)) expect(m[1]).toMatch(/^(\/|#)/);
+    for (const m of html.matchAll(/\s(?:href|src|srcset)="([^"]+)"/g)) expect(m[1]).toMatch(/^(https:\/\/|\/|#)/);
     expect(html).toContain('href="/account"');
   });
 });

@@ -38,9 +38,9 @@ export interface SignInResult {
  * Sign in flow result from /auth/*: either a session (done) or a passkey challenge to answer. The challenge is not answered here:
  * the page first shows its second step and the person starts the browser's passkey prompt themselves (`answerSecondFactor`).
  */
-export function finishSignIn(result: SignInResult | null, onDone: () => void, secondStep: (sf: SecondFactor) => void): void {
+export function finishSignIn(result: SignInResult | null, onDone: () => void | Promise<void>, secondStep: (sf: SecondFactor) => void): void | Promise<void> {
   if (result?.secondFactor) return secondStep(result.secondFactor);
-  onDone();
+  return onDone();
 }
 
 /** Answer the passkey challenge of a second step. A cancelled browser prompt rejects with a DOMException (see isCancelled). */
