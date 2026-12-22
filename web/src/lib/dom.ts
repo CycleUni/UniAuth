@@ -23,6 +23,9 @@ export function loadScript(src: string): Promise<void> {
   });
 }
 
+/** Mark a message as the previous attempt's while the next one runs: it stays (nothing under it jumps), dimmed, until `show` replaces it. */
+export const stale = (el: HTMLElement): void => el.classList.add("stale");
+
 /** What `busy` and `cooldown` touch on a button (a real HTMLButtonElement in the pages). */
 interface ButtonLike {
   disabled: boolean;
@@ -31,34 +34,68 @@ interface ButtonLike {
   removeAttribute(name: string): void;
 }
 
+/** Work shorter than this shows and says nothing: a flash reads worse than a short wait. The same delay as --busy-delay in tokens.css. */
+export const BUSY_DELAY = 250;
+
+/** One polite live region for the page: a disabled button's own state is not read out. */
+let live: HTMLElement | undefined;
+function announce(text: string): void {
+  if (typeof document === "undefined") return;
+  if (!live) {
+    live = document.createElement("div");
+    live.className = "sr-only";
+    live.setAttribute("role", "status");
+    document.body.append(live);
+  }
+  live.textContent = text;
+}
+
 /**
- * Run `work` with the button disabled, marked aria-busy and labelled `label` ("Working…"), then give the button back, whether the work
- * succeeded or not. A press while it runs does nothing, so a slow network never sends a form twice.
+ * Run `work` with the button disabled and marked aria-busy, then give the button back, whether the work succeeded or not. A press while
+ * it runs does nothing, so a slow network never sends a form twice. The button keeps its label and so its size: the stylesheet lays a
+ * spinner over it after a short delay, and `label` ("Working…") is what a screen reader hears then. Work that ends by leaving the page
+ * returns `leaving()`, so the button does not come back to life while the browser is still on its way.
  */
 export async function busy<T>(button: ButtonLike, label: string, work: () => Promise<T>): Promise<T | undefined> {
   if (button.disabled) return undefined;
-  const text = button.textContent;
+  const focused = typeof document !== "undefined" && document.activeElement === (button as unknown);
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
-  button.textContent = label;
+  announce(""); // the region must exist before its text for the text to be read
+  const timer = setTimeout(() => announce(label), BUSY_DELAY);
   try {
     return await work();
   } finally {
+    clearTimeout(timer);
+    announce("");
     button.disabled = false;
     button.removeAttribute("aria-busy");
-    button.textContent = text;
+    // Disabling a button drops its keyboard focus; give it back unless the work moved it elsewhere.
+    if (focused && document.activeElement === document.body) (button as unknown as HTMLElement).focus();
+  }
+}
+
+/** For work that ends in a navigation: never settles, so whatever is busy stays busy until the page is gone (see `releaseBusy`). */
+export const leaving = (): Promise<never> => new Promise<never>(() => undefined);
+
+/** The page is back from the back/forward cache with buttons frozen mid-work: make them operable again. */
+export function releaseBusy(): void {
+  announce("");
+  for (const b of document.querySelectorAll<HTMLButtonElement>("button[aria-busy='true']")) {
+    b.disabled = false;
+    b.removeAttribute("aria-busy");
   }
 }
 
 /** Keep the button disabled for `seconds`, labelled `waiting(left)`, then enable it labelled `ready`. Returns a function that ends it now. */
-export function cooldown(button: ButtonLike, seconds: number, waiting: (left: number) => string, ready: string): () => void {
+export function cooldown(button: ButtonLike, seconds: number, waiting: (left: number) => string, ready: string | (() => string)): () => void {
   let left = seconds;
   button.disabled = true;
   button.textContent = waiting(left);
   const stop = () => {
     clearInterval(timer);
     button.disabled = false;
-    button.textContent = ready;
+    button.textContent = typeof ready === "string" ? ready : ready();
   };
   const timer = setInterval(() => {
     left -= 1;
