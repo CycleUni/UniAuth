@@ -337,7 +337,7 @@ dialog#reader[open] {
 main.wide {
   padding-top: var(--space-6);
 }
-/* Who you are: a name and four facts in a line, ruled above and below. No band, no card. */
+/* Who you are: a name and three facts in a line, ruled below. No band, no card. */
 .overview {
   padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--line);
@@ -377,6 +377,7 @@ main.wide {
   margin: 0;
 }
 .overview .facts {
+  align-content: start;
   margin-top: var(--space-5);
   gap: var(--space-4) var(--space-6);
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -396,7 +397,7 @@ main.wide {
 }
 @media (min-width: 720px) {
   .overview .facts {
-    grid-template-columns: 1.8fr 1fr 1fr 1fr;
+    grid-template-columns: 1.4fr 1.4fr 1fr;
   }
   .overview .facts > div:first-child {
     grid-column: auto;
@@ -407,28 +408,92 @@ main.wide {
     font-size: var(--text-xl);
   }
 }
-/* While the profile loads the values are empty: a quiet bar stands in */
+/* The verified mark stands beside the address and goes under a long one */
+.address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+}
+
+/* Loading. A grey bar stands for each value and grey rows for each list, inside the same line boxes as the text to come, so the page
+   keeps its height when the data lands (home.ts gives the heights this browser saw last time). */
+.bar,
 #who-name:empty::before,
-.overview dd:empty::before {
+.facts dd:empty::before,
+#email:empty::before,
+.fold small:empty::before {
   content: "";
-  display: block;
+  display: inline-block;
   width: 9rem;
-  height: 1.1em;
+  max-width: 100%;
+  height: 0.75em;
   border-radius: var(--radius-s);
-  background: var(--sunken);
-  animation: pulse 1.5s ease-in-out infinite;
+  background: var(--line);
+  vertical-align: middle;
+  animation: pulse 1.6s ease-in-out 0.4s infinite; /* a quick answer never sees it move */
 }
 #who-name:empty::before {
   width: 12rem;
-  height: 0.9em;
 }
-.overview dd:has(#email:empty)::before {
-  display: none;
+.placeholder small .bar {
+  width: 14rem;
+}
+.placeholder:nth-child(even) .bar:not(.passkey-icon) {
+  width: 11rem;
+}
+.placeholder .passkey-icon {
+  width: 28px;
+  height: 28px;
+}
+.placeholder {
+  align-content: flex-start;
+  overflow: hidden;
+}
+.avatar:empty {
+  background: var(--line);
+}
+.filling .field input,
+.filling .field select {
+  border-color: var(--line);
+  color: transparent;
+}
+.filling .block button,
+.filling .fold-act {
+  opacity: 0.5;
+}
+@media (forced-colors: active) {
+  .bar,
+  #who-name:empty::before,
+  .facts dd:empty::before,
+  #email:empty::before,
+  .fold small:empty::before {
+    background: GrayText;
+  }
 }
 @keyframes pulse {
   50% {
     opacity: 0.5;
   }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+/* home.ts runs: the "Loading…" line no longer goes by itself (base.css), it may have a failure to tell */
+html.js .shell-loading.live,
+html.js .shell-wait.held {
+  animation: none;
+}
+.shell-loading.live:has(+ .held:not([hidden])) {
+  position: absolute; /* over the page that waits unseen, which then does not move */
+}
+.shell-loading {
+  max-width: 480px;
+}
+.shell-loading > button {
+  margin-top: var(--space-3);
 }
 
 .home {
@@ -493,10 +558,6 @@ main.wide {
   border: 0;
   background: none;
 }
-.block > .panel > .list + .check,
-.block > .panel > .list + button {
-  margin-top: var(--space-4);
-}
 .group {
   margin-top: var(--space-5);
   padding-top: var(--space-5);
@@ -506,19 +567,112 @@ main.wide {
 .group > h3 {
   margin-bottom: var(--space-3);
 }
-.panel > button,
-.panel > .check {
-  margin-top: var(--space-3);
+/* What an action did, beside its button or under its rows: a mark and words. Only a failure is tinted. */
+.act-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
 }
-.panel > .list > .row .empty,
-.panel > .list > .empty {
+[data-state] {
+  margin-top: var(--space-3);
+  scroll-margin-block: calc(var(--header-h) + var(--tap-min) + var(--space-3)) var(--space-5);
+}
+[data-state]:not(:empty) {
+  animation: appear var(--motion) ease-out;
+}
+/* An empty line takes no room but stays rendered: a screen reader announces only a region it already knew (.msg:empty is not) */
+[data-state]:empty,
+.sections > .msg-dock .msg:empty {
+  display: block;
+  height: 0;
   margin: 0;
+  padding: 0;
+  border: 0;
+}
+.act-line > [data-state] {
+  margin-top: 0;
+}
+[data-state]:not(.error) {
+  padding: 0;
+  background: none;
+}
+.act-line > [data-state].error {
+  flex: 1 1 16rem;
+}
+.msg-dock .msg > button {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+}
+
+/* A form that is seldom needed, behind a row that shows the present state */
+.fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-radius: var(--radius);
+  list-style: none;
+  cursor: pointer;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fold-title {
+  display: block;
+  font-weight: 600;
+}
+.fold small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fold-act.button {
+  flex: none;
+  min-height: 30px;
+  padding: 2px var(--space-3);
+  font-size: var(--text-sm);
+}
+@media (pointer: coarse) {
+  .fold-act.button {
+    min-height: var(--tap-min);
+  }
+}
+.fold > summary:hover .fold-act {
+  background: var(--sunken);
+  border-color: var(--ink-2);
+}
+.fold:not([open]) .when-open,
+.fold[open] .when-closed {
+  display: none;
+}
+.fold > form {
+  padding: var(--space-4) 0 var(--space-2);
+  animation: appear var(--motion) ease-out;
+}
+/* The other ways in continue the password row above them */
+.linked > .list > :first-child,
+.link-row {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
 }
 #google-link {
-  margin-top: var(--space-4);
-}
-#google-link:empty {
-  margin: 0;
+  width: 240px;
+  height: 40px; /* kept while Google's script loads */
+  overflow: hidden;
 }
 /* A passkey: the icon of what holds it, its name and lines, then its buttons; the form that takes the row's place to rename it */
 .row.passkey > div:nth-child(2) {
@@ -557,9 +711,6 @@ svg.passkey-icon {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-}
-.list + .setting {
-  margin-top: var(--space-5);
 }
 .setting-text {
   min-width: 0;
@@ -620,6 +771,12 @@ svg.passkey-icon {
 .switch:has(input:disabled) {
   cursor: not-allowed;
 }
+.switch:has([aria-busy="true"]) {
+  cursor: progress;
+}
+.switch input[aria-busy="true"]::before {
+  animation: pulse 1s ease-in-out infinite;
+}
 @media (forced-colors: active) {
   .switch input::before {
     background: ButtonText;
@@ -673,6 +830,9 @@ svg.passkey-icon {
   gap: var(--space-3);
   padding: 2px 0;
   font-size: var(--text-sm);
+}
+.school-line .badge {
+  margin-right: var(--space-2);
 }
 .school-line .k {
   color: var(--muted);
@@ -744,10 +904,6 @@ svg.passkey-icon {
   padding-top: var(--space-4);
   border-top: 1px solid var(--line);
 }
-.stack > button + .drop-password {
-  margin-left: 0;
-}
-
 /* ---------- Results that replace a form (mail sent, password reset) and the passkey second step ---------- */
 .result {
   margin-top: var(--space-2);

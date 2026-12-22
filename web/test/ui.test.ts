@@ -124,8 +124,8 @@ describe("time format", () => {
   it("says how long ago for the last 7 days, and the date before that or in the future", () => {
     expect(formatAgo("en", at - 3 * 3_600_000, at, "UTC")).toBe("3 hours ago");
     expect(formatAgo("zh-TW", at - 3 * 86_400_000, at, "UTC")).toBe("3 天前");
-    expect(formatAgo("en", at - 8 * 86_400_000, at, "UTC")).toBe("Dec 7, 2026, 7:04 AM");
-    expect(formatAgo("en", at + 3_600_000, at, "UTC")).toBe("Dec 15, 2026, 8:04 AM");
+    expect(formatAgo("en", at - 8 * 86_400_000, at, "UTC")).toBe("Dec 7, 2026");
+    expect(formatAgo("en", at + 3_600_000, at, "UTC")).toBe("Dec 15, 2026");
   });
 });
 

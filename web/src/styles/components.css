@@ -113,9 +113,10 @@ a.brand:hover {
   header.site .lang select {
     padding-left: var(--space-2);
   }
-  /* Only where the name and sign-out stand beside it: cut short, Taiwan's and Hong Kong's Chinese read the same */
+  /* Beside the sign-out button: the full name still fits a 360px phone (cut short, Taiwan's and Hong Kong's Chinese read the same) */
   header.site:has(.account-menu:not([hidden])) .lang select {
-    max-width: 7.5rem;
+    padding-left: var(--space-1);
+    font-size: var(--text-sm);
   }
 }
 
