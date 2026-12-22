@@ -6,7 +6,7 @@ import { $, busy, show } from "@web/lib/dom";
 export { $, show } from "@web/lib/dom";
 import { confirmDialog } from "@web/lib/confirm";
 import { syncList } from "@web/lib/lists";
-import { rehost, say } from "./flash";
+import { rehost, say, working } from "./flash";
 export { hush, say } from "./flash";
 
 /**
@@ -62,11 +62,14 @@ export function code(text: string): HTMLElement {
 export async function act(button: HTMLButtonElement, work: () => Promise<unknown>, fail: (text: string) => void = (text) => say(text, "error"), others: HTMLButtonElement[] = []): Promise<void> {
   if (button.disabled) return;
   for (const b of others) b.disabled = true;
+  const done = working(t("working"));
   await busy(button, t("working"), async () => {
     try {
       await work();
     } catch (e) {
       fail(errorText(e));
+    } finally {
+      done();
     }
   });
   for (const b of others) b.disabled = false;

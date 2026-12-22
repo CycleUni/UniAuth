@@ -7,7 +7,6 @@ import { zh } from "../i18n";
 
 <Layout titleKey="navStudentIds" current="student-ids">
   <div class="page-head"><h1 data-t="navStudentIds">{zh.navStudentIds}</h1></div>
-  <p id="scope-notice" class="notice" hidden></p>
   <form id="filters" class="filters">
     <div class="field">
       <label for="f-status" data-t="filterStatus">{zh.filterStatus}</label>
@@ -31,6 +30,7 @@ import { zh } from "../i18n";
   </form>
   <p id="list-status" class="list-status" role="status"></p>
   <div id="items" class="items"></div>
+  <p id="scope-notice" class="notice after" hidden></p>
   <p class="more"><button id="more" type="button" class="secondary" data-t="loadMore" hidden>{zh.loadMore}</button></p>
   <Drawer titleKey="reqDetailTitle" slot="after" />
   <ReasonDialog slot="after" id="reject" titleKey="rejectTitle" labelKey="rejectReason" okKey="reject" max={500} />

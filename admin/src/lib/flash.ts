@@ -1,6 +1,7 @@
 // What an action came to, in one line at the bottom of the window. It lies over the page, so nothing moves, and it goes into the open
 // drawer when there is one: everything behind a modal dialog is inert, so a message there would be dimmed and never read out.
 // A success goes by itself; a failure stays until it is closed or the next message.
+import { BUSY_DELAY } from "@web/lib/dom";
 import { t } from "../i18n/runtime";
 
 const STAY = 6000;
@@ -40,6 +41,24 @@ export function say(text: string, kind: "ok" | "error" = "ok"): void {
     box.addEventListener("pointerleave", leave);
     leave();
   }
+}
+
+/**
+ * Say `text` in the open dialog if the work lasts longer than web's `busy` waits: the region `busy` speaks through is in the page behind,
+ * which is inert then. Returns the end of it; without a dialog there is nothing to add.
+ */
+export function working(text: string): () => void {
+  const at = host();
+  if (at === document.body) return () => undefined;
+  const region = document.createElement("div");
+  region.className = "sr-only";
+  region.setAttribute("role", "status");
+  at.append(region);
+  const wait = setTimeout(() => (region.textContent = text), BUSY_DELAY);
+  return () => {
+    clearTimeout(wait);
+    region.remove();
+  };
 }
 
 /** The drawer that held the line has closed: keep it in view. */

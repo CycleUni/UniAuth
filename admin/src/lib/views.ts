@@ -103,5 +103,6 @@ export function regionFilter(regions: string[] | null, notice: HTMLElement): () 
   words();
   onLangChange(words);
   notice.hidden = false;
+  slot.setAttribute("aria-describedby", notice.id); // it stands under the list, where its coming moves nothing
   return () => slot.value;
 }

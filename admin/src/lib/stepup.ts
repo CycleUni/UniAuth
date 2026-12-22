@@ -8,6 +8,7 @@ import { getAssertion, isCancelled, passkeysSupported } from "@web/lib/passkey";
 import { t } from "../i18n/runtime";
 import { busy, show } from "@web/lib/dom";
 import { el } from "./dom";
+import { working } from "./flash";
 
 export const STEP_UP_CODE = "auth.errRecentSignInRequired";
 
@@ -68,12 +69,15 @@ function ask(): Promise<boolean> {
       const others = [...dlg.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")].filter((x) => x !== pressed && x !== cancel);
       show(msg, "");
       for (const x of others) x.disabled = true;
+      const said = working(t("working"));
       await busy(pressed, t("working"), async () => {
         try {
           await fn();
           done(true);
         } catch (e) {
           if (!isCancelled(e)) show(msg, errorText(e), "error");
+        } finally {
+          said();
         }
       });
       for (const x of others) x.disabled = false;

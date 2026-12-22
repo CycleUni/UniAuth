@@ -228,11 +228,19 @@ header.site .column {
     min-height: calc(var(--tap-min) + 13px);
   }
 }
+/* The buttons hold their place, unseen, until the permissions say which stay: a line they wrap onto is there from the start */
+#page[inert] .page-head .actions > [hidden] {
+  display: inline-flex !important; /* over base.css's [hidden] */
+  visibility: hidden;
+}
 .page-head h1 {
   font-size: var(--text-xl);
 }
 .page-head .actions {
   margin: 0;
+}
+.notice.after {
+  margin-block: var(--space-4) 0;
 }
 .state {
   max-width: 520px;

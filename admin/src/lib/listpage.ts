@@ -33,7 +33,8 @@ export function listPage<T, X = undefined>(o: ListPageOptions<T, X>) {
   const countText = (v: ListView<T, X>): string => o.count?.(v) ?? (v.rows?.length ? t(v.next === null ? "listCount" : "listCountMore", { count: v.rows.length }) : "");
 
   function drawRows(rows: T[]): void {
-    const held = items.contains(document.activeElement) && document.activeElement !== items;
+    // A button at work is disabled, which takes its focus away: it still counts as where the person is.
+    const at = items.contains(document.activeElement) ? document.activeElement : document.activeElement === document.body ? items.querySelector("button[aria-busy='true']") : null;
     if (!rows.length) {
       live = undefined;
       items.replaceChildren(emptyNote(o.empty));
@@ -44,7 +45,7 @@ export function listPage<T, X = undefined>(o: ListPageOptions<T, X>) {
       live = now;
     }
     drawn = rows;
-    if (held && !items.contains(document.activeElement)) items.focus({ preventScroll: true }); // the row it was in is gone
+    if (at && !items.contains(at)) items.focus({ preventScroll: true }); // the row it was in is gone
   }
 
   function draw(v: ListView<T, X>): void {
