@@ -28,6 +28,7 @@ $("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   if (!validateForm($("#form"))) return;
   // The same request again is the resend: the server answers alike for every address and sends a fresh link (docs/00 §9).
+  // The password typed twice is only compared on the page (validateForm); one goes out.
   const body = {
     email: $<HTMLInputElement>("#email").value.trim(),
     password: $<HTMLInputElement>("#password").value,
@@ -42,7 +43,7 @@ $("#form").addEventListener("submit", (ev) => {
     try {
       show(msg, "");
       await send();
-      showSent({ textKey: "registerSent", email: body.email, resend: send });
+      showSent({ textKey: "registerSent", email: body.email, resend: send, renew: token.renew });
     } catch (e) {
       show(msg, errorText(e), "error");
     }
