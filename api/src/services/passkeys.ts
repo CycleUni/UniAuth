@@ -1,7 +1,7 @@
 /**
  * Passkeys (WebAuthn), RP ID cycleuni.com. Challenges live 2 minutes in a Durable Object and can be taken once. A passkey is
  * a sign-in method of its own (discoverable credential) and, for accounts with `passkey_required`, the second step after
- * a password or Google/Apple. UniBooks' old passkeys are not migrated (different RP ID): people add them again here.
+ * a password, Google/Apple or the school's sign-in. UniBooks' old passkeys are not migrated (different RP ID): people add them again here.
  */
 import {
   generateAuthenticationOptions,
@@ -18,6 +18,7 @@ import type { Env } from '../env';
 import { staffPasskeyEnforced } from '../lib/environment';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { providerOf } from '../lib/passkeyProviders';
 import { MINUTE, now } from '../lib/time';
 import { resolveMailLang, type LangHint } from '../mail/locales';
 import type { Amr } from '../rpc/types';
@@ -26,7 +27,7 @@ import { requireRecent } from './profile';
 import { refuseIfRestricted } from './sanctions';
 import { enforcePasskeyStatement, holdsStaffRole } from './staff';
 import { eventIntent, publishEvent } from './events';
-import type { AuthSession } from './sessions';
+import type { AuthSession, SchoolClaims } from './sessions';
 import { findById, requireLiveUser, type UserRow } from './users';
 
 import { z } from 'zod';
@@ -60,19 +61,22 @@ export const asRegistration = (v: z.infer<typeof registrationResponse>) => v as 
 export const webauthn = { verifyRegistrationResponse, verifyAuthenticationResponse };
 
 const CHALLENGE_TTL = 2 * MINUTE;
+/** How long a first factor proven by redirect waits for the sign-in page to ask for its second step. */
+export const PENDING_TTL = 5 * MINUTE;
 export const MAX_PASSKEYS = 10;
 
 type Challenge =
   | { type: 'reg'; challenge: string; userId: string }
   | { type: 'auth'; challenge: string }
-  | { type: 'mfa'; challenge: string; userId: string; first: Amr };
+  | { type: 'mfa'; challenge: string; userId: string; first: Amr; school?: SchoolClaims | undefined }
+  | { type: 'pending'; userId: string; first: Amr; school?: SchoolClaims | undefined };
 
 const stub = async (env: Env, id: string) =>
   env.UNIAUTH_CODE_STORE.get(env.UNIAUTH_CODE_STORE.idFromName(`challenge:${await sha256Hex(id)}`));
 
-async function putChallenge(env: Env, c: Challenge): Promise<string> {
+async function putChallenge(env: Env, c: Challenge, ttl = CHALLENGE_TTL): Promise<string> {
   const id = randomToken(24);
-  await (await stub(env, id)).put(JSON.stringify(c), CHALLENGE_TTL);
+  await (await stub(env, id)).put(JSON.stringify(c), ttl);
   return id;
 }
 
@@ -168,6 +172,8 @@ export async function listPasskeys(env: Env, userId: string) {
     backedUp: r.backed_up === 1,
     createdAt: r.created_at,
     lastUsedAt: r.last_used_at,
+    aaguid: r.aaguid,
+    ...providerOf(env, r.aaguid),
   }));
 }
 
@@ -234,7 +240,11 @@ export async function verifyRegistrationFor(
     throw new AppError('auth.errPasskeyFailed');
   }
   const transports = info.credential.transports ?? input.response.response.transports;
-  const name = (input.name?.trim() || (info.credentialDeviceType === 'multiDevice' ? 'Passkey (synced)' : 'Passkey')).slice(0, 60);
+  const name = (
+    input.name?.trim() ||
+    providerOf(env, info.aaguid).provider ||
+    (info.credentialDeviceType === 'multiDevice' ? 'Passkey (synced)' : 'Passkey')
+  ).slice(0, 60);
   const at = now();
   // A staff member's powers wake up with the first passkey: the products' event is written by the same batch.
   const staffIntent = (await holdsStaffRole(env, user.id)) ? eventIntent(env, passkeyDraft(user.id)) : null;
@@ -402,7 +412,7 @@ export async function loginWithPasskey(
 }
 
 /** After a first factor for an account with `passkey_required`: the options limited to the account's own passkeys. */
-export async function beginSecondFactor(env: Env, user: UserRow, first: Amr) {
+export async function beginSecondFactor(env: Env, user: UserRow, first: Amr, school?: SchoolClaims) {
   const own = await ownPasskeys(env, user.id);
   if (own.length === 0) throw new AppError('auth.errSecondFactorRequired');
   const options = await generateAuthenticationOptions({
@@ -410,14 +420,31 @@ export async function beginSecondFactor(env: Env, user: UserRow, first: Amr) {
     userVerification: 'required',
     allowCredentials: own.map((p) => ({ id: p.id, ...(transportsOf(p) ? { transports: transportsOf(p) } : {}) })),
   });
-  return { challengeId: await putChallenge(env, { type: 'mfa', challenge: options.challenge, userId: user.id, first }), options };
+  return { challengeId: await putChallenge(env, { type: 'mfa', challenge: options.challenge, userId: user.id, first, school }), options };
+}
+
+/**
+ * A first factor proven by a full-page redirect (Google, Apple, the school): there is no page to answer a challenge yet, so what was
+ * proven is kept until the sign-in page asks. The id goes into an HttpOnly cookie of that browser, never into a URL; it opens
+ * nothing by itself.
+ */
+export function holdSecondFactor(env: Env, user: UserRow, first: Amr, school?: SchoolClaims): Promise<string> {
+  return putChallenge(env, { type: 'pending', userId: user.id, first, school }, PENDING_TTL);
+}
+
+/** Trade what `holdSecondFactor` kept, once, for the challenge a password sign-in gets at once. */
+export async function resumeSecondFactor(env: Env, id: string) {
+  const p = await takeChallenge(env, id, 'pending');
+  const user = await findById(env, p.userId);
+  if (!user || user.deleted_at !== null) throw new AppError('auth.errPasskeyChallenge');
+  return beginSecondFactor(env, user, p.first, p.school);
 }
 
 export async function completeSecondFactor(
   env: Env,
   input: { challengeId: string; response: AuthenticationResponseJSON },
-): Promise<{ user: UserRow; first: Amr }> {
+): Promise<{ user: UserRow; first: Amr; school?: SchoolClaims | undefined }> {
   const c = await takeChallenge(env, input.challengeId, 'mfa'); // one try per challenge: a wrong answer means signing in again
   const { user } = await checkAssertion(env, input.response, c.challenge, env.SITE_ORIGIN, c.userId);
-  return { user, first: c.first };
+  return { user, first: c.first, school: c.school };
 }

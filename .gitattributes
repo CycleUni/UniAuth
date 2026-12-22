@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Named by the hash of their bytes: no line-ending conversion.
+web/public/account/passkey-icons/* -text

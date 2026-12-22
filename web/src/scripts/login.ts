@@ -90,11 +90,17 @@ const wanted = new URLSearchParams(returnTarget().split("?")[1] ?? "").get("meth
 // as ?auth_error=<code>, which is shown instead of starting again. Cancelling at the provider is not a failure: it comes back as
 // ?auth_error=cancelled and reads as a plain notice.
 const authError = qs.get("auth_error");
+// Google, Apple or a school said yes, but the account also asks for a passkey (api/src/routes/secondStep.ts): the page goes straight to its
+// second step (`resumeSecondStep`), never back to the provider.
+const secondStepWaiting = qs.has("second_factor");
 // Back from the provider does not always restore the cache: on a fresh load the navigation type is the only sign the person
 // already went and came back. Starting again then would trap them — back, redirect, back — with the spinner each time — so a
 // back/forward arrival shows the form (the wanted button still sits above it) and lets them choose.
 const cameBack = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "back_forward";
-if (authError === "cancelled") show(msg, t("signInCancelled"));
+if (secondStepWaiting) {
+  for (const id of ["#form", "#links", "#or", "#social"]) $(id).hidden = true;
+  show(msg, t("working"), "loading");
+} else if (authError === "cancelled") show(msg, t("signInCancelled"));
 else if (authError) show(msg, errorTextOf(authError), "error");
 else if ((wanted === "apple" || wanted === "google") && cameBack) show(msg, t("signInCancelled"));
 else if (wanted === "apple" || wanted === "google") startRedirect(wanted);
@@ -149,6 +155,18 @@ function secondStep(sf: SecondFactor): void {
   title?.focus();
 }
 const signedIn = (result: SignInResult | null) => finishSignIn(result, done, secondStep);
+/** Pick up the waiting second step, once. When it is gone (expired, already used) the form comes back with the reason. */
+async function resumeSecondStep(): Promise<void> {
+  // Reloading, or "back to sign in", must show the form: neither ask again for a spent step nor start the provider again.
+  history.replaceState(null, "", `${location.pathname}?return=${ret}&auth_error=cancelled`);
+  try {
+    signedIn(await api<SignInResult>("POST", "/auth/second-factor/options"));
+  } catch (e) {
+    restoreSignIn(false);
+    showError(msg, e, clientOfReturn(returnTarget()));
+  }
+}
+if (secondStepWaiting) void resumeSecondStep();
 
 $("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();

@@ -30,12 +30,19 @@ for (const directive of ['script-src', 'style-src']) {
 // Caching: hashed bundles immutable (detached from the /account/* no-cache, rule AFTER it), pages and boot.js revalidate.
 const ruleOf = (pattern) => headers.split(/\n(?=\S)/).findIndex((b) => b.startsWith(`${pattern}\n`));
 const wildcard = ruleOf('/account/*');
-for (const [pattern, value] of [['/account/_astro/*', 'public, max-age=31536000, immutable'], ['/account/brand/*', 'public, max-age=86400, stale-while-revalidate=604800']]) {
+for (const [pattern, value] of [['/account/_astro/*', 'public, max-age=31536000, immutable'], ['/account/passkey-icons/*', 'public, max-age=31536000, immutable'], ['/account/brand/*', 'public, max-age=86400, stale-while-revalidate=604800']]) {
   const i = ruleOf(pattern);
   const block = i < 0 ? '' : headers.split(/\n(?=\S)/)[i];
   if (i < 0 || !block.includes('! Cache-Control') || !block.includes(`Cache-Control: ${value}`) || i < wildcard) problems.push(`_headers: ${pattern} must detach Cache-Control and set "${value}", after /account/*`);
 }
 if (!/\/account\/\*\n(?:[ \t]+.*\n)*?[ \t]+Cache-Control: no-cache/.test(headers)) problems.push('_headers: /account/* (pages) must stay Cache-Control: no-cache');
+
+// Every icon the Worker's provider list names (api/src/lib/passkey-providers.json) is served, and nothing else is (scripts/sync-passkey-icons.mjs).
+const providers = JSON.parse(readFileSync(new URL('../../api/src/lib/passkey-providers.json', import.meta.url), 'utf8'));
+const listed = new Set(Object.values(providers).flatMap(([, ...files]) => files));
+const icons = existsSync(join(dist, 'account', 'passkey-icons')) ? readdirSync(join(dist, 'account', 'passkey-icons')) : [];
+for (const f of listed) if (!icons.includes(f)) problems.push(`passkey icon ${f} is in the provider list but not in dist/account/passkey-icons`);
+for (const f of icons) if (!listed.has(f)) problems.push(`dist/account/passkey-icons/${f} is not in the provider list`);
 
 // No page may need the Worker to load: the settings come inlined at build time (scripts/public-config.mjs). Only the consent step reads /config.
 const expectedAbout = readFileSync(new URL('../../api/wrangler.jsonc', import.meta.url), 'utf8').match(/"ABOUT_CYCLEUNI":\s*"([^"]+)"/)?.[1];

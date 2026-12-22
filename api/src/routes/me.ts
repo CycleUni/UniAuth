@@ -33,6 +33,7 @@ import {
   registrationResponse,
   listPasskeys,
   registrationOptions,
+  renamePasskey,
   setPasskeyRequired,
   verifyRegistration,
 } from '../services/passkeys';
@@ -117,6 +118,10 @@ export const meRoutes = new Hono<AppEnv>()
       }),
       201,
     );
+  })
+  .patch('/me/passkeys/:id', async (c) => {
+    const { name } = parse(z.object({ name: z.string().trim().min(1).max(60) }), await c.req.json());
+    return c.json(await renamePasskey(c.env, c.get('session').userId, c.req.param('id'), name));
   })
   .delete('/me/passkeys/:id', async (c) => {
     await deletePasskey(c.env, c.get('session'), c.req.param('id'));

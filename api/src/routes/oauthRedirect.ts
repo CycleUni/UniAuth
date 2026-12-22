@@ -5,6 +5,7 @@
  * The provider's POST is cross-site, so these two routes sit outside sameOriginGuard; what protects them is the `state`
  * bound by a SameSite=None cookie set at /start, and the nonce inside the id token (the same checks as the popup flow).
  * Any failure sends the browser back to the login page with `auth_error=<code>`; the page then shows the error and does not start again.
+ * An account that requires a passkey gets no session here: the page asks for it (routes/secondStep.ts).
  * Cancelling at the provider is not a failure: it comes back as `auth_error=cancelled`, which the page shows as a plain notice.
  */
 import { Hono } from 'hono';
@@ -18,6 +19,7 @@ import { ipApiLimit } from '../middleware/limit';
 import { pickMailLang } from '../mail/locales';
 import { idTokenSignIn } from '../services/idsignin';
 import { SESSION_TTL, COOKIE_NAME, commitSession, sessionStatement, type Statement } from '../services/sessions';
+import { toSecondStep } from './secondStep';
 
 const BIND_COOKIE = '__Secure-ua_oauth';
 const BIND_PATH = '/account/api/auth';
@@ -130,8 +132,7 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
         deferSecondFactor: true,
         pending,
       });
-      // An account that requires a passkey needs the page's second step, which a redirect cannot carry: sign in on the page.
-      if (user.passkey_required === 1) return loginWithError(c, ret, 'auth.errSecondFactorRequired');
+      if (user.passkey_required === 1) return await toSecondStep(c, user, provider, ret);
       const { sid, statement } = await sessionStatement(c.env, user.id, [provider], {
         ip,
         userAgent: c.req.header('User-Agent'),

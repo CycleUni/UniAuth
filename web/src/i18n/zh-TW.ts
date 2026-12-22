@@ -60,6 +60,7 @@ export const zhTW = {
   errRecentSignInRequired: "請先重新驗證身分。",
   errGoogleAccountMismatch: "這個 Email 已綁定另一個 Google 帳號。",
   errAppleAccountMismatch: "這個 Email 已綁定另一個 Apple 帳號。",
+  errPasskeyChallenge: "這次通行密鑰驗證已過期，請重新開始。",
   errPasskeyFailed: "通行密鑰驗證失敗。",
   errPasskeyNeeded: "請先新增至少一把通行密鑰。",
   errPasskeyLimit: "通行密鑰已達上限。",
