@@ -5,12 +5,13 @@
  */
 import { and, asc, desc, eq, exists, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { createDb, firstRow, outer, passkeys, regions, runBatch, schools, staffRoles, type Statement, users, writtenRows } from '../db';
+import { createDb, firstRow, outer, regions, runBatch, schools, staffRoles, type Statement, users, writtenRows } from '../db';
 import type { Env } from '../env';
-import { staffPasskeyEnforced } from '../lib/environment';
+import { staffSignInEnforced } from '../lib/environment';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { now } from '../lib/time';
+import type { Amr } from '../rpc/types';
 import { audit } from './audit';
 import { eventIntent, publishEvent } from './events';
 
@@ -116,15 +117,15 @@ export interface Scope {
 
 export const platformAdminId = (userId: string) => `platform_admin:${userId}`;
 
-/** A live account's grants plus whether the person has any passkey (a product's roles are dormant without one). Not live: no grants. */
-export async function loadGrantsWithPasskey(env: Env, userId: string): Promise<{ grants: Grant[]; hasPasskey: boolean }> {
+/** A live account's grants plus whether the person has a sign-in method besides a password (a product's roles are dormant without one). Not live: no grants. */
+async function loadGrantsWithMethod(env: Env, userId: string): Promise<{ grants: Grant[]; strong: boolean }> {
   // One round trip for both reads. The role rows are simply ignored when the account is not live.
   const db = createDb(env.UNIAUTH_DB);
   const [userRows, results] = await runBatch(db, [
     db
       .select({
         is_platform_admin: users.isPlatformAdmin,
-        has_passkey: sql<number>`(EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${outer(users.id)}))::int`,
+        strong: hasStrongMethod(outer(users.id)),
       })
       .from(users)
       .where(and(eq(users.id, userId), sql`${users.isActive} = 1`, isNull(users.deletedAt))),
@@ -141,7 +142,7 @@ export async function loadGrantsWithPasskey(env: Env, userId: string): Promise<{
       .orderBy(asc(staffRoles.createdAt), asc(staffRoles.id)),
   ]);
   const user = userRows[0];
-  if (!user) return { grants: [], hasPasskey: false };
+  if (!user) return { grants: [], strong: false };
   const grants: Grant[] = results
     // A role removed from the catalogue grants nothing.
     .filter((r) => roleDef(r.role))
@@ -149,12 +150,12 @@ export async function loadGrantsWithPasskey(env: Env, userId: string): Promise<{
   if (user.is_platform_admin === 1) {
     grants.unshift({ id: platformAdminId(userId), userId, role: 'platform_admin', scopeType: 'global', scopeValue: '' });
   }
-  return { grants, hasPasskey: user.has_passkey === 1 };
+  return { grants, strong: user.strong === 1 };
 }
 
 /** A live account's grants. An inactive, locked or deleted account has none. */
 export async function loadGrants(env: Env, userId: string): Promise<Grant[]> {
-  return (await loadGrantsWithPasskey(env, userId)).grants;
+  return (await loadGrantsWithMethod(env, userId)).grants;
 }
 
 /** permission → scope, unioned over every grant whose role carries it. */
@@ -197,6 +198,8 @@ export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]
   return {
     user: { id: userId, email: user?.email ?? '', displayName: user?.display_name ?? '' },
     roles: grants.map(toGrantJson),
+    /** Whether the step-up takes the password (never in production, docs/07 §7.1): the console offers it only then. */
+    passwordStepUp: !staffSignInEnforced(env),
     permissions: Object.fromEntries([...perms].filter(([p]) => isAdminPermission(p))),
   };
 }
@@ -205,12 +208,12 @@ export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]
 
 /**
  * Roles and permissions that belong to one product, for its RPC. Nothing about other products leaks. In production a person who
- * holds roles here but has no passkey yet has none of the power (`dormant`, docs/08 A1): roles and permissions come back empty.
+ * holds roles here but can only sign in by password has none of the power (`dormant`, docs/07 §7.1): roles and permissions come back empty.
  */
 export async function productStaff(env: Env, product: Product, userId: string) {
-  const { grants: all, hasPasskey } = await loadGrantsWithPasskey(env, userId);
+  const { grants: all, strong } = await loadGrantsWithMethod(env, userId);
   const grants = all.filter((g) => roleDef(g.role)?.product === product);
-  const dormant = grants.length > 0 && staffPasskeyEnforced(env) && !hasPasskey;
+  const dormant = grants.length > 0 && staffSignInEnforced(env) && !strong;
   return {
     roles: dormant ? [] : grants.map((g) => ({ role: g.role, scopeType: g.scopeType, scopeValue: g.scopeValue })),
     permissions: dormant ? {} : Object.fromEntries([...scopesOf(grants)]),
@@ -311,32 +314,63 @@ export interface GrantInput {
   scopeValue?: string | undefined;
 }
 
+/** A sign-in that carries staff powers: anything but a password alone (docs/07 §7.1). */
+export const strongSignIn = (amr: readonly string[]): boolean => amr.some((m) => m !== 'pwd');
+
+/** Any sign-in method of the account that is not its password: a passkey, or a linked Google / Apple / school identity. */
+const strongMethods = (userId: SQL | string): SQL =>
+  sql`((SELECT COUNT(*) FROM passkeys pk WHERE pk.user_id = ${userId}) + (SELECT COUNT(*) FROM user_identities ui WHERE ui.user_id = ${userId}))`;
+export const hasStrongMethod = (userId: SQL | string): SQL<number> => sql<number>`(${strongMethods(userId)} > 0)::int`;
+
 /**
- * Production only (no-op statement elsewhere): the account holds a staff role and has a passkey → `passkey_required = 1` and a new
- * `token_version`. Written as ONE statement that does nothing when the conditions are not met, so it can sit in any batch.
+ * What a right password gets a person (production; elsewhere always 'enough'). Not staff, or staff whose only method it is (dormant):
+ * enough. Staff with a passkey: the passkey must follow. Staff with only Google / Apple / a school: refused, they sign in with that.
  */
-export function enforcePasskeyStatement(env: Env, userId: string, at: number): Statement {
-  const db = createDb(env.UNIAUTH_DB);
-  return db
+async function staffPassword(env: Env, userId: string): Promise<'enough' | 'second_step' | 'refused'> {
+  if (!staffSignInEnforced(env)) return 'enough';
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({
+      staff: sql<number>`(${users.isPlatformAdmin} = 1 OR EXISTS (SELECT 1 FROM staff_roles r WHERE r.user_id = ${outer(users.id)}))::int`,
+      passkey: sql<number>`(EXISTS (SELECT 1 FROM passkeys pk WHERE pk.user_id = ${outer(users.id)}))::int`,
+      strong: hasStrongMethod(outer(users.id)),
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .then(firstRow);
+  if (row?.staff !== 1 || row.strong !== 1) return 'enough';
+  return row.passkey === 1 ? 'second_step' : 'refused';
+}
+
+/** Whether a passkey must follow this first factor: the account asks for it, or it is staff and only the password was given. */
+export async function needsSecondStep(env: Env, user: { id: string; passkey_required: number }, method: Amr): Promise<boolean> {
+  const rule = method === 'pwd' ? await staffPassword(env, user.id) : 'enough';
+  if (rule === 'refused') throw new AppError('auth.errStaffPasswordSignIn');
+  return user.passkey_required === 1 || rule === 'second_step';
+}
+
+/** Production: a provider vouching for a matching address does not get linked to a staff account; its owner links it when signed in. */
+export async function refuseStaffAutoLink(env: Env, userId: string): Promise<void> {
+  if (staffSignInEnforced(env) && (await holdsStaffRole(env, userId))) throw new AppError('auth.errStaffLinkFirst');
+}
+
+/**
+ * Production only (no-op statement elsewhere): ends the product sessions a password alone may have opened, at the moment staff powers
+ * wake up: `first_method` right after a staff member's first passkey or identity was added, `first_role` right after an account that has
+ * one got its first role at `at`. ONE statement that does nothing when the conditions are not met, so it can sit in any batch.
+ */
+export function endPasswordSessionsStatement(env: Env, userId: string, at: number, when: 'first_method' | 'first_role'): Statement {
+  const roles = sql`(${users.isPlatformAdmin} + (SELECT COUNT(*) FROM staff_roles r WHERE r.user_id = ${userId}))`;
+  return createDb(env.UNIAUTH_DB)
     .update(users)
-    .set({ passkeyRequired: 1, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
+    .set({ tokenVersion: sql`${users.tokenVersion} + 1`, standingVersion: sql`${users.standingVersion} + 1`, updatedAt: at })
     .where(
       and(
         eq(users.id, userId),
-        sql`${users.passkeyRequired} = 0`,
-        sql`${staffPasskeyEnforced(env) ? 1 : 0} = 1`,
-        exists(
-          db
-            .select({ x: sql`1` })
-            .from(passkeys)
-            .where(eq(passkeys.userId, userId)),
-        ),
-        sql`(${users.isPlatformAdmin} = 1 OR ${exists(
-          db
-            .select({ x: sql`1` })
-            .from(staffRoles)
-            .where(eq(staffRoles.userId, userId)),
-        )})`,
+        sql`${staffSignInEnforced(env) ? 1 : 0} = 1`,
+        when === 'first_method'
+          ? sql`${roles} > 0 AND ${strongMethods(userId)} = 1`
+          : sql`${roles} = 1 AND ${strongMethods(userId)} > 0 AND ((${users.isPlatformAdmin} = 1 AND ${users.updatedAt} = ${at})
+              OR EXISTS (SELECT 1 FROM staff_roles r WHERE r.user_id = ${userId} AND r.created_at = ${at}))`,
       ),
     );
 }
@@ -382,9 +416,8 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
 
   const at = now();
   let id: string;
-  // Production: a person who holds a staff role and has a passkey must sign in with it (docs/08 A1). Anyone granted a role who already
-  // has one gets `passkey_required` now and every earlier session of theirs ends (it was not backed by the passkey).
-  const enforce = enforcePasskeyStatement(env, input.userId, at);
+  // Production: sessions from before the first role may rest on a password alone, which staff powers never do (docs/07 §7.1): they end.
+  const enforce = endPasswordSessionsStatement(env, input.userId, at, 'first_role');
   // The product's event is written by the same batch, and only if the grant really landed (a conflict writes no row and no event).
   const product = touchesProduct(input.role);
   const intentFor = (when: SQL) => (product ? eventIntent(env, { type: 'staff.changed', userId: input.userId, product }, { when }) : null);

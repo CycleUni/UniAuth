@@ -6,6 +6,7 @@ import { busy } from "@web/lib/dom";
 import { $, el, show } from "./dom";
 import { ApiError, api, errorText, loginUrl } from "./api";
 import { can, type Me } from "./perm";
+import { allowPasswordStepUp } from "./stepup";
 
 function state(titleKey: string, textKey: string | undefined, actions: { key: string; href?: string; onClick?: () => void }[]): void {
   $("#boot-msg").hidden = true;
@@ -80,7 +81,7 @@ export async function enter(perm: string | null): Promise<Me | undefined> {
     profileOf = await profile();
   } catch (e) {
     if (e instanceof ApiError && e.code === "auth.errSecondFactorRequired") {
-      state("stateSecondFactorTitle", "stateSecondFactorText", [{ key: "stateSignInPasskey", href: loginUrl() }]);
+      state("stateSecondFactorTitle", "stateSecondFactorText", [{ key: "stateSignInAgain", href: loginUrl() }]);
     } else if (e instanceof ApiError && e.status === 403) {
       state("stateNoAccessTitle", "stateNoAccessText", [{ key: "navAccount", href: "/account" }]);
     } else {
@@ -90,6 +91,7 @@ export async function enter(perm: string | null): Promise<Me | undefined> {
     }
     return undefined;
   }
+  allowPasswordStepUp(profileOf.passwordStepUp === true, profileOf.user.id);
   drawNav(profileOf);
   void pendingBadge(profileOf);
   if (perm && !can(profileOf, perm)) {

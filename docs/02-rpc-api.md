@@ -56,7 +56,7 @@ type Result<T> = Ok<T> | Err;
 | 401 | `common.errUnauthorized`、`auth.errInvalidCredentials`、`auth.errSessionExpired`、`auth.errRecentSignInRequired`、`auth.errIdTokenInvalid`、`auth.errSchoolSsoFailed`、`auth.errPasskeyFailed` |
 | 403 | `common.errForbidden`、`common.errForbiddenOrigin`、`auth.errAccountDisabled`、`auth.errAccountRestricted`（有制裁在生效；`extra:{kind,reasonCode,publicNote,expiresAt,appealUrl}`，安全鎖定的 `publicNote` 恆為 null，網頁登入回應同形）、`auth.errConsentRequired`、`auth.errSecondFactorRequired`、`auth.errEmailUnverified` |
 | 404 | `common.errNotFound`、`auth.errSchoolSsoUnavailable` |
-| 409 | `common.errConflict`、`auth.errGoogleAccountMismatch`、`auth.errAppleAccountMismatch`、`auth.errIdentityTaken`、`auth.errLastSignInMethod`、`auth.errPasskeyLimit`、`auth.errPasskeyNeeded`、`auth.errStaffPasskeyRequired`（正式環境員工不能刪最後一把 passkey 或關閉 passkey_required）、`auth.errPasswordNotSet`、`users.errEmailTaken`、`users.errUsernameTaken`、`users.errUsernameReserved` |
+| 409 | `common.errConflict`、`auth.errGoogleAccountMismatch`、`auth.errAppleAccountMismatch`、`auth.errIdentityTaken`、`auth.errLastSignInMethod`、`auth.errPasskeyLimit`、`auth.errPasskeyNeeded`、`auth.errStaffPasskeyRequired`（正式環境員工不能移除最後一種密碼以外的登入方式）、`auth.errPasswordNotSet`、`users.errEmailTaken`、`users.errUsernameTaken`、`users.errUsernameReserved` |
 | 429 | `common.errThrottled`、`users.errUsernameCooldown` |
 | 500／503 | `common.errInternal`／`common.errUnavailable`、`auth.errProviderNotConfigured` |
 

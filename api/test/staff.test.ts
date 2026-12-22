@@ -334,8 +334,8 @@ describe('revocation and grants', () => {
   });
 });
 
-describe('passkey rule for every staff session', () => {
-  it('asks any staff member for a passkey in production, and tells an ordinary account nothing', async () => {
+describe('sign-in rule for every staff session', () => {
+  it('refuses a password-only session in production, takes any other method, and tells an ordinary account nothing', async () => {
     const prod = { ...env, ENVIRONMENT: 'production' as const };
     const rev = await staff('student_id_reviewer', 'region', 'TW');
     const plain = await person('plain');
@@ -346,7 +346,11 @@ describe('passkey rule for every staff session', () => {
     expect(await a.json()).toEqual({ error: { code: 'auth.errSecondFactorRequired' } });
     const b = await ask(plainCookie);
     expect(await b.json()).toEqual({ error: { code: 'common.errForbidden' } });
-    // with a passkey in the session it goes through
+    for (const amr of ['["google"]', '["apple"]', '["sso"]', '["passkey"]']) {
+      await d1.prepare('UPDATE auth_sessions SET amr = ? WHERE user_id = ?').bind(amr, rev.id).run();
+      expect((await ask(rev.cookie)).status, amr).toBe(200);
+    }
+    // with a passkey as the second step it goes through
     await d1.prepare('UPDATE auth_sessions SET amr = \'["pwd","passkey"]\' WHERE user_id = ?').bind(rev.id).run();
     expect((await ask(rev.cookie)).status).toBe(200);
   });

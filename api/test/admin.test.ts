@@ -174,7 +174,7 @@ describe('administration', () => {
     expect((await call('GET', '/admin/audit?before=abc', undefined, cookie)).status).toBe(400);
   });
 
-  it('asks administrators for a passkey in production', async () => {
+  it('refuses administrators who signed in with a password alone in production', async () => {
     const prod = { ...env, ENVIRONMENT: 'production' };
     const res = await app.request(`${API}/admin/clients`, { headers: { Cookie: cookie } }, prod);
     expect(res.status).toBe(403);

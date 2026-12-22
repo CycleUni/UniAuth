@@ -21,7 +21,7 @@ import {
 } from '../db';
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
-import { staffPasskeyEnforced } from '../lib/environment';
+import { staffSignInEnforced } from '../lib/environment';
 import { nonceExemptOf } from '../lib/providers';
 import { AppError } from '../lib/errors';
 import { displayNameFrom } from '../lib/names';
@@ -36,12 +36,12 @@ import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure } from './limits';
-import { loginWithPasskey, type Caller } from './passkeys';
+import { loginWithPasskey, passkeyDraft, type Caller } from './passkeys';
 import { refuseIfRestricted } from './sanctions';
 import type { AuthSession } from './sessions';
 import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from './school-review';
 import { isProduct } from './standing';
-import { productsWithRoles, staffPurgeStatements } from './staff';
+import { endPasswordSessionsStatement, holdsStaffRole, needsSecondStep, productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { findById, findLiveByEmail, invalidateAllSessions, refreshFromProvider, requireLiveUser, toAuthUser, type UserRow } from './users';
 
@@ -257,15 +257,23 @@ export async function linkProvider(
     .where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, provider)))
     .then(firstRow);
   if (have) throw new AppError('common.errConflict', { provider: 'already_linked' });
-  await db.insert(userIdentities).values({
-    provider,
-    subject: v.sub,
-    userId: user.id,
-    email: v.email,
-    emailVerified: v.emailVerified ? 1 : 0,
-    createdAt: now(),
-    lastUsedAt: now(),
-  });
+  const at = now();
+  // As with a first passkey (services/passkeys.ts): it may wake a staff member's powers, so the products are told.
+  const staffIntent = (await holdsStaffRole(env, user.id)) ? eventIntent(env, passkeyDraft(user.id)) : null;
+  await runBatch(db, [
+    db.insert(userIdentities).values({
+      provider,
+      subject: v.sub,
+      userId: user.id,
+      email: v.email,
+      emailVerified: v.emailVerified ? 1 : 0,
+      createdAt: at,
+      lastUsedAt: at,
+    }),
+    endPasswordSessionsStatement(env, user.id, at, 'first_method'),
+    ...(staffIntent?.statements ?? []),
+  ]);
+  if (staffIntent) await publishEvent(env, passkeyDraft(user.id), { intent: staffIntent });
   const refreshed = await refreshFromProvider(env, user, profile);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider } });
   await notifyIdentityLinked(env, refreshed, provider === 'google' ? 'Google' : 'Apple');
@@ -283,6 +291,10 @@ export async function unlinkProvider(env: Env, session: AuthSession, provider: s
   const mine = (await identitiesOf(env, user.id)).find((i) => i.provider === provider);
   if (!mine) throw new AppError('common.errNotFound');
   if ((await methodCount(env, user)) <= 1) throw new AppError('auth.errLastSignInMethod');
+  // Production: a method besides the password is what makes staff powers count (docs/07 §7.1): the last one stays.
+  if (staffSignInEnforced(env) && (await methodCount(env, { ...user, password_hash: null })) <= 1 && (await holdsStaffRole(env, user.id))) {
+    throw new AppError('auth.errStaffPasskeyRequired');
+  }
   const db = createDb(env.UNIAUTH_DB);
   await runBatch(db, [
     db.delete(userIdentities).where(and(eq(userIdentities.userId, user.id), sql`${userIdentities.provider} = ${provider}`)),
@@ -405,9 +417,8 @@ export async function reauthenticate(
 }
 
 /**
- * The staff console's step-up (`POST /admin/reauth`): a passkey of the person's own, or (outside production, where staff passkeys are
- * not enforced) the same proofs as `reauthenticate`. In production a password or a provider token alone does not refresh a staff
- * session: the passkey is what makes staff powers count (docs/08 A1), so it is what confirms a sensitive step too.
+ * The staff console's step-up (`POST /admin/reauth`): a passkey of the person's own, or the same proofs as `reauthenticate`. In
+ * production a password does not refresh a staff session: it never carries staff powers (docs/07 §7.1), so it confirms no sensitive step.
  */
 export async function stepUpStaff(
   env: Env,
@@ -419,7 +430,7 @@ export async function stepUpStaff(
   if (proof.type === 'passkey') {
     await loginWithPasskey(env, proof, {}, user.id);
   } else {
-    if (staffPasskeyEnforced(env)) throw new AppError('auth.errSecondFactorRequired');
+    if (proof.type === 'password' && staffSignInEnforced(env)) throw new AppError('auth.errSecondFactorRequired');
     await proveOwner(env, user, proof, audiences);
   }
   await markRecent(env, session);
@@ -503,7 +514,8 @@ export async function reauthForProduct(
   } else {
     await proveOwner(env, user, proof, audiences);
     // A first factor alone does not confirm an account that requires a passkey.
-    if (user.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
+    if (await needsSecondStep(env, user, proof.type === 'password' ? 'pwd' : proof.type))
+      throw new AppError('auth.errSecondFactorRequired');
   }
   await audit(env, {
     actorId: user.id,

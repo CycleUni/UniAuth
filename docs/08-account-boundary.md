@@ -14,7 +14,7 @@
 
 | # | 決定 | 一行理由 |
 | --- | --- | --- |
-| **A1** | 授予角色給沒有 passkey 的人：**允許授予，但權力休眠**（`staff.dormant`，快照裡 roles 為空）直到註冊第一把 passkey。非 production（本機開發與測試）**不休眠**。持有員工角色且有 passkey 的帳號強制 `passkey_required=1`、不可關閉、不可刪最後一把 | 授角色不被擋、不會「授了卻登入不了」；規則只在 UniAuth 登入端與 standing 推導各執行一次，請求路徑零成本 |
+| **A1** | （2026-12-22 已改，見 [07](07-admin-roles.md) §7.1）授予角色給沒有 passkey 的人：**允許授予，但權力休眠**（`staff.dormant`，快照裡 roles 為空）直到註冊第一把 passkey。非 production（本機開發與測試）**不休眠**。持有員工角色且有 passkey 的帳號強制 `passkey_required=1`、不可關閉、不可刪最後一把 | 授角色不被擋、不會「授了卻登入不了」；規則只在 UniAuth 登入端與 standing 推導各執行一次，請求路徑零成本 |
 | **A2** | **只做帳號層級**（選項 4）。**不做**每個 session 的 `amr`／`signInRef`（選項 1、1b）、**不做**近期 passkey step-up 當敏感動作保護（選項 2）；既有的 `requireRecentSignIn`（產品）與 UniAuth 帳號中心的 10 分鐘窗口維持 | 不需要產品 token 多帶 claim、不需要 `product_signins` 表與每請求驗證 |
 | **A3** | 「`checkSession` 合併後快取無權限 60 秒」**被取代**：鏡像在產品的 `users` 列，撤銷延遲＝事件遞送（數秒、所有 isolate 同時）；事件遺失時上限一個 access token 壽命（15 分鐘） | 見 [11](11-standing-sync.md) §2–§7 |
 | **A4** | **支援 Firefox 員工**：UniBooks 補「託管頁登入」fallback（`/account/authorize?require=passkey`），設計見 §D.1 | 這條路也修好 `passkey_required` 帳號在不支援 ROR 的瀏覽器登入不了的洞；成本是一次導向，不是每請求 |
@@ -441,6 +441,8 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
 **測試**：PKCE 驗證失敗、`state` 不符與重放、`next` 開放重導向（`//evil`、`https://…`、`/\evil`）、cookie 旗標、未註冊的 `redirect_uri`、`session.amr` 缺 `passkey` 時 `require=passkey` 被擋、不支援 ROR 的瀏覽器走此路、`consentsRequired` 非空時導向條款頁。**成本**：每次登入多一次整頁往返，只在 fallback 時發生；請求路徑 0 影響。UniCou 的 App 流程（[02](02-rpc-api.md) §4.2）同形，細節隨 A5。
 
 ### D.2 員工 passkey 的執行點（A1／A2）
+
+> **2026-12-22 更新**：A1／A2 的「員工一定要 passkey」已由使用者改為「密碼以外都可以」，現行規則見 [07](07-admin-roles.md) §7.1；下文與其衝突之處以該節為準。
 
 - **授角色**（`grantRole`）：不檢查 passkey，直接寫入；快照的 `staff.dormant=true`、roles 為空，帳號中心與後台對該使用者提示「註冊 passkey 後角色才生效」。**非 production 不休眠**（`ENVIRONMENT !== 'production'`）。
 - **註冊第一把 passkey 且持有員工角色**：同一批設 `passkey_required=1`，並 `token_version+1`（把註冊前、沒有 passkey 背書的產品 session 作廢；註冊當下那個 session 也會被作廢，使用者要用 passkey 重新登入，這是刻意的）。產品在下一次 refresh 看到 `tokenVersion` 上升就撤銷 family。

@@ -9,6 +9,7 @@ import { normalizeEmail } from '../lib/validate';
 import type { Amr } from '../rpc/types';
 import { audit, auditStatement } from './audit';
 import { refuseIfRestricted } from './sanctions';
+import { needsSecondStep } from './staff';
 import { assertNotLockedOut, auditFailureBudget, clearFailures, ipLimit, keyLimit, preChallengeLimit, recordFailure } from './limits';
 import { findLiveByEmail, type UserRow } from './users';
 
@@ -44,7 +45,7 @@ export async function completeSignIn(
   await refuseIfRestricted(env, user);
   // A first factor alone must not open an account that requires a passkey. Only the hosted sign-in page can ask for the
   // second step (it defers and runs it); the product RPCs fail closed and send the person there.
-  if (user.passkey_required === 1) {
+  if (await needsSecondStep(env, user, method)) {
     if (meta.deferSecondFactor) return;
     throw new AppError('auth.errSecondFactorRequired');
   }

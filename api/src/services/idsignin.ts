@@ -11,6 +11,7 @@ import type { MailLang } from '../mail/types';
 import { audit } from './audit';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { completeSignIn } from './signin';
+import { refuseStaffAutoLink } from './staff';
 import { notifyIdentityLinked } from './notices';
 import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
 
@@ -196,6 +197,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     // An e-mail match alone never opens an account that asks for a passkey: the second factor comes first (the person signs in with
     // it, then links the provider from the account page). Nothing is linked here.
     if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
+    await refuseStaffAutoLink(env, existing.id);
     if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, input.locale, profile);
     await linkIdentity(env, existing.id, input.provider, v);
     const user = await refreshFromProvider(env, (await findById(env, existing.id)) as UserRow, profile);
@@ -279,6 +281,8 @@ export async function rebind(
     proven = (await identityOwner(env, proof.type, v.sub)) === user.id && !(proof.type === grant.provider && v.sub === grant.sub);
   }
   if (!proven) throw new AppError('auth.errInvalidCredentials');
+  // Before anything moves: a staff account's binding is not handed over for a password alone.
+  if (proof.type === 'password') await refuseStaffAutoLink(env, user.id);
 
   if ((await identityOwner(env, grant.provider, grant.sub)) !== null) throw new AppError('auth.errIdentityTaken');
   const db = createDb(env.UNIAUTH_DB);
