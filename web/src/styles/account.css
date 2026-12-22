@@ -212,6 +212,13 @@ main.wide {
   font-size: var(--text-lg);
   font-weight: 700;
 }
+.avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
 .facts {
   display: grid;
   margin: 0;
@@ -359,6 +366,135 @@ main.wide {
 }
 #google-link:empty {
   margin: 0;
+}
+/* A passkey: the icon of what holds it, its name and lines, then its buttons; the form that takes the row's place to rename it */
+.row.passkey > div:nth-child(2) {
+  flex: 1 1 11rem;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.row.passkey > picture {
+  flex: none;
+}
+.passkey-icon {
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+svg.passkey-icon {
+  padding: 2px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.row.rename {
+  align-items: flex-end;
+}
+.row.rename > .field {
+  font-weight: 400;
+}
+/* A setting that applies at once: what it does, and its switch */
+.setting {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.list + .setting {
+  margin-top: var(--space-5);
+}
+.setting-text {
+  min-width: 0;
+}
+.setting-text label {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-base);
+}
+.setting-text p + p {
+  margin-top: var(--space-1);
+}
+/* The label around it is the 44px target; the knob is on the right when on, so the state is not the fill alone */
+.switch {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  margin: -10px 0 0; /* the 24px track lines up with the title */
+  cursor: pointer;
+}
+.switch input {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  width: 44px;
+  height: 24px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: inherit;
+  transition:
+    background-color var(--motion),
+    border-color var(--motion);
+}
+.switch input::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-s);
+  background: var(--line-strong);
+  transition: transform var(--motion);
+}
+.switch input:checked {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.switch input:checked::before {
+  background: var(--on-ink);
+  transform: translateX(20px);
+}
+.switch input:disabled {
+  opacity: 0.5;
+}
+.switch:has(input:disabled) {
+  cursor: not-allowed;
+}
+@media (forced-colors: active) {
+  .switch input::before {
+    background: ButtonText;
+  }
+  .switch input:checked::before {
+    background: Highlight;
+  }
+}
+/* The "@" inside the username box: seen, not typed, not part of the value */
+.prefixed {
+  position: relative;
+}
+.prefix {
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--space-3) + 1px);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+.prefixed > input[type="text"] {
+  padding-left: calc(var(--space-3) + 1.3em);
+}
+@media (pointer: coarse) {
+  .prefix {
+    font-size: var(--text-md);
+  }
 }
 /* School section: one block per region (name, state, then labelled lines), ruled like the rows above it */
 .schools:empty {

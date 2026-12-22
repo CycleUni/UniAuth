@@ -8,7 +8,10 @@ import { goto, setSignedInHint, signedInHint } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
 import { googleButton } from "../lib/social";
 import { productMark } from "../lib/products";
-import { composeName } from "../lib/names";
+import { drawAvatar } from "../lib/avatar";
+import { canRemoveMethod } from "../lib/methods";
+import { cleanUsername, composeName } from "../lib/names";
+import { validateForm } from "../lib/validate";
 import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
 
 const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
@@ -21,9 +24,21 @@ interface Me {
   username?: string | null;
   email: string;
   emailVerified: boolean;
+  avatarUrl?: string | null;
   passkeyRequired: boolean;
   hasPassword: boolean;
   identities: { provider: string; schoolId?: string; email?: string | null }[];
+}
+
+// Shape: api/src/services/passkeys.ts (listPasskeys).
+interface Passkey {
+  id: string;
+  name: string;
+  createdAt?: number;
+  lastUsedAt?: number | null;
+  provider: string | null;
+  iconLight: string | null;
+  iconDark: string | null;
 }
 
 // Shape: api/src/services/school-verification.ts (getSchoolView).
@@ -43,14 +58,15 @@ let schoolView: SchoolView | undefined;
 /** Recent times read "3 hours ago"; older ones and missing ones go through fmtTime. */
 const ago = (ms?: number | null): string => (ms ? formatAgo(lang, ms) : fmtTime(ms));
 
-function row(title: string, detail: string, ...buttons: HTMLElement[]): HTMLElement {
+/** `detail`: the quiet lines under the title; an empty one is left out. */
+function row(title: string, detail: string | string[], ...buttons: HTMLElement[]): HTMLElement {
   const r = document.createElement("div");
   r.className = "row";
   const text = document.createElement("div");
   text.textContent = title;
-  if (detail) {
+  for (const d of [detail].flat().filter(Boolean)) {
     const small = document.createElement("small");
-    small.textContent = detail;
+    small.textContent = d;
     text.append(small);
   }
   r.append(text, ...buttons);
@@ -75,15 +91,23 @@ function button(label: string, onClick: (b: HTMLButtonElement) => unknown, cls =
 /** Ask first, in the page's own dialog, for an act that cannot be taken back with one press. */
 const sure = (title: string, text: string, ok: string): Promise<boolean> => confirmDialog({ title, text, ok, cancel: t("cancel") });
 
-/** Ask for the password again and retry once when the server says the sign-in is not recent enough. */
-async function withReauth<T>(fn: () => Promise<T>): Promise<T | void> {
+/**
+ * Ask for the password again and retry once when the server says the sign-in is not recent enough. False when nothing was done yet
+ * because the page is leaving for the sign-in page (no password to ask for).
+ */
+async function withReauth(fn: () => Promise<unknown>): Promise<boolean> {
   try {
-    return await fn();
+    await fn();
+    return true;
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "auth.errRecentSignInRequired") throw e;
-    if (!me.hasPassword) return goto(`/account/login?reauth=1&return=${encodeURIComponent("/account")}`);
+    if (!me.hasPassword) {
+      goto(`/account/login?reauth=1&return=${encodeURIComponent("/account")}`);
+      return false;
+    }
     const dlg = $<HTMLDialogElement>("#reauth");
     $<HTMLInputElement>("#reauth-password").value = "";
+    dlg.returnValue = ""; // Esc keeps the last value, which may be an earlier "ok"
     dlg.showModal();
     const choice = await new Promise<string>((resolve) => dlg.addEventListener("close", () => resolve(dlg.returnValue), { once: true }));
     if (choice !== "ok") throw e;
@@ -91,7 +115,8 @@ async function withReauth<T>(fn: () => Promise<T>): Promise<T | void> {
       type: "password",
       password: $<HTMLInputElement>("#reauth-password").value,
     });
-    return fn();
+    await fn();
+    return true;
   }
 }
 function toSignIn(): void {
@@ -100,20 +125,25 @@ function toSignIn(): void {
 }
 // The page outlived its session: sign in again and come back here, instead of an error no retry can fix (api() does not settle then).
 setSessionEndHandler(toSignIn);
-/** Run an account change: the pressed button is busy meanwhile (no second submit), then the result shows and the page reloads its data. */
-const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"), trigger?: HTMLButtonElement | null) => {
+/**
+ * Run an account change: the pressed button is busy meanwhile (no second submit), then the result shows and the page reloads its data.
+ * True when the change was made.
+ */
+const act = async (fn: () => Promise<unknown>, ok: () => string = () => t("done"), trigger?: HTMLButtonElement | null): Promise<boolean> => {
   const run = async () => {
     try {
       show(msg, "");
-      await withReauth(fn);
+      if (!(await withReauth(fn))) return false;
       show(msg, ok(), "ok");
       await load();
+      return true;
     } catch (e) {
       if (isCancelled(e)) show(msg, t("passkeyCancelled"));
       else showError(msg, e);
+      return false;
     }
   };
-  await (trigger ? busy(trigger, t("working"), run) : run());
+  return (await (trigger ? busy(trigger, t("working"), run) : run())) ?? false;
 };
 const submitter = (ev: Event): HTMLButtonElement | null => ((ev as SubmitEvent).submitter as HTMLButtonElement | null) ?? null;
 
@@ -198,10 +228,144 @@ function renderMethodsOverview(): void {
 type Overview = {
   me: Me;
   school: SchoolView | null;
-  passkeys: { id: string; name: string; createdAt?: number; lastUsedAt?: number }[];
+  passkeys: Passkey[];
   sessions: { id: string; label?: string; lastSeenAt?: number; current?: boolean }[];
   products: { name: string }[];
 };
+
+const SVG = "http://www.w3.org/2000/svg";
+/** The icon of what holds the passkey (served by us, one per color scheme), or a plain key when there is none or it does not load. */
+function passkeyIcon(k: Passkey): Element {
+  const key = document.createElementNS(SVG, "svg");
+  key.setAttribute("class", "passkey-icon");
+  key.setAttribute("viewBox", "0 0 24 24");
+  key.setAttribute("aria-hidden", "true");
+  const shape = document.createElementNS(SVG, "path");
+  shape.setAttribute("d", "M13 15.5a5.5 5.5 0 1 1-11 0a5.5 5.5 0 0 1 11 0ZM21 2l-9.6 9.6M15.5 7.5l3 3");
+  key.append(shape);
+  const src = k.iconLight ?? k.iconDark;
+  if (!src) return key;
+  const picture = document.createElement("picture");
+  if (k.iconDark) {
+    const dark = document.createElement("source");
+    dark.media = "(prefers-color-scheme: dark)";
+    dark.srcset = k.iconDark;
+    picture.append(dark);
+  }
+  const img = document.createElement("img");
+  img.className = "passkey-icon";
+  img.alt = "";
+  img.addEventListener("error", () => picture.replaceWith(key));
+  picture.append(img); // inside the picture before it has a src, so only the icon of the active scheme is fetched
+  img.src = src;
+  return picture;
+}
+
+/** The passkey whose Rename button takes the focus when the list is drawn again: the one just renamed. */
+let renamed: string | undefined;
+let editors = 0;
+function passkeyRow(k: Passkey, removable: boolean): HTMLElement {
+  const rename = button(t("rename"), () => r.replaceWith(renameForm(k, r, rename)), "secondary", t("renamePasskey", { name: k.name }));
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.append(rename);
+  if (removable)
+    actions.append(
+      button(
+        t("remove"),
+        async (b) => {
+          if (await sure(t("removePasskeyTitle", { name: k.name }), t("removePasskeyText"), t("remove")))
+            await act(() => api("DELETE", `/me/passkeys/${encodeURIComponent(k.id)}`), undefined, b);
+        },
+        "secondary",
+        t("removePasskey", { name: k.name }),
+      ),
+    );
+  const r = row(
+    k.name,
+    [
+      k.provider && k.provider !== k.name ? k.provider : "",
+      k.lastUsedAt ? t("passkeyMeta", { created: ago(k.createdAt), used: ago(k.lastUsedAt) }) : t("passkeyMetaUnused", { created: ago(k.createdAt) }),
+      removable ? "" : t("onlyMethod"),
+    ],
+    actions,
+  );
+  r.classList.add("passkey");
+  r.prepend(passkeyIcon(k));
+  if (renamed === k.id) {
+    renamed = undefined;
+    queueMicrotask(() => rename.focus()); // once the row is in the page
+  }
+  return r;
+}
+/** The row's place while its name is edited. Enter saves, Escape cancels; a name that could not be saved stays in the field. */
+function renameForm(k: Passkey, shownRow: HTMLElement, opener: HTMLButtonElement): HTMLFormElement {
+  const id = `passkey-name-${++editors}`;
+  const form = document.createElement("form");
+  form.className = "row rename";
+  form.noValidate = true;
+  const field = document.createElement("div");
+  field.className = "field";
+  const label = document.createElement("label");
+  label.htmlFor = id;
+  label.textContent = t("passkeyName");
+  const input = document.createElement("input");
+  input.id = id;
+  input.type = "text";
+  input.required = true;
+  input.maxLength = 60;
+  input.autocomplete = "off";
+  input.value = k.name;
+  input.setAttribute("aria-describedby", `${id}-err`);
+  const error = document.createElement("p");
+  error.className = "field-error";
+  error.id = `${id}-err`;
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  field.append(label, input, error);
+  const save = document.createElement("button");
+  save.textContent = t("save");
+  const cancel = () => {
+    if (save.disabled) return; // already on its way
+    form.replaceWith(shownRow);
+    opener.focus();
+  };
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.append(save, button(t("cancel"), cancel));
+  form.append(field, actions);
+  form.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || ev.isComposing) return; // Escape also closes an input method's list
+    ev.preventDefault();
+    cancel();
+  });
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!validateForm(form)) return;
+    const name = input.value.trim();
+    if (name === k.name) return cancel();
+    const saved = await act(
+      async () => {
+        await api("PATCH", `/me/passkeys/${encodeURIComponent(k.id)}`, { name });
+        renamed = k.id;
+      },
+      () => t("passkeyRenamed"),
+      save,
+    );
+    if (!saved) input.focus();
+  });
+  queueMicrotask(() => input.select());
+  return form;
+}
+
+/** The two-step switch shows what the server last said. Without a passkey there is nothing to confirm with. */
+function drawTwoStep(hasPasskey: boolean): void {
+  const input = $<HTMLInputElement>("#required");
+  input.checked = me.passkeyRequired;
+  input.disabled = !hasPasskey;
+  $("#required-hint").hidden = hasPasskey;
+  input.setAttribute("aria-describedby", hasPasskey ? "required-text" : "required-text required-hint"); // a hidden hint would still be read out
+}
 
 /** The sign-in check is done: the page replaces the "working" line. */
 function reveal(): void {
@@ -243,17 +407,19 @@ async function load(): Promise<void> {
   $("#header-name").textContent = me.displayName;
   $("#header-name").title = me.email;
   $("#account-menu").hidden = false;
-  $("#avatar").textContent = [...me.displayName.trim()][0]?.toUpperCase() ?? "";
-  $<HTMLInputElement>("#required").checked = me.passkeyRequired;
+  drawAvatar($("#avatar"), me.displayName, me.avatarUrl);
   $("#current-wrap").classList.toggle("hidden", !me.hasPassword);
-  $("#drop-password-wrap").classList.toggle("hidden", !me.hasPassword);
+  // A way in can be removed while another remains; the only one says why it cannot.
+  const removable = canRemoveMethod({ identities: me.identities, hasPassword: me.hasPassword, passkeys: data.passkeys });
+  const onlyNote = removable ? "" : t("onlyMethod");
+  $("#drop-password-wrap").classList.toggle("hidden", !me.hasPassword || !removable);
   schoolView = data.school ?? undefined;
 
   const methods = $("#method-list");
   methods.replaceChildren();
   const names: string[] = [];
   if (me.hasPassword) {
-    methods.append(row(t("password"), ""));
+    methods.append(row(t("password"), onlyNote));
     names.push(t("password"));
   }
   for (const i of me.identities) {
@@ -261,55 +427,25 @@ async function load(): Promise<void> {
     const known = i.provider === "sso" && i.schoolId ? schoolView?.schools[i.schoolId] : undefined;
     const name = i.provider === "sso" ? (known ? schoolName(known, lang, t("ssoAccount")) : t("ssoAccount")) : (PROVIDERS[i.provider] ?? i.provider);
     names.push(name);
-    methods.append(
-      row(
-        name,
-        i.email ?? "",
-        button(
-          t("remove"),
-          async (b) => {
-            if (await sure(t("removeMethodTitle", { name }), t("removeMethodText", { name }), t("remove")))
-              await act(() => api("DELETE", `/me/identities/${i.provider}`), undefined, b);
-          },
-          "secondary",
-          t("removeMethod", { name }),
-        ),
-      ),
+    const remove = button(
+      t("remove"),
+      async (b) => {
+        if (await sure(t("removeMethodTitle", { name }), t("removeMethodText", { name }), t("remove")))
+          await act(() => api("DELETE", `/me/identities/${i.provider}`), undefined, b);
+      },
+      "secondary",
+      t("removeMethod", { name }),
     );
+    methods.append(row(name, [i.email ?? "", onlyNote], ...(removable ? [remove] : [])));
   }
   methodNames = names;
-  renderMethodsOverview();
-  const link = $("#google-link");
-  link.replaceChildren();
-  const linkWrap = $("#google-link-wrap");
-  linkWrap.classList.add("hidden");
-  if (!me.identities.some((i) => i.provider === "google")) {
-    const shown = await googleButton(link, (credential, nonce) => act(() => api("POST", "/me/identities/google", { credential, nonce })), "continue_with").catch(() => false);
-    linkWrap.classList.toggle("hidden", !shown);
-  }
-
-  const keys = data;
   const list = $("#passkey-list");
   list.replaceChildren();
-  passkeyTotal = keys.passkeys.length;
+  passkeyTotal = data.passkeys.length;
   renderMethodsOverview();
-  if (!keys.passkeys.length) list.append(emptyNote(t("passkeyEmpty")));
-  for (const k of keys.passkeys)
-    list.append(
-      row(
-        k.name,
-        k.lastUsedAt ? t("passkeyMeta", { created: ago(k.createdAt), used: ago(k.lastUsedAt) }) : t("passkeyMetaUnused", { created: ago(k.createdAt) }),
-        button(
-          t("remove"),
-          async (b) => {
-            if (await sure(t("removePasskeyTitle", { name: k.name }), t("removePasskeyText"), t("remove")))
-              await act(() => api("DELETE", `/me/passkeys/${encodeURIComponent(k.id)}`), undefined, b);
-          },
-          "secondary",
-          t("removePasskey", { name: k.name }),
-        ),
-      ),
-    );
+  if (!data.passkeys.length) list.append(emptyNote(t("passkeyEmpty")));
+  for (const k of data.passkeys) list.append(passkeyRow(k, removable));
+  drawTwoStep(data.passkeys.length > 0);
   $("#add-passkey").classList.toggle("hidden", !passkeysSupported());
 
   const devices = $("#device-list");
@@ -351,6 +487,16 @@ async function load(): Promise<void> {
     used.append(r);
   }
   $("#ov-products").textContent = joinList(lang, products.map((p) => p.name)) || t("noneYet");
+
+  // Last: it waits for Google's script, and nothing else on the page should.
+  const link = $("#google-link");
+  link.replaceChildren();
+  const linkWrap = $("#google-link-wrap");
+  linkWrap.classList.add("hidden");
+  if (!me.identities.some((i) => i.provider === "google")) {
+    const shown = await googleButton(link, (credential, nonce) => act(() => api("POST", "/me/identities/google", { credential, nonce })), "continue_with").catch(() => false);
+    linkWrap.classList.toggle("hidden", !shown);
+  }
 }
 
 $("#profile-form").addEventListener("submit", (ev) => {
@@ -373,11 +519,27 @@ $("#username-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   act(() =>
     api("PUT", "/me/username", {
-      username: $<HTMLInputElement>("#username").value.trim() || null,
+      username: cleanUsername($<HTMLInputElement>("#username").value) || null,
     }),
     undefined,
     submitter(ev),
   );
+});
+// The "@" in front of the field is not part of the name: one that is typed, dropped or pasted goes away. A paste is cleaned before the
+// length limit applies, or "@" and 20 characters would lose the last one.
+$<HTMLInputElement>("#username").addEventListener("input", (ev) => {
+  const input = ev.target as HTMLInputElement;
+  if (!(ev as InputEvent).isComposing && /^\s*[@\uff20]/.test(input.value)) input.value = cleanUsername(input.value);
+});
+$<HTMLInputElement>("#username").addEventListener("paste", (ev) => {
+  const text = ev.clipboardData?.getData("text/plain") ?? "";
+  if (!/^\s*[@\uff20]/.test(text)) return;
+  ev.preventDefault();
+  const input = ev.target as HTMLInputElement;
+  const from = input.selectionStart ?? input.value.length;
+  const to = input.selectionEnd ?? from;
+  const room = input.maxLength - (input.value.length - (to - from));
+  input.setRangeText(cleanUsername(text).slice(0, room), from, to, "end");
 });
 $("#email-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
@@ -410,7 +572,30 @@ $("#add-passkey").addEventListener("click", (ev) =>
     });
   }, undefined, ev.currentTarget as HTMLButtonElement),
 );
-$("#required").addEventListener("change", (ev) => act(() => api("PUT", "/me/passkey-required", { required: (ev.target as HTMLInputElement).checked })));
+// The switch goes back at once and moves only when the server has agreed, so a cancelled question, a cancelled re-authentication, a
+// failure or leaving for the sign-in page all end with the true state showing.
+let switching = false;
+$("#required").addEventListener("change", async (ev) => {
+  const input = ev.target as HTMLInputElement;
+  const required = input.checked;
+  input.checked = me.passkeyRequired;
+  if (switching) return;
+  switching = true;
+  input.setAttribute("aria-busy", "true"); // not disabled: that would drop the keyboard focus
+  try {
+    if (!required && !(await sure(t("twoStepOffTitle"), t("twoStepOffText"), t("twoStepOffOk")))) return;
+    await act(
+      async () => {
+        await api("PUT", "/me/passkey-required", { required });
+        me.passkeyRequired = input.checked = required;
+      },
+      () => (required ? t("twoStepOn") : t("twoStepOff")),
+    );
+  } finally {
+    switching = false;
+    input.removeAttribute("aria-busy");
+  }
+});
 $("#logout-all").addEventListener("click", async (ev) => {
   if (!(await sure(t("signOutAllTitle"), t("signOutAllText"), t("signOutAll")))) return;
   await act(
