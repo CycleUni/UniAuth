@@ -1,6 +1,6 @@
-import { lang, t } from "../i18n/runtime";
+import { lang, onLangChange, t } from "../i18n/runtime";
 import { validateForm } from "../lib/validate";
-import { $, busy, show } from "../lib/dom";
+import { $, busy, show, stale } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { composeName } from "../lib/names";
 import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
@@ -18,10 +18,11 @@ if (ret) {
 }
 applyProduct(ret ? clientOfReturn(ret) : undefined);
 const product = ret ? productOfReturn(ret) : undefined;
-if (product) {
-  $("#context").textContent = t("signInToProduct", { product });
-  $("#context").classList.remove("hidden");
-}
+if (product) $("#context").classList.remove("hidden");
+document.documentElement.classList.remove("for-product"); // boot.js kept the line's room until here
+const drawContext = () => void (product && ($("#context").textContent = t("signInToProduct", { product })));
+drawContext();
+onLangChange(drawContext);
 // Wired before the Turnstile script loads, so an early or failed load never falls back to a plain form submit.
 const token = startTurnstile($("#ts"));
 $("#form").addEventListener("submit", (ev) => {
@@ -41,7 +42,7 @@ $("#form").addEventListener("submit", (ev) => {
   const send = () => api("POST", "/auth/register", { ...body, turnstile: token() });
   void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
     try {
-      show(msg, "");
+      stale(msg);
       await send();
       showSent({ textKey: "registerSent", email: body.email, resend: send, renew: token.renew });
     } catch (e) {

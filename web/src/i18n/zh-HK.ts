@@ -10,6 +10,8 @@ export const zhHK: Record<Key, string> = {
   displayName: "顯示名稱",
   signIn: "登入",
   register: "註冊",
+  noAccount: "還沒有帳戶？",
+  haveAccount: "已經有帳戶？",
   forgot: "忘記密碼",
   send: "提交",
   save: "儲存",

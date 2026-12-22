@@ -9,6 +9,8 @@ export const en: Record<Key, string> = {
   displayName: "Display name",
   signIn: "Sign in",
   register: "Create account",
+  noAccount: "No account yet?",
+  haveAccount: "Already have an account?",
   forgot: "Forgot password",
   send: "Send",
   save: "Save",

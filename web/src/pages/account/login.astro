@@ -28,10 +28,11 @@ import { zhTW as zh } from "../../i18n/zh-TW";
     </div>
     <Msg />
     <div class="links" id="links">
-      <a id="forgot" href="/account/forgot-password" data-t="forgot">{zh.forgot}</a><a id="reg" href="/account/register" data-t="register">{zh.register}</a>
+      <a id="forgot" href="/account/forgot-password" data-t="forgot">{zh.forgot}</a>
     </div>
     <div class="or" id="or" role="separator"><span data-t="or">{zh.or}</span></div>
     <SocialButtons />
+    <p class="card-foot" id="signup"><span data-t="noAccount">{zh.noAccount}</span> <a id="reg" href="/account/register" data-t="register">{zh.register}</a></p>
   </Card>
   <script>
     import "../../scripts/login";

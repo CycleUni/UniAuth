@@ -1,6 +1,6 @@
 // The browser entry products send people to: GET /account/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256[&nonce][&prompt=login][&max_age]
 import { onLangChange, t } from "../i18n/runtime";
-import { $, busy, show } from "../lib/dom";
+import { $, busy, leaving, releaseBusy, show } from "../lib/dom";
 import { ApiError, api, config } from "../lib/api";
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { showError } from "../lib/restriction";
@@ -30,7 +30,14 @@ const drawTitle = () => {
   title.removeAttribute("data-t");
   title.textContent = t("authorizeHeading", { product: productName ?? "" });
 };
-if (productName) drawTitle();
+if (productName) {
+  drawTitle();
+  $("#context").textContent = productName; // beside its mark
+  $("#context").classList.remove("hidden");
+}
+document.documentElement.classList.remove("for-product"); // boot.js kept the line's room until here
+// Back from the back/forward cache: a button that had left for elsewhere works again.
+addEventListener("pageshow", (ev) => ev.persisted && releaseBusy());
 // A language change redraws what the script wrote itself (the page is not reloaded: a reload would send the authorization again).
 let redrawMsg: (() => void) | undefined;
 let passkeyShown = false;
@@ -68,6 +75,10 @@ const here = () => `/account/login?return=${encodeURIComponent(location.pathname
 let paused = false;
 async function pause(canCancel = true): Promise<void> {
   if (canCancel && productName) $("#cancel").classList.remove("hidden");
+  await account();
+}
+/** The signed-in account's row. Awaited before the rest of a step shows, so the step appears once and complete, not in pieces. */
+async function account(): Promise<void> {
   if (paused) return;
   paused = true;
   try {
@@ -92,14 +103,16 @@ $("#cancel").addEventListener("click", (ev) =>
       });
       location.replace(redirect);
     } catch (e) {
-      fail(e);
+      return fail(e);
     }
+    await leaving();
   }),
 );
 $("#switch").addEventListener("click", (ev) =>
   busy(ev.currentTarget as HTMLButtonElement, t("working"), async () => {
     await api("POST", "/auth/logout").catch(() => undefined);
     goto(here());
+    await leaving();
   }),
 );
 
@@ -153,19 +166,23 @@ async function attempt(): Promise<void> {
       await api("POST", "/auth/logout").catch(() => undefined); // the product asked for a fresh sign-in
       return goto(here());
     }
-    if (e.code === "auth.errConsentRequired") return askConsent(e.body.documents ?? []);
+    if (e.code === "auth.errConsentRequired")
+      return askConsent(e.body.documents ?? []).catch(async (err) => {
+        await pause();
+        fail(err); // the documents could not be read: say so, never spin on
+      });
     // require=passkey and the session was not proven with one: ask for it once, then continue. A second refusal is shown, not looped.
     if (e.code === "auth.errSecondFactorRequired" && body.require === "passkey" && !passkeyTried) return askPasskey();
+    await pause(e.code !== "auth.errInvalidRedirect");
     fail(e);
-    void pause(e.code !== "auth.errInvalidRedirect");
   }
 }
 
 let passkeyTried = false;
 /** The product asked for `require=passkey` (docs/08 §D.1): sign in with a passkey on this site's own origin, then run the authorization again. */
-function askPasskey(): void {
+async function askPasskey(): Promise<void> {
+  await pause();
   say("");
-  void pause();
   passkeyShown = true;
   drawPasskeyIntro();
   const go = $<HTMLButtonElement>("#passkey-go");
@@ -198,9 +215,7 @@ function askPasskey(): void {
 
 const box0 = () => $("#docs");
 async function askConsent(documents: string[]): Promise<void> {
-  say("");
-  void pause();
-  const { terms, about: bases } = await config();
+  const [{ terms, about: bases }] = await Promise.all([config(), account()]); // the "working" line stays up meanwhile
   about = bases;
   // Drawn again on a language change; what was ticked stays ticked.
   drawConsent = () => {
@@ -220,12 +235,12 @@ async function askConsent(documents: string[]): Promise<void> {
       check.dataset.doc = d;
       const text = document.createElement("span");
       text.textContent = `${t("terms")} ${nameOf(d) ?? d}`;
-      label.append(check, text);
-      row.append(label);
       const version = document.createElement("span");
       version.className = "doc-version";
       version.textContent = t("termsVersion", { version: terms[d] ?? "" });
-      label.append(version);
+      text.append(version);
+      label.append(check, text);
+      row.append(label);
       const links = document.createElement("div");
       links.className = "doc-links";
       row.append(links);
@@ -245,7 +260,9 @@ async function askConsent(documents: string[]): Promise<void> {
     for (const i of box0().querySelectorAll("input")) i.checked = ticked.has(i.dataset.doc);
   };
   drawConsent();
+  say("");
   $("#consents").classList.remove("hidden");
+  void pause(); // the way back
   const agree = $<HTMLButtonElement>("#agree");
   agree.onclick = () =>
     busy(agree, t("working"), async () => {
@@ -258,6 +275,7 @@ async function askConsent(documents: string[]): Promise<void> {
             version: terms[b.dataset.doc!],
           });
         $("#consents").classList.add("hidden");
+        say("working", "loading");
         await attempt();
       } catch (e) {
         fail(e);
