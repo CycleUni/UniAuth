@@ -1,9 +1,11 @@
 import { fmtTime, lang, onLangChange, t } from "../i18n/runtime";
 import { joinClauses } from "@web/i18n/format";
-import { $, ask, drawer, el, emptyNote, fact, show, table, who } from "../lib/dom";
-import { ApiError, api, apiBlob, errorText } from "../lib/api";
-import { begin } from "../lib/shell";
+import { $, act, ask, bar, button, drawer, el, fact, failNote, reasonDialog, say, stamp, val, who } from "../lib/dom";
+import { ApiError, api, apiBlob } from "../lib/api";
+import { listPage, onFilter } from "../lib/listpage";
+import { begin, pendingInNav } from "../lib/shell";
 import { regionsFor } from "../lib/perm";
+import { detailDrawer, type DetailView } from "../lib/detail";
 import { STATUS_KEY, regionFilter, statusBadge, type Status } from "../lib/views";
 
 // Shapes: api/src/services/school-review.ts (listStudentIdRequests, getStudentIdRequest).
@@ -33,198 +35,201 @@ interface Detail {
 }
 
 const PAGE = 50;
+const list = listPage<Row, number>({
+  more: $<HTMLButtonElement>("#more"),
+  cols: () => [
+    { key: "colSubmitted", w: "date", cell: (r) => stamp(r.createdAt) },
+    { key: "colUser", title: (r) => r.user.displayName || r.user.email, subs: (r) => [r.user.email] },
+    { key: "detailStudentNumber", cell: (r) => el("code", r.studentNumber) },
+    { key: "detailSchool", cell: (r) => `${r.schoolId} (${r.regionCode})` },
+    { key: "colState", w: "state", at: "corner", cell: (r) => statusBadge(r.status) },
+  ],
+  key: (r) => r.id,
+  open: (r) => {
+    panel.from(r.id);
+    void view.open(r);
+  },
+  async load(query, before) {
+    const p = new URLSearchParams(query);
+    p.set("limit", String(PAGE));
+    if (before) p.set("before", before);
+    const { pendingCount, requests: rows } = await api<{ pendingCount: number; requests: Row[] }>("GET", `/admin/student-id-requests?${p}`);
+    pendingInNav(pendingCount);
+    return { rows, next: rows.length < PAGE ? null : String(rows[rows.length - 1]!.createdAt), extra: pendingCount };
+  },
+  count: (v) => t("pendingCount", { count: v.extra ?? 0 }),
+});
+
+list.prepare();
 const me = await begin("student_id.review");
 const regionOf = regionFilter(regionsFor(me, "student_id.review"), $("#scope-notice"));
-const msg = $("#msg");
-const items = $("#items");
-const more = $<HTMLButtonElement>("#more");
 const panel = drawer();
-const dMsg = $("#d-msg");
-const photoMsg = $("#d-photo-msg");
-const img = $<HTMLImageElement>("#d-img");
-const form = $<HTMLFormElement>("#d-form");
-const reason = $<HTMLTextAreaElement>("#d-reason");
+const view = detailDrawer<Row, Detail>(panel, { key: (r) => r.id, load: (id) => api<Detail>("GET", `/admin/student-id-requests/${encodeURIComponent(id)}`), draw: drawDetail });
 
-let rows: Row[] = [];
-let pending = 0;
-let filters = "";
-let detail: Detail | undefined;
-let photoState: "none" | "failed" | "loading" | "shown" = "none";
-let imageUrl: string | undefined;
-let imageFetch: AbortController | undefined;
-let openId = 0; // a detail response that arrives after the drawer moved on is dropped
-
-function query(before?: number): string {
-  const p = new URLSearchParams({ limit: String(PAGE) });
-  const status = ($("#f-status") as HTMLSelectElement).value;
-  const school = ($("#f-school") as HTMLInputElement).value.trim();
-  if (status) p.set("status", status);
+function search(): Promise<void> {
+  const p = new URLSearchParams();
+  if (val("f-status")) p.set("status", val("f-status"));
   if (regionOf()) p.set("region", regionOf());
-  if (school) p.set("school", school);
-  if (before !== undefined) p.set("before", String(before));
-  return p.toString();
+  if (val("f-school")) p.set("school", val("f-school"));
+  return list.start(p.toString());
 }
 
-function renderList(): void {
-  items.replaceChildren();
-  $("#pending-count").textContent = t("pendingCount", { count: pending });
-  if (!rows.length) return void items.append(emptyNote());
-  items.append(
-    table<Row>(
-      [
-        { key: "colSubmitted", nowrap: true, cell: (r) => fmtTime(r.createdAt) },
-        {
-          key: "colUser",
-          cell: (r) => {
-            const d = el("div");
-            d.append(el("strong", r.user.displayName), el("span", r.user.email, "sub"));
-            return d;
-          },
-        },
-        { key: "detailStudentNumber", cell: (r) => el("code", r.studentNumber) },
-        { key: "detailSchool", cell: (r) => `${r.schoolId} (${r.regionCode})` },
-        { key: "colState", nowrap: true, cell: (r) => statusBadge(r.status) },
-      ],
-      rows,
-      (r) => void openDetail(r.id),
-    ),
-  );
+// ── the photo ──
+// Audited on the server at every read, so it is asked for once per opened request (again only when the person presses Retry); fetched
+// with the session cookie and never cached, so it exists only as this blob, for as long as the drawer shows it.
+
+const photo = el("div", undefined, "photo");
+let photoOf: string | undefined; // the request whose photo is asked for or shown
+let photoUrl: string | undefined;
+let photoFetch: AbortController | undefined;
+
+function dropPhoto(): void {
+  photoFetch?.abort();
+  photoFetch = undefined;
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photoUrl = undefined;
+  photoOf = undefined;
+  photo.replaceChildren();
 }
 
-async function load(append = false): Promise<void> {
+async function loadPhoto(id: string): Promise<void> {
+  dropPhoto();
+  photoOf = id;
+  const mine = (photoFetch = new AbortController());
+  photo.className = "photo loading";
+  let blob: Blob;
   try {
-    if (!append) filters = query();
-    const before = append ? rows[rows.length - 1]?.createdAt : undefined;
-    const res = await api<{ pendingCount: number; requests: Row[] }>("GET", `/admin/student-id-requests?${append ? query(before) : filters}`);
-    pending = res.pendingCount;
-    rows = append ? [...rows, ...res.requests] : res.requests;
-    more.hidden = res.requests.length < PAGE;
-    show(msg, "");
-    renderList();
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
-}
-
-function renderDetail(): void {
-  const d = detail;
-  if (!d) return;
-  const facts = $("#d-facts");
-  facts.replaceChildren();
-  fact(facts, t("detailUser"), who(d.user));
-  fact(facts, t("detailStudentNumber"), d.studentNumber);
-  fact(facts, t("detailSchool"), `${d.schoolName} (${d.schoolId}), ${d.regionCode}`);
-  fact(facts, t("detailDeclared"), d.user.declaredSchoolId ?? t("detailNone"));
-  fact(facts, t("filterStatus"), statusBadge(d.status));
-  fact(facts, t("detailSubmitted"), fmtTime(d.createdAt));
-  if (d.reviewedAt) fact(facts, t("detailReviewed"), fmtTime(d.reviewedAt));
-  if (d.rejectReason) fact(facts, t("detailRejectReason"), d.rejectReason);
-  const prev = d.previousRequests.map((p) => el("div", joinClauses(lang, [t(STATUS_KEY[p.status]), p.student_number, p.school_id, fmtTime(p.created_at)])));
-  fact(facts, t("detailPrevious"), ...(prev.length ? prev : [t("detailNone")]));
-  const others = d.otherAccountsSameStudentNumber.map((o) => el("div", joinClauses(lang, [who({ displayName: o.display_name, email: o.email }), t(STATUS_KEY[o.status]), fmtTime(o.created_at)])));
-  fact(facts, t("detailOthers"), ...(others.length ? others : [t("detailNone")]));
-  form.hidden = d.status !== "pending";
-  renderPhoto();
-}
-
-function renderPhoto(): void {
-  img.alt = t("imageAlt");
-  img.hidden = photoState !== "shown";
-  photoMsg.textContent = photoState === "none" ? t("imageNone") : photoState === "failed" ? t("imageFailed") : photoState === "loading" ? t("working") : "";
-}
-
-function closeDetail(): void {
-  openId++;
-  imageFetch?.abort();
-  imageFetch = undefined;
-  img.removeAttribute("src");
-  if (imageUrl) URL.revokeObjectURL(imageUrl);
-  imageUrl = undefined;
-  detail = undefined;
-  photoState = "none";
-}
-
-async function openDetail(id: string): Promise<void> {
-  const mine = ++openId;
-  detail = undefined;
-  photoState = "loading";
-  $("#d-facts").replaceChildren();
-  show(dMsg, "");
-  reason.value = "";
-  form.hidden = true;
-  renderPhoto();
-  panel.open();
-  let d: Detail;
-  try {
-    d = await api<Detail>("GET", `/admin/student-id-requests/${encodeURIComponent(id)}`);
-  } catch (e) {
-    if (mine === openId) {
-      photoState = "failed";
-      renderPhoto();
-      show(dMsg, errorText(e), "error");
-    }
-    return;
-  }
-  if (mine !== openId) return;
-  detail = d;
-  photoState = d.hasImage ? "loading" : "none";
-  renderDetail();
-  if (!d.hasImage) return;
-  imageFetch = new AbortController();
-  try {
-    // Audited on the server at every read; fetched with the session cookie and never cached, so the photo exists only as this blob.
-    const blob = await apiBlob(`/admin/student-id-requests/${encodeURIComponent(id)}/image`, imageFetch.signal);
-    if (mine !== openId) return;
-    imageUrl = URL.createObjectURL(blob);
-    img.src = imageUrl;
-    photoState = "shown";
+    blob = await apiBlob(`/admin/student-id-requests/${encodeURIComponent(id)}/image`, mine.signal);
   } catch {
-    if (mine !== openId) return;
-    photoState = "failed";
+    if (mine !== photoFetch) return;
+    photo.className = "photo none";
+    const text = el("p", t("imageFailed"));
+    text.setAttribute("role", "alert");
+    text.append(" ", button(t("retry"), () => void loadPhoto(id)));
+    return photo.replaceChildren(text);
   }
-  renderPhoto();
+  if (mine !== photoFetch) return;
+  const img = el("img");
+  img.alt = t("imageAlt");
+  img.src = photoUrl = URL.createObjectURL(blob);
+  photo.className = "photo";
+  photo.replaceChildren(img);
 }
 
-async function decide(run: () => Promise<unknown>, done: string): Promise<void> {
-  const buttons = panel.dlg.querySelectorAll("button");
-  buttons.forEach((b) => (b.disabled = true));
-  try {
-    await run();
-    panel.close();
-    await load();
-    show(msg, done, "ok");
-  } catch (e) {
-    show(dMsg, errorText(e), "error");
-    if (e instanceof ApiError && e.code === "school.errAlreadyDecided") void load(); // the queue behind the drawer is stale
-  } finally {
-    buttons.forEach((b) => (b.disabled = false));
+// ── the drawer ──
+
+function drawDetail(v: DetailView<Row, Detail>): void {
+  const body = panel.body;
+  const { seed, detail: d } = v;
+  if (photoOf !== v.key) dropPhoto();
+  body.setAttribute("aria-busy", String(v.status === "loading"));
+  const facts = el("dl", undefined, "facts");
+  fact(facts, t("detailUser"), who(d?.user ?? seed.user));
+  fact(facts, t("detailStudentNumber"), el("strong", seed.studentNumber));
+  fact(facts, t("detailSchool"), d ? `${d.schoolName} (${d.schoolId}), ${d.regionCode}` : `${seed.schoolId} (${seed.regionCode})`);
+  if (v.status === "failed")
+    return body.replaceChildren(
+      facts,
+      failNote(v.error, () => {
+        void view.reload();
+        $("#drawer-close").focus(); // the button is gone now
+      }),
+    );
+  fact(facts, t("detailDeclared"), d ? (d.user.declaredSchoolId ?? t("detailNone")) : bar());
+  fact(facts, t("filterStatus"), statusBadge(d?.status ?? seed.status));
+  fact(facts, t("detailSubmitted"), fmtTime(seed.createdAt));
+  if (d?.reviewedAt) fact(facts, t("detailReviewed"), fmtTime(d.reviewedAt));
+  if (d?.rejectReason) fact(facts, t("detailRejectReason"), d.rejectReason);
+  const prev = d?.previousRequests.map((p) => el("div", joinClauses(lang, [t(STATUS_KEY[p.status]), p.student_number, p.school_id, fmtTime(p.created_at)])));
+  fact(facts, t("detailPrevious"), ...(!prev ? [bar()] : prev.length ? prev : [t("detailNone")]));
+  const others = d?.otherAccountsSameStudentNumber.map((o) => el("div", joinClauses(lang, [who({ displayName: o.display_name, email: o.email }), t(STATUS_KEY[o.status]), fmtTime(o.created_at)])));
+  fact(facts, t("detailOthers"), ...(!others ? [bar()] : others.length ? others : [t("detailNone")]));
+
+  const parts: Node[] = [];
+  if (!d) {
+    const note = el("p", t("listLoading"), "sr-only");
+    note.setAttribute("role", "status");
+    parts.push(note);
+    photo.className = "photo loading";
   }
+  if (others?.length) parts.push(el("p", t("othersWarn", { count: others.length }), "notice warn"));
+  parts.push(facts, el("h3", t("detailImage")), photo);
+  if (d && !d.hasImage) {
+    photo.className = "photo none";
+    photo.replaceChildren(el("p", t("imageNone"), "muted"));
+  }
+  if ((d ?? seed).status === "pending") parts.push(decision(d));
+  body.replaceChildren(...parts);
+  if (d?.hasImage && photoOf !== d.id) void loadPhoto(d.id);
 }
 
-$("#d-approve").addEventListener("click", async () => {
-  if (!detail || !(await ask(t("approve"), t("approveConfirm"), t("approve"), false))) return;
-  const id = detail.id;
-  void decide(() => api("POST", `/admin/student-id-requests/${encodeURIComponent(id)}/approve`), t("approvedDone"));
+/** Approve or reject, in reach at the foot of the drawer; not before the request itself is there to look at. */
+function decision(d: Detail | undefined): HTMLElement {
+  const actions = el("div", undefined, "actions dock");
+  const approve = button(t("approve"), async () => {
+    if (!d || !(await ask(t("approve"), t("approveConfirm"), t("approve"), false))) return;
+    await act(
+      approve,
+      async () => {
+        try {
+          await api("POST", `/admin/student-id-requests/${encodeURIComponent(d.id)}/approve`);
+        } catch (e) {
+          stale(e);
+          throw e;
+        }
+        decided(d.id, "approved", t("approvedDone"));
+      },
+      undefined,
+      [refuse],
+    );
+  }, "");
+  const refuse = button(t("reject"), () => {
+    if (!d) return;
+    target = d;
+    rejection.open(t("rejectConfirm", { user: d.user.email ?? "" }));
+  }, "danger");
+  approve.disabled = refuse.disabled = !d;
+  actions.append(approve, refuse);
+  return actions;
+}
+
+let target: Detail | undefined;
+const rejection = reasonDialog(
+  "reject",
+  async (reason) => {
+    const d = target;
+    if (!d) return undefined;
+    try {
+      await api("POST", `/admin/student-id-requests/${encodeURIComponent(d.id)}/reject`, { reason });
+    } catch (e) {
+      stale(e);
+      throw e;
+    }
+    return () => decided(d.id, "rejected", t("rejectedDone"));
+  },
+  () => t("reasonRequired"),
+);
+
+/** Someone else decided it first: the queue behind the drawer is out of date. */
+function stale(e: unknown): void {
+  if (e instanceof ApiError && e.code === "school.errAlreadyDecided") void list.reload();
+}
+
+/** The decided request leaves a list of pending ones (or changes its state), and the drawer closes if it still shows that request. */
+function decided(id: string, status: Status, done: string): void {
+  if (view.current()?.key === id) panel.close();
+  const filter = new URLSearchParams(list.query()).get("status");
+  list.edit((rows, pending) => {
+    const left = Math.max(0, (pending ?? 1) - 1);
+    pendingInNav(left);
+    return { rows: filter && filter !== status ? rows.filter((r) => r.id !== id) : rows.map((r) => (r.id === id ? { ...r, status } : r)), extra: left };
+  });
+  say(done);
+}
+
+panel.dlg.addEventListener("close", () => {
+  if (!panel.dlg.open) dropPhoto();
 });
-form.addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  if (!detail) return;
-  const why = reason.value.trim();
-  if (!why) return show(dMsg, t("reasonRequired"), "error");
-  const id = detail.id;
-  void decide(() => api("POST", `/admin/student-id-requests/${encodeURIComponent(id)}/reject`, { reason: why }), t("rejectedDone"));
-});
-panel.dlg.addEventListener("close", closeDetail);
-$("#filters").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  void load();
-});
-more.addEventListener("click", () => void load(true));
-onLangChange(() => {
-  show(msg, "");
-  show(dMsg, "");
-  renderList();
-  renderDetail();
-  renderPhoto();
-});
-await load();
+onFilter(search);
+onLangChange(() => view.redraw());
+await search();

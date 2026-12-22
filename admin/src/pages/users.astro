@@ -6,13 +6,17 @@ import { zh } from "../i18n";
 ---
 
 <Layout titleKey="navUsers" current="users">
-  <div class="page-head"><h1 data-t="navUsers">{zh.navUsers}</h1></div>
+  <div class="page-head">
+    <h1 data-t="navUsers">{zh.navUsers}</h1>
+    <div class="actions"><button type="button" class="secondary" id="due" data-t="bansDue" hidden>{zh.bansDue}</button></div>
+  </div>
+  <div id="all">
   <form id="filters" class="filters">
     <div class="field grow">
       <label for="q" data-t="usersSearch">{zh.usersSearch}</label>
       <input id="q" type="search" minlength="2" maxlength="100" autocomplete="off" />
     </div>
-    <div class="field" id="f-state-field" hidden>
+    <div class="field" id="f-state-field">
       <label for="f-state" data-t="filterStatus">{zh.filterStatus}</label>
       <select id="f-state">
         <option value="" data-t="filterAll">{zh.filterAll}</option>
@@ -22,12 +26,15 @@ import { zh } from "../i18n";
       </select>
     </div>
     <button type="submit" data-t="search">{zh.search}</button>
-    <button type="button" id="due" hidden data-t="bansDue">{zh.bansDue}</button>
   </form>
-  <p id="msg" class="msg" role="status"></p>
-  <p id="count" class="muted" hidden></p>
-  <div id="items"></div>
+  <p id="list-status" class="list-status" role="status"></p>
+  <div id="items" class="items"></div>
   <p class="more"><button id="more" type="button" class="secondary" data-t="loadMore" hidden>{zh.loadMore}</button></p>
+  </div>
+  <div id="due-view" hidden>
+    <p id="due-status" class="list-status" role="status"></p>
+    <div id="due-items" class="items"></div>
+  </div>
   <Drawer titleKey="userDetail" slot="after" />
   <ReasonDialog slot="after" id="lock" titleKey="lockTitle" labelKey="lockReason" okKey="lock" />
   <ReasonDialog slot="after" id="lift" titleKey="sanctionLiftTitle" labelKey="sanctionLiftLabel" okKey="sanctionLift" max={300} />

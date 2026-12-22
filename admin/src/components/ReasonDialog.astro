@@ -11,7 +11,7 @@ interface Props {
 const { id, titleKey, labelKey, okKey, max = 200 } = Astro.props;
 ---
 
-<dialog id={id} class="narrow" aria-labelledby={`${id}-title`}>
+<dialog id={id} class="narrow" aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}>
   <form id={`${id}-form`} class="stack">
     <h2 id={`${id}-title`} data-t={titleKey}>{zh[titleKey]}</h2>
     <p id={`${id}-text`}></p>

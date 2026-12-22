@@ -6,8 +6,8 @@ import { zh } from "../i18n";
 
 <Layout titleKey="navClients" current="clients">
   <div class="page-head"><h1 data-t="navClients">{zh.navClients}</h1></div>
-  <p id="msg" class="msg" role="status"></p>
-  <div id="items"></div>
+  <p id="list-status" class="list-status" role="status"></p>
+  <div id="items" class="items"></div>
   <Drawer titleKey="clientDetail" slot="after" />
   <script>
     import "../scripts/clients";

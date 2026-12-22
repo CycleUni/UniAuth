@@ -19,8 +19,8 @@ import { zh } from "../i18n";
     </div>
     <button type="submit" class="secondary" data-t="filterApply">{zh.filterApply}</button>
   </form>
-  <p id="msg" class="msg" role="status"></p>
-  <div id="items"></div>
+  <p id="list-status" class="list-status" role="status"></p>
+  <div id="items" class="items"></div>
   <dialog id="grant" slot="after" class="narrow" aria-labelledby="grant-title">
     <form id="grant-form" class="stack">
       <h2 id="grant-title" data-t="staffGrant">{zh.staffGrant}</h2>
@@ -31,7 +31,7 @@ import { zh } from "../i18n";
           <input id="g-find" type="search" maxlength="100" autocomplete="off" />
           <button id="g-search" type="button" class="secondary" data-t="search">{zh.search}</button>
         </div>
-        <select id="g-user" size="4" aria-label="" data-tl="staffFindUser"></select>
+        <select id="g-user" class="hits" size="4" aria-label={zh.staffFindUser} data-tl="staffFindUser" hidden></select>
       </div>
       <div class="field">
         <label for="g-role" data-t="staffRole">{zh.staffRole}</label>

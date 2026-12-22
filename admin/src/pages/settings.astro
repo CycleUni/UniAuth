@@ -5,8 +5,7 @@ import { zh } from "../i18n";
 
 <Layout titleKey="navSettings" current="settings">
   <div class="page-head"><h1 data-t="navSettings">{zh.navSettings}</h1></div>
-  <p id="msg" class="msg" role="status"></p>
-  <div id="items"></div>
+  <div id="items" aria-busy="true"></div>
   <script>
     import "../scripts/settings";
   </script>
