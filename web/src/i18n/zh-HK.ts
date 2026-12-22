@@ -62,6 +62,7 @@ export const zhHK: Record<Key, string> = {
   errRecentSignInRequired: "請先重新驗證身分。",
   errGoogleAccountMismatch: "這個電郵已綁定另一個 Google 帳戶。",
   errAppleAccountMismatch: "這個電郵已綁定另一個 Apple 帳戶。",
+  errPasskeyChallenge: "這次登入驗證已過期，請重新登入。",
   errPasskeyFailed: "通行密鑰驗證失敗。",
   errPasskeyNeeded: "請先新增至少一把通行密鑰。",
   errPasskeyLimit: "通行密鑰已達上限。",

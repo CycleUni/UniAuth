@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { API, APPLE_ISS, GOOGLE_ISS, stubIdp, stubTurnstile, type Idp } from './helpers';
+import { API, APPLE_ISS, GOOGLE_ISS, post, seedUser, stubIdp, stubTurnstile, type Idp } from './helpers';
 import { app } from '../src/app';
+import { webauthn } from '../src/services/passkeys';
 import { d1 } from './pg';
 
 const e = { ...env, GOOGLE_CLIENT_IDS: 'gid.apps.googleusercontent.com', APPLE_SERVICES_ID: 'com.cycleuni.auth' };
@@ -149,5 +150,153 @@ describe('Apple / Google sign-in by redirect', () => {
     const { cookie, bound } = bind(await start('google', 'https://evil.example/'));
     const res = await callback('google', cookie, { id_token: '', state: bound.state });
     expect(res.headers.get('Location')).toContain('return=%2Faccount&');
+  });
+
+  describe('an account that requires a passkey', () => {
+    const ISS = { google: GOOGLE_ISS, apple: APPLE_ISS } as const;
+    const AUD = { google: 'gid.apps.googleusercontent.com', apple: 'com.cycleuni.auth' } as const;
+    type P = keyof typeof ISS;
+
+    /** An account with a passkey, the second step on, and (unless `linked` is false) the provider linked. */
+    async function account(name: string, provider: P, linked = true) {
+      const email = `${name}@example.com`;
+      const id = await seedUser({ email, password: 'right-password' });
+      await d1
+        .prepare(
+          "INSERT INTO passkeys (id, user_id, public_key, device_type, name, rp_id, created_at) VALUES (?, ?, 'AAAA', 'singleDevice', 'Key', 'cycleuni.com', 1)",
+        )
+        .bind(`pk-${name}`, id)
+        .run();
+      await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+      if (linked) {
+        await d1
+          .prepare('INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at) VALUES (?, ?, ?, ?, 1, 1)')
+          .bind(provider, `sub-${name}`, id, email)
+          .run();
+      }
+      return { id, email };
+    }
+    /** The provider says yes: start → callback. */
+    async function firstFactor(name: string, provider: P) {
+      const { cookie, bound } = bind(await start(provider));
+      const id_token = await idp.mint({
+        iss: ISS[provider],
+        aud: AUD[provider],
+        sub: `sub-${name}`,
+        email: `${name}@example.com`,
+        email_verified: true,
+        nonce: await sha(bound.nonce),
+      });
+      return callback(provider, cookie, { id_token, state: bound.state });
+    }
+    const pendingOf = (res: Response) => cookieOf(res, '__Secure-ua_2fa');
+    const options = (cookie?: string, headers?: Record<string, string>) => post('/auth/second-factor/options', {}, cookie, headers);
+    const answer = (challengeId: string, passkey: string) =>
+      post('/auth/second-factor/verify', {
+        challenge_id: challengeId,
+        response: {
+          id: passkey,
+          rawId: passkey,
+          type: 'public-key',
+          response: { clientDataJSON: 'x', authenticatorData: 'y', signature: 'z' },
+          clientExtensionResults: {},
+        },
+      });
+    const passkeyOk = () =>
+      vi.spyOn(webauthn, 'verifyAuthenticationResponse').mockResolvedValue({
+        verified: true,
+        authenticationInfo: { newCounter: 1, credentialBackedUp: true, credentialDeviceType: 'multiDevice' },
+      } as never);
+    const count = async (sql: string, id: string) => (await d1.prepare(sql).bind(id).first<{ n: number }>())?.n;
+    const sessions = (id: string) => count('SELECT count(*)::int AS n FROM auth_sessions WHERE user_id = ?', id);
+    const signIns = (id: string) => count("SELECT count(*)::int AS n FROM audit_events WHERE actor_id = ? AND action = 'auth.login'", id);
+    type Step = { secondFactor: { challengeId: string; options: { allowCredentials: { id: string }[] } } };
+
+    it.each(['google', 'apple'] as const)('%s: no session until the passkey; then one session and one audit entry', async (provider) => {
+      const name = `two-${provider}`;
+      const { id } = await account(name, provider);
+      const res = await firstFactor(name, provider);
+      expect(res.status).toBe(303);
+      // The page learns only that a step is waiting: nothing usable is in the URL.
+      expect(res.headers.get('Location')).toBe(
+        `/account/login?return=${encodeURIComponent('/account/authorize?client_id=unicou')}&second_factor=1`,
+      );
+      expect(cookieOf(res, '__Secure-ua_sid')).toBeUndefined();
+      const raw = res.headers.getSetCookie().find((c) => c.startsWith('__Secure-ua_2fa=')) ?? '';
+      for (const attribute of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/account/api/auth', 'Max-Age=300'])
+        expect(raw).toContain(attribute);
+      expect([await sessions(id), await signIns(id)]).toEqual([0, 0]);
+
+      const picked = await options(pendingOf(res));
+      expect(picked.status).toBe(200);
+      expect(picked.headers.getSetCookie().find((c) => c.startsWith('__Secure-ua_2fa='))).toContain('Max-Age=0');
+      const { secondFactor } = await picked.json<Step>();
+      expect(secondFactor.options.allowCredentials).toEqual([expect.objectContaining({ id: `pk-${name}` })]);
+      expect([await sessions(id), await signIns(id)]).toEqual([0, 0]);
+
+      passkeyOk();
+      const done = await answer(secondFactor.challengeId, `pk-${name}`);
+      expect(done.status).toBe(200);
+      expect(cookieOf(done, '__Secure-ua_sid')).toBeDefined();
+      expect([await sessions(id), await signIns(id)]).toEqual([1, 1]);
+      const row = await d1.prepare('SELECT amr FROM auth_sessions WHERE user_id = ?').bind(id).first<{ amr: string }>();
+      expect(JSON.parse(row?.amr ?? '[]')).toEqual([provider, 'passkey']);
+    });
+
+    it('the waiting step belongs to one browser, is given out once, and is no challenge itself', async () => {
+      const { id } = await account('two-once', 'google');
+      const cookie = pendingOf(await firstFactor('two-once', 'google'));
+      const refused = async (res: Response) => {
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({ error: { code: 'auth.errPasskeyChallenge' } });
+      };
+      await refused(await options()); // another browser
+      await refused(await options('__Secure-ua_2fa=made-up'));
+      expect((await options(cookie, { Origin: 'https://evil.example' })).status).toBe(403); // does not spend it
+      expect((await options(cookie)).status).toBe(200);
+      await refused(await options(cookie));
+
+      passkeyOk();
+      const again = pendingOf(await firstFactor('two-once', 'google')) ?? '';
+      await refused(await answer(again.split('=')[1] ?? '', 'pk-two-once'));
+      expect(await sessions(id)).toBe(0);
+    });
+
+    it('a sign-in or passkey challenge is not accepted as a waiting step', async () => {
+      const { challengeId } = await (await post('/auth/passkey/options', {})).json<{ challengeId: string }>();
+      expect((await options(`__Secure-ua_2fa=${challengeId}`)).status).toBe(400);
+    });
+
+    it('another account’s passkey, or a ban in between, does not finish it', async () => {
+      const { id } = await account('two-ban', 'google');
+      await account('two-other', 'google');
+      const step = async () =>
+        (await (await options(pendingOf(await firstFactor('two-ban', 'google')))).json<Step>()).secondFactor.challengeId;
+      passkeyOk();
+      expect((await answer(await step(), 'pk-two-other')).status).toBe(401);
+      const challenge = await step();
+      await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
+      expect((await answer(challenge, 'pk-two-ban')).status).toBe(403);
+      expect([await sessions(id), await signIns(id)]).toEqual([0, 0]);
+      // A locked account does not get as far as a waiting step.
+      const locked = await firstFactor('two-ban', 'google');
+      expect(locked.headers.get('Location')).toContain('auth_error=');
+      expect(pendingOf(locked)).toBeUndefined();
+    });
+
+    it('an account deleted in between has no step to answer', async () => {
+      const { id } = await account('two-gone', 'google');
+      const cookie = pendingOf(await firstFactor('two-gone', 'google'));
+      await d1.prepare('UPDATE users SET deleted_at = 1 WHERE id = ?').bind(id).run();
+      expect((await options(cookie)).status).toBe(400);
+    });
+
+    it('an e-mail match alone still links nothing and starts no second step', async () => {
+      const { id } = await account('two-mail', 'google', false);
+      const res = await firstFactor('two-mail', 'google');
+      expect(res.headers.get('Location')).toContain('auth_error=auth.errSecondFactorRequired');
+      expect(pendingOf(res)).toBeUndefined();
+      expect(await count('SELECT count(*)::int AS n FROM user_identities WHERE user_id = ?', id)).toBe(0);
+    });
   });
 });

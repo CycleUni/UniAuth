@@ -18,9 +18,18 @@ import {
   completeSecondFactor,
   loginOptions,
   loginWithPasskey,
+  resumeSecondFactor,
 } from '../services/passkeys';
 import { idTokenSignIn, rebind } from '../services/idsignin';
-import { SESSION_TTL, COOKIE_NAME, commitSession, revokeSession, sessionStatement, type Statement } from '../services/sessions';
+import {
+  SESSION_TTL,
+  COOKIE_NAME,
+  commitSession,
+  revokeSession,
+  sessionStatement,
+  type SchoolClaims,
+  type Statement,
+} from '../services/sessions';
 import { passwordSignIn, recordSignIn } from '../services/signin';
 import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/users';
 import type { Amr } from '../rpc/types';
@@ -28,6 +37,7 @@ import { ipLimit } from '../services/limits';
 import { confirmSchoolEmail } from '../services/school-verification';
 import { getSchool, toPublicSchool } from '../services/schools';
 import { publishEvent } from '../services/events';
+import { takePendingCookie } from './secondStep';
 
 const loginBody = z.object({
   email: z.string().min(3).max(254),
@@ -77,7 +87,7 @@ const ipOf = (c: Ctx) => c.req.header('CF-Connecting-IP');
 const localeOf = (c: Ctx) => pickMailLang(c.req.header('Accept-Language')?.split(',')[0]);
 
 /** Sign in to UniAuth itself: the browser gets a UniAuth session cookie; products only ever see the result through /authorize. */
-async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], pending: Statement[] = []) {
+async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], pending: Statement[] = [], school?: SchoolClaims) {
   // An account that requires a passkey is not signed in by its first factor: the page gets a challenge to answer instead.
   if (user.passkey_required === 1 && !extra.includes('passkey')) {
     return c.json({ secondFactor: await beginSecondFactor(c.env, user, amr) });
@@ -86,6 +96,7 @@ async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], 
   const { sid, statement } = await sessionStatement(c.env, user.id, [amr, ...extra], {
     ip: ipOf(c),
     userAgent: c.req.header('User-Agent'),
+    school,
   });
   await commitSession(c.env, [...pending, statement]);
   setCookie(c, COOKIE_NAME, sid, { ...COOKIE, maxAge: SESSION_TTL / 1000 });
@@ -214,16 +225,21 @@ export const authRoutes = new Hono<AppEnv>()
     await recordSignIn(c.env, user, ['passkey'], { ip: ipOf(c), pending });
     return startSession(c, user, 'passkey', ['passkey'], pending);
   })
+  // After Google, Apple or a school by redirect: the browser that proved the first factor picks up its challenge, once.
+  .post('/auth/second-factor/options', async (c) => {
+    await ipLimit(c.env, ipOf(c));
+    return c.json({ secondFactor: await resumeSecondFactor(c.env, takePendingCookie(c)) });
+  })
   .post('/auth/second-factor/verify', async (c) => {
     await ipLimit(c.env, ipOf(c));
     const body = parse(passkeyBody, await c.req.json());
-    const { user, first } = await completeSecondFactor(c.env, {
+    const { user, first, school } = await completeSecondFactor(c.env, {
       challengeId: body.challenge_id,
       response: asAuthentication(body.response),
     });
     const pending: Statement[] = [];
     await recordSignIn(c.env, user, [first, 'passkey'], { ip: ipOf(c), pending });
-    return startSession(c, user, first, ['passkey'], pending);
+    return startSession(c, user, first, ['passkey'], pending, school);
   })
   .post('/auth/email/change', ipApiLimit, async (c) => {
     await confirmEmailChange(c.env, parse(verifyBody, await c.req.json()), { acceptLanguage: c.req.header('Accept-Language') });
