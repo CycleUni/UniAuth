@@ -70,6 +70,7 @@ const expect = (path, want) => {
 expect('/account/_astro/api.B6kCGemS.js', 'public, max-age=31536000, immutable');
 expect('/account/_astro/plus-jakarta-sans-latin-wght-normal.eXO_dkmS.woff2', 'public, max-age=31536000, immutable');
 expect('/account/brand/cycleuni/cycleuni-icon-transparent-light.svg', 'public, max-age=86400, stale-while-revalidate=604800');
+expect('/account/passkey-icons/62ef07f809c7.svg', 'public, max-age=31536000, immutable');
 expect('/account/login', 'no-cache');
 expect('/account', 'no-cache');
 expect('/account/boot.js', 'no-cache');

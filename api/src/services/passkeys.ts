@@ -18,6 +18,7 @@ import type { Env } from '../env';
 import { staffPasskeyEnforced } from '../lib/environment';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { providerOf } from '../lib/passkeyProviders';
 import { MINUTE, now } from '../lib/time';
 import { resolveMailLang, type LangHint } from '../mail/locales';
 import type { Amr } from '../rpc/types';
@@ -168,6 +169,8 @@ export async function listPasskeys(env: Env, userId: string) {
     backedUp: r.backed_up === 1,
     createdAt: r.created_at,
     lastUsedAt: r.last_used_at,
+    aaguid: r.aaguid,
+    ...providerOf(env, r.aaguid),
   }));
 }
 
@@ -234,7 +237,11 @@ export async function verifyRegistrationFor(
     throw new AppError('auth.errPasskeyFailed');
   }
   const transports = info.credential.transports ?? input.response.response.transports;
-  const name = (input.name?.trim() || (info.credentialDeviceType === 'multiDevice' ? 'Passkey (synced)' : 'Passkey')).slice(0, 60);
+  const name = (
+    input.name?.trim() ||
+    providerOf(env, info.aaguid).provider ||
+    (info.credentialDeviceType === 'multiDevice' ? 'Passkey (synced)' : 'Passkey')
+  ).slice(0, 60);
   const at = now();
   // A staff member's powers wake up with the first passkey: the products' event is written by the same batch.
   const staffIntent = (await holdsStaffRole(env, user.id)) ? eventIntent(env, passkeyDraft(user.id)) : null;
