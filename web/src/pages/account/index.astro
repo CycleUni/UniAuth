@@ -69,7 +69,16 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         </form>
 
         <form id="username-form" class="stack group">
-          <Field id="username" tkey="username" maxlength={20} autocomplete="off" />
+          <!-- Not a Field: the "@" stands inside the box and is never part of the value (home.ts drops a typed or pasted one). -->
+          <div class="field">
+            <label for="username" data-t="username">{zh.username}</label>
+            <div class="prefixed">
+              <span class="prefix" aria-hidden="true">@</span>
+              <input id="username" type="text" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="username-hint username-err" />
+            </div>
+            <p class="sr-only" id="username-hint" data-t="usernameHint">{zh.usernameHint}</p>
+            <p class="field-error" id="username-err" role="alert" hidden></p>
+          </div>
           <button class="secondary" data-t="saveUsername">{zh.saveUsername}</button>
         </form>
 
@@ -96,14 +105,21 @@ import { zhTW as zh } from "../../i18n/zh-TW";
           </div>
           <Field id="newpw" tkey="newPassword" type="password" minlength={8} autocomplete="new-password" />
           <button data-t="setPassword">{zh.setPassword}</button>
-          <div id="drop-password-wrap" class="drop-password">
+          <div id="drop-password-wrap" class="drop-password hidden">
             <button type="button" class="danger" id="drop-password" data-t="removePassword">{zh.removePassword}</button>
           </div>
         </form>
         <div class="stack group">
           <h3 data-t="passkeys">{zh.passkeys}</h3>
           <div id="passkey-list" class="list"></div>
-          <label class="check"><input type="checkbox" id="required" /><span data-t="passkeyRequired">{zh.passkeyRequired}</span></label>
+          <div class="setting">
+            <div class="setting-text">
+              <label for="required" id="required-label" data-t="passkeyRequired">{zh.passkeyRequired}</label>
+              <p class="muted" id="required-text" data-t="twoStepText">{zh.twoStepText}</p>
+              <p class="muted" id="required-hint" data-t="twoStepNeedsPasskey" hidden>{zh.twoStepNeedsPasskey}</p>
+            </div>
+            <label class="switch"><input type="checkbox" role="switch" id="required" disabled aria-labelledby="required-label" aria-describedby="required-text required-hint" /></label>
+          </div>
           <button id="add-passkey" data-t="addPasskey">{zh.addPasskey}</button>
         </div>
       </div>

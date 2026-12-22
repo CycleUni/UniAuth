@@ -1,12 +1,13 @@
+# img-src: account pictures come from Google, or from UniBooks for accounts brought over from there (api/src/migrate/unibooks.ts).
 # /account (the account home) is not matched by /account/*, so it needs its own rule with the same headers.
 /account
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com; style-src 'self' https://accounts.google.com; img-src 'self' https: data: blob:; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com; style-src 'self' https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://assets.unibooks.app; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Cache-Control: no-cache
 
 /account/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com; style-src 'self' https://accounts.google.com; img-src 'self' https: data: blob:; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com; style-src 'self' https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://assets.unibooks.app; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Cache-Control: no-cache
