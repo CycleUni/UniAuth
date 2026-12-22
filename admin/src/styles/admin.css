@@ -171,6 +171,7 @@ header.site .column {
     position: fixed;
     z-index: 90;
     inset: var(--header-h) 0 0;
+    align-self: stretch; /* the rail's flex-start would size it to its content and push it up behind the header */
     width: auto;
     height: auto;
     padding: var(--space-4) var(--gutter) var(--space-6);
@@ -435,6 +436,9 @@ header.site .column {
 .admin-table button.danger:hover {
   border-color: var(--danger);
 }
+.admin-table time {
+  word-spacing: 0.25em;
+}
 .admin-table code {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -461,6 +465,15 @@ button.id-link {
 .pairs .k {
   color: var(--muted);
   font-size: var(--text-xs);
+}
+/* A narrow window: the time goes under the date, so the names keep their width */
+@container rows (max-width: 900px) {
+  .admin-table .w-date {
+    width: 7.5rem;
+  }
+  .admin-table .w-act {
+    width: 7rem;
+  }
 }
 /* No room for columns (a phone, a table in a drawer): each row is a block, its title and state on the first line, the rest as
    "label  value" lines. Nothing is cut off and nothing scrolls sideways. */
@@ -760,7 +773,7 @@ dialog.narrow p:not(.msg, .hint) {
 }
 .step-up .ways {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin-top: var(--space-4);
 }
 .step-up .password,

@@ -1,4 +1,5 @@
-import { t } from "../i18n/runtime";
+import { joinClauses } from "@web/i18n/format";
+import { lang, t } from "../i18n/runtime";
 import { $, act, ask, badge, drawer, el, lines, say, show } from "../lib/dom";
 import { api } from "../lib/api";
 import { listPage } from "../lib/listpage";
@@ -58,7 +59,7 @@ function renderDrawer(c: Client): void {
   const body = panel.body;
   body.replaceChildren();
   const form = el("form", undefined, "stack");
-  form.append(el("p", `${c.id}, ${t("clientConsent", { document: c.consentDocument })}`, "muted"));
+  form.append(el("p", joinClauses(lang, [c.id, t("clientConsent", { document: c.consentDocument })]), "muted"));
   const area = (name: (typeof FIELDS)[number]) => {
     const field = el("div", undefined, "field");
     const id = `c-${name[0]}`;

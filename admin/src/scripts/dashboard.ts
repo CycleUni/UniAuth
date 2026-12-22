@@ -27,11 +27,7 @@ function drawRecent(): void {
   if (recent.state === "failed") box.replaceChildren(failNote(recent.error, loadRecent));
   else box.replaceChildren(recent.state === "loading" ? skeletonTable(auditColumns(), SHOWN) : auditTable(recent.value));
 }
-drawPending();
-drawRecent();
-$("#roles").replaceChildren(el("li"));
-$("#roles li").append(bar());
-$("#pending-scope").replaceChildren(bar());
+drawRecent(); // the cards have their bars in the page itself
 
 const me = await begin(null);
 const reviewer = can(me, "student_id.review");

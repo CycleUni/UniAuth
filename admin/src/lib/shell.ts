@@ -104,6 +104,7 @@ function drawNav(profileOf: Me): void {
   const narrow = matchMedia("(max-width: 800px)");
   const toggle = (open: boolean) => {
     sidebar.classList.toggle("open", open);
+    if (open) sidebar.scrollTop = 0;
     menu.setAttribute("aria-expanded", String(open));
     $("#main").inert = open; // the panel covers it
   };

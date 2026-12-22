@@ -9,14 +9,14 @@ import { zh } from "../i18n";
     <section class="card" id="card-pending">
       <h2 data-t="dashPending">{zh.dashPending}</h2>
       <div id="pending">
-        <p class="big" id="pending-number"></p>
-        <p class="muted" id="pending-scope"></p>
+        <p class="big" id="pending-number"><span class="skeleton" /></p>
+        <p class="muted" id="pending-scope"><span class="skeleton" /></p>
         <p><a href="/account/admin/student-ids" data-t="dashReview">{zh.dashReview}</a></p>
       </div>
     </section>
     <section class="card" id="card-roles">
       <h2 data-t="dashRoles">{zh.dashRoles}</h2>
-      <ul id="roles" class="plain"></ul>
+      <ul id="roles" class="plain"><li><span class="skeleton" /></li></ul>
     </section>
   </div>
   <section id="audit-section">
