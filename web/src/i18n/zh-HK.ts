@@ -5,6 +5,7 @@ export const zhHK: Record<Key, string> = {
   email: "電郵",
   password: "密碼",
   newPassword: "新密碼（至少 8 字元）",
+  newPasswordAgain: "再次輸入新密碼",
   currentPassword: "目前密碼",
   displayName: "顯示名稱",
   signIn: "登入",
@@ -80,6 +81,7 @@ export const zhHK: Record<Key, string> = {
   fieldEmail: "請輸入有效的電郵地址。",
   fieldMinLength: "至少需要 {n} 個字元。",
   fieldMaxLength: "最多 {n} 個字元。",
+  fieldPasswordMismatch: "兩次輸入的密碼不一致。",
   reauthTitle: "請再次輸入密碼確認身分",
   checkEmail: "請查看收件箱",
   // Page titles and shared chrome

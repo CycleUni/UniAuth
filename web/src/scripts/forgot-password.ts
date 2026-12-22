@@ -25,7 +25,7 @@ $("#form").addEventListener("submit", (ev) => {
     try {
       show(msg, "");
       await send();
-      showSent({ textKey: "forgotSent", email, resend: send });
+      showSent({ textKey: "forgotSent", email, resend: send, renew: token.renew });
     } catch (e) {
       show(msg, errorText(e), "error");
     }

@@ -1,11 +1,12 @@
 import { onLangChange, t } from "../i18n/runtime";
 
-// Local checks before a form is sent, from the attributes the fields already carry (required, type=email, minlength, maxlength).
+// Local checks before a form is sent, from the attributes the fields already carry (required, type=email, minlength, maxlength;
+// data-match names the field this one repeats, such as the new password typed twice).
 // The forms are `novalidate` (the browser's own bubbles are not translated and are not announced the same way everywhere): the message
 // goes in the field's own error line (components/Field.astro), the input gets aria-invalid, and the first bad field takes the focus.
 // The server still decides; this only saves a round trip and says which field.
 
-type Problem = { key: "fieldRequired" | "fieldEmail" | "fieldMinLength" | "fieldMaxLength"; n?: number };
+type Problem = { key: "fieldRequired" | "fieldEmail" | "fieldMinLength" | "fieldMaxLength" | "fieldPasswordMismatch"; n?: number };
 const shown = new Map<HTMLInputElement, Problem>();
 
 function problemOf(input: HTMLInputElement): Problem | null {
@@ -15,6 +16,7 @@ function problemOf(input: HTMLInputElement): Problem | null {
   const len = [...v].length;
   if (input.minLength > 0 && len < input.minLength) return { key: "fieldMinLength", n: input.minLength };
   if (input.maxLength > 0 && len > input.maxLength) return { key: "fieldMaxLength", n: input.maxLength };
+  if (input.dataset.match && v !== (document.getElementById(input.dataset.match) as HTMLInputElement).value) return { key: "fieldPasswordMismatch" };
   return null;
 }
 
@@ -40,7 +42,10 @@ export function validateForm(form: HTMLElement): boolean {
     if (p && !first) first = input;
     if (!input.dataset.validating) {
       input.dataset.validating = "1";
-      input.addEventListener("input", () => shown.has(input) && paint(input, problemOf(input)));
+      input.addEventListener("input", () => {
+        // The field that repeats this one is judged again too: either of the two may be the one corrected.
+        for (const el of [...shown.keys()]) if (el === input || el.dataset.match === input.id) paint(el, problemOf(el));
+      });
     }
   }
   first?.focus();

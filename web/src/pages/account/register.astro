@@ -20,6 +20,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         </div>
         <Field id="email" tkey="email" type="email" autocomplete="email" required />
         <Field id="password" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
+        <Field id="password-again" tkey="newPasswordAgain" type="password" autocomplete="new-password" match="password" required />
       </div>
       <TurnstileSlot />
       <button class="full" id="submit" data-t="register">{zh.register}</button>
