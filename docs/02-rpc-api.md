@@ -150,11 +150,13 @@ Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unib
 | --- | --- |
 | `passkeyLoginOptions({origin?, clientIp?})` → `{challengeId, options}` | 登入用的 `PublicKeyCredentialRequestOptions`（`rpId=cycleuni.com`、`userVerification=required`、不帶 `allowCredentials`＝可探索憑證）。challenge 存 Durable Object，2 分鐘、單次。`origin` 省略視為 `SITE_ORIGIN`。`clientIp` 套登入類 IP 限流 |
 | `signInWithPasskey({challengeId, response, origin, clientIp?, turnstileToken?})` → `Result<ExchangeResult>` | `response` 是瀏覽器的 `AuthenticationResponseJSON`。成功回與 `signInWithPassword` 相同的 `ExchangeResult`（`ctx.amr=['passkey']`、`isNewToProduct`、`consentsRequired`）。passkey 本身已含兩個因素，所以 `passkey_required` 的帳號也能直接登入。失敗：`auth.errPasskeyChallenge`（過期／已用）、`auth.errPasskeyFailed`、`auth.errAccountDisabled`。`turnstileToken` 接受但不要求（與 HTTP 路由相同，passkey 無法被猜測） |
-| `listPasskeys({userId})` → `{passkeys:[{id, name, deviceType, backedUp, createdAt, lastUsedAt}]}` | 該使用者的 passkey |
+| `listPasskeys({userId})` → `{passkeys:[{id, name, deviceType, backedUp, createdAt, lastUsedAt, aaguid, provider, iconLight, iconDark}]}` | 該使用者的 passkey。`provider` 是建立它的密碼管理器或裝置名稱（依 `aaguid` 查內建清單，例如 `Google Password Manager`），`iconLight`／`iconDark` 是圖示的絕對網址（`https://cycleuni.com/account/passkey-icons/…`，兩者可能相同）；`aaguid` 為 null、全零或不在清單時，這三個欄位都是 null；清單中少數項目有名稱但沒有圖示 |
 | `passkeyRegistrationOptions({userId, origin})` → `{challengeId, options}` | 註冊用選項（`residentKey=required`、`userVerification=required`、排除已註冊的）。最多 10 把：`auth.errPasskeyLimit` |
-| `verifyPasskeyRegistration({userId, challengeId, response, origin, name?, locale?})` → `{id, name}` | `response` 是 `RegistrationResponseJSON`；challenge 必須是同一個 `userId` 領的（否則 `auth.errPasskeyChallenge`）。成功寫 `passkey.added` 稽核並寄「新增 passkey」通知信給使用者 |
+| `verifyPasskeyRegistration({userId, challengeId, response, origin, name?, locale?})` → `{id, name}` | `response` 是 `RegistrationResponseJSON`；challenge 必須是同一個 `userId` 領的（否則 `auth.errPasskeyChallenge`）。沒給 `name` 時用提供者名稱，查不到才用 `Passkey (synced)`／`Passkey`。成功寫 `passkey.added` 稽核並寄「新增 passkey」通知信給使用者 |
 | `renamePasskey({userId, id, name})` → `{id, name}` | 名稱 1～60 字（去頭尾空白）；不是這位使用者的 passkey 回 404 |
 | `deletePasskey({userId, id})` → `{status:'deleted'}` | 與 HTTP 相同：刪除後若沒有任何登入方式（其他 passkey、Google／Apple 綁定、密碼）回 409 `auth.errLastSignInMethod`；刪掉最後一把 passkey 會自動關閉 `passkey_required` |
+
+提供者清單與圖示來自社群維護的 [passkey-authenticator-aaguids](https://github.com/passkeydeveloper/passkey-authenticator-aaguids)，用 `node scripts/sync-passkey-icons.mjs` 更新（產生 `api/src/lib/passkey-providers.json` 與 `web/public/account/passkey-icons/`，兩者都進版控；圖示檔名是內容雜湊，可永久快取）。
 
 管理類方法（`list／registration／verify／rename／delete`）與 `changePassword` 一樣：**產品要先確認自己的 session 是近期登入**，UniAuth 不再檢查（HTTP 版用 `RECENT_WINDOW`）。管理類方法以 `passkey:<userId>` 限流（每分鐘 10 次）。
 
@@ -357,9 +359,11 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /auth/register` | `{email, password, display_name, turnstile}`，寄驗證信，一律 202 `{status:'pending'}` |
 | `POST /auth/google`、`POST /auth/apple` | `{credential, nonce?, name?, given_name?, family_name?}`（網頁 GIS／Apple JS 回傳；姓、名只有 Apple 需要傳，Google 讀 ID token），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
-| `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗或要 passkey 的帳號回 `/account/login?sso_error=<code>` |
+| `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗回 `/account/login?sso_error=<code>`；要 passkey 的帳號不建立 session，改走下面的「轉址登入的第二步」 |
+| `GET /auth/{google｜apple}/start?return=&lang=`、`POST /auth/{google｜apple}/callback` | 登入頁按鈕用的整頁轉址登入：state＋nonce 綁 `__Secure-ua_oauth` cookie（10 分鐘）；成功 303 回 `return`，失敗回 `/account/login?return=…&auth_error=<code>`（取消為 `cancelled`）；要 passkey 的帳號同上走第二步。只有 Email 相符、尚未連結的帳號若要求 passkey，仍回 `auth_error=auth.errSecondFactorRequired`，不連結也不進第二步 |
+| `POST /auth/second-factor/options` | **轉址登入的第二步**。Google／Apple／學校驗證成功但帳號要 passkey 時，callback 只設 `__Secure-ua_2fa`（HttpOnly、`SameSite=Lax`、`Path=/account/api/auth`、5 分鐘，對應 Durable Object 內的單次紀錄）並 303 到 `/account/login?return=…&second_factor=1`（網址不含任何憑證）。登入頁呼叫這支（無參數）換得 `{secondFactor:{challengeId, options}}`，之後同密碼登入：`POST /auth/second-factor/verify`，再前往 `return`。只能領一次；沒有 cookie、過期或用過回 400 `auth.errPasskeyChallenge`。session 與 `auth.login` 稽核都在 verify 通過後才寫，`amr` 為 `[google｜apple｜sso, passkey]`，學校資訊照樣帶進 session |
 | `POST /auth/passkey/options`、`POST /auth/passkey/verify` | discoverable credential 登入；verify 為 `{challenge_id, response}` |
-| `POST /auth/second-factor/verify` | `passkey_required` 的第二道驗證 `{challenge_id, response}`；challenge 來自登入回應的 `secondFactor`，一個 challenge 只能試一次 |
+| `POST /auth/second-factor/verify` | `passkey_required` 的第二道驗證 `{challenge_id, response}`；challenge 來自登入回應（或 `/auth/second-factor/options`）的 `secondFactor`，2 分鐘內有效，一個 challenge 只能試一次 |
 | `POST /auth/rebind` | `{rebind_token, proof}`，同 RPC `rebind` |
 | `POST /auth/logout`、`POST /auth/logout-all` | 清 `ua_sid`；`logout-all`（需登入）另 `token_version +1` 並撤銷全部 session |
 | `POST /auth/password/forgot`、`POST /auth/password/reset` | forgot `{email, turnstile}` 一律 202 `{status:'pending'}`（防列舉）；reset `{id, token, password}` → 204，成功後 `token_version +1`、撤銷全部 `auth_sessions` |
@@ -367,8 +371,6 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /auth/email/change` | `{id, token}`，確認改 Email（連結寄到新信箱）→ 204；完成後全部重新登入 |
 | `POST /authorize` | 需登入。確認授權並核發 code（§4.1）→ `{redirect}` |
 | `POST /consents` | 需登入。`{document, version}` 同意條款 → 204；版本不是目前版本回 409 |
-
-> **規劃中（尚未實作）**：`POST /auth/second-factor/options`（第二道驗證的 options 已隨登入回應的 `secondFactor` 一併給出，不需要另一支）。
 
 ### 6.3 帳號中心（需登入；per user 限流，見 §7）
 
@@ -384,7 +386,8 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /me/merge/{id}` | 查合併請求 `{requestId, status, reason}`；逾時顯示 `failed`／`timeout` | — |
 | `PUT /me/password`、`DELETE /me/password` | `{password, current_password?}`／`{current_password?}` 設定／修改／移除密碼（移除須仍有其他登入方式）；其他瀏覽器登出，本機保留 | ✔ |
 | `POST /me/email` | `{email}` 申請改 Email，寄確認信到新信箱；一律 202（地址已有帳號時改寄通知，不透露）| ✔ |
-| `GET /me/passkeys`、`POST /me/passkeys/register/options｜verify`、`DELETE /me/passkeys/{id}` | 最多 10 把；verify 為 `{challenge_id, response, name?}` → 201 | 註冊／刪除 ✔ |
+| `GET /me/passkeys`、`POST /me/passkeys/register/options｜verify`、`DELETE /me/passkeys/{id}` | 最多 10 把；清單欄位同 §3.5 `listPasskeys`（`/me/overview` 的 `passkeys` 也是）；verify 為 `{challenge_id, response, name?}` → 201 `{id, name}`，省略 `name` 時用提供者名稱 | 註冊／刪除 ✔ |
+| `PATCH /me/passkeys/{id}` | `{name}` 改名（去頭尾空白後 1～60 字，否則 400）→ `{id, name}`；不是自己的 passkey 回 404 | — |
 | `PUT /me/passkey-required` | `{required: boolean}`，至少有一把 passkey 才能開 | ✔ |
 | `GET /me/sessions`、`DELETE /me/sessions/{id}` | UniAuth 登入裝置；撤銷時 `token_version +1`，各產品下次 refresh 失效 | — |
 | `GET /me/school` | 自己的學校狀態：`{userId, promptedAt, declared:[{regionCode, schoolId, updatedAt}], verifications:[{id, regionCode, schoolId, method, eduEmail, studentNumber, verifiedAt, lastReverifiedAt, expiresAt, active, live}], studentIdRequests:[每地區最新一筆 {id, regionCode, schoolId, studentNumber, status, rejectReason, createdAt, updatedAt, reviewedAt}], schools:{[schoolId]: {id, regionCode, code, name, translations}}}`（`schools` 是上面提到的每所學校的名稱，頁面不必再查）。信箱與學號是本人自己的資料；失效滿 90 天後會是 `null`（06 §5.1）| — |
@@ -439,7 +442,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 範圍 | 規則 | 備註 |
 | --- | --- | --- |
-| 登入類：RPC `signInWithPassword`／`signInWithIdToken`／`rebind`／`register`／`requestPasswordReset`，HTTP `/auth/login｜google｜apple｜rebind｜register｜password/forgot`、`/auth/passkey/*`、`/auth/second-factor/verify`、`/sso/start｜callback` | per IP **6000/min**（校園 NAT，承襲 UniCou `LOGIN_IP_LIMIT`）；IPv6 以 **/64** 為單位計（`ipKey`，IPv4-mapped 位址視為其 IPv4）| RPC 的 IP 由產品以 `clientIp` 傳入（信任 binding 的呼叫者）；沒傳就不限 |
+| 登入類：RPC `signInWithPassword`／`signInWithIdToken`／`rebind`／`register`／`requestPasswordReset`，HTTP `/auth/login｜google｜apple｜rebind｜register｜password/forgot`、`/auth/passkey/*`、`/auth/second-factor/options｜verify`、`/sso/start｜callback` | per IP **6000/min**（校園 NAT，承襲 UniCou `LOGIN_IP_LIMIT`）；IPv6 以 **/64** 為單位計（`ipKey`，IPv4-mapped 位址視為其 IPv4）| RPC 的 IP 由產品以 `clientIp` 傳入（信任 binding 的呼叫者）；沒傳就不限 |
 | 寄信類（註冊、忘記密碼；RPC 與 HTTP 同） | **送 Turnstile 前**先過 `UNIAUTH_PRECHALLENGE_IP_LIMIT`（12000/分，不與登入額度共用）；每 IP（IPv6 /64）**每小時 `MAIL_IP_PER_HOUR`（預設 10）、每日 `MAIL_IP_PER_DAY`（預設 50）**封，不論寄給誰；每位址每小時 6 封，位址以 `canonicalMailbox` 計（去掉 `+tag`；Gmail 另去掉點、`googlemail.com` 視為 `gmail.com`；存的位址不變）；若設了 `MAIL_DAILY_CAP`（**預設關閉**；正整數才啟用，讀 `mail_sent`、KV 快取 60 秒），全平台 24 小時內已寄達該數量時，註冊與忘記密碼都回 503 `common.errUnavailable`；「已有帳號」通知每收件人 24 小時一封 | 三個數字是 wrangler vars（`api/wrangler.jsonc`）；校園共用 IP 一個班級同時註冊要留餘裕，調整前先看 `mailip` 被擋的比例 |
 | 登入失敗 | 不存在的位址：KV 失敗計數照舊（鎖定行為與存在的帳號不可區分），但 `auth.login_failed` 稽核列每 IP 每分鐘最多 10 筆；存在的帳號每次都記。`auth.login_failed` 保留 30 天（其他稽核仍 365 天）。`/auth/*` 請求本文上限 16 KB（413） | |
 | 密碼登入、註冊、忘記密碼 | per email **10/min**（各自獨立計數）| 另需 Turnstile（缺 token 即失敗）|
@@ -536,9 +539,9 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 帳號中心：資料與使用者名稱、重新驗證 `POST /me/reauth`（10 分鐘內算「最近登入」；產品端用 `reauthProof`、`getAuthState`）、連結／解除 Google／Apple、設定／修改／移除密碼（其他瀏覽器登出，本機保留）、改 Email（確認連結寄到新信箱，完成後全部重新登入）、登入裝置、使用過的產品、條款同意、`logout-all`、刪除帳號（軟刪除並發 `account.deleted`）| — | `/me*`、`/auth/email/change`、`/auth/logout-all` |
 
-| Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
+| Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple／學校 SSO 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，轉址登入由 `/auth/second-factor/options` 領取，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/options｜verify` |
 
-| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號導回登入頁）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
+| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號在登入頁完成第二步）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時；提交為單一 D1 batch，原子；passkey 保護的帳號不可被併入 `errPasskeyNeeded`）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
 | 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences、啟用狀態；只有列表與修改）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |
