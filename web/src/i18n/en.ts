@@ -61,7 +61,7 @@ export const en: Record<Key, string> = {
   errRecentSignInRequired: "Please confirm your identity again first.",
   errGoogleAccountMismatch: "That email is linked to a different Google account.",
   errAppleAccountMismatch: "That email is linked to a different Apple account.",
-  errPasskeyChallenge: "This sign-in step has expired. Sign in again.",
+  errPasskeyChallenge: "This passkey step has expired. Start again.",
   errPasskeyFailed: "Passkey check failed.",
   errPasskeyNeeded: "Add at least one passkey first.",
   errPasskeyLimit: "You have reached the passkey limit.",
