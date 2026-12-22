@@ -2,7 +2,7 @@
 // "Check your email", the form's fields and button go away (so nothing invites a second submit), and the card offers a resend after a
 // cooldown and the way back to sign-in. The Turnstile widget is done and goes away too; it comes back with a new check shortly before
 // the resend is offered, which needs a fresh token from it.
-import { t } from "../i18n/runtime";
+import { onLangChange, t } from "../i18n/runtime";
 import { maskEmail } from "./school-view";
 import { $, busy, cooldown, show } from "./dom";
 import { errorText } from "./api";
@@ -27,7 +27,9 @@ export function showSent(o: {
   $("#fields").hidden = true;
   $("#submit").classList.add("hidden");
   document.querySelector("#links")?.classList.add("hidden");
-  $("#sent-text").textContent = t(o.textKey, { email: maskEmail(o.email) || o.email });
+  const drawText = () => ($("#sent-text").textContent = t(o.textKey, { email: maskEmail(o.email) || o.email }));
+  drawText();
+  onLangChange(drawText);
   $("#sent").hidden = false;
   const msg = $("#msg");
   show(msg, "");
@@ -39,7 +41,7 @@ export function showSent(o: {
       check.hidden = false; // first: a challenge may need the person, and must not start out of sight
       o.renew();
     }, (RESEND_AFTER - RENEW_BEFORE) * 1000);
-    cooldown(resend, RESEND_AFTER, (seconds) => t("resendIn", { seconds }), t("resend"));
+    cooldown(resend, RESEND_AFTER, (seconds) => t("resendIn", { seconds }), () => t("resend"));
   };
   wait();
   resend.onclick = () =>

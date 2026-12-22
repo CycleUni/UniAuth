@@ -20,14 +20,14 @@ function fakeButton(text = "Send") {
 }
 
 describe("busy", () => {
-  it("disables the button, marks it busy and shows the working label until the work ends", async () => {
+  it("disables the button and marks it busy until the work ends; the label (and so the width) stays", async () => {
     const b = fakeButton("Sign in");
     let release!: () => void;
     const work = new Promise<void>((r) => (release = r));
     const run = busy(b, "Working…", () => work);
     expect(b.disabled).toBe(true);
     expect(b.attrs.get("aria-busy")).toBe("true");
-    expect(b.textContent).toBe("Working…");
+    expect(b.textContent).toBe("Sign in");
     release();
     await run;
     expect(b.disabled).toBe(false);

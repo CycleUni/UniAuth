@@ -76,6 +76,7 @@
   --radius-l: 6px; /* dialogs only */
   --tap-min: 44px;
   --motion: 0.14s;
+  --busy-delay: 0.25s; /* a loading state shows only after this (BUSY_DELAY in lib/dom.ts) */
 
   /* Layout */
   --header-h: 68px; /* header block height: every sticky offset below it derives from this */

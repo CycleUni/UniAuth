@@ -8,9 +8,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 <Layout titleKey="confirmNewEmail">
   <Card tkey="confirmNewEmail">
     <Msg role="status" loading />
-    <div class="links">
-      <a href="/account/login" data-t="signIn">{zh.signIn}</a>
-    </div>
+    <a class="button full next" href="/account/login" data-t="signIn">{zh.signIn}</a>
   </Card>
   <script>
     import "../../scripts/confirm-email";

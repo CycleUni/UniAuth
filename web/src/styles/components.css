@@ -90,8 +90,15 @@ a.brand:hover {
     display: none;
   }
 }
+@media (max-width: 374px) {
+  /* The language's full name needs the room (a cut one reads the same for Taiwan and Hong Kong) */
+  header.site .scope {
+    display: none;
+  }
+}
 .lang select {
   width: auto;
+  text-overflow: ellipsis;
   min-height: 32px;
   padding-block: 2px;
   font-size: var(--text-sm);
@@ -104,8 +111,11 @@ a.brand:hover {
 }
 @media (max-width: 600px) {
   header.site .lang select {
-    max-width: 7.5rem;
     padding-left: var(--space-2);
+  }
+  /* Only where the name and sign-out stand beside it: cut short, Taiwan's and Hong Kong's Chinese read the same */
+  header.site:has(.account-menu:not([hidden])) .lang select {
+    max-width: 7.5rem;
   }
 }
 
@@ -343,6 +353,65 @@ button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* Working (busy() in lib/dom.ts): the label stays in place, unseen, so the size never changes, and a ring turns over it. Both wait
+   --busy-delay, so quick work changes nothing. Only the glyphs are cleared (text-fill): the ring and icons draw in the button's color. */
+button[aria-busy="true"] {
+  position: relative;
+  opacity: 1;
+  cursor: progress;
+  animation: busy-label 0s linear var(--busy-delay) forwards;
+}
+button[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
+  margin: auto;
+  opacity: 0;
+  animation:
+    spin 0.8s linear infinite,
+    appear var(--motion) linear var(--busy-delay) forwards;
+}
+/* The one spinner: a faint track and a solid quarter, in the color of the text around it */
+button[aria-busy="true"]::after,
+.msg.loading::before {
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+}
+@keyframes busy-label {
+  to {
+    -webkit-text-fill-color: transparent;
+  }
+}
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
+}
+/* A ring that does not turn looks broken: three still dots say "working" instead */
+@media (prefers-reduced-motion: reduce) {
+  button[aria-busy="true"]::after {
+    content: "\2022\2022\2022";
+    width: auto;
+    height: auto;
+    display: grid;
+    place-items: center;
+    border: 0;
+    letter-spacing: 0.2em;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+/* Forced colors repaint the cleared label, so nothing may lie over it */
+@media (forced-colors: active) {
+  button[aria-busy="true"] {
+    border-style: dashed;
+  }
+  button[aria-busy="true"]::after {
+    display: none;
+  }
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -406,15 +475,26 @@ button:disabled {
 .msg.ok::before {
   content: "\2713";
 }
+/* Keeps its room from the start and shows after --busy-delay, so a quick answer does not flash a spinner first. `.now`: at once, for a
+   line that takes the place of what was just pressed. */
+.msg.loading {
+  opacity: 0;
+  animation: appear var(--motion) linear var(--busy-delay) forwards;
+}
+.msg.loading.now {
+  opacity: 1;
+  animation: none;
+}
 .msg.loading::before {
   content: "";
-  width: 0.95em;
-  height: 0.95em;
-  margin-top: 0.25em;
-  border: 2px solid var(--line);
-  border-top-color: var(--ink);
-  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  margin-top: calc((1.5em - 16px) / 2);
   animation: spin 0.8s linear infinite;
+}
+/* The last attempt's message while the next one runs (stale() in lib/dom.ts) */
+.msg.stale {
+  opacity: 0.45;
 }
 @keyframes spin {
   to {

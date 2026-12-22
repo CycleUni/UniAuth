@@ -8,6 +8,8 @@ export const zhTW = {
   displayName: "顯示名稱",
   signIn: "登入",
   register: "註冊",
+  noAccount: "還沒有帳號？",
+  haveAccount: "已經有帳號？",
   forgot: "忘記密碼",
   send: "送出",
   save: "儲存",

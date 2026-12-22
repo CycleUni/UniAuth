@@ -1,5 +1,7 @@
 ---
-// Where the Turnstile widget is rendered (lib/turnstile.ts); stays empty when no site key is configured.
+// Where the Turnstile widget is rendered (lib/turnstile.ts). With a site key the widget's height is kept from the first paint, so the
+// button under it does not move when it arrives; without one the slot stays empty and takes no room.
+const key = typeof __PUBLIC_CONFIG__ !== "undefined" ? __PUBLIC_CONFIG__?.turnstile_site_key : undefined;
 ---
 
-<div id="ts"></div>
+<div id="ts" class:list={[key && !key.startsWith("TODO") && "reserved"]}></div>

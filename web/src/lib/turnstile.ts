@@ -24,11 +24,14 @@ export async function turnstile(container: HTMLElement): Promise<HumanCheck> {
   if (!window.turnstile) await loadScript("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit");
   let token = "";
   let used = false;
+  const settled = () => container.classList?.remove("reserved"); // from here the widget's own height counts: none for an invisible one
   const id = window.turnstile!.render(container, {
     sitekey: key,
+    size: container.clientWidth && container.clientWidth < 300 ? "compact" : "flexible", // as wide as the fields above it, 300px at least
     callback: (v: string) => {
       token = v;
       used = false;
+      settled();
     },
     // The widget starts the next check by itself (its refresh-expired default is "auto"): a reset here would run it twice.
     "expired-callback": () => (token = ""),
@@ -66,7 +69,7 @@ export function startTurnstile(container: HTMLElement): TokenGetter {
   setRequestFailedHandler((body) => check?.failed((body as { turnstile?: unknown } | undefined)?.turnstile));
   turnstile(container).then(
     (c) => (check = c),
-    () => undefined,
+    () => container.classList?.remove("reserved"), // blocked or offline: no widget will come
   );
   const token = () => {
     const v = check?.take() ?? "";

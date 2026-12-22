@@ -94,8 +94,6 @@ export interface PublicConfig {
 export interface Config extends PublicConfig {
   terms: Record<string, string>;
 }
-// The Worker's public vars, inlined at build time (web/scripts/public-config.mjs); null when the build could not read them.
-declare const __PUBLIC_CONFIG__: PublicConfig | null | undefined;
 let configPromise: Promise<Config> | undefined;
 /** GET /config: the dynamic part (`terms`, the published document versions) and everything else. Only the consent step needs it. */
 export const config = (): Promise<Config> => (configPromise ??= api<Config>("GET", "/config"));
