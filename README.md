@@ -54,6 +54,20 @@ npm run check      # web、admin、api 的檢查（api 測試不需要 web/dist�
 - 與 web 共用的方式是**用 import 引用，不複製**（別名 `@web` ＝ `../web/src`）：`tokens.css`／`base.css`／`components.css`（`admin/src/styles/admin.css` 以相對路徑 `@import`）、i18n 核心與語言 runtime、API client、DOM 小工具。管理後台自己的文字在 `admin/src/i18n/*`，由 `extendDictionaries()` 併入 web 的字典（key 重複會直接丟錯）。詳見 [docs/05-web-design.md](docs/05-web-design.md) §15。
 - `admin/public/_headers`：只有 CSP（較嚴格：只有 `'self'`），用絕對路徑 `/account/admin/*`，`npm run merge:admin` 附加到 `web/dist/_headers`。
 
+## 部署時的遷移連到哪個資料庫
+
+push `main` 時由 Cloudflare Workers Builds 自動部署，先跑遷移再上線（指令見 [docs/04-deployment.md](docs/04-deployment.md) §2.1）。遷移只看 `DATABASE_URL`，不看 Hyperdrive，所以兩者**必須是同一個 Neon 資料庫 `uniauth`**：
+
+| 用途 | 連線設定在哪裡 |
+| --- | --- |
+| Workers Builds 自動部署時的遷移 | Cloudflare → Worker `uniauth` → Settings → Build 的建置變數 `DATABASE_URL` |
+| 本機 `npm run deploy`／`npm run migrate:remote`（在 `api/`） | `api/.dev.vars.neon` 的 `DATABASE_URL`（不進版控） |
+| 線上 Worker 讀寫資料 | Hyperdrive 設定（`api/wrangler.jsonc` 的 `UNIAUTH_DB`） |
+
+- `DATABASE_URL` 用 Neon 的**直連**字串（主機名稱不含 `-pooler`），結尾的庫名是 `/uniauth`。UniAuth 與 UniCou 是兩個不同的 Neon 專案，主機名稱不同，不能互用。
+- 填到別的資料庫時，部署 log 照樣顯示 `applied …` 而且部署成功，但正式資料庫沒有變動（2026-12 發生過，當時填成 `/neondb`）。`neondb` 已在 2026-12-22 刪除，再填成它會讓遷移連線失敗、部署中止；不要重建它。
+- 有新遷移的部署完成後，在 `uniauth` 庫查 `SELECT name, applied_at FROM schema_migrations ORDER BY name`，確認新檔案在裡面。`/health` 只表示 Worker 有回應，不檢查遷移。
+
 ## 產品如何綁定
 
 在產品的 `wrangler.jsonc`：
