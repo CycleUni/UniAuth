@@ -105,7 +105,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
           </div>
           <Field id="newpw" tkey="newPassword" type="password" minlength={8} autocomplete="new-password" />
           <button data-t="setPassword">{zh.setPassword}</button>
-          <div id="drop-password-wrap" class="drop-password">
+          <div id="drop-password-wrap" class="drop-password hidden">
             <button type="button" class="danger" id="drop-password" data-t="removePassword">{zh.removePassword}</button>
           </div>
         </form>
@@ -118,7 +118,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
               <p class="muted" id="required-text" data-t="twoStepText">{zh.twoStepText}</p>
               <p class="muted" id="required-hint" data-t="twoStepNeedsPasskey" hidden>{zh.twoStepNeedsPasskey}</p>
             </div>
-            <label class="switch"><input type="checkbox" role="switch" id="required" aria-labelledby="required-label" aria-describedby="required-text required-hint" /></label>
+            <label class="switch"><input type="checkbox" role="switch" id="required" disabled aria-labelledby="required-label" aria-describedby="required-text required-hint" /></label>
           </div>
           <button id="add-passkey" data-t="addPasskey">{zh.addPasskey}</button>
         </div>
