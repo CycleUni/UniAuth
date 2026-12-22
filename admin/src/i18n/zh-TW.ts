@@ -265,7 +265,7 @@ export const adminZhTW = {
   schoolSsoSecretSet: "已儲存一組。留空會保留原本的。",
   schoolSsoSecretNone: "尚未儲存。",
   schoolSsoClaims: "欄位對應（JSON）",
-  schoolSsoClaimsHint: "subject、email、name，另可有 student_no、affiliation。",
+  schoolSsoClaimsHint: "subject、email、name、given_name、family_name，另可有 student_no、affiliation。",
   schoolSsoClaimsInvalid: "欄位對應不是有效的 JSON。",
   schoolSsoRemove: "移除 SSO 設定",
   schoolSsoRemoveConfirm: "移除後，這所學校的校園帳號登入會停止。確定？",

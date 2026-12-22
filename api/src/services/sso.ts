@@ -12,6 +12,7 @@ import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { verifyIdToken } from '../lib/oidc';
+import { composeName } from '../lib/names';
 import { s256 } from '../lib/pkce';
 import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
@@ -22,7 +23,7 @@ import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
 import type { SchoolClaims } from './sessions';
-import { claimUnverifiedAccount, findById, findLiveByEmail, type UserRow } from './users';
+import { claimUnverifiedAccount, fillMissingNames, findById, findLiveByEmail, type UserRow } from './users';
 
 const FLOW_TTL = 10 * MINUTE;
 const PROVIDER_TIMEOUT_MS = 8000;
@@ -32,6 +33,9 @@ export const claimMap = z.object({
   subject: z.string().min(1).max(60).default('sub'),
   email: z.string().min(1).max(60).default('email'),
   name: z.string().min(1).max(60).default('name'),
+  /** The two name fields of the account; a school that sends neither leaves them empty. */
+  given_name: z.string().min(1).max(60).default('given_name'),
+  family_name: z.string().min(1).max(60).default('family_name'),
   /** Accepted so a saved configuration still parses; UniAuth no longer reads the student number from the school (docs/14 §3). */
   student_no: z.string().min(1).max(60).optional(),
   affiliation: z.string().min(1).max(60).optional(),
@@ -136,7 +140,7 @@ export const ssoInput = z.object({
   /** Write-only: left out keeps the stored one, `null` clears it. */
   clientSecret: z.string().min(1).max(500).nullable().optional(),
   scopes: z.string().min(1).max(200).default('openid email profile'),
-  claims: claimMap.default({ subject: 'sub', email: 'email', name: 'name' }),
+  claims: claimMap.prefault({}),
   emailDomains: z.array(domain).max(20).default([]),
 });
 
@@ -310,7 +314,11 @@ async function readPerson(config: SsoConfig, tokens: Record<string, unknown>, no
 interface SchoolProfile {
   subject: string;
   email: string;
-  displayName: string;
+  /** Null when the school sent no name. */
+  displayName: string | null;
+  fallbackName: string;
+  givenName: string | null;
+  familyName: string | null;
   linkByEmail: boolean;
   school: SchoolClaims;
 }
@@ -321,11 +329,16 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
   const rawEmail = asText(claimAt(person, claims.email));
   if (!sub || !rawEmail?.includes('@')) throw new AppError('auth.errSchoolSsoNoEmail');
   const email = normalizeEmail(rawEmail);
-  const name = asText(claimAt(person, claims.name)) ?? email.split('@')[0] ?? 'User';
+  const givenName = asText(claimAt(person, claims.given_name));
+  const familyName = asText(claimAt(person, claims.family_name));
+  const name = asText(claimAt(person, claims.name)) ?? composeName(givenName, familyName);
   return {
     subject: `${config.schoolId}:${sub}`.slice(0, 255),
     email,
-    displayName: Array.from(name.replace(/\s+/g, ' ')).slice(0, 50).join(''),
+    displayName: Array.from(name.replace(/\s+/g, ' ')).slice(0, 50).join('') || null,
+    fallbackName: email.split('@')[0] || 'User',
+    givenName,
+    familyName,
     linkByEmail: config.emailDomains.includes(email.slice(email.lastIndexOf('@') + 1)),
     school: {
       schoolId: config.schoolId,
@@ -345,7 +358,8 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
     const user = await findById(env, owner.user_id);
     if (!user || user.deleted_at !== null || user.email_verified_at === null) throw failed();
     await db.update(userIdentities).set({ lastUsedAt: at }).where(ssoSubject);
-    return { user, created: false };
+    // Accounts made before the name parts were read get them now; a value already there stays.
+    return { user: await fillMissingNames(env, user, p), created: false };
   }
   const existing = await findLiveByEmail(env, p.email);
   if (existing) {
@@ -363,7 +377,7 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
     // A matching address never opens an account that asks for a passkey: sign in with it first. Nothing is linked here.
     if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
     // The school vouches for the mailbox: whatever the pre-registrant attached (password, identities, passkeys) goes.
-    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, locale);
+    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, locale, p);
     await link(env, existing.id, p);
     // The linked notice below reads the fresh row, so a just-claimed account is told in the language it was claimed in.
     await audit(env, {
@@ -381,7 +395,9 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
     id,
     email: p.email,
     emailVerifiedAt: at,
-    displayName: p.displayName || 'User',
+    displayName: (p.displayName ?? p.fallbackName).slice(0, 50),
+    givenName: p.givenName?.slice(0, 50) ?? null,
+    familyName: p.familyName?.slice(0, 50) ?? null,
     // The language of the page that started the sign-in; the column default only when no page named one.
     ...(locale ? { locale } : {}),
     activatedAt: at,

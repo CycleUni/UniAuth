@@ -75,6 +75,8 @@ const idTokenInput = z.object({
   credential: z.string().min(1).max(8192),
   nonce: z.string().max(256).optional(),
   name: z.string().max(100).optional(),
+  givenName: z.string().max(100).optional(),
+  familyName: z.string().max(100).optional(),
   clientIp: z.string().max(64).optional(),
   // The language the person is signing in in; stored when this sign-in creates or claims the account.
   locale: z.string().max(16).optional(),
@@ -437,6 +439,8 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
         credential: i.credential,
         nonce: i.nonce,
         name: i.name,
+        givenName: i.givenName,
+        familyName: i.familyName,
         audiences,
         ip: i.clientIp,
         clientId: this.clientId,

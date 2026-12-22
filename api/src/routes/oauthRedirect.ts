@@ -106,13 +106,14 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
     const providerError = typeof form.error === 'string' ? form.error : '';
     if (providerCancelled(providerError)) return loginWithError(c, ret, 'cancelled');
     if (!idToken) return loginWithError(c, ret, 'auth.errIdTokenInvalid');
-    let name: string | undefined;
+    let name: { givenName?: string | undefined; familyName?: string | undefined } = {};
     if (provider === 'apple' && typeof form.user === 'string') {
       try {
         const n = (JSON.parse(form.user) as { name?: { firstName?: string; lastName?: string } }).name;
-        name = [n?.firstName, n?.lastName].filter(Boolean).join(' ') || undefined;
+        const part = (x: unknown) => (typeof x === 'string' ? x.slice(0, 100) : undefined);
+        name = { givenName: part(n?.firstName), familyName: part(n?.lastName) };
       } catch {
-        name = undefined;
+        // An unreadable name is no reason to refuse the sign-in.
       }
     }
     try {
@@ -122,7 +123,7 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
         provider,
         credential: idToken,
         nonce: bound.nonce,
-        ...(name ? { name } : {}),
+        ...name,
         audiences: audiencesOf(c.env)[provider],
         ip,
         locale: bound.lang ? pickMailLang(bound.lang) : pickMailLang(c.req.header('Accept-Language')?.split(',')[0]),

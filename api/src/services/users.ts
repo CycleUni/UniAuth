@@ -184,17 +184,29 @@ export async function invalidateAllSessions(env: Env, userId: string): Promise<v
   ]);
 }
 
+/** The profile of the person claiming an unconfirmed account, replacing what the unconfirmed sign-up typed. */
+export interface ClaimProfile {
+  /** Null when the provider shared no name. */
+  displayName: string | null;
+  fallbackName: string;
+  givenName?: string | null | undefined;
+  familyName?: string | null | undefined;
+  avatarUrl?: string | null | undefined;
+}
+
 /**
  * The mailbox of an account that was never confirmed has just been proven by someone (a verification link, a reset link, or a
  * provider / school that vouches for the address). Whatever was attached to the account before that moment was put there by
  * whoever registered the address first, so it all goes in ONE batch: the password (replaced, or removed when `password` is null),
  * every linked identity, every passkey and the passkey requirement, and every session. Nothing the pre-registrant planted survives.
+ * With a `profile` (who the proof says this is) the typed name goes too.
  */
 export async function claimUnverifiedAccount(
   env: Env,
   userId: string,
   password: { hash: string | null } | undefined,
   locale?: MailLang,
+  profile?: ClaimProfile,
 ): Promise<void> {
   const at = Date.now();
   const db = createDb(env.UNIAUTH_DB);
@@ -209,6 +221,17 @@ export async function claimUnverifiedAccount(
         // claiming it with a language of the person's own replaces it; without one it stays as the fallback it was.
         ...(locale ? { locale } : {}),
         ...(password ? { passwordHash: password.hash } : {}),
+        ...(profile
+          ? {
+              // Without a name of the claimant's own: an invite keeps the one its product gave, a sign-up gets the default.
+              displayName:
+                profile.displayName?.trim().slice(0, 50) ||
+                sql`CASE WHEN ${users.inviteExpiresAt} IS NULL THEN ${profile.fallbackName.slice(0, 50) || 'User'} ELSE ${users.displayName} END`,
+              givenName: profile.givenName?.trim().slice(0, 50) || null,
+              familyName: profile.familyName?.trim().slice(0, 50) || null,
+              avatarUrl: profile.avatarUrl ?? null,
+            }
+          : {}),
         tokenVersion: sql`${users.tokenVersion} + 1`,
         updatedAt: at,
       })

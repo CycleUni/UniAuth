@@ -3,6 +3,7 @@ import { createDb, firstRow, runBatch, type Statement, userIdentities } from '..
 import type { Env } from '../env';
 import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { composeName } from '../lib/names';
 import { APPLE, GOOGLE, flag, issuedTo, nonceBound, verifyIdToken } from '../lib/oidc';
 import { nonceExemptOf } from '../lib/providers';
 import { MINUTE, now } from '../lib/time';
@@ -22,6 +23,8 @@ export interface IdSignInInput {
   nonce?: string | undefined;
   /** Apple sends the name only to the app, only the first time. */
   name?: string | undefined;
+  givenName?: string | undefined;
+  familyName?: string | undefined;
   /** The audiences this caller's tokens may carry (per product for RPC, from the environment for the hosted page). */
   audiences: readonly string[];
   ip?: string | undefined;
@@ -74,6 +77,19 @@ export async function verifyCredential(
     familyName: typeof claims.family_name === 'string' && claims.family_name.trim() ? claims.family_name.trim() : null,
     picture: typeof claims.picture === 'string' && claims.picture.startsWith('https://') ? claims.picture : null,
     hostedDomain: typeof claims.hd === 'string' && claims.hd ? claims.hd.toLowerCase() : null,
+  };
+}
+
+/** The provider's profile for an account it creates or claims. A signed claim wins over a name part the caller passed on (Apple's). */
+function profileFrom(input: IdSignInInput, v: Verified) {
+  const givenName = v.givenName ?? (input.givenName?.trim() || null);
+  const familyName = v.familyName ?? (input.familyName?.trim() || null);
+  return {
+    displayName: input.name?.trim() || v.name?.trim() || composeName(givenName, familyName) || null,
+    fallbackName: v.email?.split('@')[0] || 'User',
+    givenName,
+    familyName,
+    avatarUrl: v.picture,
   };
 }
 
@@ -136,6 +152,7 @@ async function methodsOf(env: Env, user: UserRow): Promise<string[]> {
 export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ user: UserRow; created: boolean }> {
   await ipLimit(env, input.ip);
   const v = await verifyCredential(input.provider, input.credential, input.nonce, input.audiences, nonceExemptOf(env));
+  const profile = profileFrom(input, v);
 
   const ownerId = await identityOwner(env, input.provider, v.sub);
   if (ownerId) {
@@ -143,7 +160,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     if (!user || user.deleted_at !== null) throw new AppError('auth.errIdTokenInvalid');
     // A binding on an account whose address was never confirmed was planted by whoever registered it; it opens nothing.
     if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
-    const filled = await fillMissingNames(env, user, v);
+    const filled = await fillMissingNames(env, user, profile);
     await completeSignIn(env, filled, input.provider, {
       ip: input.ip,
       clientId: input.clientId,
@@ -181,9 +198,9 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     // An e-mail match alone never opens an account that asks for a passkey: the second factor comes first (the person signs in with
     // it, then links the provider from the account page). Nothing is linked here.
     if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
-    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, input.locale);
+    if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, input.locale, profile);
     await linkIdentity(env, existing.id, input.provider, v);
-    const user = await fillMissingNames(env, (await findById(env, existing.id)) as UserRow, v);
+    const user = await fillMissingNames(env, (await findById(env, existing.id)) as UserRow, profile);
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider: input.provider } });
     await notifyIdentityLinked(
       env,
@@ -202,12 +219,12 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
 
   const user = await createUser(env, {
     email: v.email,
-    displayName: (input.name ?? v.name ?? v.email.split('@')[0] ?? 'User').trim(),
-    givenName: v.givenName,
-    familyName: v.familyName,
+    displayName: profile.displayName ?? profile.fallbackName,
+    givenName: profile.givenName,
+    familyName: profile.familyName,
     emailVerified: true,
     locale: input.locale ?? 'zh-TW',
-    avatarUrl: v.picture,
+    avatarUrl: profile.avatarUrl,
   });
   await linkIdentity(env, user.id, input.provider, v);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.register', detail: { provider: input.provider } });

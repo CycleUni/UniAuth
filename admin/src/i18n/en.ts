@@ -266,7 +266,7 @@ export const adminEn: Record<AdminKey, string> = {
   schoolSsoSecretSet: "One is stored. Leave empty to keep it.",
   schoolSsoSecretNone: "None stored yet.",
   schoolSsoClaims: "Claim mapping (JSON)",
-  schoolSsoClaimsHint: "subject, email, name, optionally student_no and affiliation.",
+  schoolSsoClaimsHint: "subject, email, name, given_name, family_name, optionally student_no and affiliation.",
   schoolSsoClaimsInvalid: "The claim mapping is not valid JSON.",
   schoolSsoRemove: "Remove SSO",
   schoolSsoRemoveConfirm: "Campus sign-in for this school stops. Remove it?",

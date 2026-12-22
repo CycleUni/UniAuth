@@ -185,14 +185,32 @@ describe('school sign-in', () => {
     expect((await (await call('GET', '/me', undefined, cookieOf(second.cb, '__Secure-ua_sid'))).json<{ id: string }>()).id).toBe(me1.id);
   });
 
+  it('fills the family and given name of new accounts, and of older ones that lack them', async () => {
+    const person = { sub: 'p-name', email: 'names@ssou.edu.tw', given_name: '小明', family_name: '王' };
+    const me = async (cb: Response) => (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json();
+    const names = { displayName: '王小明', givenName: '小明', familyName: '王' };
+    expect(await me((await signInAt(idp, person)).cb)).toMatchObject(names);
+    await d1.prepare("UPDATE users SET given_name = NULL, family_name = '自訂' WHERE email = 'names@ssou.edu.tw'").run();
+    expect(await me((await signInAt(idp, person)).cb)).toMatchObject({ ...names, familyName: '自訂' });
+  });
+
   it('links to an existing account with the same school address, and strips an unconfirmed look-alike password', async () => {
     const id = await seedUser({ email: 'squat@ssou.edu.tw', password: 'attacker-chosen', verified: false });
-    const { cb } = await signInAt(idp, { sub: 'p-3', email: 'squat@ssou.edu.tw', name: 'Real Owner' });
+    const { cb } = await signInAt(idp, {
+      sub: 'p-3',
+      email: 'squat@ssou.edu.tw',
+      name: 'Real Owner',
+      given_name: 'Real',
+      family_name: 'Owner',
+    });
     expect(cookieOf(cb, '__Secure-ua_sid')).toContain('=');
     expect(await (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json()).toMatchObject({
       id,
       hasPassword: false,
       emailVerified: true,
+      displayName: 'Real Owner',
+      givenName: 'Real',
+      familyName: 'Owner',
     });
     expect((await post('/auth/login', { email: 'squat@ssou.edu.tw', password: 'attacker-chosen', turnstile: 'ok' })).status).toBe(401);
   });

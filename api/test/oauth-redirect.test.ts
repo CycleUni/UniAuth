@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { API, GOOGLE_ISS, stubIdp, stubTurnstile, type Idp } from './helpers';
+import { API, APPLE_ISS, GOOGLE_ISS, stubIdp, stubTurnstile, type Idp } from './helpers';
 import { app } from '../src/app';
 import { d1 } from './pg';
 
@@ -54,6 +54,22 @@ describe('Apple / Google sign-in by redirect', () => {
     expect(apple.origin + apple.pathname).toBe('https://appleid.apple.com/auth/authorize');
     expect(apple.searchParams.get('client_id')).toBe('com.cycleuni.auth');
     expect((await start('github')).status).toBe(404);
+  });
+
+  it("callback: Apple's first-time name lands in the family and given name fields", async () => {
+    const { cookie, bound } = bind(await start('apple'));
+    const credential = await idp.mint({
+      iss: APPLE_ISS,
+      aud: 'com.cycleuni.auth',
+      sub: 'redir-apple',
+      email: 'redir-apple@example.com',
+      email_verified: 'true',
+      nonce: await sha(bound.nonce),
+    });
+    const user = JSON.stringify({ name: { firstName: '小明', lastName: '王' } });
+    expect((await callback('apple', cookie, { id_token: credential, state: bound.state, user })).status).toBe(303);
+    const row = await d1.prepare("SELECT display_name, given_name, family_name FROM users WHERE email = 'redir-apple@example.com'").first();
+    expect(row).toMatchObject({ display_name: '王小明', given_name: '小明', family_name: '王' });
   });
 
   it('callback: a cross-site POST with the right state signs in, sets the session cookie, and goes back', async () => {

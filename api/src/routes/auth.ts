@@ -38,6 +38,8 @@ const registerBody = z.object({
   email: z.email().max(254),
   password: passwordSchema,
   display_name: z.string().trim().min(1).max(50),
+  given_name: z.string().trim().max(50).optional(),
+  family_name: z.string().trim().max(50).optional(),
   turnstile: z.string().max(2048).optional(),
   locale: z.string().max(16).optional(),
 });
@@ -61,6 +63,8 @@ const credentialBody = z.object({
   credential: z.string().min(1).max(8192),
   nonce: z.string().max(256).optional(),
   name: z.string().max(100).optional(),
+  given_name: z.string().max(100).optional(),
+  family_name: z.string().max(100).optional(),
   locale: z.string().max(16).optional(),
 });
 const rebindBody = z.object({ rebind_token: z.string().min(1).max(256), proof: proofBody });
@@ -132,6 +136,8 @@ export const authRoutes = new Hono<AppEnv>()
     const { user } = await idTokenSignIn(c.env, {
       provider: 'apple',
       ...body,
+      givenName: body.given_name,
+      familyName: body.family_name,
       audiences: audiencesOf(c.env).apple,
       ip: ipOf(c),
       locale: body.locale ? pickMailLang(body.locale) : localeOf(c),
@@ -160,6 +166,8 @@ export const authRoutes = new Hono<AppEnv>()
       email: body.email,
       password: body.password,
       displayName: body.display_name,
+      givenName: body.given_name,
+      familyName: body.family_name,
       turnstileToken: body.turnstile,
       ip: ipOf(c),
       locale: body.locale,
