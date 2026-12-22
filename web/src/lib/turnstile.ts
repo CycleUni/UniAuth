@@ -27,7 +27,7 @@ export async function turnstile(container: HTMLElement): Promise<HumanCheck> {
   const settled = () => container.classList?.remove("reserved"); // from here the widget's own height counts: none for an invisible one
   const id = window.turnstile!.render(container, {
     sitekey: key,
-    size: "flexible", // as wide as the fields above it
+    size: container.clientWidth && container.clientWidth < 300 ? "compact" : "flexible", // as wide as the fields above it, 300px at least
     callback: (v: string) => {
       token = v;
       used = false;

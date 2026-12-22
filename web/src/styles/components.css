@@ -90,6 +90,12 @@ a.brand:hover {
     display: none;
   }
 }
+@media (max-width: 374px) {
+  /* The language's full name needs the room (a cut one reads the same for Taiwan and Hong Kong) */
+  header.site .scope {
+    display: none;
+  }
+}
 .lang select {
   width: auto;
   text-overflow: ellipsis;

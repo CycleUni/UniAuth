@@ -215,7 +215,7 @@ const googleCell = $("#google-cell");
 const ours = $<HTMLButtonElement>("#google");
 /**
  * Google's own button, which opens the browser's account chooser over this page (FedCM). It is drawn unseen in the same place as ours
- * and takes over once its frame has loaded; until then, and for good when it never does (script blocked, no answer), ours is there and
+ * and takes over once its frame has a size, which Google gives it when the button inside is drawn; until then, and for good when it never does (script blocked, no answer, origin refused), ours is there and
  * leaves for Google by redirect. Never swapped under a focused or pressed button.
  */
 async function googleFedcm(): Promise<void> {
@@ -231,7 +231,12 @@ async function googleFedcm(): Promise<void> {
     const frame = box.querySelector("iframe");
     if (!frame) return;
     watch.disconnect();
-    frame.addEventListener("load", ready, { once: true });
+    const sized = new ResizeObserver(() => {
+      if (!frame.offsetHeight) return;
+      sized.disconnect();
+      ready();
+    });
+    sized.observe(frame);
   });
   watch.observe(box, { childList: true, subtree: true });
   const shown = await soft(() =>

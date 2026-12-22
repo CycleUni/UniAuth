@@ -50,6 +50,17 @@ html.for-product .auth-head .kicker:empty::before {
 html.no-form-yet .auth-card :is(form, .links, .or, .social, .card-foot) {
   display: none;
 }
+/* The card's buttons stand from the first paint, only their words wait for the language (base.css hides the whole element otherwise) */
+html.js:not(.i18n-ready) .auth-card button[data-t] {
+  visibility: visible;
+  -webkit-text-fill-color: transparent;
+  animation: reveal-label 0s linear 3s forwards;
+}
+@keyframes reveal-label {
+  to {
+    -webkit-text-fill-color: currentColor;
+  }
+}
 /* Titles and results the script moves focus to, so they are read out: not controls, so no ring */
 .auth-card [tabindex="-1"]:focus {
   outline: none;
@@ -166,6 +177,10 @@ html.for-product .auth-head:has(.kicker) h1,
 .google-cell.ready .google-fedcm {
   visibility: visible;
 }
+/* The stand-in Google draws before its frame, unstyled under our CSP: never seen here */
+.google-cell .google-fedcm div:has(+ iframe) {
+  display: none;
+}
 .google-cell.ready #google {
   visibility: hidden;
 }
@@ -228,6 +243,7 @@ html.for-product .auth-head:has(.kicker) h1,
 }
 #ts > * {
   flex: 1 1 auto;
+  line-height: 0; /* the widget is an inline frame: no text line under it */
   min-width: 0;
 }
 /* The human check's place before it arrives: its height (65px) from the first paint, then a quiet bar if it takes a while */
@@ -249,6 +265,11 @@ html.for-product .auth-head:has(.kicker) h1,
   }
   .auth-card {
     padding: var(--space-5) var(--space-4);
+  }
+}
+@media (max-width: 374px) {
+  .auth-card {
+    padding-inline: var(--space-3); /* at 360px the human check (300px at least) still fits */
   }
 }
 
@@ -281,6 +302,9 @@ html.for-product .auth-head:has(.kicker) h1,
   gap: var(--space-2);
   padding-left: calc(18px + var(--space-3)); /* under the label text: the checkbox (18px) and its gap */
   margin-top: var(--space-1);
+}
+.doc-links button {
+  padding-inline: var(--space-2);
 }
 dialog#reader {
   max-width: 720px;
@@ -737,7 +761,10 @@ svg.passkey-icon {
 /* Two equal buttons: a label that counts down does not resize its neighbour */
 .result .actions.even {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: 1.15fr 1fr; /* the longer one is "resend in 60 seconds" */
+}
+.result .actions.even > * {
+  padding-inline: var(--space-2);
 }
 .result .hint {
   margin-top: var(--space-3);
@@ -755,6 +782,7 @@ svg.passkey-icon {
 /* ---------- Authorize: who is signed in, switch, cancel ---------- */
 .signed-in {
   display: flex;
+  flex-wrap: wrap; /* a long "use another account" goes under the name instead of cutting the address short */
   align-items: center;
   gap: var(--space-3);
   margin-bottom: var(--space-5);
@@ -769,7 +797,7 @@ svg.passkey-icon {
   font-size: var(--text-base);
 }
 .signed-in .who-text {
-  flex: 1 1 auto;
+  flex: 1 1 8.5rem;
   min-width: 0;
 }
 .signed-in .who-text strong,
@@ -785,6 +813,7 @@ svg.passkey-icon {
 }
 .signed-in button.link {
   flex: none;
+  margin-left: auto;
 }
 .cancel-back {
   margin-top: var(--space-3);
