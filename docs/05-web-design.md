@@ -2,7 +2,7 @@
 
 範圍：`web/` 的 CycleUni 帳號託管頁（`cycleuni.com/account/*`）與 `admin/` 的管理後台（`/account/admin`）。本文件是兩者共用的設計規劃：原則、token、字型、間距、元件、頁首（含大字標）、管理後台外框、行為說明（逐頁）、響應式、無障礙、文案、狀態、實測與待決事項。
 
-**一句話**：CycleUni 帳號頁是**安靜、乾淨的工具型介面**：冷灰的頁面底、白色的面、墨藍（`#1C2140`）的字與主按鈕、幾乎沒有陰影與圓角；唯一的顏色是標誌上的番茄紅小點。它**不屬於任何一個產品**：沒有綠色、沒有暖紙帶、沒有襯線字、沒有短線標題，所以之後 UniBooks、UniCou 或新產品怎麼改版，這些頁都不必跟著改。
+**一句話**：CycleUni 帳號頁是**安靜、乾淨的工具型介面**：冷灰的頁面底、白色的面、墨藍（`#1C2140`）的字與主按鈕、幾乎沒有陰影與圓角；唯一的顏色是標誌上的番茄紅小點（登入頁上 Google 的 G 依其規範保留原色，是例外）。它**不屬於任何一個產品**：沒有綠色、沒有暖紙帶、沒有襯線字、沒有短線標題，所以之後 UniBooks、UniCou 或新產品怎麼改版，這些頁都不必跟著改。
 
 > **方向修正（第三版）**：第二版為了「像 UniBooks」直接複製了 UniBooks 的 token（深綠 `#1E5C46`、暖紙帶、Fraunces 字標、陰影、16px 圓角、短線標題），管理後台又以 import 繼承它，結果帳號頁與後台都被誤認成 UniBooks，也把未來的產品定位綁死。這一版**移除**那條血統而不是在上面疊東西：token 全部重訂（角色命名，見 §3）、Fraunces 與其字型檔已不存在、字型改為品牌字型 Plus Jakarta Sans（拉丁字母子集，自行託管）、字標改用品牌套件的 SVG 並放大到看得清楚。
 
@@ -117,6 +117,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 元件 | 規格 |
 | --- | --- |
 | 按鈕 | 40px（觸控 44px），14px／600，4px；主要＝墨藍底米白字；`.secondary`＝白底、`--line-strong` 邊；`.danger`＝白底、`--danger` 邊與字；`.small` 30px；hover 只換底色；停用 opacity .5 |
+| 登入方式按鈕（`.social`） | 次要按鈕，左側 12px 處一個 18px 圖示，文字在其餘寬度置中；照 Google 自己的按鈕排（`shape: rectangular`、`logo_alignment: left`），有 FedCM 的瀏覽器會直接顯示它。Google 的按鈕固定 40px，觸控時我們的仍是 44px。圖示在 `web/src/styles/icons/`：Google 的 G 用原色不改、Apple 標誌只用純黑（深色主題純白）、通行密鑰是與帳號首頁相同的鑰匙；學校按鈕沒有圖示。圖示畫在 `::before`，因為換語言與「處理中…」會換掉按鈕的全部文字；`verify-dist.mjs` 會擋下在 `data-t` 元素裡放其他元素的頁面 |
 | 欄位 | 40px（觸控 44px、16px 字），1px `--line-strong` 邊，4px，白底；hover 邊變 `--ink-2`；focus 邊變 `--ink` 加焦點環；標籤在上，13px／600，**不用 placeholder 當標籤** |
 | 訊息 | `--sunken` 底（錯誤、成功用 `--danger-bg`、`--ok-bg`）＋符號 `!`／`✓`／轉圈；`role` 依狀況 |
 | 狀態標籤 `.badge` | 7px 圓點＋12px／600 文字：預設空心環（muted）、`.ok` 實心 ok、`.warn` 實心 warn、`.bad` 實心 danger 且字也是 danger。**圓點加文字**，不是色塊 |

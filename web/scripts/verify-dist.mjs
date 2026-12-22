@@ -77,6 +77,8 @@ for (const file of htmlFiles) {
   // Every data-t key must exist in both dictionaries.
   for (const m of body.matchAll(/\sdata-(?:t|tp|tl|tt|title)="([^"]+)"/g))
     if (!(m[1] in zhTW) || !(m[1] in en)) problems.push(`${name}: unknown i18n key ${m[1]}`);
+  // The scripts replace the whole content of a data-t element (language, busy label), so an icon or other element inside it would vanish.
+  for (const m of body.matchAll(/<[a-z][^>]*\sdata-t="([^"]+)"[^>]*>[^<]*<(?!\/)/g)) problems.push(`${name}: data-t="${m[1]}" holds more than text`);
   if (/<style\b/i.test(html)) problems.push(`${name}: inline <style>`);
   if (/\sstyle\s*=/i.test(html)) problems.push(`${name}: style attribute`);
   if (/\son[a-z]+\s*=/i.test(html)) problems.push(`${name}: event-handler attribute`);
