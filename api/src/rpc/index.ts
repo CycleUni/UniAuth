@@ -61,7 +61,7 @@ import {
   setInitialUsernameForProduct,
   setLocaleForProduct,
 } from '../services/profile';
-import { isVisible, toAuthUser, visibleIdByUsername, visibleProfiles } from '../services/users';
+import { ensureProduct, isVisible, toAuthUser, visibleIdByUsername, visibleProfiles } from '../services/users';
 import type { AuthUser, ClientId, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
 
 const passwordInput = z.object({
@@ -531,9 +531,14 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.call(async () => {
       const { userId } = parse(idInput, input);
       // The product guard (`run`) would cost a round trip of its own: its `clients` read rides in this batch instead.
-      const raw = await readStandingRaw(this.env, userId, { clientId: this.clientId });
+      // `recipients: true` rides along too, so backfilling `user_products` costs zero extra reads and zero steady-state writes.
+      const raw = await readStandingRaw(this.env, userId, { clientId: this.clientId, recipients: true });
       if (!raw.client || raw.client.is_active !== 1) throw new AppError('common.errForbidden');
-      return standingResultFor(raw, this.clientId, raw.client.consent_document);
+      const result = standingResultFor(raw, this.clientId, raw.client.consent_document);
+      if (result.status === 'ok' && !raw.products.includes(this.clientId)) {
+        await ensureProduct(this.env, userId, this.clientId, raw.at).catch(() => undefined);
+      }
+      return result;
     });
   }
 

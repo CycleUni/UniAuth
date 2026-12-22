@@ -1,5 +1,5 @@
-import { and, eq, gt, isNull } from 'drizzle-orm';
-import { authSessions, createDb, firstRow, runBatch, type Statement, users } from '../db';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { authSessions, createDb, firstRow, runBatch, type Statement, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { DAY, now } from '../lib/time';
@@ -114,20 +114,30 @@ export async function revokeSession(env: Env, sid: string): Promise<void> {
 
 /** Products call this when they rotate a refresh token (docs/02-rpc-api.md §3.2). */
 export async function checkSession(env: Env, userId: string, clientDocument: ConsentDocument, clientId?: string): Promise<SessionCheck> {
-  // The account row and the terms check in one round trip; the terms are simply not looked at for a missing, deleted or locked account.
-  const [account, terms] = await runBatch(createDb(env.UNIAUTH_DB), [
-    findByIdStatement(env, userId),
-    missingConsentsStatement(env, userId, clientDocument),
-  ]);
+  const db = createDb(env.UNIAUTH_DB);
+  // The account row, terms check, and (when clientId is passed) product-marker check in one round trip.
+  const baseStatements: Statement[] = [findByIdStatement(env, userId), missingConsentsStatement(env, userId, clientDocument)];
+  if (clientId) {
+    baseStatements.push(
+      db
+        .select({ x: sql<number>`1` })
+        .from(userProducts)
+        .where(and(eq(userProducts.userId, userId), eq(userProducts.clientId, clientId)))
+        .limit(1),
+    );
+  }
+  const results = await runBatch(db, baseStatements);
+  const account = results[0] as UserRow[];
   const user: UserRow | null = account[0] ?? null;
   if (!user) return { status: 'not_found', tokenVersion: 0, consentsOutdated: false };
   if (user.deleted_at !== null) return { status: 'deleted', tokenVersion: user.token_version, consentsOutdated: false };
   if (user.is_active !== 1) return { status: 'locked', tokenVersion: user.token_version, consentsOutdated: false };
-  const missing = missingFromRows(terms, clientDocument);
+  const missing = missingFromRows(results[1] as Parameters<typeof missingFromRows>[0], clientDocument);
   // The calling product holds a live session for this person: make sure it is marked as knowing them, or
-  // account.deleted/locked events would never reach it (orphan mirror). Best effort: a failed backfill
-  // must not fail the refresh.
-  if (clientId) await ensureProduct(env, userId, clientId, now()).catch(() => undefined);
+  // account.deleted/locked events would never reach it (orphan mirror). Only writes when the row is absent,
+  // so steady-state refreshes pay zero extra writes and zero extra round trips.
+  const hasMarker = clientId ? ((results[2] as unknown[] | undefined)?.length ?? 0) > 0 : true;
+  if (clientId && !hasMarker) await ensureProduct(env, userId, clientId, now()).catch(() => undefined);
   return { status: 'ok', tokenVersion: user.token_version, consentsOutdated: missing.length > 0, user: toAuthUser(user) };
 }
 

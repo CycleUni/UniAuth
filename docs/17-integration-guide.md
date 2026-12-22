@@ -116,7 +116,7 @@ Concurrent first sign-ins can race the insert; catch the unique violation, re-re
 
 ### 3.3 Session checking at refresh
 
-The product checks UniAuth when the refresh token rotates, not on every request. The current entry point is `getStanding({ userId })`, which returns the full standing snapshot plus the `AuthUser` when status is `ok`. (`checkSession` still exists and returns `{ status, tokenVersion, consentsOutdated, user? }`, but it is superseded by `getStanding`; new integrations should use `getStanding`. One behavioral difference matters today: `checkSession` backfills the `user_products` marker on success, `getStanding` does not yet — see §6.2.)
+The product checks UniAuth when the refresh token rotates, not on every request. The current entry point is `getStanding({ userId })`, which returns the full standing snapshot plus the `AuthUser` when status is `ok`. (`checkSession` still exists and returns `{ status, tokenVersion, consentsOutdated, user? }`, but it is superseded by `getStanding`; new integrations should use `getStanding`. Both `getStanding` and `checkSession` backfill the `user_products` marker on success — see §6.2.)
 
 Interpret the result:
 
@@ -219,7 +219,7 @@ Sensitive RPCs that take a `userId` (`changePassword`, school verification, pass
 
 UniAuth records which products know each user in `user_products (user_id, client_id, first_seen_at, last_seen_at)`. This marker decides who receives personal events. It is written on product sign-in, invite claim, and merge. If a mirror row exists in your product without the marker — created before the marker existed, or mirrored without a product sign-in — `account.deleted` and `account.locked` will never reach you and the mirror becomes an orphan.
 
-Since 2026-12-19, a successful `checkSession` backfills the marker insert-only (existing rows are not rewritten, refresh pays no extra write when the marker exists, and backfill failure never blocks refresh). Note the gap: `getStanding` does not yet perform this backfill. Until it does, a product that reconciles only through `getStanding` should either also call `checkSession` at refresh or verify its existing mirrors are marked. This is a known open point, flagged here rather than papered over.
+Since 2026-12-19, a successful `checkSession` — and `getStanding` as well — backfills the marker insert-only (existing rows are not rewritten, refresh pays no extra write when the marker exists, and backfill failure never blocks refresh).
 
 ### 6.3 Account merge
 
@@ -341,8 +341,8 @@ UniAuth side:
 ## Appendix: changes of 2026-12-19 reflected in this guide
 
 - `account.signed_out` event added; sign-out-everywhere now propagates immediately instead of only at next refresh (§5.4). Single-session sign-out still does not propagate.
-- `user_products` marker backfill on successful `checkSession` (§6.2). `getStanding` does not backfill yet; this gap is called out where it matters.
+- `user_products` marker backfill on successful `checkSession` and `getStanding` (§6.2).
 - Refresh grace narrowed to unreachable-only; an explicit UniAuth refusal no longer receives grace (§3.4).
 - `sanction.created` treated as immediate-revocation trigger in the reference consumer, covering a missed `account.locked` (§4, §5.2).
 
-Open points to confirm with the UniAuth maintainer before relying on them: whether `getStanding` will gain the marker backfill; the exact `clients` table provisioning procedure for a new product; cross-product merge timeline; presence-ticket enforcement (`15-rpc-user-presence.md`, proposed only).
+Open points to confirm with the UniAuth maintainer before relying on them: the exact `clients` table provisioning procedure for a new product; cross-product merge timeline; presence-ticket enforcement (`15-rpc-user-presence.md`, proposed only).

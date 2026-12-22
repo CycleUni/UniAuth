@@ -22,7 +22,7 @@ import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
 import { currentVersion, DOCUMENTS } from './consents';
-import { edgePurge, PURGE_CONFIG } from '../lib/edgeCache';
+import { edgePurge, PURGE_CONFIG, PURGE_WEBAUTHN } from '../lib/edgeCache';
 import { eventIntent, publishEvent } from './events';
 
 const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
@@ -306,6 +306,7 @@ export async function patchClient(
     detail: { fields: changed, changes },
   });
   if (!updated) throw new AppError('common.errNotFound');
+  await edgePurge(env, PURGE_WEBAUTHN);
   return toClient(updated);
 }
 

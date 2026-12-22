@@ -14,6 +14,8 @@ import { ssoRoutes } from './routes/sso';
 import { authorizeRoutes } from './routes/authorize';
 import { oauthRedirectRoutes } from './routes/oauthRedirect';
 import { configRoutes } from './routes/config';
+import { edgeCached } from './lib/edgeCache';
+import { ipApiLimit } from './middleware/limit';
 import { relatedOrigins } from './services/wellknown';
 import { withDb } from './db';
 
@@ -48,9 +50,9 @@ export const app = new Hono<AppEnv>()
     await next();
     if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
   })
-  // Not under /account: browsers fetch this from the RP ID's origin (docs/02-rpc-api.md §3.5). Public, no cookies, cached briefly.
-  .get('/.well-known/webauthn', async (c) =>
-    c.json({ origins: await relatedOrigins(c.env) }, 200, { 'Cache-Control': 'public, max-age=300' }),
+  // Not under /account: browsers fetch this from the RP ID's origin (docs/02-rpc-api.md §3.5). Public, no cookies, edge-cached.
+  .get('/.well-known/webauthn', ipApiLimit, (c) =>
+    edgeCached(c, 'well-known/webauthn', async () => c.json({ origins: await relatedOrigins(c.env) }), 'public, max-age=300'),
   )
   .route(API_PREFIX, api);
 
