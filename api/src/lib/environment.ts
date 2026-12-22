@@ -2,11 +2,11 @@ import type { Env } from '../env';
 import { HOUR, MINUTE } from './time';
 
 /**
- * Whether the staff passkey rules apply (docs/08 A1, D.2): staff without a passkey are dormant, /admin needs a passkey in the session,
- * the last passkey of a staff member cannot be removed. They apply in production; local development and the test suite
+ * Whether the staff sign-in rules apply (docs/07 §7.1): a password alone never carries staff powers. Staff with no other method (passkey,
+ * Google, Apple, school) are dormant, /admin needs such a method in the session, and the last one cannot be removed. They apply in production; local development and the test suite
  * (ENVIRONMENT 'development' / 'test') relax them. One place, so no check can drift to its own `=== 'production'`.
  */
-export function staffPasskeyEnforced(env: Pick<Env, 'ENVIRONMENT'>): boolean {
+export function staffSignInEnforced(env: Pick<Env, 'ENVIRONMENT'>): boolean {
   return env.ENVIRONMENT === 'production';
 }
 

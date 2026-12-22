@@ -28,6 +28,7 @@ import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/use
 import type { Amr } from '../rpc/types';
 import { ipLimit } from '../services/limits';
 import { confirmSchoolEmail } from '../services/school-verification';
+import { needsSecondStep } from '../services/staff';
 import { getSchool, toPublicSchool } from '../services/schools';
 import { publishEvent } from '../services/events';
 import { takePendingCookie } from './secondStep';
@@ -80,8 +81,8 @@ const localeOf = (c: Ctx) => pickMailLang(c.req.header('Accept-Language')?.split
 
 /** Sign in to UniAuth itself: the browser gets a UniAuth session cookie; products only ever see the result through /authorize. */
 async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], pending: Statement[] = [], school?: SchoolClaims) {
-  // An account that requires a passkey is not signed in by its first factor: the page gets a challenge to answer instead.
-  if (user.passkey_required === 1 && !extra.includes('passkey')) {
+  // An account that requires a passkey (or staff, after a password) is not signed in by its first factor: the page gets a challenge to answer instead.
+  if (!extra.includes('passkey') && (await needsSecondStep(c.env, user, amr))) {
     return c.json({ secondFactor: await beginSecondFactor(c.env, user, amr) });
   }
   // The sign-in's own writes (last login, audit) and the session row go in one batch: one round trip, all or nothing.

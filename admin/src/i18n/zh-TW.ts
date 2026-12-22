@@ -76,9 +76,9 @@ export const adminZhTW = {
   stateNoAccessText: "管理後台只給被授予員工角色的帳號。如果你應該有權限，請平台管理員為你授予角色。",
   stateNoPageTitle: "你的角色看不到這個頁面",
   stateNoPageText: "這個頁面需要另一項權限。",
-  stateSecondFactorTitle: "需要通行密鑰登入",
-  stateSecondFactorText: "正式環境的管理後台只接受用通行密鑰登入的連線。請先在帳號頁新增通行密鑰，再用它登入。",
-  stateSignInPasskey: "前往登入",
+  stateSecondFactorTitle: "需要換一種方式登入",
+  stateSecondFactorText: "管理後台不接受只用密碼登入。請改用通行密鑰、Google、Apple 或學校帳號登入；還沒有的話，請先到帳號頁新增。",
+  stateSignInAgain: "重新登入",
   stateLoadFailedTitle: "無法載入管理後台",
   dashPending: "待審核的學生證",
   dashReview: "前往審核",
@@ -293,6 +293,10 @@ export const adminZhTW = {
   stepUpTitle: "請再次確認身分",
   stepUpText: "這項操作較敏感，請再確認一次。你在這一頁填的內容不會遺失。",
   stepUpPasskey: "用通行密鑰確認",
+  stepUpSignIn: "用 Google、Apple 等方式確認",
+  stepUpBlocked: "瀏覽器擋住了登入視窗，請允許彈出式視窗後再試一次。",
+  confirmedTitle: "已確認身分",
+  confirmedText: "你可以關閉這個視窗，回到管理後台繼續。",
   stepUpPassword: "密碼",
 } as const;
 

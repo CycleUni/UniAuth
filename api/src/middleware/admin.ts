@@ -1,15 +1,15 @@
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../env';
-import { staffLimits, staffPasskeyEnforced } from '../lib/environment';
+import { staffLimits, staffSignInEnforced } from '../lib/environment';
 import { now } from '../lib/time';
 import { AppError } from '../lib/errors';
-import { isAdminPermission, loadGrants, scopesOf, type Permission } from '../services/staff';
+import { isAdminPermission, loadGrants, scopesOf, strongSignIn, type Permission } from '../services/staff';
 import { requireSession } from './session';
 
 /**
  * Every /admin/* request: a session, then the person's grants read from D1 NOW (no cache: a revoked role stops working at once),
- * at least one UniAuth admin permission, and in production a passkey in the session for ALL staff, not only platform admins.
- * Not being staff is answered before the passkey question so an ordinary account learns nothing.
+ * at least one UniAuth admin permission, and in production a session made with something other than a password alone (passkey, Google, Apple, school), for ALL staff.
+ * Not being staff is answered before the sign-in method question so an ordinary account learns nothing.
  */
 export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
   await requireSession(c, async () => {
@@ -17,7 +17,7 @@ export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
     const perms = scopesOf(grants);
     if (![...perms.keys()].some(isAdminPermission)) throw new AppError('common.errForbidden');
     const session = c.get('session');
-    if (staffPasskeyEnforced(c.env) && !session.amr.includes('passkey')) throw new AppError('auth.errSecondFactorRequired');
+    if (staffSignInEnforced(c.env) && !strongSignIn(session.amr)) throw new AppError('auth.errSecondFactorRequired');
     // Staff sessions are shorter than the account's 30 days / 7 days idle: the console wants a sign-in from this work shift. Only /admin
     // is refused; the account page keeps working, and signing in again starts a new session.
     const limits = staffLimits(c.env);

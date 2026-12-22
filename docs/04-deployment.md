@@ -121,18 +121,11 @@
 psql "$DATABASE_URL" -c "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
 ```
 
-先在 `/account` 註冊並新增一把 passkey，再執行上面的指令；**正式環境 `ENVIRONMENT=production` 時，沒有 passkey 的 session 一進 `/account/admin` 會看到「需要通行密鑰登入」的畫面**（API 回 403 `auth.errSecondFactorRequired`），這時用 passkey 登入（登入頁的「用通行密鑰登入」）再回到 `/account/admin`。本機開發（`ENVIRONMENT=development`）不要求 passkey。之後其他人的角色都在管理後台的「員工角色」頁（`POST /admin/staff`）授予與撤銷，並寫稽核；地區審核人員＝`student_id_reviewer`＋`scopeType:'region'`。既有的 UniBooks／UniCou 管理員用遷移工具對應成角色（03〈員工角色〉）；**遷移不會把任何人升成平台管理員**。最後一位平台管理員無法用 API 撤銷。
+先在 `/account` 註冊並新增 passkey 或連結 Google／Apple，再執行上面的指令；**正式環境 `ENVIRONMENT=production` 時，只用密碼登入的 session 一進 `/account/admin` 會看到「需要換一種方式登入」的畫面**（API 回 403 `auth.errSecondFactorRequired`），這時改用 passkey、Google 或 Apple 登入再回到 `/account/admin`。本機開發（`ENVIRONMENT=development`）不限登入方式。之後其他人的角色都在管理後台的「員工角色」頁（`POST /admin/staff`）授予與撤銷，並寫稽核；地區審核人員＝`student_id_reviewer`＋`scopeType:'region'`。既有的 UniBooks／UniCou 管理員用遷移工具對應成角色（03〈員工角色〉）；**遷移不會把任何人升成平台管理員**。最後一位平台管理員無法用 API 撤銷。
 
 standing 版本的觸發器（`trg_standing_*`，Postgres 的 plpgsql 觸發函式）在 `0001_init.sql` 裡，跟表一起建立；檢查：`SELECT tgname FROM pg_trigger WHERE tgname LIKE 'trg_standing%'`。
 
-**正式環境 passkey 補強（一次性 SQL，migration 不知道環境）：** 已有 passkey 的員工要開啟 `passkey_required`（沒有 passkey 的員工角色會休眠，直到註冊第一把）：
-
-```sql
-UPDATE users SET passkey_required = 1, token_version = token_version + 1
-WHERE passkey_required = 0
-  AND (is_platform_admin = 1 OR id IN (SELECT user_id FROM staff_roles))
-  AND id IN (SELECT user_id FROM passkeys);
-```
+**員工登入方式**：不需要補 SQL。只有密碼的員工角色會休眠，直到新增 passkey 或連結 Google／Apple（[07](07-admin-roles.md) §7.1）。
 
 **變數與 cron：** `UA_STANDING`（`mirror` 預設／`legacy`：舊形狀事件、不送新事件型別，部署期間回退用）；每日 cron 也結算到期的 suspension（登入時本來就即時結算），並刪除結束滿 2 年的制裁列（帳號已刪除者：刪帳與結束較晚者之後 1 年）。
 
@@ -305,7 +298,7 @@ rm users.json import.sql      # 含個資，不進 git，用完就刪
 
 | 項目 | 值 | 說明 |
 | --- | --- | --- |
-| `ENVIRONMENT` | `production` | 員工 passkey 規則照 production 強制：沒有 passkey 的員工休眠、`/account/admin` 需要 passkey session、不能刪最後一把 passkey、授予角色時自動 `passkey_required`。實作在 `api/src/lib/environment.ts` 的 `staffPasskeyEnforced()`（只有 `production` 為真；`development`、`test` 為假），所有檢查都經過它；測試：`api/test/staff-passkey.test.ts`。**本機與測試無法驗證這些規則的真實行為，預發佈驗證因為跑在 production 上，所以驗得到** |
+| `ENVIRONMENT` | `production` | 員工登入規則照 production 強制（[07](07-admin-roles.md) §7.1）：只有密碼的員工休眠、`/account/admin` 不接受只用密碼的 session、不能移除最後一種密碼以外的登入方式。實作在 `api/src/lib/environment.ts` 的 `staffSignInEnforced()`（只有 `production` 為真；`development`、`test` 為假），所有檢查都經過它；測試：`api/test/staff-passkey.test.ts`。**本機與測試無法驗證這些規則的真實行為，預發佈驗證因為跑在 production 上，所以驗得到** |
 | `RP_ID` / `SITE_ORIGIN` | `cycleuni.com` / `https://cycleuni.com` | 預發佈期間第一次在 production 註冊 passkey 就是 `RP_ID=cycleuni.com` 的首次實測 |
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET` | **真的 widget** 的金鑰（§5.3） | 三邊（UniAuth、UniBooks、UniCou）共用同一組；`npm run build:production` 在 site key 是 `TODO` 或空時會失敗。**不使用** Cloudflare 的測試金鑰 |
 | `MAILJET_SANDBOX` | **不設** | 信件是真的。預發佈期間一樣：只對你自己控制的信箱註冊與重設密碼 |

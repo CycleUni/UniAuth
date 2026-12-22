@@ -1,12 +1,25 @@
 // Step-up: a sensitive staff route answers `auth.errRecentSignInRequired` when the sign-in is older than the server's window
 // (STAFF_STEPUP_MINUTES). The page does not navigate away: a dialog asks for a passkey (or the password, outside production),
 // POST /admin/reauth refreshes the session's sign-in time, and the call that was refused runs again. Whatever the person had typed
-// in the drawer or form stays where it was.
+// in the drawer or form stays where it was. Google, Apple and school sign-in run on the sign-in page, in a window of its own (no
+// third-party script is allowed here, admin/public/_headers); pages/confirmed.astro then says so on CONFIRMED and closes it.
 import { ApiError, api, errorText } from "@web/lib/api";
 import { getAssertion, isCancelled, passkeysSupported } from "@web/lib/passkey";
 import { t } from "../i18n/runtime";
 
 export const STEP_UP_CODE = "auth.errRecentSignInRequired";
+
+/** The channel on which the sign-in window reports back (same origin only). */
+export const CONFIRMED = "ua-staff-confirmed";
+const SIGN_IN = `/account/login?reauth=1&return=${encodeURIComponent("/account/admin/confirmed")}`;
+
+let passwordAllowed = false;
+let userId = "";
+/** From GET /admin/me: whether the password confirms (never in production), and who this page belongs to. */
+export function allowPasswordStepUp(allowed: boolean, id: string): void {
+  passwordAllowed = allowed;
+  userId = id;
+}
 
 let pending: Promise<boolean> | undefined;
 
@@ -84,7 +97,19 @@ function ask(): Promise<boolean> {
       );
       actions.append(pk);
     }
-    // The password is the fallback where passkeys are not enforced (development, tests); in production the server refuses it for staff.
+    const other = button(t("stepUpSignIn"), "secondary");
+    other.addEventListener("click", () => {
+      msg.textContent = window.open(SIGN_IN, "ua-staff-signin", "popup,width=480,height=720") ? "" : t("stepUpBlocked");
+    });
+    actions.append(other);
+    const channel = new BroadcastChannel(CONFIRMED);
+    channel.onmessage = () =>
+      void run(async () => {
+        // Signed in there as someone else: this page is no longer theirs to act on.
+        const me = await api<{ user: { id: string } }>("GET", "/admin/me");
+        if (me.user.id !== userId) location.reload();
+      });
+    // The password is offered only where the server takes it (development, tests).
     const field = document.createElement("div");
     field.className = "field";
     const label = document.createElement("label");
@@ -105,8 +130,11 @@ function ask(): Promise<boolean> {
         await api("POST", "/admin/reauth", { type: "password", password: input.value });
       });
     });
-    form.append(field);
-    actions.append(ok, cancel);
+    if (passwordAllowed) {
+      form.append(field);
+      actions.append(ok);
+    }
+    actions.append(cancel);
     form.append(actions);
     dlg.append(form);
     dlg.addEventListener("cancel", (ev) => {
@@ -115,12 +143,13 @@ function ask(): Promise<boolean> {
     });
 
     function done(result: boolean): void {
+      channel.close();
       dlg.close();
       dlg.remove();
       resolve(result);
     }
     document.body.append(dlg);
     dlg.showModal();
-    input.focus();
+    if (passwordAllowed) input.focus();
   });
 }

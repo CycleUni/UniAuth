@@ -21,7 +21,7 @@
 | S8 | 條款「過期」的判斷在**本地**：`ua_terms`（本人已接受版本）對照 `ua_state.terms`（現行版本）。本地判定為過期時，**先以 `getStanding` 確認一次再擋**（避免使用者在 UniAuth 帳號中心接受後，產品仍擋）；本地判定為正常則不問 | 條款改版後尚未接受的人必然被擋在條款頁，那幾個請求才多 1 次 RPC；其餘 0 次 |
 | S9 | 改變 standing 的 RPC（`acceptConsents`、`declareSchool`、校園信箱／學生證／解除綁定、passkey 註冊）**把新的 standing 快照放在回應裡**（write-through），產品用同一個版本閘門寫入 | 否則「接受條款後要等事件才解鎖」；回應多帶一份快照只需多 1 次 UniAuth D1 往返（寫入動作本來就稀少）|
 | S10 | `school_rev`（[09](09-performance.md) T13／T14）**併入 `standing_version`**，不另設 | 同一個機制涵蓋；少一份 schema 與一組測試 |
-| S11 | 員工的 passkey：員工權限在「沒有任何 passkey」時**休眠**（`staff.dormant=true`，roles 為空）；有 passkey 的員工帳號強制 `passkey_required=1`，不可關閉、不可刪最後一把 | 不會「授角色→登入不了」；規則只在 UniAuth 登入端執行一次（[08](08-account-boundary.md) 決定 A1／A2）|
+| S11 | 員工的登入方式：帳號只有密碼時員工權限**休眠**（`staff.dormant=true`，roles 為空）；passkey、Google、Apple、學校任一種即可，最後一種不可移除 | 不會「授角色→登入不了」；規則只在 UniAuth 登入端執行一次（[07](07-admin-roles.md) §7.1）|
 | S12 | 遷移編號一次定案：UniAuth `0011_standing_version`、`0012_account_sanctions`、`0013_audit_index`（原 [09](09-performance.md) 的 0011 audit 索引）；UniBooks `0015_ua_standing`；UniCou `0003_ua_standing` | 兩份舊文件各自宣稱 `0011`（sanctions 與 audit 索引）與 `0012`（`school_rev`）會撞號，這裡統一 |
 
 ## 1. 目標與不變量
@@ -219,7 +219,7 @@ const [u, roles, sanctions, terms, declared, verifs, client, recips] = await env
 
 - 呼叫端是產品 RPC 時用語句 6 取代 `run()` 的預檢（需要為 `getStanding` 做一個「不預檢」的 `run` 變體，或等 [09](09-performance.md) T2 的 `getClient` 記憶落地後共用）；事件路徑不需要語句 6、需要語句 7。條款一律讀三個鍵，`standingFor(raw, product)` 只留 `cycleuni` 與該產品的文件（產品的文件名＝`clients.consent_document`，目前等於產品 id）。
 - 狀態推導（純函式）：`not_found`（沒有列）→ `deleted`（`deleted_at`）→ `locked`（有生效中處分，**或** `is_active=0` 且 `account_sanctions` 沒有任何列＝0012 之前的舊式鎖定）→ `ok`。已過期但尚未被惰性解除的處分（`is_active=0` 且處分皆已過期）算 `ok`，與 [08](08-account-boundary.md) §C.3 的「到期即時解除」一致。
-- 員工：`dormant = (roles.length > 0 || is_platform_admin=1) && !has_passkey && ENVIRONMENT==='production'`；dormant 時 `roles` 為空（權限也空）、`dormant:true` 讓帳號中心能提示「去註冊 passkey」。非 production 不休眠（[08](08-account-boundary.md) A1）。locked／deleted 一律空。
+- 員工：`dormant = roles.length > 0 && !has_strong_method && ENVIRONMENT==='production'`（`has_strong_method`：有 passkey 或任何連結的身分）；dormant 時 `roles` 為空（權限也空）、`dormant:true` 讓帳號中心能提示。非 production 不休眠（[07](07-admin-roles.md) §7.1）。locked／deleted 一律空。
 - 過濾：`roleDef(role).product === product` 的角色才留下；`permissions` 用既有 `scopesOf()`。UniBooks 永遠看不到 `unicou_*`，反之亦然。
 - RPC 在 `ClientRpc`（`rpc/index.ts`）新增：
 
@@ -352,7 +352,7 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 | `rpc/index.ts: getStaffScopes／checkStaff` | 保留；新增 `getStanding`；`productResult` 加 `standing`；`acceptConsents` 等加 `standing` |
 | `services/admin.ts: unlockUser`、`publishTerms` | 改為 batch＋新事件、`publishedAt` |
 | `services/staff.ts: loadGrants／productStaff` | 加 `dormant` 規則（§5）；`grantRole`／`revokeGrant` 呼叫不變 |
-| `services/passkeys.ts`（註冊、`deletePasskeyFor`、`passkey_required` 開關） | 持有員工角色者：註冊第一把時設 `passkey_required=1` 並 `token_version+1`（讓舊的、沒有 passkey 的產品 session 失效）；拒絕關閉與刪最後一把（`auth.errStaffPasskeyRequired`） |
+| `services/passkeys.ts`、`services/profile.ts`（新增／移除 passkey、連結／移除身分） | 持有員工角色者：新增第一種密碼以外的登入方式時 `token_version+1`（讓只憑密碼的產品 session 失效）；拒絕移除最後一種（`auth.errStaffPasskeyRequired`） |
 
 ### UniBooks（`server/src`）
 
@@ -386,7 +386,7 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 - **trigger 語意**：無變化的 `UPDATE users SET school_prompted_at = COALESCE(school_prompted_at, ?)` 不遞增；批次內三次寫入遞增 3 次且單調；`INSERT OR IGNORE` 未插入不遞增。
 - **快照一致性**：`readStandingRaw` 往返數 `≤ 1`（附錄 A 的 spy，[09](09-performance.md)）；`getStanding` 與舊的 `checkSession`＋`getStaffScopes`＋`getSchoolStatus` 逐欄等價（ok／locked／deleted／not_found／條款過期／員工範圍／學校）。
 - **過濾**：`unibooks_admin` 只出現在 UniBooks 的快照；`internal_note`、`lock_reason` 不在任何快照／事件／RPC 的序列化結果內（掃描字串）。
-- **休眠**：員工沒有 passkey → `staff.dormant`、roles 空；註冊第一把 → 版本遞增、啟用、`passkey_required=1`、`token_version` +1；刪最後一把被拒；非 production 不休眠。
+- **休眠**：員工只有密碼 → `staff.dormant`、roles 空；新增第一種密碼以外的登入方式 → 版本遞增、啟用、`token_version` +1；移除最後一種被拒；非 production 不休眠。
 - **事件**：型別依轉移選擇（ok→locked 為 `account.locked`；已鎖又加一筆為 `sanction.created`；全解除為 `account.unlocked`）；每個動作只發 1 則/產品；`staff.changed` 只送指定產品；outbox 重送保留原訊息與 eventId；`consent.changed` 帶 `publishedAt`。
 
 **產品（UniBooks／UniCou 各自）**

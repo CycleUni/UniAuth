@@ -22,6 +22,7 @@ import { audit } from './audit';
 import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
+import { refuseStaffAutoLink } from './staff';
 import type { SchoolClaims } from './sessions';
 import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
 
@@ -376,6 +377,7 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
     if (other) throw new AppError('auth.errIdentityTaken');
     // A matching address never opens an account that asks for a passkey: sign in with it first. Nothing is linked here.
     if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
+    await refuseStaffAutoLink(env, existing.id);
     // The school vouches for the mailbox: whatever the pre-registrant attached (password, identities, passkeys) goes.
     if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, locale, p);
     await link(env, existing.id, p);

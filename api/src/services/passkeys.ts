@@ -15,7 +15,7 @@ import { isoBase64URL, isoUint8Array } from '@simplewebauthn/server/helpers';
 import { and, asc, count, eq, ne, sql } from 'drizzle-orm';
 import { clients, createDb, firstRow, passkeys, runBatch, type Statement, userIdentities, users, writtenRows } from '../db';
 import type { Env } from '../env';
-import { staffPasskeyEnforced } from '../lib/environment';
+import { staffSignInEnforced } from '../lib/environment';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { providerOf } from '../lib/passkeyProviders';
@@ -25,7 +25,7 @@ import type { Amr } from '../rpc/types';
 import { audit } from './audit';
 import { requireRecent } from './profile';
 import { refuseIfRestricted } from './sanctions';
-import { enforcePasskeyStatement, holdsStaffRole } from './staff';
+import { endPasswordSessionsStatement, holdsStaffRole } from './staff';
 import { eventIntent, publishEvent } from './events';
 import type { AuthSession, SchoolClaims } from './sessions';
 import { findById, requireLiveUser, type UserRow } from './users';
@@ -264,8 +264,8 @@ export async function verifyRegistrationFor(
         rpId: rpID,
         createdAt: at,
       }),
-      // Staff (production): from the first passkey on the account requires it, and sessions made without one end (docs/08 D.2).
-      enforcePasskeyStatement(env, user.id, at),
+      // Staff (production): the first method besides the password wakes their powers; sessions a password opened end (docs/07 §7.1).
+      endPasswordSessionsStatement(env, user.id, at, 'first_method'),
       ...(staffIntent?.statements ?? []),
     ]);
   } catch {
@@ -287,7 +287,7 @@ export async function verifyRegistrationFor(
   return { id: info.credential.id, name };
 }
 
-const passkeyDraft = (userId: string) => ({ type: 'standing.changed', userId, reason: 'passkey' }) as const;
+export const passkeyDraft = (userId: string) => ({ type: 'standing.changed', userId, reason: 'passkey' }) as const;
 
 export async function deletePasskey(env: Env, session: AuthSession, id: string): Promise<void> {
   requireRecent(session);
@@ -321,9 +321,9 @@ export async function deletePasskeyFor(env: Env, userId: string, id: string): Pr
     .from(passkeys)
     .where(and(eq(passkeys.userId, user.id), ne(passkeys.id, id)));
   const [ids] = await db.select({ n: count() }).from(userIdentities).where(eq(userIdentities.userId, user.id));
-  // Production: the passkey of a staff member is what makes their powers count (docs/08 D.2): the last one stays.
+  // Production: a method besides the password is what makes staff powers count (docs/07 §7.1): the last one stays.
   const staff = await holdsStaffRole(env, user.id);
-  if (staff && staffPasskeyEnforced(env) && (others?.n ?? 0) === 0) throw new AppError('auth.errStaffPasskeyRequired');
+  if (staff && staffSignInEnforced(env) && (others?.n ?? 0) + (ids?.n ?? 0) === 0) throw new AppError('auth.errStaffPasskeyRequired');
   if ((others?.n ?? 0) + (ids?.n ?? 0) + (user.password_hash ? 1 : 0) === 0) throw new AppError('auth.errLastSignInMethod');
   const intent = staff ? eventIntent(env, passkeyDraft(user.id)) : null;
   const statements: Statement[] = [
@@ -341,7 +341,6 @@ export async function setPasskeyRequired(env: Env, session: AuthSession, on: boo
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
   if (on && (await listPasskeys(env, user.id)).length === 0) throw new AppError('auth.errPasskeyNeeded');
-  if (!on && staffPasskeyEnforced(env) && (await holdsStaffRole(env, user.id))) throw new AppError('auth.errStaffPasskeyRequired');
   await createDb(env.UNIAUTH_DB)
     .update(users)
     .set({ passkeyRequired: on ? 1 : 0, updatedAt: now() })

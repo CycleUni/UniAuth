@@ -45,6 +45,15 @@ export async function putPasskey(userId: string): Promise<string> {
   return id;
 }
 
+export async function putIdentity(userId: string, provider: 'google' | 'apple' | 'sso' = 'google'): Promise<void> {
+  await d1
+    .prepare(
+      'INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at, last_used_at) VALUES (?, ?, ?, NULL, 0, 1, 1)',
+    )
+    .bind(provider, `sub-${crypto.randomUUID()}`, userId)
+    .run();
+}
+
 export const versionOf = async (userId: string): Promise<number> =>
   (await d1.prepare('SELECT standing_version AS v FROM users WHERE id = ?').bind(userId).first<{ v: number }>())?.v ?? -1;
 
