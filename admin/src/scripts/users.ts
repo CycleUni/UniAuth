@@ -99,8 +99,8 @@ const due = listPage<DueBan>({
     { key: "colSince", w: "date", cell: (r) => stamp(r.startsAt) },
     { key: "sanctionReviewedAt", w: "date", cell: (r) => (r.reviewedAt ? stamp(r.reviewedAt) : t("sanctionNeverReviewed")) },
   ],
-  key: (r) => r.userId,
-  open: (r) => openUser({ id: r.userId, email: r.email }),
+  key: (r) => r.id,
+  open: (r) => openUser({ id: r.userId, email: r.email }, r.id),
   load: async () => ({ rows: (await api<{ bans: DueBan[] }>("GET", "/admin/sanctions/review-due")).bans, next: null }),
   count: (v) => (v.rows?.length ? t("bansDueCount", { count: v.rows.length }) : ""),
   empty: "banDueEmpty",
@@ -120,8 +120,8 @@ let liftTarget: Sanction | undefined;
 // What the add form held when the drawer last drew, so drawing again keeps typed text.
 let draft: Record<string, string> = {};
 
-function openUser(u: Known): void {
-  panel.from(u.id);
+function openUser(u: Known, row = u.id): void {
+  panel.from(row);
   void view.open(u);
 }
 

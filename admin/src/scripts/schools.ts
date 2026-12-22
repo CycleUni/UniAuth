@@ -410,6 +410,7 @@ function reportView(r: Report): HTMLElement {
 // ── campus SSO ──
 
 async function drawSso(s: School, holder: HTMLElement): Promise<void> {
+  holder.replaceChildren(bar());
   let cfg: Sso | null = null;
   try {
     cfg = (
@@ -420,20 +421,11 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
     ).sso;
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404))
-      return void holder.replaceChildren(el("p", errorText(e), "msg error"));
+      return void holder.replaceChildren(failNote(e, () => drawSso(s, holder)));
   }
   if (openId !== s.id) return;
-  holder.replaceChildren();
-  if (!canWrite) {
-    holder.append(
-      el(
-        "p",
-        cfg ? t("schoolSsoOn", { client: cfg.clientId }) : t("schoolSsoNone"),
-        "muted",
-      ),
-    );
-    return;
-  }
+  holder.replaceChildren(el("p", cfg ? t("schoolSsoOn", { client: cfg.clientId }) : t("schoolSsoNone"), "muted"));
+  if (!canWrite) return;
   const form = el("form", undefined, "stack");
   const c = cfg;
   form.append(
@@ -485,26 +477,29 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
   const err = el("p", undefined, "msg");
   err.setAttribute("role", "alert");
   const actions = el("div", undefined, "actions");
-  actions.append(el("button", t("save")));
-  if (c)
-    actions.append(
-      button(
-        t("schoolSsoRemove"),
-        async () => {
-          if (!(await ask(t("schoolSsoRemove"), t("schoolSsoRemoveConfirm"), t("remove")))) return;
-          try {
-            await api(
-              "DELETE",
-              `/admin/schools/${encodeURIComponent(s.id)}/sso`,
-            );
-            await drawSso(s, holder);
-          } catch (e) {
-            show(err, errorText(e), "error");
-          }
-        },
-        "danger",
-      ),
+  const save = el("button", t("save"));
+  const fail = (text: string) => (form.isConnected ? show(err, text, "error") : say(text, "error"));
+  actions.append(save);
+  if (c) {
+    const remove = button(
+      t("schoolSsoRemove"),
+      async () => {
+        if (!(await ask(t("schoolSsoRemove"), t("schoolSsoRemoveConfirm"), t("remove")))) return;
+        await act(
+          remove,
+          async () => {
+            await api("DELETE", `/admin/schools/${encodeURIComponent(s.id)}/sso`);
+            say(t("saved"));
+            if (form.isConnected) await drawSso(s, holder);
+          },
+          fail,
+          [save],
+        );
+      },
+      "danger",
     );
+    actions.append(remove);
+  }
   form.append(err, actions);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -531,15 +526,22 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
       claims,
       emailDomains: lines(v("o-domains")),
     };
-    try {
-      await api("PUT", `/admin/schools/${encodeURIComponent(s.id)}/sso`, body);
-      await drawSso(s, holder);
-      show($("#msg"), t("saved"), "ok");
-    } catch (e) {
-      show(err, errorText(e), "error");
-    }
+    show(err, "");
+    await act(
+      save,
+      async () => {
+        await api("PUT", `/admin/schools/${encodeURIComponent(s.id)}/sso`, body);
+        say(t("saved"));
+        if (form.isConnected) await drawSso(s, holder);
+      },
+      fail,
+      [...actions.querySelectorAll("button")].filter((b) => b !== save),
+    );
   });
-  holder.append(form);
+  // Folded: a dozen fields most visits do not come for
+  const fold = el("details", undefined, "fold");
+  fold.append(el("summary", t(c ? "ssoEdit" : "ssoAdd")), form);
+  holder.append(fold);
 }
 
 // ── bulk import ──
@@ -547,65 +549,70 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
 const bulkMsg = $("#bulk-msg");
 const bulkReport = $("#bulk-report");
 const bulkApply = $<HTMLButtonElement>("#bulk-apply");
+const bulkPreview = $<HTMLButtonElement>("#bulk-preview");
+const bulkJson = $<HTMLTextAreaElement>("#bulk-json");
 let bulkItems: unknown[] = [];
-$("#bulk-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+/** What was previewed is no longer what the field says: nothing to apply until it is previewed again. */
+function dropPreview(): void {
   bulkReport.replaceChildren();
   bulkApply.hidden = true;
   show(bulkMsg, "");
+}
+bulkJson.addEventListener("input", dropPreview);
+$("#bulk-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (bulkPreview.disabled) return;
+  dropPreview();
+  const text = bulkJson.value;
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(
-      ($("#bulk-json") as HTMLTextAreaElement).value,
-    );
-    bulkItems = Array.isArray(parsed) ? parsed : [];
-    if (!bulkItems.length)
-      return void show(bulkMsg, t("schoolImportEmpty"), "error");
-    const r = await post(bulkItems, "preview");
-    bulkReport.append(reportView(r));
-    bulkApply.hidden =
-      !!r.errors.length || (!r.created.length && !r.modified.length);
-  } catch (e) {
-    show(
-      bulkMsg,
-      e instanceof SyntaxError ? t("schoolImportInvalid") : errorText(e),
-      "error",
-    );
+    parsed = JSON.parse(text);
+  } catch {
+    return show(bulkMsg, t("schoolImportInvalid"), "error");
   }
+  const items = Array.isArray(parsed) ? parsed : [];
+  if (!items.length) return show(bulkMsg, t("schoolImportEmpty"), "error");
+  void act(
+    bulkPreview,
+    async () => {
+      const r = await post(items, "preview");
+      if (bulkJson.value !== text) return; // edited meanwhile: this is not its preview
+      bulkItems = items;
+      bulkReport.replaceChildren(reportView(r));
+      bulkApply.hidden = !!r.errors.length || (!r.created.length && !r.modified.length);
+    },
+    (why) => show(bulkMsg, why, "error"),
+  );
 });
-bulkApply.addEventListener("click", async () => {
-  bulkApply.disabled = true;
-  try {
-    const r = await post(bulkItems, "apply");
-    bulkReport.replaceChildren(reportView(r));
-    bulkApply.hidden = true;
-    if (r.applied) await load();
-  } catch (e) {
-    show(bulkMsg, errorText(e), "error");
-  } finally {
-    bulkApply.disabled = false;
-  }
-});
+bulkApply.addEventListener("click", () =>
+  act(
+    bulkApply,
+    async () => {
+      const r = await post(bulkItems, "apply");
+      bulkReport.replaceChildren(reportView(r));
+      bulkApply.hidden = true;
+      if (r.applied) void list.reload();
+    },
+    (why) => show(bulkMsg, why, "error"),
+    [bulkPreview],
+  ),
+);
 
 if (canWrite) {
   const add = $<HTMLButtonElement>("#add");
   add.hidden = false;
-  add.addEventListener("click", () => {
-    openId = "";
-    renderDrawer();
-    panel.open();
-  });
+  add.addEventListener("click", () => open(""));
   const imp = $<HTMLButtonElement>("#import");
   imp.hidden = false;
   imp.addEventListener("click", () => bulk.open());
 }
-for (const id of ["f-text", "f-region", "f-state"])
-  $(`#${id}`).addEventListener("input", renderList);
+for (const id of ["f-text", "f-region", "f-state"]) $(`#${id}`).addEventListener("input", refilter);
 $("#filters").addEventListener("submit", (ev) => ev.preventDefault());
-panel.dlg.addEventListener("close", () => (openId = undefined));
+panel.dlg.addEventListener("close", () => {
+  if (!panel.dlg.open) openId = undefined;
+});
 onLangChange(() => {
-  show(msg, "");
   renderFilter();
-  renderList();
   renderDrawer();
 });
-await load();
+await list.start("");

@@ -331,7 +331,7 @@ header.site .column {
 }
 /* The last answer while the next one is on its way */
 .items[aria-busy="true"] > .table-container:not([aria-hidden]) {
-  animation: adm-dim 0s linear var(--busy-delay, 0.25s) forwards;
+  animation: adm-dim 0s linear var(--busy-delay) forwards;
 }
 @keyframes adm-dim {
   to {
@@ -988,4 +988,13 @@ fieldset legend {
 }
 .confirmed p {
   color: var(--ink-2);
+}
+
+/* People found for a role: under the search field, only when there are any */
+.hits {
+  margin-top: var(--space-2);
+}
+.domain {
+  display: inline-block;
+  margin-right: var(--space-2);
 }

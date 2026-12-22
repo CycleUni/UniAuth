@@ -1,5 +1,5 @@
 import { onLangChange, t } from "../i18n/runtime";
-import { $, act, ask, badge, button, el, say, show, stamp, val, who, type Column } from "../lib/dom";
+import { $, act, ask, button, el, say, show, stamp, val, who, type Column } from "../lib/dom";
 import { api } from "../lib/api";
 import { listPage, onFilter } from "../lib/listpage";
 import { begin } from "../lib/shell";

@@ -63,7 +63,7 @@ export const auditColumns = (only?: { actor(id: string): unknown; target(id: str
   { key: "colDetail", w: "wide", cell: (e) => detailCell(e.detail) },
 ];
 export function auditTable(events: AuditEvent[]): HTMLElement {
-  return events.length ? table<AuditEvent>(auditColumns(), events) : emptyNote();
+  return events.length ? table<AuditEvent>(auditColumns(), events, (e) => e.id) : emptyNote();
 }
 
 export const STATUS_KEY = { pending: "statusPending", approved: "statusApproved", rejected: "statusRejected", cancelled: "statusCancelled" } as const;

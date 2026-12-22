@@ -3,7 +3,7 @@
 import { onLangChange, t } from "../i18n/runtime";
 import { errorText } from "@web/lib/api";
 import { busy } from "@web/lib/dom";
-import { $, emptyNote, failNote, say, skeletonTable, table, type Column } from "./dom";
+import { $, emptyNote, failNote, liveTable, say, skeletonTable, type Column } from "./dom";
 import { pagedList, type ListView, type Page } from "./list";
 
 export interface ListPageOptions<T, X> {
@@ -27,15 +27,24 @@ export function listPage<T, X = undefined>(o: ListPageOptions<T, X>) {
   const items = o.items ?? $("#items");
   const status = o.status ?? $("#list-status");
   let drawn: T[] | undefined; // the rows on screen
+  let live: ReturnType<typeof liveTable<T>> | undefined; // and their table, while there is one
   items.tabIndex = -1;
 
   const countText = (v: ListView<T, X>): string => o.count?.(v) ?? (v.rows?.length ? t(v.next === null ? "listCount" : "listCountMore", { count: v.rows.length }) : "");
 
   function drawRows(rows: T[]): void {
-    const held = items.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>("[data-key]")?.dataset.key : undefined;
-    items.replaceChildren(rows.length ? table<T>(o.cols(), rows, o.open, o.key) : emptyNote(o.empty));
+    const held = items.contains(document.activeElement) && document.activeElement !== items;
+    if (!rows.length) {
+      live = undefined;
+      items.replaceChildren(emptyNote(o.empty));
+    } else {
+      const now = live ?? liveTable<T>(o.cols(), o.key, o.open);
+      now.sync(rows);
+      if (!live) items.replaceChildren(now.wrap);
+      live = now;
+    }
     drawn = rows;
-    if (held !== undefined) (items.querySelector<HTMLElement>(`[data-key="${CSS.escape(held)}"] button`) ?? items).focus({ preventScroll: true });
+    if (held && !items.contains(document.activeElement)) items.focus({ preventScroll: true }); // the row it was in is gone
   }
 
   function draw(v: ListView<T, X>): void {
@@ -47,7 +56,7 @@ export function listPage<T, X = undefined>(o: ListPageOptions<T, X>) {
     if (v.rows) {
       if (v.rows !== drawn) drawRows(v.rows);
     } else {
-      drawn = undefined;
+      drawn = live = undefined;
       if (v.status === "loading") items.replaceChildren(skeletonTable(o.cols()));
       else items.replaceChildren(...(v.status === "idle" && o.idle ? [emptyNote(o.idle)] : []));
     }
@@ -70,7 +79,7 @@ export function listPage<T, X = undefined>(o: ListPageOptions<T, X>) {
     if (o.more!.hidden && drawn && drawn.length > before) items.querySelectorAll<HTMLElement>("tbody tr")[before]?.querySelector<HTMLElement>("button")?.focus();
   });
   onLangChange(() => {
-    drawn = undefined;
+    drawn = live = undefined;
     list.redraw();
   });
 

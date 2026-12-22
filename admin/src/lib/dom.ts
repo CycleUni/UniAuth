@@ -5,6 +5,7 @@ import { errorText } from "@web/lib/api";
 import { $, busy, show } from "@web/lib/dom";
 export { $, show } from "@web/lib/dom";
 import { confirmDialog } from "@web/lib/confirm";
+import { syncList } from "@web/lib/lists";
 import { rehost, say } from "./flash";
 export { hush, say } from "./flash";
 
@@ -150,12 +151,15 @@ function frame<T>(cols: Column<T>[], cls: string): { wrap: HTMLElement; body: HT
   };
 }
 
-/** A dense table. With `onOpen` a click anywhere on a row opens it, and its title is the button for the keyboard and screen readers. */
-export function table<T>(cols: Column<T>[], rows: T[], onOpen?: (row: T) => unknown, keyOf?: (row: T) => string): HTMLElement {
+/**
+ * A dense table whose rows can be drawn again: a row whose data did not change stays the same element (web's `syncList`), with its focus
+ * and a button that is at work. With `onOpen` a click anywhere on a row opens it, and its title is the button for the keyboard and
+ * screen readers.
+ */
+export function liveTable<T>(cols: Column<T>[], keyOf: (row: T) => string, onOpen?: (row: T) => unknown): { wrap: HTMLElement; sync(rows: T[]): void } {
   const f = frame(cols, onOpen ? "clickable" : "");
-  for (const r of rows) {
+  const draw = (r: T): HTMLElement => {
     const tr = f.line();
-    if (keyOf) tr.dataset.key = keyOf(r);
     for (const c of cols) {
       const td = f.cell(c);
       if (c.title) {
@@ -174,9 +178,16 @@ export function table<T>(cols: Column<T>[], rows: T[], onOpen?: (row: T) => unkn
         if (getSelection()?.toString()) return; // copying an address, not opening the row
         void onOpen(r);
       });
-    f.body.append(tr);
-  }
-  return f.wrap;
+    return tr;
+  };
+  return { wrap: f.wrap, sync: (rows) => syncList(f.body, rows.map((r) => ({ key: keyOf(r), state: r, draw: () => draw(r) }))) };
+}
+
+/** A table drawn once. */
+export function table<T>(cols: Column<T>[], rows: T[], keyOf: (row: T) => string): HTMLElement {
+  const live = liveTable(cols, keyOf);
+  live.sync(rows);
+  return live.wrap;
 }
 
 /** The same table before its rows are known: real headers, a bar in every line box. Hidden from screen readers; the status line speaks. */

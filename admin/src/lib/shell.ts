@@ -3,7 +3,7 @@
 // inert until the answer, so nothing jumps when it comes. Returns the profile, or undefined when the page must not run (the state is
 // already on screen, or the browser is on its way to the sign-in page).
 import { onLangChange, t } from "../i18n/runtime";
-import { busy } from "@web/lib/dom";
+import { busy, leaving } from "@web/lib/dom";
 import { $, el } from "./dom";
 import { ApiError, api, errorText, loginUrl } from "./api";
 import { can, type Me } from "./perm";
@@ -44,8 +44,13 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("button.sign-out"))
       forgetNav();
       await api("POST", "/auth/logout").catch(() => undefined);
       location.assign("/account/login");
+      return leaving();
     }),
   );
+// Back from the back/forward cache: the session may be over by now, so the page asks again.
+addEventListener("pageshow", (ev) => {
+  if (ev.persisted) location.reload();
+});
 
 let me: Promise<Me> | undefined;
 /** The signed-in staff member (cached for the page; the server re-checks every route anyway). */
