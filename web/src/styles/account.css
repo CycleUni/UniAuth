@@ -101,14 +101,54 @@ main.narrow {
   gap: var(--space-2);
 }
 .social:empty,
-#google:empty,
 #ts:empty {
   display: none;
 }
-#google,
-.google-fedcm:not(.hidden) {
+.google-fedcm {
   display: flex;
   justify-content: center;
+}
+/* Google's button is an iframe with a light page: under a dark color-scheme the browser would paint white behind it */
+.google-fedcm,
+#google-link {
+  color-scheme: light;
+}
+/* Laid out like Google's own button, which stands among these where the browser has FedCM: the icon at the left edge, the label centred
+   in what is left. The icon is a pseudo-element because the scripts replace the button's text (language, "Working…"). */
+.social button,
+.social .button {
+  position: relative;
+  padding-left: calc(var(--space-3) + 18px + var(--space-2));
+  padding-right: var(--space-3);
+}
+.social button::before {
+  content: "";
+  position: absolute;
+  left: var(--space-3);
+  width: 18px;
+  height: 18px;
+}
+#google::before {
+  background: url("./icons/google.svg") center / contain no-repeat;
+}
+#apple::before {
+  background: #000; /* Apple allows its logo in black or white only, so not our ink */
+  mask: url("./icons/apple.svg") center / contain no-repeat;
+}
+#passkey::before {
+  background: currentColor;
+  mask: url("./icons/passkey.svg") center / contain no-repeat;
+}
+@media (prefers-color-scheme: dark) {
+  #apple::before {
+    background: #fff;
+  }
+}
+@media (forced-colors: active) {
+  #apple::before,
+  #passkey::before {
+    background: ButtonText;
+  }
 }
 #ts {
   display: flex;
