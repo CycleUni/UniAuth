@@ -185,7 +185,10 @@ async function act(from: HTMLElement, fn: () => Promise<unknown>, ok: () => stri
       if (!(await withReauth(fn))) return say(""), false;
     } catch (e) {
       if (isCancelled(e)) say(t("passkeyCancelled"));
-      else settle(shell, () => putError(line, e));
+      else {
+        settle(shell, () => putError(line, e));
+        line.scrollIntoView({ block: "nearest" }); // under a long list it may be out of sight, and nothing else tells of the failure
+      }
       return false;
     }
     await load(() => put(line, ok(), "ok", stay));
@@ -215,6 +218,7 @@ async function signOutHere(from: HTMLElement): Promise<void> {
     // Stay and say so: leaving for the sign-in page with the session still valid only bounces straight back here
     // (the sign-in page sends a signed-in visitor on to the account page), which reads as sign-out doing nothing.
     settle(shell, () => putError(lineOf(from), e));
+    lineOf(from).scrollIntoView({ block: "nearest" });
     return;
   }
   leave();
@@ -409,7 +413,8 @@ function renameForm(k: Passkey): HTMLFormElement {
       save,
       async () => {
         await api("PATCH", `/me/passkeys/${encodeURIComponent(k.id)}`, { name });
-        delete form.dataset.editing; // the row takes its place back with the new data
+        k.name = name;
+        endEdit(form);
       },
       () => t("passkeyRenamed"),
     );

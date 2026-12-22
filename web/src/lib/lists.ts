@@ -40,7 +40,7 @@ export function syncList(list: HTMLElement, items: readonly Item[]): void {
   }
 }
 
-/** Put a form in a row's place. It keeps the place when the list is drawn again, until `endEdit` or `delete form.dataset.editing`. */
+/** Put a form in a row's place. It keeps the place when the list is drawn again, until `endEdit`. */
 export function startEdit(row: HTMLElement, form: HTMLElement): void {
   form.dataset.editing = "";
   mark(form, drawn.get(row)!);

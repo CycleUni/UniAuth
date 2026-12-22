@@ -474,7 +474,19 @@ html.js .shell-wait.held {
 }
 [data-state] {
   margin-top: var(--space-3);
+  scroll-margin-block: calc(var(--header-h) + var(--tap-min) + var(--space-3)) var(--space-5);
+}
+[data-state]:not(:empty) {
   animation: appear var(--motion) ease-out;
+}
+/* An empty line takes no room but stays rendered: a screen reader announces only a region it already knew (.msg:empty is not) */
+[data-state]:empty,
+.sections > .msg-dock .msg:empty {
+  display: block;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .act-line > [data-state] {
   margin-top: 0;
