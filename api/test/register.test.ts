@@ -90,6 +90,16 @@ describe('registration and e-mail confirmation', () => {
     expect(row).toMatchObject({ display_name: 'Owner Lin', given_name: 'Owner', family_name: 'Lin' });
   });
 
+  it('derives the shown name from the parts, whatever display name the form sent with them', async () => {
+    const email = 'parts@example.com';
+    await signup({ email, display_name: '恭煥 周', given_name: '恭煥', family_name: '周' });
+    expect(mail[0]).toMatchObject({ name: '周恭煥' });
+    const name = () => d1.prepare('SELECT display_name FROM users WHERE email = ?').bind(email).first('display_name');
+    expect(await name()).toBe('周恭煥');
+    expect((await post('/auth/email/verify', linkParams(mail[0]))).status).toBe(204);
+    expect(await name()).toBe('周恭煥');
+  });
+
   /** What a pre-registrant could have planted before the owner showed up (rows written directly: the code paths that made them are closed now). */
   async function plant(email: string): Promise<string> {
     const id = (await userByEmail(email))?.id as string;

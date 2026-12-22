@@ -12,7 +12,7 @@ import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { verifyIdToken } from '../lib/oidc';
-import { composeName } from '../lib/names';
+import { nameColumns } from '../lib/names';
 import { s256 } from '../lib/pkce';
 import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
@@ -23,7 +23,7 @@ import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
 import type { SchoolClaims } from './sessions';
-import { claimUnverifiedAccount, fillMissingNames, findById, findLiveByEmail, type UserRow } from './users';
+import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
 
 const FLOW_TTL = 10 * MINUTE;
 const PROVIDER_TIMEOUT_MS = 8000;
@@ -314,11 +314,13 @@ async function readPerson(config: SsoConfig, tokens: Record<string, unknown>, no
 interface SchoolProfile {
   subject: string;
   email: string;
-  /** Null when the school sent no name. */
+  /** The whole name, used only when the school sends neither part (`nameColumns`); null when it sent none. */
   displayName: string | null;
   fallbackName: string;
   givenName: string | null;
   familyName: string | null;
+  /** Not read from schools: an avatar already there stays. */
+  avatarUrl: null;
   linkByEmail: boolean;
   school: SchoolClaims;
 }
@@ -329,16 +331,14 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
   const rawEmail = asText(claimAt(person, claims.email));
   if (!sub || !rawEmail?.includes('@')) throw new AppError('auth.errSchoolSsoNoEmail');
   const email = normalizeEmail(rawEmail);
-  const givenName = asText(claimAt(person, claims.given_name));
-  const familyName = asText(claimAt(person, claims.family_name));
-  const name = asText(claimAt(person, claims.name)) ?? composeName(givenName, familyName);
   return {
     subject: `${config.schoolId}:${sub}`.slice(0, 255),
     email,
-    displayName: Array.from(name.replace(/\s+/g, ' ')).slice(0, 50).join('') || null,
+    displayName: asText(claimAt(person, claims.name))?.replace(/\s+/g, ' ') ?? null,
     fallbackName: email.split('@')[0] || 'User',
-    givenName,
-    familyName,
+    givenName: asText(claimAt(person, claims.given_name)),
+    familyName: asText(claimAt(person, claims.family_name)),
+    avatarUrl: null,
     linkByEmail: config.emailDomains.includes(email.slice(email.lastIndexOf('@') + 1)),
     school: {
       schoolId: config.schoolId,
@@ -359,7 +359,7 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
     if (!user || user.deleted_at !== null || user.email_verified_at === null) throw failed();
     await db.update(userIdentities).set({ lastUsedAt: at }).where(ssoSubject);
     // Accounts made before the name parts were read get them now; a value already there stays.
-    return { user: await fillMissingNames(env, user, p), created: false };
+    return { user: await refreshFromProvider(env, user, p), created: false };
   }
   const existing = await findLiveByEmail(env, p.email);
   if (existing) {
@@ -386,18 +386,18 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
       action: 'identity.link',
       detail: { provider: 'sso', schoolId: p.school.schoolId },
     });
-    const linked = (await findById(env, existing.id)) as UserRow;
+    const linked = await refreshFromProvider(env, (await findById(env, existing.id)) as UserRow, p);
     await notifyIdentityLinked(env, linked, { schoolId: p.school.schoolId });
     return { user: linked, created: false };
   }
   const id = uuidv7();
+  const names = nameColumns(p);
   await db.insert(users).values({
     id,
     email: p.email,
     emailVerifiedAt: at,
-    displayName: (p.displayName ?? p.fallbackName).slice(0, 50),
-    givenName: p.givenName?.slice(0, 50) ?? null,
-    familyName: p.familyName?.slice(0, 50) ?? null,
+    ...names,
+    displayName: names.displayName ?? p.fallbackName.slice(0, 50),
     // The language of the page that started the sign-in; the column default only when no page named one.
     ...(locale ? { locale } : {}),
     activatedAt: at,

@@ -91,10 +91,10 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | --- | --- |
 | `ping()` → `{client, env}` | 連線檢查，回傳這個 binding 解析出的產品身分；不檢查 `is_active` |
 | `exchangeCode({code, codeVerifier, redirectUri})` → `Result<ExchangeResult>` | 網頁與原生 App 的 SSO 主路徑（§4.1）。code 單次、60 秒、綁 `client_id`、`redirectUri` 與 PKCE；任何不符一律 `auth.errInvalidCode`。成功時 upsert `user_products`；帳號被鎖回 `auth.errAccountDisabled` |
-| `signInWithIdToken({provider:'google'\|'apple', credential, nonce?, name?, givenName?, familyName?, clientIp?})` → `Result<ExchangeResult>` | 原生 App：產品後端轉送 ID token。依 `clients.google_audiences／apple_audiences` 驗 `aud`（**沒有 `platform` 欄位**，平台由 audience 清單涵蓋）；規則：已綁→登入；未綁→以已驗證 Email 對應並連結；否則建立。該帳號已有另一個 Google／Apple 時回 409 `auth.errGoogleAccountMismatch／errAppleAccountMismatch`，`extra = {rebindToken, email(遮罩), methods}` |
+| `signInWithIdToken({provider:'google'\|'apple', credential, nonce?, name?, givenName?, familyName?, clientIp?})` → `Result<ExchangeResult>` | 原生 App：產品後端轉送 ID token。依 `clients.google_audiences／apple_audiences` 驗 `aud`（**沒有 `platform` 欄位**，平台由 audience 清單涵蓋）；規則：已綁→登入；未綁→以已驗證 Email 對應並連結；否則建立。該帳號已有另一個 Google／Apple 時回 409 `auth.errGoogleAccountMismatch／errAppleAccountMismatch`，`extra = {rebindToken, email(遮罩), methods}`。姓、名只補空欄位，`displayName` 由姓名組成，`name` 只在兩者都沒有時使用；Google 的 `picture` 有變就更新 `avatarUrl`（[01](01-schema.md) §2.1） |
 | `signInWithPassword({email, password, turnstileToken, clientIp?})` → `Result<ExchangeResult>` | 原生 App 的密碼登入（網頁走託管頁）。順序：Turnstile（缺 token 即失敗，`auth.errTurnstileFailed`）→ IP 限流 → 每地址限流 → 失敗鎖定 → 驗密碼；錯誤一律 `auth.errInvalidCredentials`（防列舉）。帳號要求 passkey 時回 `auth.errSecondFactorRequired`，產品改導向託管頁 |
 | `rebind({rebindToken, proof, clientIp?})` → `Result<ExchangeResult>` | 換綁 Google／Apple；`proof` 為 `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`（帳號現有登入方式的證明）。沒有 `platform` 欄位 |
-| `register({email, password, displayName, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 原生 App 註冊（**統一開放**）。寄驗證信由 UniAuth 負責；無論地址是否已有帳號都回同樣結果 |
+| `register({email, password, displayName, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 原生 App 註冊（**統一開放**）。寄驗證信由 UniAuth 負責；無論地址是否已有帳號都回同樣結果。這裡沒有姓、名，所以 `displayName` 原樣存下，直到帳號有姓或名 |
 | `requestPasswordReset({email, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 忘記密碼；一律同樣結果（防列舉） |
 | `changePassword({userId, currentPassword, newPassword, locale?})` → `{status:'changed'}` | 產品內改密碼（產品已確認自己的 session 是近期登入，UniAuth 不再檢查）：驗證目前密碼（沒有密碼回 `auth.errPasswordNotSet`）、設新密碼、`token_version +1`、撤銷該使用者所有 UniAuth session |
 
@@ -354,7 +354,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | 方法 路徑 | 說明 |
 | --- | --- |
 | `POST /auth/login` | `{email, password, turnstile}`；錯誤一律 `auth.errInvalidCredentials`。成功回 `{user}` 並設 `ua_sid`；帳號要 passkey 時不設 cookie，回 `{secondFactor:{challengeId, options}}` |
-| `POST /auth/register` | `{email, password, display_name, turnstile}`，寄驗證信，一律 202 `{status:'pending'}` |
+| `POST /auth/register` | `{email, password, display_name, given_name?, family_name?, turnstile}`（有姓或名時 `display_name` 由伺服器重組，送來的值不採用），寄驗證信，一律 202 `{status:'pending'}` |
 | `POST /auth/google`、`POST /auth/apple` | `{credential, nonce?, name?, given_name?, family_name?}`（網頁 GIS／Apple JS 回傳；姓、名只有 Apple 需要傳，Google 讀 ID token），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
 | `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗或要 passkey 的帳號回 `/account/login?sso_error=<code>` |
@@ -374,12 +374,12 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 | 需最近登入 |
 | --- | --- | --- |
-| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl`（任一個）| — |
+| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl`（任一個）。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
 | `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在 | — |
 | `GET /me/identities` | 已連結的登入方式 | — |
 | `POST /me/identities/google｜apple` | `{credential, nonce?}` 連結；屬於另一帳號時回 409 `auth.errIdentityTaken`＋`mergeToken`（對方要 passkey 則 `auth.errPasskeyNeeded`）| ✔ |
-| `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）| ✔ |
+| `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）；解除 Google 時一併清掉來自 Google 的頭像 | ✔ |
 | `POST /me/merge` | `{merge_token}` → `{requestId, status:'done'\|'pending'}`（200／202），見 §5 | ✔ |
 | `GET /me/merge/{id}` | 查合併請求 `{requestId, status, reason}`；逾時顯示 `failed`／`timeout` | — |
 | `PUT /me/password`、`DELETE /me/password` | `{password, current_password?}`／`{current_password?}` 設定／修改／移除密碼（移除須仍有其他登入方式）；其他瀏覽器登出，本機保留 | ✔ |

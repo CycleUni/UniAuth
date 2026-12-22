@@ -3,6 +3,7 @@ import { authSessions, createDb, firstRow, oneTimeTokens, passkeys, runBatch, us
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
+import { displayNameFrom, nameColumns } from '../lib/names';
 import { chunk } from '../lib/validate';
 import type { MailLang } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
@@ -117,6 +118,7 @@ export async function createUser(
   env: Env,
   u: {
     email: string;
+    /** Used only when neither part is given (`nameColumns`). */
     displayName: string;
     givenName?: string | null;
     familyName?: string | null;
@@ -128,6 +130,7 @@ export async function createUser(
 ): Promise<UserRow> {
   const id = uuidv7();
   const at = Date.now();
+  const names = nameColumns(u);
   await createDb(env.UNIAUTH_DB)
     .insert(users)
     .values({
@@ -135,9 +138,8 @@ export async function createUser(
       email: u.email,
       emailVerifiedAt: u.emailVerified ? at : null,
       passwordHash: u.passwordHash ?? null,
-      displayName: u.displayName.slice(0, 50) || 'User',
-      givenName: u.givenName?.trim().slice(0, 50) || null,
-      familyName: u.familyName?.trim().slice(0, 50) || null,
+      ...names,
+      displayName: names.displayName ?? 'User',
       avatarUrl: u.avatarUrl ?? null,
       locale: u.locale,
       createdAt: at,
@@ -147,19 +149,25 @@ export async function createUser(
 }
 
 /**
- * Backfill given/family name from a provider profile (Google's given_name/family_name claims) where the account has
- * none yet: accounts created before those claims were read, or linked after registering, show empty name fields in the
- * account centre otherwise. A value the person typed themselves is never overwritten. Returns the fresh row when a
- * write happened, else the row as passed.
+ * What a provider's profile brings to an account it signs in to or is linked to, in one write:
+ *  - given/family name (Google's given_name/family_name claims) where the account has none yet: accounts created before those claims
+ *    were read, or linked after registering, show empty name fields in the account centre otherwise. A value the person typed
+ *    themselves is never overwritten. The shown name follows the parts, also when only it was out of step with them.
+ *  - the avatar, whenever the provider sends one that differs. Null (Apple and schools have none) leaves it as it is.
+ * Returns the fresh row when a write happened, else the row as passed.
  */
-export async function fillMissingNames(
+export async function refreshFromProvider(
   env: Env,
   user: UserRow,
-  names: { givenName: string | null; familyName: string | null },
+  profile: { givenName: string | null; familyName: string | null; avatarUrl: string | null },
 ): Promise<UserRow> {
   const set: Partial<typeof users.$inferInsert> = {};
-  if (!user.given_name?.trim() && names.givenName?.trim()) set.givenName = names.givenName.trim().slice(0, 50);
-  if (!user.family_name?.trim() && names.familyName?.trim()) set.familyName = names.familyName.trim().slice(0, 50);
+  const sent = nameColumns(profile);
+  if (!user.given_name?.trim() && sent.givenName) set.givenName = sent.givenName;
+  if (!user.family_name?.trim() && sent.familyName) set.familyName = sent.familyName;
+  const shown = displayNameFrom(set.givenName ?? user.given_name, set.familyName ?? user.family_name);
+  if (shown && shown !== user.display_name) set.displayName = shown;
+  if (profile.avatarUrl && profile.avatarUrl !== user.avatar_url) set.avatarUrl = profile.avatarUrl;
   if (Object.keys(set).length === 0) return user;
   await createDb(env.UNIAUTH_DB)
     .update(users)
@@ -186,7 +194,7 @@ export async function invalidateAllSessions(env: Env, userId: string): Promise<v
 
 /** The profile of the person claiming an unconfirmed account, replacing what the unconfirmed sign-up typed. */
 export interface ClaimProfile {
-  /** Null when the provider shared no name. */
+  /** The whole name, used only when neither part is given (`nameColumns`); null when the provider shared none. */
   displayName: string | null;
   fallbackName: string;
   givenName?: string | null | undefined;
@@ -210,6 +218,7 @@ export async function claimUnverifiedAccount(
 ): Promise<void> {
   const at = Date.now();
   const db = createDb(env.UNIAUTH_DB);
+  const names = nameColumns(profile ?? {});
   await runBatch(db, [
     db
       .update(users)
@@ -223,12 +232,11 @@ export async function claimUnverifiedAccount(
         ...(password ? { passwordHash: password.hash } : {}),
         ...(profile
           ? {
+              ...names,
               // Without a name of the claimant's own: an invite keeps the one its product gave, a sign-up gets the default.
               displayName:
-                profile.displayName?.trim().slice(0, 50) ||
+                names.displayName ??
                 sql`CASE WHEN ${users.inviteExpiresAt} IS NULL THEN ${profile.fallbackName.slice(0, 50) || 'User'} ELSE ${users.displayName} END`,
-              givenName: profile.givenName?.trim().slice(0, 50) || null,
-              familyName: profile.familyName?.trim().slice(0, 50) || null,
               avatarUrl: profile.avatarUrl ?? null,
             }
           : {}),

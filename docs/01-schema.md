@@ -50,10 +50,10 @@ CREATE TABLE users (
   password_hash     TEXT,                       -- NULL = 沒有密碼（只用 Google/Apple/SSO/passkey）
   username          TEXT CHECK (username IS NULL OR (length(username) BETWEEN 3 AND 20 AND username = lower(username))),
   username_changed_at INTEGER,                  -- 更換冷卻期用（30 天，設定於 platform_settings）
-  display_name      TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 50),
+  display_name      TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 50),  -- 由姓、名推導，不是獨立的名稱（見下）
   given_name        TEXT,
   family_name       TEXT,
-  avatar_url        TEXT,                       -- 只收 https，且主機須在允許清單（過渡期沿用 UniBooks 的 assets.unibooks.app）
+  avatar_url        TEXT,                       -- 只收 https；PATCH /me 只收允許清單的主機（過渡期沿用 UniBooks 的 assets.unibooks.app），另由 Google 登入帶入
   locale            TEXT NOT NULL DEFAULT 'zh-TW' CHECK (locale IN ('zh-TW','zh-HK','en')),  -- 0001 只有 zh-TW／en；0008 加入 zh-HK（見下）
   is_active         INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),   -- 0 = 有制裁在生效（account_sanctions）或舊式鎖定；見 §2.1.1
   lock_reason       TEXT,   -- 只存生效中處分的原因代碼（列舉值），不含任何員工文字；刪帳時 NULL；內部備註在 account_sanctions.internal_note
@@ -76,8 +76,10 @@ CREATE INDEX ix_users_invite_expiry   ON users (invite_expires_at) WHERE activat
 說明：
 - **沒有 `is_banned` 欄**：平台層制裁在表 `account_sanctions`（§2.1.1）；`is_active` 是「沒有任何制裁在生效」的具體化旗標。產品內才有效的停權仍由各產品自己存。
 - **沒有 `role` 欄**：員工角色在表 `staff_roles`（[07](07-admin-roles.md)）；`is_platform_admin` 是 `platform_admin` 這個角色的存放處（救援用的 SQL 啟動方式），其他角色（地區審核人員、產品管理員…）都在 `staff_roles`。
-- **`avatar_url`**：UniBooks 現有網址原樣匯入，遷移時不搬檔案；`show_avatar` 是產品偏好，留在產品。日後要集中到 UniAuth 的 R2 時，新增 `avatar_key` 再逐步轉移。
-- **UniBooks 的 `first_name／last_name／name`**：匯入時 `display_name = name`（為空則 `first_name + last_name`），`given_name／family_name` 原值帶入。
+- **`display_name` 是推導值**：`family_name`／`given_name` 任一有值時，`display_name` 就是兩者組成的名稱（任一含漢字＝「姓名」相連，如「周恭煥」；否則「名 姓」，如 "Ada Lovelace"），最多 50 字元。規則在 `api/src/lib/names.ts`（`displayNameFrom`、`nameColumns`），所有寫入姓名的地方（註冊、確認信、Google／Apple／學校登入的建立、認領與補值、`PATCH /me`、UniBooks 匯入）都經過它。兩者都空時才依序用：提供者或表單給的全名、名冊邀請的名稱、信箱前段。既有資料由 `0005_display_name_from_parts.sql` 以同一規則改寫（漢字範圍＝Unicode Script=Han；`api/test/display-name-migration.test.ts` 比對 SQL 與 TS），名稱有變的列一併提高 `updated_at`（＝`profileVersion`），產品鏡像才會更新；姓、名都空的帳號不動，等下次以提供者登入或本人填寫。
+- **`avatar_url` 來自 Google**：每次以 Google 登入，或在帳號中心連結 Google 時，已驗證 ID token 的 `picture` 與現值不同就覆寫（與 UniBooks 相同，也會蓋過匯入的 `assets.unibooks.app` 圖）；token 沒有 `picture` 就不動。解除連結 Google 時，若頭像主機是 `googleusercontent.com` 就清空，其他來源的保留。Apple 與學校不提供頭像，登入時不動它。
+- **`avatar_url` 匯入**：UniBooks 現有網址原樣匯入，遷移時不搬檔案；`show_avatar` 是產品偏好，留在產品。日後要集中到 UniAuth 的 R2 時，新增 `avatar_key` 再逐步轉移。
+- **UniBooks 的 `first_name／last_name／name`**：`given_name／family_name` 原值帶入，`display_name` 由兩者組成；兩者都空才用 `name`。
 - **邀請帳號**（UniCou 名冊匯入）：由 UniCou 呼叫 `AUTH.createInvite(email, product)` 建立 `activated_at IS NULL` 的列，預設 14 天到期（產品可指定到 180 天並以 `extendInvites` 延長，見 [02](02-rpc-api.md) §3.4），由 Google／Apple／SSO 認領，邏輯沿用 UniCou §6.7，清理 cron 移到 UniAuth。
 
 ### 2.1.1 `account_sanctions`、`standing_version` 與觸發器

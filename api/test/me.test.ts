@@ -54,7 +54,7 @@ describe('account center', () => {
       a.cookie,
     );
     expect(await res.json()).toMatchObject({
-      user: { displayName: 'Ann', givenName: 'A', locale: 'en', avatarUrl: 'https://assets.unibooks.app/a.png' },
+      user: { displayName: 'A', givenName: 'A', locale: 'en', avatarUrl: 'https://assets.unibooks.app/a.png' },
     });
     expect(
       (await (await call('GET', '/me', undefined, a.cookie)).json<{ profileVersion: number }>()).profileVersion,
@@ -62,6 +62,22 @@ describe('account center', () => {
     expect((await call('PATCH', '/me', { avatarUrl: 'https://evil.test/a.png' }, a.cookie)).status).toBe(400);
     expect((await call('PATCH', '/me', { displayName: '' }, a.cookie)).status).toBe(400);
     expect((await call('PATCH', '/me', { avatarUrl: null }, a.cookie)).status).toBe(200);
+  });
+
+  it('derives the shown name from the family and given name; a display name counts only when both are empty', async () => {
+    const a = await account();
+    const patch = async (body: unknown) => (await (await call('PATCH', '/me', body, a.cookie)).json<{ user: unknown }>()).user;
+    expect(await patch({ displayName: 'Just Me' })).toMatchObject({ displayName: 'Just Me', givenName: null, familyName: null });
+    expect(await patch({ displayName: 'Stale', givenName: '恭煥', familyName: '周' })).toMatchObject({ displayName: '周恭煥' });
+    expect(await patch({ givenName: '小明' })).toMatchObject({ displayName: '周小明', familyName: '周' }); // one part: the other is kept
+    expect(await patch({ displayName: 'Stale' })).toMatchObject({ displayName: '周小明' });
+    expect(await patch({ locale: 'en' })).toMatchObject({ displayName: '周小明' });
+    expect(await patch({ givenName: null, familyName: '' })).toMatchObject({ displayName: '周小明', givenName: null, familyName: null });
+    expect(await patch({ displayName: 'Free', givenName: null, familyName: null })).toMatchObject({ displayName: 'Free' });
+    // 50 characters at most, counted as the database counts them (𠮷 is two UTF-16 units).
+    expect(await patch({ givenName: '名'.repeat(30), familyName: '𠮷'.repeat(25) })).toMatchObject({
+      displayName: '𠮷'.repeat(25) + '名'.repeat(25),
+    });
   });
 
   it('sets a username once, then keeps the cooldown, reserved names and uniqueness', async () => {
@@ -368,6 +384,34 @@ describe('linking sign-in methods', () => {
       error: { code: 'auth.errLastSignInMethod' },
     });
     expect((await call('DELETE', '/me/identities/apple', undefined, a.cookie)).status).toBe(404);
+  });
+
+  it('linking Google sets the avatar, unlinking clears one that came from Google and leaves any other', async () => {
+    const a = await account();
+    const avatar = async () => {
+      const me = await (await call('GET', '/me', undefined, a.cookie)).json<{ avatarUrl: string | null; profileVersion: number }>();
+      const { me: seen } = await (await call('GET', '/me/overview', undefined, a.cookie)).json<{ me: { avatarUrl: string | null } }>();
+      expect(seen.avatarUrl).toBe(me.avatarUrl);
+      return me;
+    };
+    const picture = 'https://lh3.googleusercontent.com/a/me';
+    const link = async () =>
+      send('POST', '/me/identities/google', { credential: await idp.mint({ ...claims('av-a'), picture }) }, a.cookie);
+    const unlink = () => call('DELETE', '/me/identities/google', undefined, a.cookie);
+    expect((await link()).status).toBe(200);
+    const linked = await avatar();
+    expect(linked.avatarUrl).toBe(picture);
+    expect((await unlink()).status).toBe(200);
+    const unlinked = await avatar();
+    expect(unlinked.avatarUrl).toBeNull();
+    expect(unlinked.profileVersion).toBeGreaterThan(linked.profileVersion);
+
+    for (const other of ['https://assets.unibooks.app/a.png', 'https://evilgoogleusercontent.com/a']) {
+      await link();
+      await d1.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').bind(other, a.id).run();
+      expect((await unlink()).status).toBe(200);
+      expect((await avatar()).avatarUrl).toBe(other);
+    }
   });
 
   it('refuses to bind Google or a passkey to an account whose address was never confirmed (pre-registration takeover)', async () => {

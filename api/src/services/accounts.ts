@@ -4,6 +4,7 @@ import { createDb, firstRow, platformSettings, users } from '../db';
 import type { Env } from '../env';
 import { hashPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { nameColumns } from '../lib/names';
 import { verifyTurnstile } from '../lib/turnstile';
 import { normalizeEmail } from '../lib/validate';
 import { pickMailLang, resolveMailLang, resolveUnclaimedMailLang } from '../mail/locales';
@@ -21,6 +22,7 @@ const send = (env: Env, msg: MailMessage) => env.UNIAUTH_MAIL_QUEUE.send(msg);
 export interface RegisterInput {
   email: string;
   password: string;
+  /** Used only when neither part is given. */
   displayName: string;
   givenName?: string | undefined;
   familyName?: string | undefined;
@@ -59,6 +61,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   await mailBreaker(env);
 
   const hint = { locale: input.locale, acceptLanguage: input.acceptLanguage };
+  const displayName = nameColumns(input).displayName ?? input.displayName;
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
   const existing = await findLiveByEmail(env, email);
 
@@ -78,7 +81,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     try {
       user = await createUser(env, {
         email,
-        displayName: input.displayName,
+        displayName,
         givenName: input.givenName ?? null,
         familyName: input.familyName ?? null,
         passwordHash,
@@ -96,7 +99,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   await voidTokens(env, 'verify_email', user.id);
   const { id, token } = await issueToken(env, 'verify_email', user.id, {
     passwordHash,
-    displayName: input.displayName,
+    displayName,
     ...(input.givenName ? { givenName: input.givenName } : {}),
     ...(input.familyName ? { familyName: input.familyName } : {}),
   });
@@ -104,7 +107,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     type: 'account_link',
     kind: 'verifyEmail',
     to: email,
-    name: input.displayName,
+    name: displayName,
     lang,
     path: `/account/verify-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
   });

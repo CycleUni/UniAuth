@@ -191,7 +191,16 @@ describe('school sign-in', () => {
     const names = { displayName: '王小明', givenName: '小明', familyName: '王' };
     expect(await me((await signInAt(idp, person)).cb)).toMatchObject(names);
     await d1.prepare("UPDATE users SET given_name = NULL, family_name = '自訂' WHERE email = 'names@ssou.edu.tw'").run();
-    expect(await me((await signInAt(idp, person)).cb)).toMatchObject({ ...names, familyName: '自訂' });
+    expect(await me((await signInAt(idp, person)).cb)).toMatchObject({ ...names, displayName: '自訂小明', familyName: '自訂' });
+  });
+
+  it('derives the shown name from the parts when the school also sends a whole name, and fills them when it links an account', async () => {
+    const me = async (cb: Response) => (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json();
+    const names = { displayName: '王小明', givenName: '小明', familyName: '王' };
+    const person = { name: '小明 王', given_name: '小明', family_name: '王' };
+    expect(await me((await signInAt(idp, { ...person, sub: 'p-whole', email: 'whole@ssou.edu.tw' })).cb)).toMatchObject(names);
+    const id = await seedUser({ email: 'joined@ssou.edu.tw', password: 'right-password' });
+    expect(await me((await signInAt(idp, { ...person, sub: 'p-join', email: 'joined@ssou.edu.tw' })).cb)).toMatchObject({ id, ...names });
   });
 
   it('links to an existing account with the same school address, and strips an unconfirmed look-alike password', async () => {

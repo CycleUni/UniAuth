@@ -3,7 +3,6 @@ import { createDb, firstRow, runBatch, type Statement, userIdentities } from '..
 import type { Env } from '../env';
 import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
-import { composeName } from '../lib/names';
 import { APPLE, GOOGLE, flag, issuedTo, nonceBound, verifyIdToken } from '../lib/oidc';
 import { nonceExemptOf } from '../lib/providers';
 import { MINUTE, now } from '../lib/time';
@@ -13,7 +12,7 @@ import { audit } from './audit';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { completeSignIn } from './signin';
 import { notifyIdentityLinked } from './notices';
-import { claimUnverifiedAccount, createUser, fillMissingNames, findById, findLiveByEmail, type UserRow } from './users';
+import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
 
 export type Provider = 'google' | 'apple';
 
@@ -44,6 +43,7 @@ export interface Verified {
   /** Google's given_name/family_name claims; Apple ID tokens carry neither. */
   givenName: string | null;
   familyName: string | null;
+  /** Google's profile picture; Apple has none. */
   picture: string | null;
   /** Google's hosted-domain claim (a Workspace account); null for a personal account. */
   hostedDomain: string | null;
@@ -80,15 +80,13 @@ export async function verifyCredential(
   };
 }
 
-/** The provider's profile for an account it creates or claims. A signed claim wins over a name part the caller passed on (Apple's). */
+/** The provider's profile of the person signing in. A signed claim wins over a name part the caller passed on (Apple's). */
 function profileFrom(input: IdSignInInput, v: Verified) {
-  const givenName = v.givenName ?? (input.givenName?.trim() || null);
-  const familyName = v.familyName ?? (input.familyName?.trim() || null);
   return {
-    displayName: input.name?.trim() || v.name?.trim() || composeName(givenName, familyName) || null,
+    displayName: input.name?.trim() || v.name?.trim() || null,
     fallbackName: v.email?.split('@')[0] || 'User',
-    givenName,
-    familyName,
+    givenName: v.givenName ?? (input.givenName?.trim() || null),
+    familyName: v.familyName ?? (input.familyName?.trim() || null),
     avatarUrl: v.picture,
   };
 }
@@ -160,8 +158,8 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     if (!user || user.deleted_at !== null) throw new AppError('auth.errIdTokenInvalid');
     // A binding on an account whose address was never confirmed was planted by whoever registered it; it opens nothing.
     if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
-    const filled = await fillMissingNames(env, user, profile);
-    await completeSignIn(env, filled, input.provider, {
+    const refreshed = await refreshFromProvider(env, user, profile);
+    await completeSignIn(env, refreshed, input.provider, {
       ip: input.ip,
       clientId: input.clientId,
       deferSecondFactor: input.deferSecondFactor,
@@ -171,7 +169,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
       .update(userIdentities)
       .set({ lastUsedAt: now() })
       .where(and(eq(userIdentities.provider, input.provider), eq(userIdentities.subject, v.sub)));
-    return { user: filled, created: false };
+    return { user: refreshed, created: false };
   }
 
   if (!v.email || !v.emailVerified) throw new AppError('auth.errEmailUnverified');
@@ -200,7 +198,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     if (existing.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
     if (existing.email_verified_at === null) await claimUnverifiedAccount(env, existing.id, { hash: null }, input.locale, profile);
     await linkIdentity(env, existing.id, input.provider, v);
-    const user = await fillMissingNames(env, (await findById(env, existing.id)) as UserRow, profile);
+    const user = await refreshFromProvider(env, (await findById(env, existing.id)) as UserRow, profile);
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider: input.provider } });
     await notifyIdentityLinked(
       env,
