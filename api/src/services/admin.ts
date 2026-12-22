@@ -1,5 +1,5 @@
 /** Platform administration (docs/02-rpc-api.md §6.4). Never returns password hashes, token hashes or sealed secrets. */
-import { and, count, desc, eq, gt, inArray, isNull, ilike, lt, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, ilike, lt, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   auditEvents,
@@ -29,10 +29,49 @@ const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 /** `column ILIKE 'prefix%' ESCAPE '\'`, the prefix escaped (case-insensitive, as the D1 LIKE was for ASCII). */
 const startsWith = (column: AnyColumn, prefix: string): SQL => sql`${ilike(column, `${like(prefix)}%`)} ESCAPE '\\'`;
 
-export async function searchUsers(env: Env, q: string, limit = 50) {
-  const term = q.trim();
-  if (term.length < 2) throw new AppError('common.errValidation', { q: 'too_short' });
-  const results = await createDb(env.UNIAUTH_DB)
+export const USER_STATES = ['active', 'locked', 'deleted'] as const;
+export type UserState = (typeof USER_STATES)[number];
+export interface UserQuery {
+  q?: string | undefined;
+  state?: string | undefined;
+  cursor?: string | undefined;
+}
+export const USERS_PAGE = 50;
+
+/** One state per account, as the console's badge shows it: a deleted account is "deleted" whatever its flag says. */
+const inState = (state: UserState): SQL | undefined =>
+  state === 'deleted' ? isNotNull(users.deletedAt) : and(isNull(users.deletedAt), eq(users.isActive, state === 'active' ? 1 : 0));
+
+/** `<created_at>.<id>` of the last row shown: the next page starts after it. */
+function afterCursor(cursor: string): SQL {
+  const [, at, id] = /^(\d{1,15})\.(.{1,64})$/.exec(cursor) ?? [];
+  if (!at || !id) throw new AppError('common.errValidation', { cursor: 'invalid' });
+  return sql`(${users.createdAt}, ${users.id}) < (${Number(at)}::bigint, ${id})`;
+}
+
+/**
+ * The console's user list, newest first. `everyone` (a platform administrator) reads all accounts page by page, optionally narrowed by
+ * a search and a state, with the total. Any other holder of `users.read` must search with at least 2 characters and gets the newest 50
+ * matches, nothing that would let them walk through the accounts (docs/07-admin-roles.md §5).
+ */
+export async function searchUsers(env: Env, query: UserQuery, everyone: boolean) {
+  const term = (query.q ?? '').trim();
+  if (term.length < 2 && (term !== '' || !everyone)) throw new AppError('common.errValidation', { q: 'too_short' });
+  if (!everyone && (query.state || query.cursor)) throw new AppError('common.errForbidden');
+  const state = USER_STATES.find((s) => s === query.state);
+  if (query.state && !state) throw new AppError('common.errValidation', { state: 'invalid' });
+  const db = createDb(env.UNIAUTH_DB);
+  const matches = and(
+    term
+      ? or(
+          eq(users.id, term),
+          startsWith(users.email, normalizeEmail(term)),
+          startsWith(users.username, term.replace(/^@/, '').toLowerCase()),
+        )
+      : undefined,
+    state && inState(state),
+  );
+  const page = db
     .select({
       id: users.id,
       email: users.email,
@@ -45,16 +84,15 @@ export async function searchUsers(env: Env, q: string, limit = 50) {
       created_at: users.createdAt,
     })
     .from(users)
-    .where(
-      or(
-        eq(users.id, term),
-        startsWith(users.email, normalizeEmail(term)),
-        startsWith(users.username, term.replace(/^@/, '').toLowerCase()),
-      ),
-    )
-    .orderBy(desc(users.createdAt))
-    .limit(Math.min(limit, 100));
-  return results.map((r) => ({
+    .where(and(matches, query.cursor ? afterCursor(query.cursor) : undefined))
+    .orderBy(desc(users.createdAt), desc(users.id)) // ix_users_created, read backwards
+    .limit(USERS_PAGE + 1); // one more than shown: is there a next page
+  // Counting reads every match, so only the first page does it.
+  const [rows, counted] =
+    everyone && !query.cursor ? await runBatch(db, [page, db.select({ n: count() }).from(users).where(matches)]) : [await page, undefined];
+  const shown = rows.slice(0, USERS_PAGE);
+  const last = shown.at(-1);
+  const found = shown.map((r) => ({
     id: r.id,
     email: r.email,
     emailVerified: r.email_verified_at !== null,
@@ -65,6 +103,12 @@ export async function searchUsers(env: Env, q: string, limit = 50) {
     lastLoginAt: r.last_login_at,
     createdAt: r.created_at,
   }));
+  if (!everyone) return { users: found };
+  return {
+    users: found,
+    ...(counted ? { total: counted[0]?.n ?? 0 } : {}),
+    nextCursor: rows.length > USERS_PAGE && last ? `${last.created_at}.${last.id}` : null,
+  };
 }
 
 export async function getUserDetail(env: Env, id: string) {

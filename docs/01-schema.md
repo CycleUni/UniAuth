@@ -71,6 +71,7 @@ CREATE TABLE users (
 CREATE UNIQUE INDEX ux_users_email    ON users (email)    WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX ux_users_username ON users (username) WHERE username IS NOT NULL AND deleted_at IS NULL;
 CREATE INDEX ix_users_invite_expiry   ON users (invite_expires_at) WHERE activated_at IS NULL;
+CREATE INDEX ix_users_created         ON users (created_at, id);  -- 0006：管理後台的使用者清單（新到舊、游標分頁，反向掃描）
 ```
 
 說明：

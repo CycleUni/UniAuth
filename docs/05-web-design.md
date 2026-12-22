@@ -442,7 +442,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 頁 | 權限 | API |
 | --- | --- | --- |
 | 儀表板 | 任一員工 | `GET /admin/me`、`GET /admin/student-id-requests?limit=1`（待審數）、`GET /admin/audit?limit=8` |
-| 使用者 | `users.read`；鎖定需 `users.lock` | `GET /admin/users?q=`（至少 2 字，沒有「全部列出」）、`GET /admin/users/{id}`、`POST …/lock｜unlock` |
+| 使用者 | `users.read`；鎖定需 `users.lock` | `GET /admin/users?q=&state=&cursor=`（平台管理員一進頁就列出全部，可依狀態篩選、「載入更多」；其他角色要先搜尋，至少 2 字）、`GET /admin/users/{id}`、`POST …/lock｜unlock` |
 | 員工角色 | `staff.read`；授予／撤銷需 `staff.manage` | `GET /admin/staff?role=&user=`、`GET /admin/staff/roles`、`POST /admin/staff`、`DELETE /admin/staff/{id}` |
 | 學校主檔 | `schools.read`；編輯／新增／匯入需 `schools.write`；SSO 需 `schools.sso` | `GET /admin/schools`、`POST /admin/schools`／`PUT /admin/schools/{id}`（單筆新增／編輯，直接儲存）、`POST /admin/schools/import`（批次，預覽→套用）、`GET／PUT／DELETE /admin/schools/{id}/sso` |
 | 學生證審核 | `student_id.review`（依地區） | `GET /admin/student-id-requests`、`…/{id}`、`…/{id}/image`（blob）、`POST …/approve｜reject` |
@@ -452,7 +452,9 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 平台設定 | `settings.read`；改需 `settings.write` | `GET /admin/settings`、`PUT /admin/settings/{key}` |
 | 稽核紀錄 | `audit.read` | `GET /admin/audit?action=&actor=&target=&before=` |
 
-**API 沒有、UI 也沒有做的**：建立或刪除 client；單一學校的 PATCH（用 import 的單筆項目代替）；列出地區／城市的管理路由（員工角色的地區選單與學校主檔的地區篩選改由 `GET /admin/schools` 推出地區，沒有 `schools.read` 時改成手動輸入代碼）；使用者的「全部列出」或依狀態篩選；稽核的日期範圍（只有 `before` 游標，同一毫秒的事件翻頁時可能被略過）。
+**API 沒有、UI 也沒有做的**：建立或刪除 client；單一學校的 PATCH（用 import 的單筆項目代替）；列出地區／城市的管理路由（員工角色的地區選單與學校主檔的地區篩選改由 `GET /admin/schools` 推出地區，沒有 `schools.read` 時改成手動輸入代碼）；稽核的日期範圍（只有 `before` 游標，同一毫秒的事件翻頁時可能被略過）。
+
+**要另外讀取的詳情抽屜**（`admin/src/lib/detail.ts` 的 `detailDrawer`，使用者頁用）：點一列就立刻開啟，先畫這一列已知的資料，其餘是骨架；同一列再點不會重送請求；換一列時只畫最後一列的回應；讀取中關閉後，晚到的回應不會再打開它；讀取失敗的訊息與「重試」在抽屜裡。鎖定、停權等動作之後用 `reload()` 重讀，讀到之前保留原畫面。
 
 ### 18.2 共用程式（CSS 見 §15）
 

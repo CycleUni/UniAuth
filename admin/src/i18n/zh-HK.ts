@@ -112,6 +112,8 @@ export const adminZhHK: Record<AdminKey, string> = {
   colActions: "操作",
   usersSearch: "搜尋（電郵開頭、用戶名稱開頭或帳戶 ID）",
   usersTooShort: "請至少輸入 2 個字。",
+  usersCount: "顯示 {shown} / {total} 位用戶",
+  userLoading: "正在載入用戶資料…",
   userDetail: "用戶",
   userDeleted: "已刪除",
   userLocked: "已鎖定",

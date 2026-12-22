@@ -112,6 +112,8 @@ export const adminEn: Record<AdminKey, string> = {
   colActions: "Actions",
   usersSearch: "Search (email prefix, username prefix or account ID)",
   usersTooShort: "Type at least 2 characters.",
+  usersCount: "Showing {shown} of {total} users",
+  userLoading: "Loading the account…",
   userDetail: "User",
   userDeleted: "Deleted",
   userLocked: "Locked",

@@ -10,13 +10,24 @@ import { zh } from "../i18n";
   <form id="filters" class="filters">
     <div class="field grow">
       <label for="q" data-t="usersSearch">{zh.usersSearch}</label>
-      <input id="q" type="search" minlength="2" maxlength="100" autocomplete="off" required />
+      <input id="q" type="search" minlength="2" maxlength="100" autocomplete="off" />
+    </div>
+    <div class="field" id="f-state-field" hidden>
+      <label for="f-state" data-t="filterStatus">{zh.filterStatus}</label>
+      <select id="f-state">
+        <option value="" data-t="filterAll">{zh.filterAll}</option>
+        <option value="active" data-t="stateActive">{zh.stateActive}</option>
+        <option value="locked" data-t="userLocked">{zh.userLocked}</option>
+        <option value="deleted" data-t="userDeleted">{zh.userDeleted}</option>
+      </select>
     </div>
     <button type="submit" data-t="search">{zh.search}</button>
     <button type="button" id="due" hidden data-t="bansDue">{zh.bansDue}</button>
   </form>
   <p id="msg" class="msg" role="status"></p>
+  <p id="count" class="muted" hidden></p>
   <div id="items"></div>
+  <p class="more"><button id="more" type="button" class="secondary" data-t="loadMore" hidden>{zh.loadMore}</button></p>
   <Drawer titleKey="userDetail" slot="after" />
   <ReasonDialog slot="after" id="lock" titleKey="lockTitle" labelKey="lockReason" okKey="lock" />
   <ReasonDialog slot="after" id="lift" titleKey="sanctionLiftTitle" labelKey="sanctionLiftLabel" okKey="sanctionLift" max={300} />

@@ -41,7 +41,11 @@ describe('administration', () => {
       });
     }
     expect((await call('GET', '/admin/users?q=a', undefined, cookie)).status).toBe(400);
-    expect(await (await call('GET', '/admin/users?q=%25%25', undefined, cookie)).json()).toEqual({ users: [] }); // % is not a wildcard
+    expect(await (await call('GET', '/admin/users?q=%25%25', undefined, cookie)).json()).toEqual({
+      users: [],
+      total: 0,
+      nextCursor: null,
+    }); // % is not a wildcard
 
     const res = await call('GET', `/admin/users/${id}`, undefined, cookie);
     const body = await res.json<{ user: Record<string, unknown>; products: unknown[] }>();

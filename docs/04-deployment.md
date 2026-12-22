@@ -45,7 +45,7 @@
    - **一次只跑一個**：`api/scripts/migrations.mjs` 整個套用過程持有 `pg_advisory_lock`（同一條連線；呼叫端必須是 `max: 1`，否則拒絕執行），兩個部署或部署加手動 `migrate` 會互相等待，不會同時套同一個檔案。
    - **不得改已套用的檔案**：每個檔案的 SHA-256 存在 `schema_migrations.checksum`，套用後讀回核對；之後檔案內容變了，下一次 `migrate` 直接失敗（要改就新增一個檔案）。有 checksum 之前的舊列在第一次執行時補上（信任當時的檔案內容）。
    - **expand／contract（向下相容）**：`npm run deploy` 與建議的 Workers Builds 指令都是**先 migrate、再 deploy**，所以 migration 套用完、新 Worker 上線之前（以及 `wrangler rollback` 之後），**舊版 Worker 會對著新 schema 跑**。因此每個 migration 必須讓舊版程式照常運作：只新增欄位（可為 NULL 或有預設）、新增表、新增索引（`IF NOT EXISTS`）；**不要在同一次發佈**改名、刪欄位、收緊 CHECK／NOT NULL、改欄位型別。要做這類破壞性改動就拆兩次發佈：先發一版程式不再使用舊欄位（expand 之後），下一次 migration 才刪（contract）。審 migration 的人要回答：「前一版 Worker 對這個 schema 還行嗎？」
-   - 事件 outbox 的 `claimed_until`（`0003_outbox_claim.sql`）、清理用索引（`0004_cleanup_indexes.sql`）都是這種純新增。`0005_display_name_from_parts.sql` 只改資料（以姓、名重寫 `display_name`，重跑不會再改），舊版 Worker 不受影響；舊的自由顯示名稱不留備份，要找回只能靠 Neon 時間點還原。
+   - 事件 outbox 的 `claimed_until`（`0003_outbox_claim.sql`）、清理用索引（`0004_cleanup_indexes.sql`）、使用者清單索引（`0006_users_created_index.sql`）都是這種純新增。`0005_display_name_from_parts.sql` 只改資料（以姓、名重寫 `display_name`，重跑不會再改），舊版 Worker 不受影響；舊的自由顯示名稱不留備份，要找回只能靠 Neon 時間點還原。
 4. **本機**：裝 Postgres 16，建 `uniauth_dev`（`createdb uniauth_dev`），`.dev.vars` 的 `DATABASE_URL` 與 `wrangler.jsonc` 的 `localConnectionString` 指向它；`npm run dev` 會先套 migration。測試用另一個資料庫 `uniauth_test`（`TEST_DATABASE_URL`，預設 `postgres://dev:dev@127.0.0.1:5432/uniauth_test`），每次跑測試都會重建。
 
 免費方案的用量：Hyperdrive 免費方案每天約 10 萬次查詢（**以 Cloudflare 現行價目為準**）；`runBatch` 把一組語句併成一次往返，但每個語句仍算一次查詢。

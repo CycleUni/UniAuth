@@ -5,6 +5,7 @@ import { $, ask, badge, button, code, drawer, el, emptyNote, fact, reasonDialog,
 import { ApiError, api, errorText } from "../lib/api";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
+import { detailDrawer, type DetailView } from "../lib/detail";
 import { auditTable, type AuditEvent } from "../lib/views";
 
 // Shapes: api/src/services/admin.ts (searchUsers, getUserDetail).
@@ -19,6 +20,8 @@ interface Row {
   lastLoginAt: number | null;
   createdAt: number;
 }
+/** What a drawer can show before its request is answered: a row of the list, or only the address (the list of due bans). */
+type Known = Pick<Row, "id" | "email"> & Partial<Row>;
 interface Detail {
   user: Record<string, string | number | null>;
   identities: { provider: string; school_id: string | null; email: string | null; created_at: number; last_used_at: number | null }[];
@@ -54,18 +57,30 @@ const reasonText = (c: string): string => ((REASON_KEY as Record<string, string>
 const me = await begin("users.read");
 const msg = $("#msg");
 const items = $("#items");
+const count = $("#count");
+const more = $<HTMLButtonElement>("#more");
+const qField = $<HTMLInputElement>("#q");
+const stateField = $<HTMLSelectElement>("#f-state");
+// The whole list is for platform administrators; anyone else with users.read has to search (the server enforces it).
+const everyone = me.roles.some((r) => r.role === "platform_admin");
 const panel = drawer();
+const view = detailDrawer<Known, { detail: Detail; sanctions: Sanction[] | undefined }>(panel, { key: (u) => u.id, load: loadDetail, draw: drawDetail });
 let rows: Row[] | undefined;
-let open: { id: string; detail: Detail; sanctions: Sanction[] | undefined } | undefined;
+let total: number | undefined;
+let cursor: string | null = null;
+let loaded = ""; // the filters of the list on screen: its next page must use the same ones
+let listTurn = 0; // the list request whose answer is wanted
 let liftTarget: Sanction | undefined;
 // What the add form held when the drawer last drew, so a language change redraws without losing typed text.
 let draft: Record<string, string> = {};
-let loadedQuery = "";
 
-const stateOf = (r: Row) => (r.deleted ? badge(t("userDeleted"), "bad") : r.isActive ? badge(t("stateActive"), "ok") : badge(t("userLocked"), "bad"));
+const stateOf = (r: Pick<Row, "deleted" | "isActive">) => (r.deleted ? badge(t("userDeleted"), "bad") : r.isActive ? badge(t("stateActive"), "ok") : badge(t("userLocked"), "bad"));
 
 function renderList(): void {
   items.replaceChildren();
+  count.hidden = !rows || total === undefined;
+  count.textContent = t("usersCount", { shown: rows?.length ?? 0, total: total ?? 0 });
+  more.hidden = !rows || !cursor;
   if (!rows) return;
   if (!rows.length) return void items.append(emptyNote());
   items.append(
@@ -84,22 +99,35 @@ function renderList(): void {
         { key: "colCreated", nowrap: true, cell: (r) => fmtTime(r.createdAt) },
       ],
       rows,
-      (r) => void openDetail(r.id),
+      (r) => void view.open(r),
     ),
   );
 }
 
-async function search(): Promise<void> {
-  const q = ($("#q") as HTMLInputElement).value.trim();
-  if (q.length < 2) return show(msg, t("usersTooShort"), "error");
+/** The list with the filters of the form, or (`append`) the next page of the one on screen. */
+async function load(append = false): Promise<void> {
+  const q = qField.value.trim();
+  if (!append && q.length < 2 && (q !== "" || !everyone)) return show(msg, t("usersTooShort"), "error");
+  const params = new URLSearchParams(append ? loaded : { ...(q ? { q } : {}), ...(everyone && stateField.value ? { state: stateField.value } : {}) });
+  const filters = params.toString();
+  if (append && cursor) params.set("cursor", cursor);
+  const mine = ++listTurn;
+  more.disabled = append;
+  if (!append) show(msg, t("working"), "loading");
   try {
-    loadedQuery = q;
+    const res = await api<{ users: Row[]; total?: number; nextCursor?: string | null }>("GET", `/admin/users?${params}`);
+    if (mine !== listTurn) return;
     due = undefined;
-    rows = (await api<{ users: Row[] }>("GET", `/admin/users?q=${encodeURIComponent(q)}`)).users;
+    rows = append ? [...(rows ?? []), ...res.users] : res.users;
+    if (!append) total = res.total;
+    cursor = res.nextCursor ?? null;
+    loaded = filters;
     show(msg, "");
     renderList();
   } catch (e) {
-    show(msg, errorText(e), "error");
+    if (mine === listTurn) show(msg, errorText(e), "error");
+  } finally {
+    if (mine === listTurn) more.disabled = false;
   }
 }
 
@@ -116,6 +144,7 @@ let due: DueBan[] | undefined;
 /** Permanent bans not reviewed for two years (api/src/services/sanctions.ts BAN_REVIEW_INTERVAL). */
 function renderDue(): void {
   if (!due) return;
+  count.hidden = more.hidden = true;
   items.replaceChildren();
   if (!due.length) return void items.append(el("p", t("banDueEmpty"), "muted"));
   items.append(
@@ -127,43 +156,111 @@ function renderDue(): void {
         { key: "sanctionReviewedAt", nowrap: true, cell: (r) => (r.reviewedAt ? fmtTime(r.reviewedAt) : t("sanctionNeverReviewed")) },
       ],
       due,
-      (r) => void openDetail(r.userId),
+      (r) => void view.open({ id: r.userId, email: r.email }),
     ),
   );
 }
 
 async function loadDue(): Promise<void> {
+  const mine = ++listTurn;
+  more.disabled = false; // a next page still on its way is dropped now
   try {
-    due = (await api<{ bans: DueBan[] }>("GET", "/admin/sanctions/review-due")).bans;
+    const { bans } = await api<{ bans: DueBan[] }>("GET", "/admin/sanctions/review-due");
+    if (mine !== listTurn) return;
+    due = bans;
     rows = undefined;
-    loadedQuery = "";
     show(msg, "");
     renderDue();
   } catch (e) {
-    show(msg, errorText(e), "error");
+    if (mine === listTurn) show(msg, errorText(e), "error");
   }
 }
 
-function renderDetail(): void {
-  if (!open) return;
-  const { user: u, identities, passkeys, products, consents, sessions, audit } = open.detail;
-  const body = panel.body;
-  body.replaceChildren();
+async function loadDetail(id: string): Promise<{ detail: Detail; sanctions: Sanction[] | undefined }> {
+  const [detail, sanctions] = await Promise.all([
+    api<Detail>("GET", `/admin/users/${encodeURIComponent(id)}`),
+    api<{ sanctions: Sanction[] }>("GET", `/admin/users/${encodeURIComponent(id)}/sanctions`).then((r) => r.sanctions, () => undefined),
+  ]);
+  return { detail, sanctions };
+}
+
+/** A bar in place of something still loading. */
+const skeleton = (): HTMLElement => el("span", undefined, "skeleton");
+/** The titles of the drawer's lists, in order: the skeleton shows them too, so nothing moves when the answer arrives. */
+const SECTION_KEY = { identities: "userIdentities", products: "userProducts", consents: "userConsents", audit: "userAudit" } as const;
+
+/** The facts of an account. Without `d` (still loading) whatever the row did not know is a bar. */
+function factsOf(u: Known, d?: Detail): HTMLElement {
   const facts = el("dl", undefined, "facts");
-  const deleted = u.deleted_at !== null;
-  fact(facts, t("colUser"), who({ displayName: String(u.display_name), email: String(u.email) }));
-  fact(facts, "ID", code(String(u.id)));
-  fact(facts, t("colState"), deleted ? badge(t("userDeleted"), "bad") : u.is_active ? badge(t("stateActive"), "ok") : badge(t("userLocked"), "bad"));
-  if (!u.is_active && u.lock_reason) fact(facts, t("userLockReason"), String(u.lock_reason));
-  fact(facts, t("userEmailState"), u.email_verified_at ? t("emailVerified") : t("emailUnverified"));
+  const known = <T>(v: T | undefined, text: (v: T) => string | Node): string | Node => (v === undefined ? skeleton() : text(v));
+  fact(facts, t("colUser"), who(u));
+  fact(facts, "ID", code(u.id));
+  fact(facts, t("colState"), u.isActive === undefined ? skeleton() : stateOf({ deleted: u.deleted === true, isActive: u.isActive }));
+  if (d && !d.user.is_active && d.user.lock_reason) fact(facts, t("userLockReason"), String(d.user.lock_reason));
+  fact(facts, t("userEmailState"), known(u.emailVerified, (v) => (v ? t("emailVerified") : t("emailUnverified"))));
   if (u.username) fact(facts, t("username"), `@${u.username}`);
-  fact(facts, t("language"), String(u.locale ?? ""));
-  fact(facts, t("userSecurity"), joinList(lang, [u.has_password ? t("password") : "", t("userPasskeys", { count: passkeys.length }), u.passkey_required ? t("passkeyRequired") : ""]));
-  fact(facts, t("userSessions"), String(sessions));
-  fact(facts, t("colLastLogin"), fmtTime(u.last_login_at as number | null));
-  fact(facts, t("colCreated"), fmtTime(u.created_at as number));
-  if (u.is_platform_admin) fact(facts, t("userStaff"), badge(t("role_platform_admin"), "warn"));
-  body.append(facts);
+  fact(facts, t("language"), d ? String(d.user.locale ?? "") : skeleton());
+  fact(facts, t("userSecurity"), d ? joinList(lang, [d.user.has_password ? t("password") : "", t("userPasskeys", { count: d.passkeys.length }), d.user.passkey_required ? t("passkeyRequired") : ""]) : skeleton());
+  fact(facts, t("userSessions"), d ? String(d.sessions) : skeleton());
+  fact(facts, t("colLastLogin"), known(u.lastLoginAt, fmtTime));
+  fact(facts, t("colCreated"), known(u.createdAt, fmtTime));
+  if (d?.user.is_platform_admin) fact(facts, t("userStaff"), badge(t("role_platform_admin"), "warn"));
+  return facts;
+}
+
+const knownOf = (u: Detail["user"]): Row => ({
+  id: String(u.id),
+  email: String(u.email),
+  emailVerified: u.email_verified_at !== null,
+  username: u.username === null ? null : String(u.username),
+  displayName: String(u.display_name),
+  isActive: u.is_active === 1,
+  deleted: u.deleted_at !== null,
+  lastLoginAt: u.last_login_at as number | null,
+  createdAt: u.created_at as number,
+});
+
+/** The row behind the drawer says what the drawer says (after a lock, an unlock or a sanction), without asking for the list again. */
+function syncRow(now: Row): void {
+  const row = rows?.find((r) => r.id === now.id);
+  if (!row || (row.isActive === now.isActive && row.deleted === now.deleted)) return;
+  Object.assign(row, now);
+  renderList();
+}
+
+function drawDetail(v: DetailView<Known, { detail: Detail; sanctions: Sanction[] | undefined }>): void {
+  const body = panel.body;
+  body.setAttribute("aria-busy", String(v.status === "loading"));
+  if (v.detail) return renderDetail(v.detail.detail, v.detail.sanctions);
+  draft = {}; // another account, or a new start: nothing typed for the last one may carry over
+  if (v.status === "failed") {
+    const actions = el("div", undefined, "actions");
+    actions.append(
+      button(t("retry"), () => {
+        void view.reload();
+        $("#drawer-close").focus(); // this button is gone now
+      }, "secondary"),
+    );
+    const text = el("p", errorText(v.error), "msg error");
+    text.setAttribute("role", "alert");
+    const facts = el("dl", undefined, "facts");
+    fact(facts, t("colUser"), who(v.seed));
+    fact(facts, "ID", code(v.seed.id));
+    return body.replaceChildren(facts, text, actions);
+  }
+  const note = el("p", t("userLoading"), "sr-only");
+  note.setAttribute("role", "status");
+  body.replaceChildren(note, factsOf(v.seed));
+  for (const key of ["sanctionsTitle", ...Object.values(SECTION_KEY)]) body.append(el("h3", t(key)), skeleton());
+}
+
+function renderDetail(detail: Detail, sanctions: Sanction[] | undefined): void {
+  const { user: u, identities, products, consents, audit } = detail;
+  const now = knownOf(u);
+  const deleted = now.deleted;
+  syncRow(now);
+  const body = panel.body;
+  body.replaceChildren(factsOf(now, detail));
 
   const section = (titleKey: string, ...nodes: Node[]) => {
     body.append(el("h3", t(titleKey)));
@@ -175,21 +272,20 @@ function renderDetail(): void {
     for (const x of texts) ul.append(el("li", x));
     return ul;
   };
-  if (!deleted) body.append(el("h3", t("sanctionsTitle")), sanctionsPanel(u, open.sanctions));
-  section("userIdentities", list(identities.map((i) => [i.provider, i.school_id, i.email].filter(Boolean).join(", "))));
-  section("userProducts", list(products.map((p) => joinClauses(lang, [p.client_id, t("lastActive", { time: fmtTime(p.last_seen_at) })]))));
-  section("userConsents", list(consents.map((c) => joinClauses(lang, [`${c.document} ${c.version}`, fmtTime(c.accepted_at)]))));
-  section("userAudit", auditTable(audit.map((a) => ({ id: a.id, at: a.at, actorId: a.actor_id, actorKind: "", clientId: null, action: a.action, targetId: null, detail: a.detail_json ? JSON.parse(a.detail_json) : null }) satisfies AuditEvent)));
+  if (!deleted) body.append(el("h3", t("sanctionsTitle")), sanctionsPanel(u, sanctions));
+  section(SECTION_KEY.identities, list(identities.map((i) => [i.provider, i.school_id, i.email].filter(Boolean).join(", "))));
+  section(SECTION_KEY.products, list(products.map((p) => joinClauses(lang, [p.client_id, t("lastActive", { time: fmtTime(p.last_seen_at) })]))));
+  section(SECTION_KEY.consents, list(consents.map((c) => joinClauses(lang, [`${c.document} ${c.version}`, fmtTime(c.accepted_at)]))));
+  section(SECTION_KEY.audit, auditTable(audit.map((a) => ({ id: a.id, at: a.at, actorId: a.actor_id, actorKind: "", clientId: null, action: a.action, targetId: null, detail: a.detail_json ? JSON.parse(a.detail_json) : null }) satisfies AuditEvent)));
 
   if (can(me, "users.lock") && !deleted && u.id !== me.user.id) {
     const actions = el("div", undefined, "actions");
     // The old shortcut lifts security locks only; with nothing but a ban or suspension in force it would only answer "conflict".
-    const shortcutLifts = !open.sanctions || !open.sanctions.some((x) => x.inForce) || open.sanctions.some((x) => x.inForce && x.kind === "security_lock");
+    const shortcutLifts = !sanctions || !sanctions.some((x) => x.inForce) || sanctions.some((x) => x.inForce && x.kind === "security_lock");
     if (u.is_active) actions.append(button(t("lock"), () => lock.open(t("lockConfirm", { user: String(u.email) })), "danger"));
     else if (shortcutLifts) actions.append(button(t("unlock"), () => void unlockUser(String(u.id)), "secondary"));
     if (actions.children.length) body.append(el("h3", t("userActions")), actions);
   }
-  $("#drawer-title").textContent = t("userDetail");
 }
 
 /** A sanction needs `users.lock` for a security lock and `users.ban` for a ban or suspension (the server checks again). */
@@ -341,26 +437,12 @@ function sanctionForm(u: Record<string, string | number | null>, kinds: readonly
   return details;
 }
 
-async function openDetail(id: string): Promise<void> {
-  try {
-    const [detail, sanctions] = await Promise.all([
-      api<Detail>("GET", `/admin/users/${encodeURIComponent(id)}`),
-      api<{ sanctions: Sanction[] }>("GET", `/admin/users/${encodeURIComponent(id)}/sanctions`).then((r) => r.sanctions, () => undefined),
-    ]);
-    if (open?.id !== id) draft = {};
-    open = { id, detail, sanctions };
-  } catch (e) {
-    return show(msg, errorText(e), "error");
-  }
-  renderDetail();
-  if (!panel.dlg.open) panel.open();
-}
-
 const lock = reasonDialog(
   "lock",
   async (reason) => {
+    const open = view.current();
     if (!open) return;
-    await api("POST", `/admin/users/${encodeURIComponent(open.id)}/lock`, { reason });
+    await api("POST", `/admin/users/${encodeURIComponent(open.key)}/lock`, { reason });
     await refresh(t("lockedDone"));
   },
   errorText,
@@ -390,11 +472,8 @@ async function unlockUser(id: string): Promise<void> {
 }
 
 async function refresh(done: string): Promise<void> {
-  if (open) await openDetail(open.id);
-  if (loadedQuery) {
-    ($("#q") as HTMLInputElement).value = loadedQuery;
-    await search();
-  } else if (due) await loadDue();
+  await view.reload();
+  if (due) await loadDue();
   show(msg, done, "ok");
 }
 
@@ -403,15 +482,17 @@ dueButton.hidden = !can(me, "users.ban");
 dueButton.addEventListener("click", () => void loadDue());
 $("#filters").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  void search();
+  void load();
 });
-panel.dlg.addEventListener("close", () => {
-  open = undefined;
-  draft = {};
-});
+more.addEventListener("click", () => void load(true));
 onLangChange(() => {
   show(msg, "");
   if (due) renderDue();
   else renderList();
-  renderDetail();
+  view.redraw();
 });
+if (everyone) {
+  $("#f-state-field").hidden = false;
+  stateField.addEventListener("change", () => void load());
+  await load();
+}

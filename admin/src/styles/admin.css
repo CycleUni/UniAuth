@@ -515,6 +515,15 @@ fieldset legend {
   background: var(--sunken);
   animation: pulse 1.5s ease-in-out infinite;
 }
+/* The same bar for a value or a line of a drawer that is still loading (lib/detail.ts) */
+.skeleton {
+  display: block;
+  width: 60%;
+  height: 1em;
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+  animation: pulse 1.5s ease-in-out infinite;
+}
 @keyframes pulse {
   50% {
     opacity: 0.5;
