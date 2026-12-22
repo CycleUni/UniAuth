@@ -1,6 +1,7 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import Drawer from "../components/Drawer.astro";
+import ReasonDialog from "../components/ReasonDialog.astro";
 import { zh } from "../i18n";
 ---
 
@@ -28,29 +29,11 @@ import { zh } from "../i18n";
     </div>
     <button type="submit" class="secondary" data-t="filterApply">{zh.filterApply}</button>
   </form>
-  <p id="msg" class="msg" role="status"></p>
-  <p id="pending-count" class="muted"></p>
-  <div id="items"></div>
+  <p id="list-status" class="list-status" role="status"></p>
+  <div id="items" class="items"></div>
   <p class="more"><button id="more" type="button" class="secondary" data-t="loadMore" hidden>{zh.loadMore}</button></p>
-  <Drawer titleKey="reqDetailTitle" slot="after">
-    <dl id="d-facts" class="facts"></dl>
-    <div id="d-photo" class="photo">
-      <h3 data-t="detailImage">{zh.detailImage}</h3>
-      <p id="d-photo-msg" class="muted"></p>
-      <img id="d-img" alt="" hidden />
-    </div>
-    <p id="d-msg" class="msg" role="alert"></p>
-    <form id="d-form" class="stack" hidden>
-      <div class="field">
-        <label for="d-reason" data-t="rejectReason">{zh.rejectReason}</label>
-        <textarea id="d-reason" rows="3" maxlength="500"></textarea>
-      </div>
-      <div class="actions">
-        <button id="d-approve" type="button" data-t="approve">{zh.approve}</button>
-        <button id="d-reject" type="submit" class="danger" data-t="reject">{zh.reject}</button>
-      </div>
-    </form>
-  </Drawer>
+  <Drawer titleKey="reqDetailTitle" slot="after" />
+  <ReasonDialog slot="after" id="reject" titleKey="rejectTitle" labelKey="rejectReason" okKey="reject" max={500} />
   <script>
     import "../scripts/student-ids";
   </script>

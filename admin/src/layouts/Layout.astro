@@ -1,6 +1,6 @@
 ---
-// The one shell of every admin page: header (CycleUni wordmark, who is signed in, language), the navigation (drawn hidden; lib/shell.ts
-// reveals only what GET /admin/me permits), and the page content. Static text is zh-TW from the dictionary; the page script
+// The one shell of every admin page: header (CycleUni wordmark, who is signed in, language), the navigation (drawn hidden behind neutral
+// bars; lib/shell.ts reveals only what GET /admin/me permits), and the page content, on screen from the start but inert until that answer. Static text is zh-TW from the dictionary; the page script
 // switches to the chosen language and, until then, the stylesheet hides translatable text (no flash of the wrong language).
 import "../styles/admin.css";
 import { zh } from "../i18n";
@@ -37,7 +37,7 @@ const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
           <span class="tag">ADMIN</span>
         </a>
         <div class="who">
-          <span class="name" id="who-name"></span>
+          <span class="name who-is"></span>
           <a href="/account" data-t="navAccount">{zh.navAccount}</a>
           <button id="sign-out" type="button" class="secondary small sign-out" data-t="signOut">{zh.signOut}</button>
           <div class="lang">
@@ -53,7 +53,17 @@ const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
       </div>
     </header>
     <div class="shell">
-      <nav id="sidebar" class="sidebar" data-tl="adminNav" aria-label={zh.adminNav} hidden>
+      <nav id="sidebar" class="sidebar" data-tl="adminNav" aria-label={zh.adminNav}>
+        <div id="nav-loading" aria-hidden="true">
+          {[1, 2, 3, 3].map((n) => (
+            <div class="nav-wait">
+              <span class="skeleton" />
+              {Array.from({ length: n }, () => (
+                <span class="skeleton" />
+              ))}
+            </div>
+          ))}
+        </div>
         {
           GROUPS.map((g) => (
             <div class="nav-group" data-group={g} hidden>
@@ -71,13 +81,17 @@ const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
             </div>
           ))
         }
-        <!-- On a phone the header has no room for it: sign-out moves to the end of the menu. -->
-        <div class="nav-signout"><button type="button" class="secondary full sign-out" data-t="signOut">{zh.signOut}</button></div>
+        <!-- On a phone the header has no room for these: they are at the end of the menu (lib/shell.ts moves the language menu here). -->
+        <div id="nav-foot" class="nav-foot">
+          <span class="name who-is"></span>
+          <a href="/account" class="button secondary" data-t="navAccount">{zh.navAccount}</a>
+          <button type="button" class="secondary sign-out" data-t="signOut">{zh.signOut}</button>
+        </div>
       </nav>
       <main id="main" class="content" tabindex="-1">
-        <p id="boot-msg" class="msg loading" role="status" data-t="working">{zh.working}</p>
+        <p id="boot-msg" class="sr-only" role="status" data-t="listLoading">{zh.listLoading}</p>
         <div id="state" class="state" hidden></div>
-        <div id="page" hidden>
+        <div id="page" inert aria-busy="true">
           <slot />
         </div>
       </main>

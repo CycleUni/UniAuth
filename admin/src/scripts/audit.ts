@@ -1,41 +1,36 @@
-import { onLangChange } from "../i18n/runtime";
-import { $, show } from "../lib/dom";
-import { api, errorText } from "../lib/api";
+import { api } from "../lib/api";
+import { $, val } from "../lib/dom";
+import { listPage, onFilter } from "../lib/listpage";
 import { begin } from "../lib/shell";
-import { auditTable, type AuditEvent } from "../lib/views";
+import { auditColumns, type AuditEvent } from "../lib/views";
 
 const PAGE = 50;
-await begin("audit.read");
-const msg = $("#msg");
-const more = $<HTMLButtonElement>("#more");
-let events: AuditEvent[] = [];
+const FIELDS = [["action", "f-action"], ["actor", "f-actor"], ["target", "f-target"]] as const;
 
-function query(before?: number): string {
-  const p = new URLSearchParams({ limit: String(PAGE) });
-  for (const [key, id] of [["action", "f-action"], ["actor", "f-actor"], ["target", "f-target"]] as const) {
-    const v = ($(`#${id}`) as HTMLInputElement).value.trim();
-    if (v) p.set(key, v);
-  }
-  if (before !== undefined) p.set("before", String(before));
-  return p.toString();
-}
-const draw = () => $("#items").replaceChildren(auditTable(events));
-
-async function load(append = false): Promise<void> {
-  try {
-    const res = await api<{ events: AuditEvent[] }>("GET", `/admin/audit?${query(append ? events[events.length - 1]?.at : undefined)}`);
-    events = append ? [...events, ...res.events] : res.events;
-    more.hidden = res.events.length < PAGE;
-    show(msg, "");
-    draw();
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
-}
-$("#filters").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  void load();
+/** An id in the list filters by it: the fields take whole ids, and the list shows short ones. */
+const only = (field: string) => (id: string) => {
+  $<HTMLInputElement>(`#${field}`).value = id;
+  void search();
+};
+const list = listPage<AuditEvent>({
+  more: $<HTMLButtonElement>("#more"),
+  cols: () => auditColumns({ actor: only("f-actor"), target: only("f-target") }),
+  key: (e) => e.id,
+  async load(query, before) {
+    const p = new URLSearchParams(query);
+    p.set("limit", String(PAGE));
+    if (before) p.set("before", before);
+    const { events } = await api<{ events: AuditEvent[] }>("GET", `/admin/audit?${p}`);
+    return { rows: events, next: events.length < PAGE ? null : String(events[events.length - 1]!.at) };
+  },
 });
-more.addEventListener("click", () => void load(true));
-onLangChange(draw);
-await load();
+function search(): Promise<void> {
+  const p = new URLSearchParams();
+  for (const [key, id] of FIELDS) if (val(id)) p.set(key, val(id));
+  return list.start(p.toString());
+}
+
+list.prepare();
+await begin("audit.read");
+onFilter(search);
+await search();

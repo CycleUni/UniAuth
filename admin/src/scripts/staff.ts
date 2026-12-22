@@ -1,6 +1,7 @@
-import { fmtTime, onLangChange, t } from "../i18n/runtime";
-import { $, ask, badge, button, el, emptyNote, show, table, val, who } from "../lib/dom";
-import { api, errorText } from "../lib/api";
+import { onLangChange, t } from "../i18n/runtime";
+import { $, act, ask, badge, button, el, say, show, stamp, val, who, type Column } from "../lib/dom";
+import { api } from "../lib/api";
+import { listPage, onFilter } from "../lib/listpage";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
 
@@ -32,94 +33,95 @@ interface UserHit {
   displayName: string;
 }
 
-const me = await begin("staff.read");
-const canManage = can(me, "staff.manage");
-const canSearch = can(me, "users.read");
-const msg = $("#msg");
+let canManage = true; // the shape of the table until the permissions are known
 const dlg = $<HTMLDialogElement>("#grant");
 const gMsg = $("#grant-msg");
-let roles: RoleDef[] = [];
-let grants: Grant[] = [];
+let roles: RoleDef[] | undefined;
 let schools: School[] | undefined;
 
 const roleLabel = (r: string) => t(`role_${r}`);
 const scopeLabel = (g: { scopeType: ScopeType; scopeValue: string }) => (g.scopeType === "global" ? t("scopeGlobal") : `${t(g.scopeType === "region" ? "scopeRegion" : "scopeSchool")}: ${g.scopeValue}`);
 
+const list = listPage<Grant>({
+  cols: () => {
+    const cols: Column<Grant>[] = [
+      { key: "colUser", title: (g) => g.user.displayName || g.user.email, subs: (g) => [g.user.email] },
+      {
+        key: "staffRole",
+        cell: (g) => {
+          const d = el("div", roleLabel(g.role));
+          const product = roles?.find((r) => r.role === g.role)?.product;
+          if (product) d.append(el("span", product, "sub"));
+          return d;
+        },
+      },
+      { key: "staffScope", cell: (g) => scopeLabel(g) },
+      { key: "staffGrantedCol", w: "date", cell: (g) => (g.createdAt ? stamp(g.createdAt) : t("staffBuiltIn")) },
+    ];
+    if (canManage)
+      cols.push({
+        key: "colActions",
+        w: "act",
+        at: "foot",
+        cell: (g) => {
+          const b = button(t("staffRevoke"), () => revoke(g, b), "danger small");
+          return b;
+        },
+      });
+    return cols;
+  },
+  key: (g) => g.id,
+  async load(query) {
+    // The roles come with the first list (and again after a failure): their names fill the filter and the grant dialog.
+    const [staff] = await Promise.all([api<{ staff: Grant[] }>("GET", `/admin/staff?${query}`), roles ? undefined : loadCatalogue()]);
+    return { rows: staff.staff, next: null };
+  },
+});
+
+list.prepare();
+renderFilter();
+const me = await begin("staff.read");
+canManage = can(me, "staff.manage");
+const canSearch = can(me, "users.read");
+const grantButton = $<HTMLButtonElement>("#grant-open");
+grantButton.hidden = !canManage;
+grantButton.disabled = true; // until the roles to choose from are there
+
+async function loadCatalogue(): Promise<void> {
+  // Independent reads: together, not one after the other.
+  const [rolesRes, schoolsRes] = await Promise.all([
+    api<{ roles: RoleDef[] }>("GET", "/admin/staff/roles"),
+    canManage && can(me, "schools.read") ? api<{ schools: School[] }>("GET", "/admin/schools") : undefined,
+  ]);
+  roles = rolesRes.roles;
+  schools = schoolsRes?.schools;
+  renderFilter();
+  grantButton.disabled = false;
+}
+
 function renderFilter(): void {
   const sel = $<HTMLSelectElement>("#f-role");
   const keep = sel.value;
-  sel.replaceChildren();
-  const all = el("option", t("filterAll"));
-  all.value = "";
-  sel.append(all);
-  for (const r of roles) {
-    const o = el("option", roleLabel(r.role));
-    o.value = r.role;
-    sel.append(o);
-  }
+  sel.replaceChildren(new Option(t("filterAll"), ""), ...(roles ?? []).map((r) => new Option(roleLabel(r.role), r.role)));
   sel.value = keep;
 }
 
-function renderList(): void {
-  const box = $("#items");
-  box.replaceChildren();
-  if (!grants.length) return void box.append(emptyNote());
-  box.append(
-    table<Grant>(
-      [
-        {
-          key: "colUser",
-          cell: (g) => {
-            const d = el("div");
-            d.append(el("strong", g.user.displayName), el("span", g.user.email, "sub"));
-            return d;
-          },
-        },
-        {
-          key: "staffRole",
-          cell: (g) => {
-            const d = el("div");
-            d.append(el("span", roleLabel(g.role)));
-            const product = roles.find((r) => r.role === g.role)?.product;
-            if (product) d.append(" ", badge(product));
-            return d;
-          },
-        },
-        { key: "staffScope", cell: (g) => scopeLabel(g) },
-        { key: "staffGrantedCol", nowrap: true, cell: (g) => (g.createdAt ? fmtTime(g.createdAt) : t("staffBuiltIn")) },
-        ...(canManage ? [{ key: "colActions", cell: (g: Grant) => button(t("staffRevoke"), () => void revoke(g), "danger small") }] : []),
-      ],
-      grants,
-    ),
-  );
+function search(): Promise<void> {
+  const p = new URLSearchParams();
+  if (val("f-role")) p.set("role", val("f-role"));
+  if (val("f-user")) p.set("user", val("f-user"));
+  return list.start(p.toString());
 }
 
-async function load(): Promise<void> {
-  try {
-    const p = new URLSearchParams();
-    const role = ($("#f-role") as HTMLSelectElement).value;
-    const user = val("f-user");
-    if (role) p.set("role", role);
-    if (user) p.set("user", user);
-    grants = (await api<{ staff: Grant[] }>("GET", `/admin/staff?${p}`)).staff;
-    show(msg, "");
-    renderList();
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
-}
-
-async function revoke(g: Grant): Promise<void> {
+async function revoke(g: Grant, pressed: HTMLButtonElement): Promise<void> {
   const self = g.user.id === me.user.id;
   const text = t(self ? "staffRevokeSelfConfirm" : "staffRevokeConfirm", { user: who(g.user), role: roleLabel(g.role), scope: scopeLabel(g) });
   if (!(await ask(t("staffRevokeTitle"), text, t("staffRevoke")))) return;
-  try {
+  await act(pressed, async () => {
     await api("DELETE", `/admin/staff/${encodeURIComponent(g.id)}`);
-    await load();
-    show(msg, t("staffRevoked"), "ok");
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
+    list.edit((rows) => ({ rows: rows.filter((x) => x.id !== g.id) }));
+    say(t("staffRevoked"));
+  });
 }
 
 // ── grant ──
@@ -130,7 +132,7 @@ let valueEl: HTMLSelectElement | HTMLInputElement = $<HTMLSelectElement>("#g-sco
 const userSel = $<HTMLSelectElement>("#g-user");
 
 function roleOf(): RoleDef | undefined {
-  return roles.find((r) => r.role === roleSel.value);
+  return roles?.find((r) => r.role === roleSel.value);
 }
 function drawGrantRole(): void {
   const r = roleOf();
@@ -174,36 +176,48 @@ function drawScopeValue(): void {
 function openGrant(): void {
   show(gMsg, "");
   roleSel.replaceChildren();
-  for (const r of roles) {
+  for (const r of roles ?? []) {
     if (r.role === "platform_admin") continue;
     const o = el("option", roleLabel(r.role));
     o.value = r.role;
     roleSel.append(o);
   }
+  findTurn++;
   userSel.replaceChildren();
   $("#g-search").hidden = !canSearch;
-  userSel.hidden = !canSearch;
+  userSel.hidden = true; // until there is somebody in it
   ($("#g-find") as HTMLInputElement).value = "";
   drawGrantRole();
   dlg.showModal();
 }
 
-$("#g-search").addEventListener("click", async () => {
-  const q = val("g-find");
-  userSel.replaceChildren();
+const findField = $<HTMLInputElement>("#g-find");
+const findButton = $<HTMLButtonElement>("#g-search");
+let findTurn = 0; // the search whose answer is wanted
+async function find(): Promise<void> {
+  const q = findField.value.trim();
   if (q.length < 2) return show(gMsg, t("usersTooShort"), "error");
-  try {
-    const { users } = await api<{ users: UserHit[] }>("GET", `/admin/users?q=${encodeURIComponent(q)}`);
-    show(gMsg, users.length ? "" : t("listEmpty"), users.length ? "info" : "error");
-    for (const u of users) {
-      const o = el("option", who(u));
-      o.value = u.id;
-      userSel.append(o);
-    }
-    if (users.length) userSel.selectedIndex = 0;
-  } catch (e) {
-    show(gMsg, errorText(e), "error");
-  }
+  const mine = ++findTurn;
+  await act(
+    findButton,
+    async () => {
+      const { users } = await api<{ users: UserHit[] }>("GET", `/admin/users?q=${encodeURIComponent(q)}`);
+      if (mine !== findTurn) return;
+      show(gMsg, users.length ? "" : t("listEmpty"));
+      userSel.replaceChildren(...users.map((u) => new Option(who(u), u.id)));
+      userSel.hidden = !users.length;
+      if (users.length) userSel.selectedIndex = 0;
+    },
+    (text) => {
+      if (mine === findTurn) show(gMsg, text, "error");
+    },
+  );
+}
+findButton.addEventListener("click", () => void find());
+findField.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter" || ev.isComposing || !canSearch) return;
+  ev.preventDefault(); // looks for the person; it must not grant the role
+  void find();
 });
 roleSel.addEventListener("change", drawGrantRole);
 typeSel.addEventListener("change", drawScopeValue);
@@ -214,46 +228,21 @@ $("#grant-form").addEventListener("submit", async (ev) => {
   const type = typeSel.value as ScopeType;
   const body: Record<string, string> = { userId, role: roleSel.value, scopeType: type };
   if (type !== "global") body.scopeValue = valueEl.value.trim();
-  const ok = $<HTMLButtonElement>("#g-ok");
-  ok.disabled = true;
-  try {
-    await api("POST", "/admin/staff", body);
-    dlg.close();
-    await load();
-    show(msg, t("staffGrantedDone"), "ok");
-  } catch (e) {
-    show(gMsg, errorText(e), "error");
-  } finally {
-    ok.disabled = false;
-  }
+  show(gMsg, "");
+  await act(
+    $<HTMLButtonElement>("#g-ok"),
+    async () => {
+      await api("POST", "/admin/staff", body);
+      dlg.close();
+      say(t("staffGrantedDone"));
+      void list.reload();
+    },
+    (text) => show(gMsg, text, "error"),
+  );
 });
 $("#g-cancel").addEventListener("click", () => dlg.close());
 
-try {
-  // Independent reads: together, not one after the other.
-  const [rolesRes, schoolsRes] = await Promise.all([
-    api<{ roles: RoleDef[] }>("GET", "/admin/staff/roles"),
-    canManage && can(me, "schools.read") ? api<{ schools: School[] }>("GET", "/admin/schools") : undefined,
-  ]);
-  roles = rolesRes.roles;
-  if (schoolsRes) schools = schoolsRes.schools;
-} catch (e) {
-  show(msg, errorText(e), "error");
-}
-if (canManage) {
-  const open = $<HTMLButtonElement>("#grant-open");
-  open.hidden = false;
-  open.addEventListener("click", openGrant);
-}
-renderFilter();
-$("#filters").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  void load();
-});
-onLangChange(() => {
-  show(msg, "");
-  renderFilter();
-  renderList();
-  if (dlg.open) drawGrantRole();
-});
-await load();
+grantButton.addEventListener("click", openGrant);
+onFilter(search);
+onLangChange(() => renderFilter());
+await search();

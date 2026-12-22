@@ -1,18 +1,7 @@
 import { onLangChange, t } from "../i18n/runtime";
-import {
-  $,
-  ask,
-  badge,
-  button,
-  drawer,
-  el,
-  emptyNote,
-  fact,
-  lines,
-  show,
-  table,
-} from "../lib/dom";
+import { $, act, ask, badge, bar, button, drawer, el, fact, failNote, lines, say, show } from "../lib/dom";
 import { ApiError, api, errorText } from "../lib/api";
+import { listPage } from "../lib/listpage";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
 
@@ -54,13 +43,40 @@ interface Sso {
   emailDomains: string[];
 }
 
+const state = (s: School) => (s.isActive ? badge(t("schoolOpen"), "ok") : badge(t("schoolClosed"), "bad"));
+let schools: School[] = [];
+// The whole list comes at once and is filtered here, as one types.
+const list = listPage<School>({
+  cols: () => [
+    { key: "colName", title: (s) => s.name, subs: (s) => [s.id] },
+    { key: "filterRegion", w: "code", cell: (s) => s.regionCode },
+    {
+      key: "schoolDomains",
+      cell: (s) => {
+        const d = el("div");
+        for (const x of new Set([s.emailDomain, ...s.emailDomains])) d.append(el("span", x, "domain"), " ");
+        return d;
+      },
+    },
+    { key: "colState", w: "state", at: "corner", cell: state },
+  ],
+  key: (s) => s.id,
+  open: (s) => open(s.id),
+  async load() {
+    schools = (await api<{ schools: School[] }>("GET", "/admin/schools")).schools;
+    renderFilter();
+    return { rows: filtered(), next: null };
+  },
+  count: (v) => t("schoolCount", { shown: v.rows?.length ?? 0, total: schools.length }),
+});
+
+list.prepare();
+renderFilter();
 const me = await begin("schools.read");
 const canWrite = can(me, "schools.write");
 const canSso = can(me, "schools.sso");
-const msg = $("#msg");
 const panel = drawer();
 const bulk = drawer("bulk");
-let schools: School[] = [];
 let openId: string | undefined; // undefined: closed; "" : adding
 
 const LANGS = ["zh-TW", "zh-HK", "en"] as const;
@@ -141,65 +157,13 @@ function renderFilter(): void {
   sel.value = keep;
 }
 
-function renderList(): void {
-  const box = $("#items");
-  box.replaceChildren();
-  const rows = filtered();
-  $("#count").textContent = t("schoolCount", {
-    shown: rows.length,
-    total: schools.length,
-  });
-  if (!rows.length) return void box.append(emptyNote());
-  box.append(
-    table<School>(
-      [
-        { key: "filterRegion", nowrap: true, cell: (s) => s.regionCode },
-        {
-          key: "colName",
-          cell: (s) => {
-            const d = el("div");
-            d.append(el("strong", s.name), el("span", s.id, "sub"));
-            return d;
-          },
-        },
-        {
-          key: "schoolDomains",
-          cell: (s) =>
-            [s.emailDomain, ...s.emailDomains]
-              .filter((d, i, a) => a.indexOf(d) === i)
-              .join(", "),
-        },
-        {
-          key: "colState",
-          nowrap: true,
-          cell: (s) =>
-            s.isActive
-              ? badge(t("schoolOpen"), "ok")
-              : badge(t("schoolClosed"), "bad"),
-        },
-      ],
-      rows,
-      (s) => open(s.id),
-    ),
-  );
-}
-
-async function load(): Promise<void> {
-  try {
-    schools = (await api<{ schools: School[] }>("GET", "/admin/schools"))
-      .schools;
-    show(msg, "");
-    renderFilter();
-    renderList();
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
-}
+const refilter = (): void => list.edit(() => ({ rows: filtered() }));
 
 // ── drawer ──
 
 function open(id: string): void {
   openId = id;
+  panel.from(id || undefined);
   renderDrawer();
   if (!panel.dlg.open) panel.open();
 }
@@ -241,7 +205,7 @@ function renderDrawer(): void {
   fact(
     facts,
     t("colState"),
-    s.isActive ? badge(t("schoolOpen"), "ok") : badge(t("schoolClosed"), "bad"),
+    state(s),
   );
   body.append(facts);
   if (canWrite) {
@@ -251,6 +215,7 @@ function renderDrawer(): void {
         t("schoolEdit"),
         () => {
           body.replaceChildren(editForm(s));
+          $("#s-name").focus();
         },
         "secondary",
       ),
@@ -327,7 +292,7 @@ function editForm(s: School | undefined): HTMLElement {
   );
   const err = el("p", undefined, "msg");
   err.setAttribute("role", "alert");
-  const actions = el("div", undefined, "actions");
+  const actions = el("div", undefined, "actions dock");
   const save = el("button", t("save"));
   actions.append(
     save,
@@ -358,29 +323,32 @@ function editForm(s: School | undefined): HTMLElement {
       google_domains: lines(v("s-google")),
       is_active: ($("#s-active", form) as HTMLInputElement).checked,
     };
-    save.disabled = true;
-    try {
-      const saved = s
-        ? await api<{ school: School }>(
-            "PUT",
-            `/admin/schools/${encodeURIComponent(s.id)}`,
-            common,
-          )
-        : await api<{ school: School }>("POST", "/admin/schools", {
-            ...common,
-            email_domain: v("s-domain"),
-            region: v("s-region"),
-            ...(v("s-code") ? { code: v("s-code") } : {}),
-          });
-      await load();
-      openId = saved.school.id;
-      renderDrawer();
-      show(msg, t("schoolSaved"), "ok");
-    } catch (e) {
-      show(err, saveError(e), "error");
-    } finally {
-      save.disabled = false;
-    }
+    const mine = openId;
+    // Closed, or another school opened meanwhile: the drawer is no longer this form's to draw.
+    const here = () => form.isConnected && panel.dlg.open && openId === mine;
+    await act(
+      save,
+      async () => {
+        let school: School;
+        try {
+          ({ school } = s
+            ? await api<{ school: School }>("PUT", `/admin/schools/${encodeURIComponent(s.id)}`, common)
+            : await api<{ school: School }>("POST", "/admin/schools", {
+                ...common,
+                email_domain: v("s-domain"),
+                region: v("s-region"),
+                ...(v("s-code") ? { code: v("s-code") } : {}),
+              }));
+        } catch (e) {
+          return here() ? show(err, saveError(e), "error") : say(saveError(e), "error");
+        }
+        schools = s ? schools.map((x) => (x.id === school.id ? school : x)) : [...schools, school];
+        renderFilter();
+        refilter();
+        if (here()) open(school.id);
+        say(t("schoolSaved"));
+      },
+    );
   });
   return form;
 }

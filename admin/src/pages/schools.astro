@@ -30,9 +30,8 @@ import { zh } from "../i18n";
       </select>
     </div>
   </form>
-  <p id="msg" class="msg" role="status"></p>
-  <p id="count" class="muted"></p>
-  <div id="items"></div>
+  <p id="list-status" class="list-status" role="status"></p>
+  <div id="items" class="items"></div>
   <Drawer titleKey="schoolDetail" slot="after" />
   <Drawer id="bulk" titleKey="schoolImport" slot="after">
     <form id="bulk-form" class="stack">
@@ -43,7 +42,7 @@ import { zh } from "../i18n";
       </div>
       <p id="bulk-msg" class="msg" role="alert"></p>
       <div id="bulk-report"></div>
-      <div class="actions">
+      <div class="actions dock">
         <button id="bulk-preview" type="submit" class="secondary" data-t="schoolPreview">{zh.schoolPreview}</button>
         <button id="bulk-apply" type="button" data-t="schoolApply" hidden>{zh.schoolApply}</button>
       </div>
