@@ -5,23 +5,16 @@ import { getAssertion } from "./passkey";
 /** Where to go after signing in: only a path inside /account (lib/return-target.ts). */
 export const returnTarget = (): string => safeReturn(new URLSearchParams(location.search).get("return"), location.origin);
 /**
- * A local note that this browser was signed in (the session cookie itself is httpOnly, so a page cannot read it). It only decides what
- * the account page shows while the server's answer is on its way; the answer always has the last word, and a wrong note is dropped.
+ * A local note that this browser was signed in (the session cookie itself is httpOnly, so a page cannot read it). It only decides whether a
+ * language switch is also written to the account (i18n/runtime.ts).
  */
 const HINT = "ua-signed-in";
-export const signedInHint = (): boolean => {
-  try {
-    return localStorage.getItem(HINT) === "1";
-  } catch {
-    return false;
-  }
-};
 export const setSignedInHint = (on: boolean): void => {
   try {
     if (on) localStorage.setItem(HINT, "1");
     else localStorage.removeItem(HINT);
   } catch {
-    /* storage blocked: the page just waits for the server every time */
+    /* storage blocked: the switch stays in this page */
   }
 };
 export const goto = (path: string): void => location.assign(path);

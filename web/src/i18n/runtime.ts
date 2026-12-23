@@ -29,7 +29,7 @@ function apply(): void {
   for (const el of document.querySelectorAll<HTMLElement>("[data-tt]")) el.title = t(el.dataset.tt!);
   const switcher = document.querySelector<HTMLSelectElement>("#lang-switch");
   if (switcher) switcher.value = lang;
-  root.classList.add("i18n-ready");
+  root.classList.add("i18n-ready", "live"); // live: the page's own script runs (the loading line and boot.js go by it)
   for (const fn of applied) fn();
 }
 

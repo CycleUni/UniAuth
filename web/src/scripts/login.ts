@@ -8,7 +8,7 @@ import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { startTurnstile } from "../lib/turnstile";
 import { leaveIfSignedIn } from "../lib/guest";
 import { fedcmSupported } from "../lib/fedcm";
-import { closeGooglePrompt, googlePrompt } from "../lib/social";
+import { closeGooglePrompt, googleChooser, googlePrompt } from "../lib/social";
 import { validateForm } from "../lib/validate";
 
 const signedOut = leaveIfSignedIn();
@@ -221,7 +221,7 @@ if (passkeysSupported()) {
 
 /**
  * Google's account chooser, opened by the browser over this page (FedCM) as soon as it is known that nobody is signed in. It is an offer
- * beside the page's own button, which signs in by redirect everywhere: a browser without FedCM, without a Google account, or whose person
+ * beside the page's own button, which works everywhere: a browser without FedCM, without a Google account, or whose person
  * closed the chooser lately shows nothing. Not offered when the page has something to say first, or in the window a browser opened for a
  * product's own chooser.
  */
@@ -242,7 +242,19 @@ void soft(async () => {
   $("#apple").classList.toggle("hidden", !cfg.apple_services_id);
   if (cfg.google_client_ids.length) await offerGoogle();
 });
-for (const id of ["google", "apple"] as const) $(`#${id}`).addEventListener("click", () => startRedirect(id));
+$("#apple").addEventListener("click", () => startRedirect("apple"));
+/** Google's window was closed or its answer refused once: the next press goes to Google's own page, which always works. */
+let chooserSpent = false;
+$("#google").addEventListener("click", () => {
+  if (chooserSpent || !fedcmSupported()) return startRedirect("google");
+  chooserSpent = true;
+  void run(async () => {
+    const answer = await googleChooser();
+    if (answer === "unavailable") return startRedirect("google");
+    if (answer === "closed") return say(() => show(msg, t("signInCancelled")));
+    await signedIn(await api<SignInResult>("POST", "/auth/google", { credential: answer.credential, nonce: answer.nonce, locale: lang }));
+  }, $<HTMLButtonElement>("#google"));
+});
 
 // Schools with their own sign-in come from the server; they join at the end of the list, so nothing above them moves.
 type SsoSchool = { id: string; name: string; buttonLabel?: string; translations?: Record<string, { name?: string }> };

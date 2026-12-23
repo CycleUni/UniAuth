@@ -50,6 +50,12 @@ const bundle = readdirSync(join(dist, 'account', '_astro')).filter((f) => f.ends
 if (!expectedAbout || !bundle.includes(expectedAbout)) problems.push('the public settings (ABOUT_CYCLEUNI) are not inlined into the bundles; pages would call /config on every load');
 if (bundle.includes('__PUBLIC_CONFIG__')) problems.push('__PUBLIC_CONFIG__ was not replaced at build time');
 
+// Two @keyframes of one name on a page: the later silently replaces the earlier (this once hid every loading message).
+for (const f of readdirSync(join(dist, 'account', '_astro')).filter((f) => f.endsWith('.css'))) {
+  const names = [...readFileSync(join(dist, 'account', '_astro', f), 'utf8').matchAll(/@keyframes ([\w-]+)/g)].map((m) => m[1]);
+  for (const n of new Set(names.filter((n, i) => names.indexOf(n) !== i))) problems.push(`${f}: @keyframes ${n} is defined twice`);
+}
+
 const htmlFiles = [join(dist, 'account.html'), ...(existsSync(join(dist, '404.html')) ? [join(dist, '404.html')] : []), ...readdirSync(join(dist, 'account')).filter((f) => f.endsWith('.html')).map((f) => join(dist, 'account', f))];
 for (const file of htmlFiles) {
   const html = readFileSync(file, 'utf8');

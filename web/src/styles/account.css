@@ -432,29 +432,71 @@ main.wide {
     background: GrayText;
   }
 }
-@keyframes pulse {
-  50% {
-    opacity: 0.5;
-  }
-}
-@keyframes appear {
+/* Not named `appear`: that one is components.css's, and a second one here would silently replace it (it did: no loading line ever showed) */
+@keyframes fade-in {
   from {
     opacity: 0;
   }
 }
-/* home.ts runs: the "Loading…" line no longer goes by itself (base.css), it may have a failure to tell */
-html.js .shell-loading.live,
-html.js .shell-wait.held {
-  animation: none;
-}
-.shell-loading.live:has(+ .held:not([hidden])) {
-  position: absolute; /* over the page that waits unseen, which then does not move */
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
 }
 .shell-loading {
   max-width: 480px;
 }
 .shell-loading > button {
   margin-top: var(--space-3);
+}
+
+/* Before home.ts draws the rows: one grey line where each list will be */
+.filling :is(.list, .schools):empty {
+  display: block;
+  padding-block: var(--space-4);
+}
+.filling :is(.list, .schools):empty::before {
+  content: "";
+  display: block;
+  width: 14rem;
+  max-width: 100%;
+  height: 0.75em;
+  border-radius: var(--radius-s);
+  background: var(--line);
+  animation: pulse 1.6s ease-in-out 0.4s infinite;
+}
+
+/* A one-task page at work (off to Google, going back to the product, confirming an address): the CycleUni mark turns, its dot running
+   round the ring, over the words. It stands alone in the card, so it is a block and not a line. */
+.auth-card .msg.loading,
+html.no-form-yet .auth-card .msg:empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 116px;
+  padding: var(--space-5) var(--space-3);
+  background: none;
+  color: var(--ink-2);
+  text-align: center;
+}
+.auth-card .msg.loading::before,
+html.no-form-yet .auth-card .msg:empty::before {
+  content: "";
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: url("/account/brand/cycleuni/cycleuni-icon-transparent-light.svg") center / contain no-repeat;
+  visibility: visible; /* the words wait for the language, the mark does not */
+  animation: spin 1.1s cubic-bezier(0.5, 0.15, 0.5, 0.85) infinite;
+}
+@media (prefers-color-scheme: dark) {
+  .auth-card .msg.loading::before,
+  html.no-form-yet .auth-card .msg:empty::before {
+    background-image: url("/account/brand/cycleuni/cycleuni-icon-transparent-dark.svg");
+  }
 }
 
 .home {
@@ -540,7 +582,7 @@ html.js .shell-wait.held {
   scroll-margin-block: calc(var(--header-h) + var(--tap-min) + var(--space-3)) var(--space-5);
 }
 [data-state]:not(:empty) {
-  animation: appear var(--motion) ease-out;
+  animation: fade-in var(--motion) ease-out;
 }
 /* An empty line takes no room but stays rendered: a screen reader announces only a region it already knew (.msg:empty is not) */
 [data-state]:empty,
@@ -614,7 +656,7 @@ html.js .shell-wait.held {
 }
 .fold > form {
   padding: var(--space-4) 0 var(--space-2);
-  animation: appear var(--motion) ease-out;
+  animation: fade-in var(--motion) ease-out;
 }
 /* The other ways in continue the password row above them */
 .linked > .list > :first-child,

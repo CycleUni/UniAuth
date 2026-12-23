@@ -4,7 +4,7 @@ import { $, busy, leaving as stuck, releaseBusy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
 import { ApiError, api, publicConfig, setSessionEndHandler } from "../lib/api";
 import { showError } from "../lib/restriction";
-import { goto, setSignedInHint, signedInHint } from "../lib/session";
+import { goto, setSignedInHint } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
 import { productMark } from "../lib/products";
 import { drawAvatar } from "../lib/avatar";
@@ -622,26 +622,24 @@ const loadMsg = $("#load-msg");
 const retry = $<HTMLButtonElement>("#load-retry");
 const blocks = [...document.querySelectorAll<HTMLElement>(".block")];
 
-/** The page, instead of the "Loading…" line over an empty one; the line goes on for screen readers. */
+/** The page (its placeholders, or the data); the "Loading…" line is then for screen readers only. */
 function reveal(): void {
   shell.hidden = false;
-  shell.classList.remove("shell-wait", "held");
   loadBox.classList.add("sr-only");
 }
 /** The first answer: the placeholders give their place to the data. */
 function arrive(answer: Overview): void {
-  const placed = !shell.hidden && !shell.classList.contains("held");
   for (const id of VALUES) byId(id).style.minHeight = "";
   shell.classList.remove("filling");
   shell.removeAttribute("aria-busy");
   for (const b of blocks) b.inert = false;
   reveal();
   draw(answer);
-  fadeIn(placed ? shell.querySelectorAll("#who-name, #avatar, .facts dd, .list, .schools, summary small, .field input, .field select") : [shell]);
+  fadeIn(shell.querySelectorAll("#who-name, #avatar, .facts dd, .list, .schools, summary small, .field input, .field select"));
   retry.hidden = true;
   show(loadMsg, t("loaded"));
   setTimeout(() => loadBox.remove(), 3000); // heard by then
-  if (!placed && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  if (location.hash && !scrollY) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 }
 /** Nothing to show yet: the reason and a way to try again, instead of a page of empty forms. */
 function failed(e: unknown): void {
@@ -701,6 +699,7 @@ async function load(result?: () => void): Promise<void> {
 retry.addEventListener("click", async () => {
   show(loadMsg, t("loading"), "loading");
   retry.hidden = true;
+  reveal();
   await load();
   if (data) focusPage();
   else retry.focus();
@@ -911,11 +910,7 @@ onLangChange(() => {
   remember();
 });
 
-// A browser known to be signed in shows the page with its placeholders at once; otherwise the "Loading…" line waits for the answer.
-loadBox.classList.add("live");
+// The page stands with its placeholders since the first paint; this gives them the sizes this browser saw last time.
 drawPlaceholders();
-for (const b of blocks) b.inert = true;
-if (signedInHint()) reveal();
-else shell.classList.add("held"); // it takes its room already, so the footer does not jump
 await load();
 await linkReturned();

@@ -299,7 +299,9 @@ UniAuth 自己的帳號中心則用「**10 分鐘內算最近登入**」（`RECE
 - 登入、登出時回 `Set-Login`，讓瀏覽器知道有沒有人登入；沒人登入就不會來問。
 - 產品頁的 CSP `connect-src` 要允許 `https://cycleuni.com`。
 
-UniAuth 登入頁自己的 Google 登入也用 FedCM：確認沒有人登入後，請瀏覽器自動跳出 Google 的帳號視窗（GIS `prompt()`，`use_fedcm_for_prompt`；Chrome／Edge 125 以上）。頁面上的 Google 按鈕是我們自己的，一律走轉址；其他瀏覽器、瀏覽器裡沒有 Google 帳號、或使用者剛關掉視窗時，就只有按鈕。
+UniAuth 登入頁自己的 Google 登入也用 FedCM：確認沒有人登入後，請瀏覽器自動跳出 Google 的帳號視窗（GIS `prompt()`，`use_fedcm_for_prompt`；Chrome／Edge 125 以上）。其他瀏覽器、瀏覽器裡沒有 Google 帳號、或使用者剛關掉視窗時，就只有頁面上的 Google 按鈕。
+
+按下 Google 按鈕是另一種視窗：網頁直接呼叫 `navigator.credentials.get`，用 `mode: "active"` 與 Google 的 `config/active.json`（`googleChooser()`，`web/src/lib/social.ts`），視窗在畫面中央；瀏覽器沒有登入 Google 時，改開 Google 的登入小視窗。GIS 只替 Google 自己畫的按鈕開這種視窗，所以我們的按鈕自己呼叫。憑證同樣送 `POST /auth/google`。降級：瀏覽器不支援、或一秒內就失敗，立即轉址登入；使用者關掉視窗則留在登入頁，再按一次就轉址。帳號首頁的「連結 Google」仍用轉址。
 
 ## 5. UniAuth → 產品的事件
 
