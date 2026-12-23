@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && node ../web/scripts/preload.mjs dist",
+    "build": "astro build && node ../web/scripts/preload.mjs dist && node ../web/scripts/words.mjs dist src/i18n",
     "typecheck": "astro check",
     "test": "vitest run --exclude test/dist.test.ts",
     "verify": "vitest run test/dist.test.ts",

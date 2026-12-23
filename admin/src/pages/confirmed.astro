@@ -3,6 +3,7 @@
 import "../styles/admin.css";
 import { zh } from "../i18n";
 const logo = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/brand/cycleuni/cycleuni-wordmark-transparent`;
+// boot.js stands before the title, so that the first title is already in the visitor's language; the build adds the texts after it (web/scripts/words.mjs).
 ---
 
 <!doctype html>
@@ -12,8 +13,8 @@ const logo = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/brand/cycleuni/cycl
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <meta name="robots" content="noindex" />
-    <title>{zh.confirmedTitle} | {zh.adminTitle}</title>
     <script is:inline src="/account/boot.js"></script>
+    <title>{zh.confirmedTitle} | {zh.brand}</title>
   </head>
   <body>
     <main class="column confirmed">

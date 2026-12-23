@@ -1,6 +1,5 @@
-// Runs before the first paint (blocking, in <head>). The page's own script applies the language later, so until then the
-// stylesheet hides the translatable text (html.js:not(.i18n-ready)), unless the page is already in the visitor's language: the pages are
-// written in zh-TW. Without JavaScript the class `js` is never set and the static zh-TW text shows.
+// Runs before the first paint (blocking, in <head>). The pages are written in zh-TW; for another language the stylesheet hides the
+// translatable text (html.js:not(.i18n-ready)) until uaWords() below, or failing that the page's own script, has replaced it. Without JavaScript the class `js` is never set and the static zh-TW text shows.
 document.documentElement.classList.add("js");
 
 (function () {
@@ -23,6 +22,44 @@ document.documentElement.classList.add("js");
   var tag = (navigator.language || "en").toLowerCase();
   var lang = ours(new URLSearchParams(q).get("lang")) || ours(stored) || (/^zh(-hant)?-(hk|mo)(-|$)/.test(tag) ? "zh-HK" : tag.indexOf("zh") === 0 ? "zh-TW" : "en");
   if (lang === "zh-TW") root.add("i18n-ready");
+
+  // Called by the next script in <head> (built by scripts/words.mjs) with the texts of the static page, by language and key. They go in
+  // when the page is parsed, before any deferred script runs; i18n/runtime.ts does the same again once it is there.
+  window.uaWords = function (texts) {
+    var words = texts[lang];
+    if (!words) return;
+    var html = document.documentElement;
+    html.lang = lang;
+    document.title = words[html.dataset.title] + " | " + words.brand; // the page's own <title> comes after this one, so it never shows
+    var each = function (name, put) {
+      document.querySelectorAll("[data-" + name + "]").forEach(function (el) {
+        var text = words[el.getAttribute("data-" + name)];
+        if (text) put(el, text);
+      });
+    };
+    var translate = function () {
+      if (document.readyState === "loading") return;
+      document.removeEventListener("readystatechange", translate);
+      each("t", function (el, text) {
+        el.textContent = text;
+      });
+      each("tp", function (el, text) {
+        el.placeholder = text;
+      });
+      each("tl", function (el, text) {
+        el.setAttribute("aria-label", text);
+      });
+      each("tt", function (el, text) {
+        el.title = text;
+      });
+      var titles = document.querySelectorAll("head title");
+      for (var i = 1; i < titles.length; i++) titles[i].remove();
+      var switcher = document.querySelector("#lang-switch");
+      if (switcher) switcher.value = lang;
+      root.add("i18n-ready");
+    };
+    document.addEventListener("readystatechange", translate);
+  };
 
   // Still loading after 8 seconds: say so. In this file and not in the page's script, because that may be the very thing that does not come.
   var WORDS = {

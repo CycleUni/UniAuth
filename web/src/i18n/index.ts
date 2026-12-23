@@ -21,6 +21,8 @@ export function extendDictionaries(extra: Record<Lang, Record<string, string>>):
 export const LANGS = Object.keys(DICTS) as Lang[];
 /** localStorage key of the language the person chose. */
 export const LANG_STORAGE_KEY = "uc_lang";
+/** localStorage key of the account's language as this browser last saw it. */
+export const ACCOUNT_LANG_KEY = "ua-account-lang";
 
 /** zh-HK for Hong Kong and Macau Chinese, zh-TW for any other Chinese, English otherwise. */
 export const pickLang = (browserLanguage: string | undefined): Lang => {
@@ -40,6 +42,18 @@ export const asLang = (value: string | null | undefined): Lang | undefined =>
  */
 export const localeWriteBack = (lang: Lang, signedIn: boolean): { method: "PATCH"; path: string; body: { locale: Lang } } | null =>
   signedIn ? { method: "PATCH", path: "/account/api/me", body: { locale: lang } } : null;
+
+/**
+ * The account's language, when this browser should follow it: it changed since this browser last saw it (set in a product or on another
+ * device), or nothing was chosen here yet. zh-TW is also what an account nobody chose a language for holds, so on first sight it does not
+ * replace the browser's own language.
+ */
+export const accountLang = (input: { account?: string | null; seen?: string | null; stored?: string | null }): Lang | undefined => {
+  const account = asLang(input.account);
+  const seen = asLang(input.seen);
+  if (seen) return account === seen ? undefined : account;
+  return asLang(input.stored) || account === "zh-TW" ? undefined : account;
+};
 
 /** The language of a page view: ?lang= first, then the saved choice, then the browser's language. */
 export const resolveLang = (input: { query?: string | null; stored?: string | null; browser?: string | undefined }): Lang =>

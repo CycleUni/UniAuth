@@ -1,18 +1,26 @@
 // Browser side: picks the language (?lang=, the saved choice, the browser), translates the `data-t` / `data-tp` / `data-tl` / `data-tt`
 // elements and the document title once, and wires the header language switcher.
 // Importing this module is what applies the translation, so it must be the first import of a page script.
-import { LANG_STORAGE_KEY, asLang, errorTextFor, localeWriteBack, resolveLang, ssoErrorText, translate, type Lang } from "./index";
+import { ACCOUNT_LANG_KEY, LANG_STORAGE_KEY, accountLang, asLang, errorTextFor, localeWriteBack, resolveLang, ssoErrorText, translate, type Lang } from "./index";
 import { formatTime } from "./format";
 
-const saved = (): string | null => {
+const saved = (key = LANG_STORAGE_KEY): string | null => {
   try {
-    return localStorage.getItem(LANG_STORAGE_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null; // storage blocked: the choice just does not persist
   }
 };
+const save = (key: string, value: Lang): void => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* not persisted */
+  }
+};
+const queryLang = (): string | null => new URLSearchParams(location.search).get("lang");
 
-export let lang: Lang = resolveLang({ query: new URLSearchParams(location.search).get("lang"), stored: saved(), browser: navigator.language });
+export let lang: Lang = resolveLang({ query: queryLang(), stored: saved(), browser: navigator.language });
 export const t = (key: string, vars?: Record<string, string | number>): string => translate(lang, key, vars);
 export const errorTextOf = (code: string | undefined): string => errorTextFor(lang, code);
 export const ssoError = (param: string): string => ssoErrorText(lang, param);
@@ -62,7 +70,9 @@ function writeBack(chosen: Lang): void {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req.body),
     keepalive: true,
-  }).catch(() => undefined);
+  })
+    .then((r) => r.ok && save(ACCOUNT_LANG_KEY, chosen))
+    .catch(() => undefined);
 }
 
 /** Switch language and remember the choice. */
@@ -70,18 +80,28 @@ export function setLang(next: string, persist = true): void {
   const chosen = asLang(next);
   if (!chosen) return;
   if (persist) writeBack(chosen);
-  if (persist)
-    try {
-      localStorage.setItem(LANG_STORAGE_KEY, chosen);
-    } catch {
-      /* not persisted */
-    }
+  if (persist) save(LANG_STORAGE_KEY, chosen);
   // An explicit ?lang= would win over the new choice on reload, so it goes.
   const url = new URL(location.href);
   if (persist && url.searchParams.has("lang")) {
     url.searchParams.delete("lang");
     history.replaceState(null, "", url);
   }
+  change(chosen);
+}
+
+/** The account's language has arrived: keep it for the next visits, whose first paint then has it, and use it now. An explicit ?lang= keeps this view. */
+export function followAccount(locale: string): void {
+  const account = asLang(locale);
+  if (!account) return;
+  const next = accountLang({ account, seen: saved(ACCOUNT_LANG_KEY), stored: saved() });
+  save(ACCOUNT_LANG_KEY, account);
+  if (!next) return;
+  save(LANG_STORAGE_KEY, next);
+  if (!asLang(queryLang())) change(next);
+}
+
+function change(chosen: Lang): void {
   if (chosen === lang) return;
   lang = chosen;
   if (!listeners.length) return location.reload();

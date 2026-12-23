@@ -39,6 +39,7 @@ describe("admin dist", () => {
         else if (!src.startsWith(`${BASE}/_astro/`) || !existsSync(join(dist, src.slice(BASE.length)))) problems.push(`${f}: script ${src} is not a built file under ${BASE}/_astro`);
       }
       if (!html.includes('src="/account/boot.js"')) problems.push(`${f}: no early boot script`);
+      if (!/<script src="\/account\/boot\.js"><\/script><script src="\/account\/admin\/_astro\/words\.\w+\.js"><\/script>.*<title>/s.test(html)) problems.push(`${f}: boot.js and the texts (web/scripts/words.mjs) must come before <title>`);
       const body = html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
       for (const m of body.matchAll(/>([^<>]+)</g)) {
         const text = m[1].trim().replace(/ \| .*$/, '');

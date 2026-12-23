@@ -8,6 +8,7 @@ import { googleIdToken } from "../src/lib/fedcm";
 function boot(at: { search?: string; stored?: string | null; language?: string }) {
   const classes = new Set<string>();
   const page = {
+    window: {},
     location: { search: at.search ?? "", pathname: "/account" },
     localStorage: { getItem: () => at.stored ?? null },
     navigator: { language: at.language },
