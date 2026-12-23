@@ -465,6 +465,10 @@ App 以 `cycleuni.com` 為 RP ID 執行 WebAuthn，作業系統要在網域上�
 - **Android**：需要簽章憑證的 SHA-256 指紋（Play Console → 應用程式完整性 → 應用程式簽署金鑰；自行安裝的版本用的是另一把金鑰，指紋不同）。兩處都要填：
   1. `web/site-affiliations.json` 的 `androidApps[].sha256`，格式照 Play Console（`AB:CD:…`）。空的就不會列入檔案，Android 上不會出現通行密鑰。
   2. 後台該產品的「允許的來源」加上 `android:apk-key-hash:<指紋的 base64url>`，換算：`echo 'AB:CD:…' | tr -d ':' | xxd -r -p | base64 | tr '+/' '-_' | tr -d '='`。
+  - UniCou 在 Play 有三張憑證：目前的傳統金鑰（`6E:FC:…`，也是 Play 的 Digital Asset Links 範例列的那一張），以及「Copy all certificate fingerprints」多列的兩張（後量子金鑰與 2026-12-17 換下的舊金鑰）。不同 Android 版本可能看到不同的一張，所以三張都登記。對應的來源：
+    - `android:apk-key-hash:bvzWYVGyKkFg1rz6ALT7HyakTKxLmxivOEOmzzTt_Wk`
+    - `android:apk-key-hash:SxiqUXJEucrn6RsXnsEzGnz2Fy_by0iVy--Y6L2gVfY`
+    - `android:apk-key-hash:K-pj-ecQSGlCY8HTUmU9QZpQT0Et9TZhmvg1KtEkRRU`
 
 ### 10.3 本機與路由驗證
 
