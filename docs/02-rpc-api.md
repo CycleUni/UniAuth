@@ -296,7 +296,7 @@ UniAuth 自己的帳號中心則用「**10 分鐘內算最近登入**」（`RECE
 
 - 有條款還沒同意時，回 `{continue_on}`：瀏覽器用小視窗開 `/account/authorize?…&fedcm=1`，同意後把授權碼交回產品頁。
 - 瀏覽器發這些請求時只帶 `SameSite=None` 的 cookie。`__Secure-ua_sid` 維持 `Lax`；另有同值的 `__Secure-ua_fedcm`，路徑只限 `/account/api/fedcm`，其他路由不讀它。帳號與換碼端點只接受 `Sec-Fetch-Dest: webidentity`，網頁無法自己送出這個標頭。
-- 登入、登出時回 `Set-Login`，讓瀏覽器知道有沒有人登入；沒人登入就不會來問。
+- 登入、登出時回 `Set-Login`，讓瀏覽器知道有沒有人登入；沒人登入就不會來問。用既有 session 導回產品（`POST /authorize`）或讀取帳號資料（`GET /me`、`/me/overview`）時也會重送，讓舊的 session 或遺失狀態的瀏覽器恢復提示。
 - 產品頁的 CSP `connect-src` 要允許 `https://cycleuni.com`。
 
 UniAuth 登入頁自己的 Google 登入也用 FedCM：確認沒有人登入後，請瀏覽器自動跳出 Google 的帳號視窗（GIS `prompt()`，`use_fedcm_for_prompt`；Chrome／Edge 125 以上）。其他瀏覽器、瀏覽器裡沒有 Google 帳號、或使用者剛關掉視窗時，就只有頁面上的 Google 按鈕。
