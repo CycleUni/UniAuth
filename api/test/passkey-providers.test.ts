@@ -100,7 +100,7 @@ describe('passkey providers', () => {
     expect(mail.at(-1)).toMatchObject({ type: 'passkey_added', passkeyName: 'Google Password Manager' });
     expect(await register(`d2-${a.id}`, GOOGLE, 'My phone')).toBe('My phone');
     expect(await register(`d3-${a.id}`, GOOGLE, '  ')).toBe('Google Password Manager');
-    expect(await register(`d4-${a.id}`, ZERO)).toBe('Passkey (synced)');
+    expect(await register(`d4-${a.id}`, ZERO)).toBe('Passkey');
     // A catalogue name longer than the column takes.
     expect((await register(`d5-${a.id}`, '5ca1ab1e-1337-fa57-f1d0-a117e71ca702')).length).toBe(60);
   });
