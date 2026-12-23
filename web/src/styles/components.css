@@ -78,6 +78,14 @@ a.brand:hover {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition:
+    opacity var(--motion),
+    visibility var(--motion);
+}
+/* The page already shows the name; the room is kept, so nothing beside it moves */
+.account-menu .who-name.repeats {
+  opacity: 0;
+  visibility: hidden;
 }
 @media (max-width: 600px) {
   .account-menu .who-name {

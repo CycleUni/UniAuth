@@ -20,22 +20,11 @@ import { zhTW as zh } from "../../i18n/zh-TW";
   <section class="overview" id="overview" aria-labelledby="who-name">
     <div class="who">
       <div class="avatar" id="avatar" aria-hidden="true"></div>
-      <h1 id="who-name"></h1>
+      <div class="who-text">
+        <h1 id="who-name"></h1>
+        <p class="address" id="address"><span id="email"></span><span id="verified" class="badge"></span></p>
+      </div>
     </div>
-    <dl class="facts" id="facts">
-      <div>
-        <dt data-t="email">{zh.email}</dt>
-        <dd class="address"><span id="email"></span><span id="verified" class="badge"></span></dd>
-      </div>
-      <div>
-        <dt data-t="methods">{zh.methods}</dt>
-        <dd id="ov-methods"></dd>
-      </div>
-      <div>
-        <dt data-t="overviewProducts">{zh.overviewProducts}</dt>
-        <dd id="ov-products"></dd>
-      </div>
-    </dl>
   </section>
 
   <div class="home">
