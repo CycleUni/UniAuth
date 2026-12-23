@@ -71,6 +71,20 @@ describe('FedCM identity provider', () => {
     expect((await get('/account/api/fedcm/accounts', { Cookie: s.fedcm, ...DEST })).status).toBe(401);
   });
 
+  it('a sign-in to a product with a session the browser was never told about announces it', async () => {
+    const { session, fedcm } = await signIn();
+    await acceptAll(session, ['cycleuni', 'unicou']);
+    const { challenge } = await pkce();
+    const res = await post(
+      '/authorize',
+      { client_id: 'unicou', redirect_uri: BACK, state: 's', code_challenge: challenge, code_challenge_method: 'S256' },
+      session,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Set-Login')).toBe('logged-in');
+    expect(cookiesOf(res)['__Secure-ua_fedcm']?.pair).toBe(fedcm);
+  });
+
   it('names the signed-in account to the browser, and to nobody else', async () => {
     const { fedcm } = await signIn();
     expect((await get('/account/api/fedcm/accounts', { Cookie: fedcm })).status).toBe(403);
