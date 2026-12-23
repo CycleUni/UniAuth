@@ -78,10 +78,14 @@ describe('client settings are an allow-list', () => {
       'http://unibooks.app',
       'https://u@unibooks.app',
       'unibooks.app',
+      'android:apk-key-hash:short',
+      `android:apk-key-hash:${'A'.repeat(42)}=`,
+      `android:com.cycleuni.unicou:${'A'.repeat(43)}`,
     ]) {
       expect([bad, await status(cookie, { allowedOrigins: [bad] })]).toEqual([bad, 400]);
     }
     expect(await status(cookie, { allowedOrigins: ['https://unibooks.app', 'http://localhost:5173'] })).toBe(200);
+    expect(await status(cookie, { allowedOrigins: [`android:apk-key-hash:${'aB3_-'.repeat(8)}xyz`] })).toBe(200);
     expect(await status(cookie, { googleAudiences: ['gid'] })).toBe(400);
     expect(
       await status(cookie, { googleAudiences: ['123-abc.apps.googleusercontent.com'], appleAudiences: ['com.cycleuni.unibooks'] }),

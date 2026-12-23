@@ -204,7 +204,7 @@ export { lockUser, unlockUser } from './sanctions';
  * tokens count as proof of an address. So each is checked as an allow-list, never as "not obviously bad":
  *  - https only; plain http only for localhost, 127.0.0.1 and [::1], and not in production;
  *  - no wildcard, no credentials in the URL, no fragment, no backslash;
- *  - origins are exactly an origin (scheme, host, port: no path, no query);
+ *  - origins are exactly an origin (scheme, host, port: no path, no query), or an Android app's `android:apk-key-hash:…`;
  *  - an app's own scheme (`com.cycleuni.app:/sso`) only when it is listed for this client in CLIENT_APP_SCHEMES, or already stored
  *    on it (so other entries can still be edited);
  *  - audiences have the shape of the provider's own identifiers.
@@ -268,7 +268,11 @@ const NOT_APP_SCHEMES = new Set([
   'view-source:',
 ]);
 
+/** What Android puts in `clientDataJSON.origin` for an app: the SHA-256 of its signing certificate, base64url. */
+const ANDROID_APP_ORIGIN = /^android:apk-key-hash:[A-Za-z0-9_-]{43}$/;
+
 function originOk(env: Env, u: string): boolean {
+  if (ANDROID_APP_ORIGIN.test(u)) return true;
   const x = parsed(u);
   return x !== null && webUrlOk(env, x) && x.origin === u;
 }

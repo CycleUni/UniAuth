@@ -4,5 +4,15 @@
     "https://cycleuni.com",
     "https://unibooks.app",
     "https://unicou.app"
+  ],
+  "appsNote": "The products' own apps, which may use cycleuni.com's saved passkeys and passwords. iosApps: <Apple Team ID>.<bundle id> (/.well-known/apple-app-site-association). androidApps: package and the SHA-256 fingerprints of its signing certificates, as Play Console prints them (added to assetlinks.json; an app with none is left out). docs/04 section 10.2.",
+  "iosApps": [
+    "B77T3HT7Y9.com.cycleuni.unicou"
+  ],
+  "androidApps": [
+    {
+      "package": "com.cycleuni.unicou",
+      "sha256": []
+    }
   ]
 }
