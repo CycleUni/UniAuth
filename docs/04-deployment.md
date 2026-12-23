@@ -109,7 +109,7 @@
   - `PATCH /account/api/admin/clients/unicou`，body `{"redirectUris":[…現有…,"https://unicou.app/api/v1/auth/uniauth/callback"]}`（空的 client 就只有這一項；callback 路徑見 UniCou `docs/06-standing-mirror.md` §13.3）。
   - `https://unicou.app` 要在 `CLIENT_ORIGINS`（已填）；`curl https://cycleuni.com/.well-known/webauthn` 應含 `https://unicou.app`（最長 5 分鐘）；`web/site-affiliations.json` 已有它（§10）。
 - `redirectUris` 只給「授權碼流程」（`/account/authorize`）用，須與請求逐字相同；UniBooks 目前走 RPC 直接驗證，登入頁不跳轉，這欄不影響它。
-- **允許的來源**只由 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 決定（`產品=來源,來源;產品=來源`），改了要走 PR 並部署；管理 API 收到 `allowedOrigins` 會回 400，資料庫的 `clients.allowed_origins` 已不使用。要列出產品**頁面的瀏覽器來源**（含 `https://`、不含路徑與結尾斜線）與 Android App 的來源（§10.2）；不合格式的項目會被忽略並記警告，測試會檢查提交的值。它同時決定兩件事：產品 RPC 的 passkey 方法接受哪些 `origin`，以及 `https://cycleuni.com/.well-known/webauthn` 公布哪些來源（只收啟用中產品的 https 來源，最多 5 個不同網域，CDN 快取最長 5 分鐘）。部署後用 `curl https://cycleuni.com/.well-known/webauthn` 確認。
+- **允許的來源**只由 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 決定（`產品=來源,來源;產品=來源`），改了要走 PR 並部署；管理 API 收到 `allowedOrigins` 會回 400，資料庫沒有這個欄位（`0009_drop_allowed_origins.sql` 移除）。要列出產品**頁面的瀏覽器來源**（含 `https://`、不含路徑與結尾斜線）與 Android App 的來源（§10.2）；不合格式的項目會被忽略並記警告，測試會檢查提交的值。它同時決定兩件事：產品 RPC 的 passkey 方法接受哪些 `origin`，以及 `https://cycleuni.com/.well-known/webauthn` 公布哪些來源（只收啟用中產品的 https 來源，最多 5 個不同網域，CDN 快取最長 5 分鐘）。部署後用 `curl https://cycleuni.com/.well-known/webauthn` 確認。
 - Passkey 跨來源（Related Origin Requests）的瀏覽器支援：Chrome／Edge 128+、Safari 18+；Firefox 不支援；1Password 等密碼管理器可能不支援 related origins。產品必須用 `PublicKeyCredential.getClientCapabilities()` 檢查 `relatedOrigins`，不支援時隱藏 passkey 或導向 `/account` 託管頁，並保留密碼／Google／Apple 的路徑（見 `02-rpc-api.md` §3.5）。
 - 把 `isActive` 設為 `false` 會讓該產品的**所有 RPC 呼叫**立刻被拒（`common.errForbidden`）。
 
