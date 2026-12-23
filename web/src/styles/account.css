@@ -714,6 +714,7 @@ svg.passkey-icon {
   gap: var(--space-4);
 }
 .setting-text {
+  flex: 1;
   min-width: 0;
 }
 .setting-text label {

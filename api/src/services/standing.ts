@@ -24,6 +24,7 @@ import {
   userSchools,
 } from '../db';
 import type { Env } from '../env';
+import { shownAvatar } from '../lib/avatar';
 import { staffSignInEnforced } from '../lib/environment';
 import { now } from '../lib/time';
 import type { AuthUser, ConsentDocument, Restriction, Scope, Standing, StandingResult, VerificationSnapshot } from '../rpc/types';
@@ -43,6 +44,7 @@ interface UserRow {
   given_name: string | null;
   family_name: string | null;
   avatar_url: string | null;
+  show_avatar: number;
   locale: 'zh-TW' | 'zh-HK' | 'en';
   is_active: number;
   passkey_required: number;
@@ -146,6 +148,7 @@ export function standingStatements(
         given_name: u.givenName,
         family_name: u.familyName,
         avatar_url: u.avatarUrl,
+        show_avatar: u.showAvatar,
         locale: u.locale,
         is_active: u.isActive,
         passkey_required: u.passkeyRequired,
@@ -311,7 +314,7 @@ export function authUserOf(u: UserRow): AuthUser {
     displayName: u.display_name,
     givenName: u.given_name,
     familyName: u.family_name,
-    avatarUrl: u.avatar_url,
+    avatarUrl: shownAvatar(u),
     locale: u.locale,
     tokenVersion: u.token_version,
     profileVersion: u.updated_at,

@@ -398,7 +398,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 | 需最近登入 |
 | --- | --- | --- |
-| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl`（任一個）。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
+| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `picture`、`showAvatar`、`identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl／showAvatar`（任一個）；`showAvatar: false` 時 `avatarUrl` 對所有產品都是 `null`，`picture` 仍是存著的照片。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
 | `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在 | — |
 | `GET /me/identities` | 已連結的登入方式 | — |

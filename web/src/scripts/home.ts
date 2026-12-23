@@ -26,6 +26,9 @@ interface Me {
   email: string;
   emailVerified: boolean;
   avatarUrl?: string | null;
+  /** The stored picture, also while `showAvatar` is off (`avatarUrl` is null then). */
+  picture: string | null;
+  showAvatar: boolean;
   passkeyRequired: boolean;
   hasPassword: boolean;
   identities: { provider: string; schoolId?: string; email?: string | null }[];
@@ -487,6 +490,9 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
   $("#header-name").title = me.email;
   $("#account-menu").hidden = false;
   drawAvatar($("#avatar"), me.displayName, me.avatarUrl);
+  $("#picture-setting").hidden = !me.picture;
+  drawAvatar($("#picture"), me.displayName, me.picture);
+  $<HTMLInputElement>("#show-avatar").checked = me.showAvatar;
 
   // A way in can be removed while another remains; the only one says why it cannot.
   const removable = canRemoveMethod({ identities: me.identities, hasPassword: me.hasPassword, passkeys });
@@ -568,7 +574,7 @@ const LISTS: Record<string, number> = { "method-list": 1, "passkey-list": 1, "de
 /** Values whose height depends on how they wrap. */
 const VALUES = ["who-name", "facts", "email-now", "password-now"];
 /** Parts that not every account has. */
-const PARTS = ["account-menu", "google-link-wrap", "required-hint"];
+const PARTS = ["account-menu", "picture-setting", "google-link-wrap", "required-hint"];
 const byId = (id: string) => $(`#${id}`);
 const isShown = (el: HTMLElement) => !el.hidden && !el.classList.contains("hidden");
 
@@ -800,17 +806,31 @@ $("#add-passkey").addEventListener("click", (ev) =>
     });
   }),
 );
-// The switch goes back at once and moves only when the server has agreed, so a cancelled question, a cancelled re-authentication, a
-// failure or leaving for the sign-in page all end with the true state showing.
-let switching = false;
-$("#required").addEventListener("change", async (ev) => {
-  const input = ev.target as HTMLInputElement;
-  const required = input.checked;
-  input.checked = me.passkeyRequired;
-  if (switching) return;
-  switching = true;
-  input.setAttribute("aria-busy", "true"); // not disabled: that would drop the keyboard focus
-  try {
+/**
+ * A switch that applies at once. It goes back at once and moves only when the server has agreed, so a cancelled question, a cancelled
+ * re-authentication, a failure or leaving for the sign-in page all end with the true state showing.
+ */
+function onSwitch(id: string, stands: () => boolean, change: (input: HTMLInputElement, on: boolean) => Promise<unknown>): void {
+  let switching = false;
+  $(id).addEventListener("change", async (ev) => {
+    const input = ev.target as HTMLInputElement;
+    const on = input.checked;
+    input.checked = stands();
+    if (switching) return;
+    switching = true;
+    input.setAttribute("aria-busy", "true"); // not disabled: that would drop the keyboard focus
+    try {
+      await change(input, on);
+    } finally {
+      switching = false;
+      input.removeAttribute("aria-busy");
+    }
+  });
+}
+onSwitch(
+  "#required",
+  () => me.passkeyRequired,
+  async (input, required) => {
     if (!required && !(await sure(t("twoStepOffTitle"), t("twoStepOffText"), t("twoStepOffOk")))) return;
     await act(
       input,
@@ -820,11 +840,21 @@ $("#required").addEventListener("change", async (ev) => {
       },
       () => (required ? t("twoStepOn") : t("twoStepOff")),
     );
-  } finally {
-    switching = false;
-    input.removeAttribute("aria-busy");
-  }
-});
+  },
+);
+onSwitch(
+  "#show-avatar",
+  () => me.showAvatar,
+  (input, showAvatar) =>
+    act(
+      input,
+      async () => {
+        await api("PATCH", "/me", { showAvatar });
+        me.showAvatar = input.checked = showAvatar;
+      },
+      () => (showAvatar ? t("showAvatarOn") : t("showAvatarOff")),
+    ),
+);
 $("#logout-all").addEventListener("click", async (ev) => {
   const pressed = ev.currentTarget as HTMLButtonElement;
   if (!(await sure(t("signOutAllTitle"), t("signOutAllText"), t("signOutAll")))) return;

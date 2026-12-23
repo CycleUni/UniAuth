@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { authSessions, createDb, firstRow, oneTimeTokens, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
 import type { Env } from '../env';
+import { shownAvatar } from '../lib/avatar';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { displayNameFrom, nameColumns } from '../lib/names';
@@ -18,6 +19,7 @@ export interface UserRow {
   given_name: string | null;
   family_name: string | null;
   avatar_url: string | null;
+  show_avatar: number;
   locale: MailLang;
   is_active: number;
   passkey_required: number;
@@ -37,6 +39,7 @@ export const userColumns = {
   given_name: users.givenName,
   family_name: users.familyName,
   avatar_url: users.avatarUrl,
+  show_avatar: users.showAvatar,
   locale: users.locale,
   is_active: users.isActive,
   passkey_required: users.passkeyRequired,
@@ -54,7 +57,7 @@ export function toAuthUser(u: UserRow): AuthUser {
     displayName: u.display_name,
     givenName: u.given_name,
     familyName: u.family_name,
-    avatarUrl: u.avatar_url,
+    avatarUrl: shownAvatar(u),
     locale: u.locale,
     tokenVersion: u.token_version,
     profileVersion: u.updated_at,
@@ -238,6 +241,7 @@ export async function claimUnverifiedAccount(
                 names.displayName ??
                 sql`CASE WHEN ${users.inviteExpiresAt} IS NULL THEN ${profile.fallbackName.slice(0, 50) || 'User'} ELSE ${users.displayName} END`,
               avatarUrl: profile.avatarUrl ?? null,
+              showAvatar: 1,
             }
           : {}),
         tokenVersion: sql`${users.tokenVersion} + 1`,
@@ -266,13 +270,19 @@ const visible = and(isNull(users.deletedAt), sql`${users.isActive} = 1`);
 export async function visibleProfiles(
   env: Env,
   ids: readonly string[],
-): Promise<{ id: string; display_name: string; username: string | null; avatar_url: string | null }[]> {
+): Promise<{ id: string; display_name: string; username: string | null; avatar_url: string | null; show_avatar: number }[]> {
   const db = createDb(env.UNIAUTH_DB);
   const rows = [];
   for (const part of chunk([...new Set(ids)]))
     rows.push(
       ...(await db
-        .select({ id: users.id, display_name: users.displayName, username: users.username, avatar_url: users.avatarUrl })
+        .select({
+          id: users.id,
+          display_name: users.displayName,
+          username: users.username,
+          avatar_url: users.avatarUrl,
+          show_avatar: users.showAvatar,
+        })
         .from(users)
         .where(and(inArray(users.id, part), visible))),
     );

@@ -124,6 +124,7 @@ export async function getUserDetail(env: Env, id: string) {
         given_name: users.givenName,
         family_name: users.familyName,
         avatar_url: users.avatarUrl,
+        show_avatar: users.showAvatar,
         locale: users.locale,
         is_active: users.isActive,
         lock_reason: users.lockReason,
