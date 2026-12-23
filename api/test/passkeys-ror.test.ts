@@ -98,6 +98,15 @@ describe('passkeys over RPC: the origin gate', () => {
     expect(await cou().passkeyLoginOptions({ origin: 'https://unicou.app' })).toMatchObject({ ok: true });
   });
 
+  it("takes an Android app's own origin once it is registered, and never publishes it to browsers", async () => {
+    const app = `android:apk-key-hash:${'A'.repeat(43)}`;
+    expect(await cou().passkeyLoginOptions({ origin: app })).toMatchObject({ ok: false, code: 'common.errForbiddenOrigin' });
+    await setClient('unicou', ['https://unicou.app', app]);
+    expect(await cou().passkeyLoginOptions({ origin: app })).toMatchObject({ ok: true });
+    expect(await books().passkeyLoginOptions({ origin: app })).toMatchObject({ ok: false, code: 'common.errForbiddenOrigin' });
+    expect(await (await wellKnown()).json()).toEqual({ origins: [ORIGIN, 'https://unicou.app'] });
+  });
+
   it('options use the shared RP ID and require user verification', async () => {
     const res = await books().passkeyLoginOptions({ origin: ORIGIN });
     expect(res).toMatchObject({ ok: true, data: { options: { rpId: 'cycleuni.com', userVerification: 'required' } } });

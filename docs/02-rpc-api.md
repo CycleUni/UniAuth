@@ -144,7 +144,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 
 Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unibooks.app`）要用同一把 passkey，靠 WebAuthn 的 Related Origin Requests：瀏覽器在 `https://cycleuni.com/.well-known/webauthn` 看到該來源被列入，就允許在那個來源上以 `cycleuni.com` 為 RP ID 完成儀式。儀式本身由產品頁面的瀏覽器執行（`navigator.credentials.get／create`），產品後端只轉送下列 RPC。
 
-**來源規則**：每個方法都帶瀏覽器看到的 `origin`（`location.origin`）。UniAuth 只接受 `SITE_ORIGIN` 與**呼叫者這個產品自己的 `clients.allowed_origins`** 的逐字相等比對；不符回 403 `common.errForbiddenOrigin`（在消耗 challenge 之前檢查），通過後只把這一個來源交給 WebAuthn 函式庫驗 `clientDataJSON.origin`。HTTP 路由（`/account/api/*`）仍然只接受 `SITE_ORIGIN`。產品停用（`isActive=false`）時所有方法回 `common.errForbidden`。
+**來源規則**：每個方法都帶瀏覽器看到的 `origin`（`location.origin`）。UniAuth 只接受 `SITE_ORIGIN` 與**呼叫者這個產品自己的 `clients.allowed_origins`** 的逐字相等比對；不符回 403 `common.errForbiddenOrigin`（在消耗 challenge 之前檢查），通過後只把這一個來源交給 WebAuthn 函式庫驗 `clientDataJSON.origin`。產品的手機 App 也走同一組方法：iOS 的來源就是 `SITE_ORIGIN`（`origin` 省略即可），Android 是 `android:apk-key-hash:…`，要先登記在 `allowed_origins`（[04](04-deployment.md) §10.2；不會公布在 `/.well-known/webauthn`）。HTTP 路由（`/account/api/*`）仍然只接受 `SITE_ORIGIN`。產品停用（`isActive=false`）時所有方法回 `common.errForbidden`。
 
 | 方法 | 用途 |
 | --- | --- |
