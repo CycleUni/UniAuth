@@ -9,6 +9,11 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  // Workers Builds runs `wrangler preview` for branches, which stops without a `previews` block. Empty on purpose: a preview gets none of
+  // the bindings below (no database, storage, queues or Durable Objects), and with preview_urls off nobody can reach it. It only shows
+  // that the Worker builds and uploads.
+  "preview_urls": false,
+  "previews": {},
   // Bundle 1.85 MB -> 1.04 MB (docs/09-performance.md 2); add upload_source_maps if readable production stack traces are needed.
   "minify": true,
   // Route (not a Custom Domain): cycleuni.com has other content, /account/* is only ours. Needs the zone in this account.
