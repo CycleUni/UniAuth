@@ -1,5 +1,5 @@
 import { errorTextOf, fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
-import { formatAgo, formatDay, joinClauses, joinList } from "../i18n/format";
+import { formatAgo, formatDay, joinClauses } from "../i18n/format";
 import { $, busy, leaving as stuck, releaseBusy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
 import { ApiError, api, publicConfig, setSessionEndHandler } from "../lib/api";
@@ -9,6 +9,7 @@ import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey
 import { productMark } from "../lib/products";
 import { drawAvatar } from "../lib/avatar";
 import { canRemoveMethod } from "../lib/methods";
+import { readingIndex } from "../lib/nav-mark";
 import { cleanUsername, composeName } from "../lib/names";
 import { endEdit, fadeIn, settle, startEdit, syncList, visible, type Item } from "../lib/lists";
 import { readShape, writeShape } from "../lib/shape";
@@ -504,14 +505,12 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
   $<HTMLInputElement>("#current").required = me.hasPassword;
   $("#drop-password-wrap").classList.toggle("hidden", !me.hasPassword || !removable);
 
-  const names = me.hasPassword ? [t("password")] : [];
   drawList(
     "#method-list",
     me.identities.map((i) => {
       // A school sign-in shows the school's name (never its internal id); the generic word when the name is not known here.
       const known = i.provider === "sso" && i.schoolId ? school?.schools[i.schoolId] : undefined;
       const name = i.provider === "sso" ? (known ? schoolName(known, lang, t("ssoAccount")) : t("ssoAccount")) : (PROVIDERS[i.provider] ?? i.provider);
-      names.push(name);
       const remove = () =>
         button(
           t("remove"),
@@ -525,8 +524,6 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
     }),
     "", // the password row above stands for "none"
   );
-  if (passkeys.length) names.push(t("passkeyCount", { count: passkeys.length }));
-  $("#ov-methods").textContent = joinList(lang, names) || t("noneYet");
   drawList(
     "#passkey-list",
     passkeys.map((k) => ({ key: k.id, state: [k.name, passkeyLines(k, removable), k.iconLight, k.iconDark, lang], draw: () => passkeyRow(k, removable) })),
@@ -563,7 +560,6 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
     })),
     t("productsEmpty"),
   );
-  $("#ov-products").textContent = joinList(lang, products.map((p) => p.name)) || t("noneYet");
   drawGoogle();
 }
 
@@ -572,7 +568,7 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
 /** The lists, with the rows to expect in each when this browser has not shown the page before. */
 const LISTS: Record<string, number> = { "method-list": 1, "passkey-list": 1, "device-list": 2, "school-list": 1, "product-list": 1 };
 /** Values whose height depends on how they wrap. */
-const VALUES = ["who-name", "facts", "email-now", "password-now"];
+const VALUES = ["who-name", "address", "email-now", "password-now"];
 /** Parts that not every account has. */
 const PARTS = ["account-menu", "picture-setting", "google-link-wrap", "required-hint"];
 const byId = (id: string) => $(`#${id}`);
@@ -641,7 +637,7 @@ function arrive(answer: Overview): void {
   for (const b of blocks) b.inert = false;
   reveal();
   draw(answer);
-  fadeIn(shell.querySelectorAll("#who-name, #avatar, .facts dd, .list, .schools, summary small, .field input, .field select"));
+  fadeIn(shell.querySelectorAll("#who-name, #avatar, #address, .list, .schools, summary small, .field input, .field select"));
   retry.hidden = true;
   show(loadMsg, t("loaded"));
   setTimeout(() => loadBox.remove(), 3000); // heard by then
@@ -919,19 +915,37 @@ publicConfig()
   })
   .catch(() => undefined);
 
-// The page navigation marks the section being read (aria-current), as a table of contents does.
+// The page navigation marks the section being read (aria-current), as a table of contents does. A section chosen by its link stays marked
+// until the person scrolls away: near the end of the page several links lead to the same scroll position.
 const links = [...document.querySelectorAll<HTMLAnchorElement>(".side a")];
-const sections = links.map((a) => document.querySelector(a.hash)).filter((el): el is Element => !!el);
-const spy = new IntersectionObserver(
-  (entries) => {
-    const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-    if (!top) return;
-    for (const a of links) a.toggleAttribute("aria-current", false);
-    links.find((a) => a.hash === `#${top.target.id}`)?.setAttribute("aria-current", "true");
-  },
-  { rootMargin: "-10% 0px -70% 0px" },
-);
-for (const s of sections) spy.observe(s);
+const sections = links.map((a) => $(a.hash));
+let chosen: { index: number; y: number } | null = null;
+function markSection(): void {
+  if (chosen && Math.abs(scrollY - chosen.y) > 2) chosen = null;
+  const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  const stops = sections.map((el) => el.getBoundingClientRect().top + scrollY - padding - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0));
+  const index = chosen?.index ?? readingIndex(stops, scrollY, document.documentElement.scrollHeight - innerHeight);
+  links.forEach((a, i) => (i === index ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
+}
+/** The browser has scrolled to the address's section by now. */
+function markChosen(): void {
+  const index = links.findIndex((a) => a.hash === location.hash);
+  chosen = index < 0 ? null : { index, y: scrollY };
+  markSection();
+}
+// The header repeats the name only while the one at the top of the page is out of sight (behind the header counts as that).
+const headerName = $("#header-name");
+headerName.classList.add("repeats");
+new IntersectionObserver(([e]) => headerName.classList.toggle("repeats", e!.isIntersecting), {
+  rootMargin: `-${Math.round($("header.site").offsetHeight)}px 0px 0px 0px`,
+}).observe($("#who-name"));
+let marking = 0;
+const markSoon = () => (marking ||= requestAnimationFrame(() => ((marking = 0), markSection())));
+addEventListener("scroll", markSoon, { passive: true });
+addEventListener("resize", markSoon);
+new ResizeObserver(markSoon).observe(document.body); // the data arrives, a form unfolds
+addEventListener("hashchange", markChosen);
+for (const a of links) a.addEventListener("click", () => requestAnimationFrame(markChosen)); // the same link again changes no address
 
 onLangChange(() => {
   if (!data) return;
