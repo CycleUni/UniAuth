@@ -213,6 +213,11 @@ if (passkeysSupported()) {
 
 const googleCell = $("#google-cell");
 const ours = $<HTMLButtonElement>("#google");
+const googleBox = $("#google-fedcm");
+const showGoogles = (theirs: boolean) => {
+  googleCell.classList.toggle("ready", theirs);
+  googleBox.inert = !theirs; // painted all along (account.css), so kept from the keyboard and screen readers until it is seen
+};
 /**
  * Google's own button, which opens the browser's account chooser over this page (FedCM). It is drawn unseen in the same place as ours
  * and takes over once its frame has a size, which Google gives it when the button inside is drawn; until then, and for good when it never does (script blocked, no answer, origin refused), ours is there and
@@ -220,11 +225,11 @@ const ours = $<HTMLButtonElement>("#google");
  */
 async function googleFedcm(): Promise<void> {
   if (!fedcmButtonSupported()) return;
-  const box = $("#google-fedcm");
-  googleCell.classList.remove("ready");
+  const box = googleBox;
+  showGoogles(false);
   box.replaceChildren();
   const ready = () => {
-    if (document.activeElement !== ours) googleCell.classList.add("ready");
+    if (document.activeElement !== ours) showGoogles(true);
     else ours.addEventListener("blur", () => setTimeout(ready), { once: true });
   };
   const watch = new MutationObserver(() => {
@@ -242,9 +247,9 @@ async function googleFedcm(): Promise<void> {
   const shown = await soft(() =>
     googleButton(box, async (credential, nonce) => {
       // Google's button cannot show our work, so ours comes back, busy, while the account signs in.
-      googleCell.classList.remove("ready");
+      showGoogles(false);
       await run(async () => signedIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce, locale: lang })), ours);
-      googleCell.classList.add("ready");
+      showGoogles(true);
     }),
   );
   if (!shown) watch.disconnect();

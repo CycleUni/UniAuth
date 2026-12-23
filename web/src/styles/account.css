@@ -172,10 +172,14 @@ html.for-product .auth-head:has(.kicker) h1,
 .google-fedcm {
   display: flex;
   justify-content: center;
-  visibility: hidden;
+  /* Unseen but still painted: under visibility: hidden Google's frame never draws its button and so never gets a size, and that size is
+     what login.ts waits for. login.ts keeps it inert until then. */
+  opacity: 0;
+  pointer-events: none;
 }
 .google-cell.ready .google-fedcm {
-  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
 }
 /* The stand-in Google draws before its frame, unstyled under our CSP: never seen here */
 .google-cell .google-fedcm div:has(+ iframe) {
