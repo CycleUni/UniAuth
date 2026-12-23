@@ -7,7 +7,7 @@ const built = import.meta.glob("../dist/.well-known/assetlinks.json", { query: "
 
 describe("site-affiliations.json -> assetlinks.json", () => {
   const statements = buildAssetlinks({ sites: affiliations.sites });
-  const sites = statements.map((s: { target: { site: string } }) => s.target.site);
+  const sites = statements.map((s) => s.target.site ?? "");
   it("every target is an https origin, no duplicates", () => {
     for (const s of sites) expect(new URL(s).origin).toBe(s), expect(s).toMatch(/^https:\/\//);
     expect(new Set(sites).size).toBe(sites.length);

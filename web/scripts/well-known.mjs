@@ -10,7 +10,10 @@ export function loadAffiliations(file = new URL('../site-affiliations.json', imp
 
 const LOGIN_CREDS = 'delegate_permission/common.get_login_creds';
 
-/** @param {{ sites: string[], androidApps?: { package: string, sha256: string[] }[] }} source */
+/**
+ * @param {{ sites: string[], androidApps?: { package: string, sha256: string[] }[] }} source
+ * @returns {{ relation: string[], target: { namespace: string, site?: string, package_name?: string, sha256_cert_fingerprints?: string[] } }[]}
+ */
 export function buildAssetlinks({ sites, androidApps = [] }) {
   return [
     ...sites.map((site) => ({ relation: [LOGIN_CREDS], target: { namespace: 'web', site } })),
