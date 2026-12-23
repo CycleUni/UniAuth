@@ -7,8 +7,8 @@ interface IdentityProviderApi {
 }
 const provider = (): IdentityProviderApi | undefined => (window as { IdentityProvider?: IdentityProviderApi }).IdentityProvider;
 
-/** The browser has the FedCM button flow of Google's library: Chrome and Edge 125 and later. Others keep the redirect. */
-export function fedcmButtonSupported(): boolean {
+/** The browser can show Google's chooser itself (Chrome and Edge 125 and later). Others have the button, which signs in by redirect. */
+export function fedcmSupported(): boolean {
   if (!("IdentityCredential" in window)) return false;
   const brands = (navigator as { userAgentData?: { brands: { brand: string; version: string }[] } }).userAgentData?.brands ?? [];
   return brands.some((b) => b.brand === "Chromium" && Number(b.version) >= (/Android/.test(navigator.userAgent) ? 128 : 125));

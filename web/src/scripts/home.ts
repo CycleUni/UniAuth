@@ -1,12 +1,11 @@
-import { fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
+import { errorTextOf, fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
 import { formatAgo, formatDay, joinClauses, joinList } from "../i18n/format";
-import { $, busy, show } from "../lib/dom";
+import { $, busy, leaving as stuck, releaseBusy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
 import { ApiError, api, publicConfig, setSessionEndHandler } from "../lib/api";
 import { showError } from "../lib/restriction";
 import { goto, setSignedInHint, signedInHint } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
-import { googleButton } from "../lib/social";
 import { productMark } from "../lib/products";
 import { drawAvatar } from "../lib/avatar";
 import { canRemoveMethod } from "../lib/methods";
@@ -115,6 +114,7 @@ const drawList = (list: string, items: Item[], none: string): void => syncList($
 /** Ask first, in the page's own dialog, for an act that cannot be taken back with one press. */
 const sure = (title: string, text: string, ok: string): Promise<boolean> => confirmDialog({ title, text, ok, cancel: t("cancel") });
 
+let reauthReturn = "/account"; // where to go on after signing in again
 /**
  * Ask for the password again and retry once when the server says the sign-in is not recent enough. False when nothing was done yet
  * because the page is leaving for the sign-in page (no password to ask for).
@@ -126,7 +126,7 @@ async function withReauth(fn: () => Promise<unknown>): Promise<boolean> {
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "auth.errRecentSignInRequired") throw e;
     if (!me.hasPassword) {
-      goto(`/account/login?reauth=1&return=${encodeURIComponent("/account")}`);
+      goto(`/account/login?reauth=1&return=${encodeURIComponent(reauthReturn)}`);
       return false;
     }
     const dlg = $<HTMLDialogElement>("#reauth");
@@ -442,30 +442,34 @@ function saved(...ids: string[]): void {
   for (const id of ids) kept.set(id, $<HTMLInputElement>(id).value);
 }
 
-/** Google's own button to link an account. Nothing waits for Google's script; without it (off, blocked) the row goes. */
-let googleIn: string | undefined; // the language it was drawn in
-let googleOff = false;
-async function drawGoogle(): Promise<void> {
-  const wrap = $("#google-link-wrap");
-  const box = $("#google-link");
-  const wanted = !googleOff && !me.identities.some((i) => i.provider === "google");
-  wrap.classList.toggle("hidden", !wanted);
-  if (!wanted) {
-    googleIn = undefined;
-    return box.replaceChildren();
+const googleLink = $<HTMLButtonElement>("#google-link");
+const googleOn = typeof __PUBLIC_CONFIG__ === "undefined" || !__PUBLIC_CONFIG__ || __PUBLIC_CONFIG__.google_client_ids.length > 0;
+/** The way to link Google, while none is linked. */
+const drawGoogle = (): void => void $("#google-link-wrap").classList.toggle("hidden", !googleOn || me.identities.some((i) => i.provider === "google"));
+/** Off to Google and back to this page (api/src/routes/oauthRedirect.ts), which then links what came back: `linkReturned`. */
+googleLink.addEventListener("click", () =>
+  busy(googleLink, t("working"), () => {
+    goto(`/account/api/auth/google/start?link&lang=${encodeURIComponent(lang)}`);
+    return stuck();
+  }),
+);
+// Back with the browser's button, from its cache: the button works again.
+addEventListener("pageshow", (ev) => ev.persisted && releaseBusy());
+const linkAnswer = new URLSearchParams(location.search).get("link");
+if (linkAnswer) history.replaceState(null, "", location.pathname + location.hash); // reloading must not do it again
+/** What Google answered, once the page stands. */
+async function linkReturned(): Promise<void> {
+  if (!linkAnswer || !data) return;
+  if (linkAnswer === "ready") {
+    reauthReturn = "/account?link=ready"; // Google's answer is kept for some minutes, so signing in again first does not lose it
+    await act(googleLink, () => api("POST", "/me/identities/google/redirected"));
+    reauthReturn = "/account";
+  } else {
+    const line = lineOf(googleLink);
+    if (linkAnswer === "cancelled") put(line, t("passkeyCancelled"));
+    else show(line, errorTextOf(linkAnswer), "error");
   }
-  if (googleIn === lang) return;
-  googleIn = lang;
-  box.replaceChildren();
-  const link = (credential: string, nonce: string) =>
-    act(box, async () => {
-      googleIn = undefined; // this button's nonce is spent
-      await api("POST", "/me/identities/google", { credential, nonce });
-    });
-  if (await googleButton(box, link, "continue_with").catch(() => false)) return;
-  googleOff = true;
-  settle(shell, () => wrap.classList.add("hidden"));
-  remember();
+  lineOf(googleLink).scrollIntoView({ block: "center" });
 }
 
 /** Everything the server's answer decides, in the language of the page. Safe to call again: what did not change stays as it is. */
@@ -554,7 +558,7 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
     t("productsEmpty"),
   );
   $("#ov-products").textContent = joinList(lang, products.map((p) => p.name)) || t("noneYet");
-  void drawGoogle();
+  drawGoogle();
 }
 
 // ---------- Loading: placeholders in the shape of the page, then the data in their place ----------
@@ -914,3 +918,4 @@ for (const b of blocks) b.inert = true;
 if (signedInHint()) reveal();
 else shell.classList.add("held"); // it takes its room already, so the footer does not jump
 await load();
+await linkReturned();

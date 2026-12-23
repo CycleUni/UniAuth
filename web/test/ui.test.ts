@@ -1,7 +1,7 @@
 // Behaviour of the small page helpers the design review asked for (docs/05 §14): busy buttons, the resend countdown, a cancelled
 // passkey prompt, typed confirmations, list and clause separators by language, and the time format.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { busy, cooldown, googleWidth } from "../src/lib/dom";
+import { busy, cooldown } from "../src/lib/dom";
 import { isCancelled } from "../src/lib/passkey";
 import { phraseMatches } from "../src/lib/confirm";
 import { formatAgo, formatTime, joinClauses, joinList } from "../src/i18n/format";
@@ -126,15 +126,6 @@ describe("time format", () => {
     expect(formatAgo("zh-TW", at - 3 * 86_400_000, at, "UTC")).toBe("3 天前");
     expect(formatAgo("en", at - 8 * 86_400_000, at, "UTC")).toBe("Dec 7, 2026");
     expect(formatAgo("en", at + 3_600_000, at, "UTC")).toBe("Dec 15, 2026");
-  });
-});
-
-describe("Google button width (design review #4)", () => {
-  it("fills the column it sits in, within what GIS can draw", () => {
-    expect(googleWidth(334)).toBe(334);
-    expect(googleWidth(324)).toBe(324);
-    expect(googleWidth(720)).toBe(400);
-    expect(googleWidth(120)).toBe(200);
   });
 });
 

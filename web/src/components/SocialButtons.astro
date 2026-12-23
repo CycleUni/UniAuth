@@ -2,16 +2,13 @@
 import { zhTW as zh } from "../i18n/zh-TW";
 // Third-party and alternative sign-in on the login page. What the build knows to be configured (Google, Apple) is there from the first
 // paint, and the passkey button too (login.ts takes it away in a browser without passkeys); login.ts adds one link per school with SSO.
-// The Google cell holds two buttons in one place: ours, which leaves for Google by redirect and works at once, and Google's own (FedCM),
-// which takes over when it has really loaded.
+// All of them are our own, in one style; Google's own button cannot be styled. Google signs in by redirect, and where the browser has
+// FedCM login.ts also offers its account chooser.
 const cfg = typeof __PUBLIC_CONFIG__ !== "undefined" ? __PUBLIC_CONFIG__ : null;
 ---
 
 <div class="social" id="social">
-  <div class:list={["google-cell", !cfg?.google_client_ids.length && "hidden"]} id="google-cell">
-    <button type="button" class="secondary full" id="google" data-t="google">{zh.google}</button>
-    <div class="google-fedcm" id="google-fedcm"></div>
-  </div>
+  <button type="button" class:list={["secondary", "full", !cfg?.google_client_ids.length && "hidden"]} id="google" data-t="google">{zh.google}</button>
   <button type="button" class:list={["secondary", "full", !cfg?.apple_services_id && "hidden"]} id="apple" data-t="apple">{zh.apple}</button>
   <button type="button" class="secondary full" id="passkey" data-t="passkey">{zh.passkey}</button>
   <div id="schools" class="social"></div>

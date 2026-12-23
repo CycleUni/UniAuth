@@ -152,6 +152,90 @@ describe('Apple / Google sign-in by redirect', () => {
     expect(res.headers.get('Location')).toContain('return=%2Faccount&');
   });
 
+  describe('linking Google from the account page', () => {
+    const LINK = '__Secure-ua_link';
+    /** A signed-in person with a password, as the browser knows them. */
+    async function person(name: string) {
+      const email = `${name}@example.com`;
+      const id = await seedUser({ email, password: 'right-password' });
+      const res = await post('/auth/login', { email, password: 'right-password', turnstile: 'ok' });
+      return { id, sid: cookieOf(res, '__Secure-ua_sid') ?? '' };
+    }
+    const startLink = (sid: string, site = 'same-origin') =>
+      app.request(`${API}/auth/google/start?link&lang=en`, { headers: { Cookie: sid, 'Sec-Fetch-Site': site } }, e);
+    const mint = async (sub: string, nonce: string) =>
+      idp.mint({
+        iss: GOOGLE_ISS,
+        aud: 'gid.apps.googleusercontent.com',
+        sub,
+        email: `${sub}@gmail.example`,
+        email_verified: true,
+        nonce: await sha(nonce),
+      });
+    /** Google says yes: the callback, which comes without the session cookie. */
+    async function answered(sid: string, sub: string) {
+      const { cookie, bound } = bind(await startLink(sid));
+      return callback('google', cookie, { id_token: await mint(sub, bound.nonce), state: bound.state });
+    }
+    const finish = (cookies: string) =>
+      app.request(
+        `${API}/me/identities/google/redirected`,
+        { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Cookie: cookies, 'Sec-Fetch-Site': 'same-origin' } },
+        e,
+      );
+    const linked = async (sub: string) =>
+      (
+        await d1
+          .prepare("SELECT user_id FROM user_identities WHERE provider = 'google' AND subject = ?")
+          .bind(sub)
+          .first<{ user_id: string }>()
+      )?.user_id;
+
+    it('the callback signs nobody in and links nothing; the page links with its own session, once', async () => {
+      const a = await person('link-a');
+      const back = await answered(a.sid, 'g-link-a');
+      expect(back.headers.get('Location')).toBe('/account?link=ready');
+      expect(cookieOf(back, '__Secure-ua_sid')).toBeUndefined();
+      expect(back.headers.getSetCookie().find((x) => x.startsWith(LINK))).toMatch(/HttpOnly.*Secure.*SameSite=Strict/);
+      expect(await linked('g-link-a')).toBeUndefined();
+
+      const res = await finish(`${a.sid}; ${cookieOf(back, LINK)}`);
+      expect(await res.json()).toMatchObject({ identities: [{ provider: 'google' }] });
+      expect(await linked('g-link-a')).toBe(a.id);
+      expect(res.headers.getSetCookie().find((x) => x.startsWith(LINK))).toContain('Max-Age=0');
+    });
+
+    it('links nothing to another account, without the cookie, or without a session', async () => {
+      const [a, b] = [await person('link-b'), await person('link-c')];
+      const held = cookieOf(await answered(a.sid, 'g-link-b'), LINK);
+      expect(await (await finish(`${b.sid}; ${held}`)).json()).toMatchObject({ error: { code: 'auth.errIdTokenInvalid' } });
+      expect(await (await finish(a.sid)).json()).toMatchObject({ error: { code: 'auth.errIdTokenInvalid' } });
+      expect(await (await finish(held ?? '')).json()).toMatchObject({ error: { code: 'common.errUnauthorized' } });
+      expect(await linked('g-link-b')).toBeUndefined();
+    });
+
+    it('starts only for a signed-in person, from our own page', async () => {
+      const a = await person('link-d');
+      expect((await startLink('')).headers.get('Location')).toBe('/account/login?return=%2Faccount');
+      const foreign = await startLink(a.sid, 'cross-site');
+      expect(foreign.headers.get('Location')).toBe('/account');
+      expect(cookieOf(foreign, '__Secure-ua_oauth')).toBeUndefined();
+    });
+
+    it('cancelling, or an answer without a token, goes back to the account page', async () => {
+      const a = await person('link-e');
+      for (const [form, code] of [
+        [{ error: 'access_denied' }, 'cancelled'],
+        [{}, 'auth.errIdTokenInvalid'],
+      ] as const) {
+        const { cookie, bound } = bind(await startLink(a.sid));
+        const res = await callback('google', cookie, { ...form, state: bound.state });
+        expect(res.headers.get('Location')).toBe(`/account?link=${code}`);
+        expect(cookieOf(res, LINK)).toBeUndefined();
+      }
+    });
+  });
+
   describe('an account that requires a passkey', () => {
     const ISS = { google: GOOGLE_ISS, apple: APPLE_ISS } as const;
     const AUD = { google: 'gid.apps.googleusercontent.com', apple: 'com.cycleuni.auth' } as const;

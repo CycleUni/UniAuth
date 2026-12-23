@@ -117,7 +117,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 元件 | 規格 |
 | --- | --- |
 | 按鈕 | 40px（觸控 44px），14px／600，4px；主要＝墨藍底米白字；`.secondary`＝白底、`--line-strong` 邊；`.danger`＝白底、`--danger` 邊與字；`.small` 30px；hover 只換底色；停用 opacity .5 |
-| 登入方式按鈕（`.social`） | 次要按鈕，左側 12px 處一個 18px 圖示，文字在其餘寬度置中；照 Google 自己的按鈕排（`shape: rectangular`、`logo_alignment: left`），有 FedCM 的瀏覽器會直接顯示它。Google 的按鈕固定 40px，觸控時我們的仍是 44px。**Google 只有一格**（`.google-cell`）：一開始就是我們的按鈕，按下以轉址登入；Google 自己的按鈕在同一格裡隱形載入，等它的 iframe 有了尺寸才原地換上。被擋、逾時或網域不允許時就一直是我們的，不會看到 Google 未套樣式的替身；焦點在按鈕上時不換。圖示在 `web/src/styles/icons/`：Google 的 G 用原色不改、Apple 標誌只用純黑（深色主題純白）、通行密鑰是與帳號首頁相同的鑰匙；學校按鈕沒有圖示。圖示畫在 `::before`，因為換語言會換掉按鈕的全部文字；`verify-dist.mjs` 會擋下在 `data-t` 元素裡放其他元素的頁面 |
+| 登入方式按鈕（`.social`） | 次要按鈕，左側 12px 處一個 18px 圖示，文字在其餘寬度置中。**全部是我們自己的按鈕**，同一個樣式（Google 自己的按鈕不能改外觀，所以不用）；Google 按下後轉址登入，支援 FedCM 的瀏覽器另外會自動跳出 Google 的帳號視窗（[02](02-rpc-api.md) §4.5），使用者一開始用別的方式登入就收起。帳號首頁的「連結 Google」用同樣的按鈕。圖示在 `web/src/styles/icons/`：Google 的 G 用原色不改、Apple 標誌只用純黑（深色主題純白）、通行密鑰是與帳號首頁相同的鑰匙；學校按鈕沒有圖示。圖示畫在 `::before`，因為換語言會換掉按鈕的全部文字；`verify-dist.mjs` 會擋下在 `data-t` 元素裡放其他元素的頁面 |
 | 欄位 | 40px（觸控 44px、16px 字），1px `--line-strong` 邊，4px，白底；hover 邊變 `--ink-2`；focus 邊變 `--ink` 加焦點環；標籤在上，13px／600，**不用 placeholder 當標籤** |
 | 訊息 | `--sunken` 底（錯誤、成功用 `--danger-bg`、`--ok-bg`）＋符號 `!`／`✓`／轉圈；`role` 依狀況。上一次的錯誤在重試期間變淡（`stale()`）而不是消失，下方不跳動 |
 | 狀態標籤 `.badge` | 7px 圓點＋12px／600 文字：預設空心環（muted）、`.ok` 實心 ok、`.warn` 實心 warn、`.bad` 實心 danger 且字也是 danger。**圓點加文字**，不是色塊 |

@@ -7,11 +7,17 @@ import { answerSecondFactor, finishSignIn, goto, returnTarget, type SecondFactor
 import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { startTurnstile } from "../lib/turnstile";
 import { leaveIfSignedIn } from "../lib/guest";
-import { fedcmButtonSupported } from "../lib/fedcm";
-import { googleButton } from "../lib/social";
+import { fedcmSupported } from "../lib/fedcm";
+import { closeGooglePrompt, googlePrompt } from "../lib/social";
 import { validateForm } from "../lib/validate";
 
-leaveIfSignedIn();
+const signedOut = leaveIfSignedIn();
+/** The person has started to sign in: Google's chooser no longer comes up over that. */
+let engaged = false;
+const engage = () => {
+  engaged = true;
+  closeGooglePrompt();
+};
 
 const msg = $("#msg");
 const qs = new URLSearchParams(location.search);
@@ -50,6 +56,7 @@ function restoreSignIn(cancelled: boolean): void {
 }
 function startRedirect(provider: "apple" | "google"): void {
   redirecting = true;
+  engage();
   hiddenDuringRedirect = false;
   redirectStartedAt = Date.now();
   for (const id of ["#second-step", ...FORM_PARTS]) $(id).hidden = true;
@@ -112,7 +119,7 @@ else if (authError) say(() => show(msg, errorTextOf(authError), "error"));
 else if ((wanted === "apple" || wanted === "google") && cameBack) say(() => show(msg, t("signInCancelled")));
 else if (wanted === "apple" || wanted === "google") startRedirect(wanted);
 if (wanted === "apple" || wanted === "google" || wanted === "passkey") {
-  $("#social").prepend($(wanted === "google" ? "#google-cell" : `#${wanted}`));
+  $("#social").prepend($(`#${wanted}`));
   $("#form").before($("#social"), $("#or"));
 }
 document.documentElement.classList.remove("no-form-yet"); // boot.js held the form back until the lines above had decided
@@ -130,6 +137,7 @@ const done = () => {
 };
 /** Run a sign-in step; `trigger` (the pressed button) is busy meanwhile. A cancelled passkey prompt is not an error. */
 const run = async (fn: () => Promise<unknown>, trigger?: HTMLButtonElement) => {
+  engage();
   const go = async () => {
     try {
       stale(msg);
@@ -211,51 +219,28 @@ if (passkeysSupported()) {
   );
 } else $("#passkey").classList.add("hidden");
 
-const googleCell = $("#google-cell");
-const ours = $<HTMLButtonElement>("#google");
 /**
- * Google's own button, which opens the browser's account chooser over this page (FedCM). It is drawn unseen in the same place as ours
- * and takes over once its frame has a size, which Google gives it when the button inside is drawn; until then, and for good when it never does (script blocked, no answer, origin refused), ours is there and
- * leaves for Google by redirect. Never swapped under a focused or pressed button.
+ * Google's account chooser, opened by the browser over this page (FedCM) as soon as it is known that nobody is signed in. It is an offer
+ * beside the page's own button, which signs in by redirect everywhere: a browser without FedCM, without a Google account, or whose person
+ * closed the chooser lately shows nothing. Not offered when the page has something to say first, or in the window a browser opened for a
+ * product's own chooser.
  */
-async function googleFedcm(): Promise<void> {
-  if (!fedcmButtonSupported()) return;
-  const box = $("#google-fedcm");
-  googleCell.classList.remove("ready");
-  box.replaceChildren();
-  const ready = () => {
-    if (document.activeElement !== ours) googleCell.classList.add("ready");
-    else ours.addEventListener("blur", () => setTimeout(ready), { once: true });
-  };
-  const watch = new MutationObserver(() => {
-    const frame = box.querySelector("iframe");
-    if (!frame) return;
-    watch.disconnect();
-    const sized = new ResizeObserver(() => {
-      if (!frame.offsetHeight) return;
-      sized.disconnect();
-      ready();
-    });
-    sized.observe(frame);
-  });
-  watch.observe(box, { childList: true, subtree: true });
-  const shown = await soft(() =>
-    googleButton(box, async (credential, nonce) => {
-      // Google's button cannot show our work, so ours comes back, busy, while the account signs in.
-      googleCell.classList.remove("ready");
-      await run(async () => signedIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce, locale: lang })), ours);
-      googleCell.classList.add("ready");
-    }),
+async function offerGoogle(): Promise<void> {
+  if (redirecting || secondStepWaiting || authError || qs.has("sso_error") || returnTarget() === "/account/fedcm") return;
+  if (!fedcmSupported() || !(await signedOut)) return;
+  await googlePrompt(
+    () => !engaged,
+    (credential, nonce) =>
+      run(async () => signedIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce, locale: lang })), $<HTMLButtonElement>("#google")),
   );
-  if (!shown) watch.disconnect();
 }
 
 // Which providers are configured is in the bundle and in the page's own HTML; the lines below only matter for a build without it.
 void soft(async () => {
   const cfg = await publicConfig();
-  googleCell.classList.toggle("hidden", !cfg.google_client_ids.length);
+  $("#google").classList.toggle("hidden", !cfg.google_client_ids.length);
   $("#apple").classList.toggle("hidden", !cfg.apple_services_id);
-  if (cfg.google_client_ids.length) await googleFedcm();
+  if (cfg.google_client_ids.length) await offerGoogle();
 });
 for (const id of ["google", "apple"] as const) $(`#${id}`).addEventListener("click", () => startRedirect(id));
 
@@ -282,5 +267,4 @@ onLangChange(() => {
   drawContext();
   drawMsg();
   drawSchools();
-  if (googleCell.classList.contains("ready")) void googleFedcm();
 });

@@ -160,47 +160,7 @@ html.for-product .auth-head:has(.kicker) h1,
 #ts:empty {
   display: none;
 }
-/* One place for two buttons (components/SocialButtons.astro): ours until Google's own has loaded, then Google's */
-.google-cell {
-  display: grid;
-  align-items: center;
-}
-.google-cell > * {
-  grid-area: 1 / 1;
-  min-width: 0;
-}
-.google-fedcm {
-  display: flex;
-  justify-content: center;
-  visibility: hidden;
-}
-.google-cell.ready .google-fedcm {
-  visibility: visible;
-}
-/* The stand-in Google draws before its frame, unstyled under our CSP: never seen here */
-.google-cell .google-fedcm div:has(+ iframe) {
-  display: none;
-}
-.google-cell.ready #google {
-  visibility: hidden;
-}
-/* Google's button is an iframe with a light page: under a dark color-scheme the browser would paint white behind it */
-.google-fedcm,
-#google-link {
-  color-scheme: light;
-}
-/* Google draws a stand-in until its iframe has loaded, styled by an inline <style> our CSP blocks: its logo would fill the card. */
-.google-fedcm {
-  height: 40px;
-  overflow: hidden;
-}
-.google-fedcm svg,
-#google-link svg {
-  width: 18px;
-  height: 18px;
-}
-/* Laid out like Google's own button, which stands among these where the browser has FedCM: the icon at the left edge, the label centred
-   in what is left. The icon is a pseudo-element because the scripts replace the button's text (language, "Working…"). */
+/* The icon at the left edge, the label centred in what is left. The icon is a pseudo-element because the scripts replace the button's text (language, "Working…"). */
 .social button,
 .social .button {
   position: relative;
@@ -214,7 +174,8 @@ html.for-product .auth-head:has(.kicker) h1,
   width: 18px;
   height: 18px;
 }
-#google::before {
+#google::before,
+#google-link::before {
   background: url("./icons/google.svg") center / contain no-repeat;
 }
 #apple::before {
@@ -670,9 +631,7 @@ html.js .shell-wait.held {
   gap: var(--space-2) var(--space-3);
 }
 #google-link {
-  width: 240px;
-  height: 40px; /* kept while Google's script loads */
-  overflow: hidden;
+  min-width: 240px;
 }
 /* A passkey: the icon of what holds it, its name and lines, then its buttons; the form that takes the row's place to rename it */
 .row.passkey > div:nth-child(2) {

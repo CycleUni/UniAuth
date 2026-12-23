@@ -14,7 +14,8 @@ interface Window {
     accounts: {
       id: {
         initialize(options: Record<string, unknown>): void;
-        renderButton(container: HTMLElement, options: Record<string, unknown>): void;
+        prompt(): void;
+        cancel(): void;
       };
     };
   };
