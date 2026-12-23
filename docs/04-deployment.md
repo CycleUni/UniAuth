@@ -105,7 +105,7 @@
 
 用管理 API 為每個產品設定，欄位：`redirectUris`、`googleAudiences`、`appleAudiences`、`isActive`。允許的來源不在這裡：它是部署設定（下方 `CLIENT_ORIGINS`），後台只能看。
 
-- **UniCou（`unicou.app`）的 client 資料是執行期資料，不在程式碼或 migration 裡**：`0001_init.sql` 只建立 `unicou` 這一列（名稱與同意文件，`redirect_uris` 為空）。production 是否已有資料不能從 repo 得知，一律先 `GET /account/api/admin/clients` 再寫入（`redirectUris` 是整個陣列取代）。要加上 unicou.app：
+- **UniCou（`unicou.app`）的 client 資料是執行期資料，不在程式碼或 migration 裡**：`0001_init.sql` 只建立 `unicou` 這一列（名稱與同意文件，`redirect_uris` 為空）。例外：`0010_unicou_mcp_callback.sql` 把 MCP 登入的 `https://unicou.app/mcp/callback` 附加到現有清單（不取代其他項目），部署時自動套用。production 是否已有資料不能從 repo 得知，一律先 `GET /account/api/admin/clients` 再寫入（`redirectUris` 是整個陣列取代）。要加上 unicou.app：
   - `PATCH /account/api/admin/clients/unicou`，body `{"redirectUris":[…現有…,"https://unicou.app/api/v1/auth/uniauth/callback"]}`（空的 client 就只有這一項；callback 路徑見 UniCou `docs/06-standing-mirror.md` §13.3）。
   - `https://unicou.app` 要在 `CLIENT_ORIGINS`（已填）；`curl https://cycleuni.com/.well-known/webauthn` 應含 `https://unicou.app`（最長 5 分鐘）；`web/site-affiliations.json` 已有它（§10）。
 - `redirectUris` 只給「授權碼流程」（`/account/authorize`）用，須與請求逐字相同；UniBooks 目前走 RPC 直接驗證，登入頁不跳轉，這欄不影響它。
