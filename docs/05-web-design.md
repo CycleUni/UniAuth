@@ -332,7 +332,9 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 ### 13.1 語言
 
-三種：`zh-TW`、`zh-HK`、`en`，完整字典（`web/src/i18n/*.ts`），三者 key 完全一致（測試把關），不允許缺 key 時退回他語。解析順序：`?lang=` → `localStorage.uc_lang` → `navigator.language`（zh-HK／zh-MO → zh-HK，其他 zh → zh-TW，其餘 en）。靜態 HTML 是 zh-TW 字典文字；`boot.js`（外部、阻塞）加 `html.js`，CSS 在語言套用前隱藏 `[data-t]`（3 秒保險後顯示），故無錯語言閃爍。頁首語言選單與帳號頁「語言」選項相同。
+三種：`zh-TW`、`zh-HK`、`en`，完整字典（`web/src/i18n/*.ts`），三者 key 完全一致（測試把關），不允許缺 key 時退回他語。解析順序：`?lang=` → `localStorage.uc_lang` → `navigator.language`（zh-HK／zh-MO → zh-HK，其他 zh → zh-TW，其餘 en）。靜態 HTML 是 zh-TW 字典文字；`boot.js`（外部、阻塞）加 `html.js` 並決定語言；緊接著的 `words.<hash>.js`（`web/scripts/words.mjs` 建置時產生，web 與 admin 各一份，只有靜態頁面用到的 zh-HK 與 en 文字）讓 `boot.js` 在 HTML 解析完就換好文字、標題與 `<html lang>`，不等頁面腳本；兩者必須在 `<title>` 之前。CSS 在語言套用前隱藏 `[data-t]` 與語言選單（3 秒保險後顯示），故無錯語言閃爍。頁首語言選單與帳號頁「語言」選項相同。
+
+帳號儲存的語言（`users.locale`）隨帳號首頁的資料到達：這個瀏覽器還沒有選過語言，或帳號的值與上次看到的（`localStorage` 的 `ua-account-lang`）不同時，採用它並寫入 `uc_lang`，之後的造訪從第一次繪製就正確（新裝置第一次會在資料到達時換一次）。欄位預設值是 `zh-TW`，所以第一次看到 `zh-TW` 時不取代瀏覽器語言。
 
 ### 13.2 語氣規則
 
@@ -391,7 +393,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 | 狀態 | 作法 |
 | --- | --- |
-| 載入（每一頁） | 第一次繪製就看得到，不必等腳本：頁首底線有一條 `--signal` 色的線來回跑，直到頁面腳本接手（`html.live`）；帳號首頁與管理後台跑到資料到達為止。頁面原文是 zh-TW，所以 `boot.js` 判斷訪客用 zh-TW 時文字立即顯示；其他語言在換好文字前，標題與標籤的位置先放灰條。`scripts/preload.mjs` 在建置後替每頁加上 `modulepreload`，腳本少等一次來回 |
+| 載入（每一頁） | 第一次繪製就看得到，不必等腳本：頁首底線有一條 `--signal` 色的線來回跑，直到頁面腳本接手（`html.live`）；帳號首頁與管理後台跑到資料到達為止。頁面原文是 zh-TW，所以 `boot.js` 判斷訪客用 zh-TW 時文字立即顯示；其他語言由 `words.<hash>.js` 在解析完時換好文字（§13.1），在那之前標題與標籤的位置先放灰條。`scripts/preload.mjs` 在建置後替每頁加上 `modulepreload`，腳本少等一次來回 |
 | 載入（單一目的頁） | 授權、確認 Email、轉往 Google／Apple、第二步：卡片中央是轉動的 CycleUni 標誌（圓點繞著圓環跑，44px），下面一行文字；.25 秒後出現（取代剛按下的按鈕時立即出現，`.now`）。這些頁不再顯示頁首的線 |
 | 載入（帳號首頁） | 骨架從第一次繪製就在（名稱、事實、每個列表各有灰條，欄位與按鈕變淡且 `inert`），不論這個瀏覽器有沒有登入過；資料到達後原地淡入，沒有登入則轉往登入頁。灰條 0.4 秒後才開始脈動。骨架的列數與高度取自上次的頁面（`localStorage` 的 `ua-home-shape`，只有高度、寬度與出現過的部分，沒有帳號資料；登出時清除），所以再次造訪版位不跳；第一次造訪用預設列數。讀取失敗：原因＋「再試一次」，不顯示空白表單。載入與完成都由 `role="status"` 報讀 |
 | 載入超過 8 秒 | 視窗底部出現「連線比平常慢，還在載入…」與「重新載入」（`boot.js`，所以連頁面腳本下載不到時也有）。只能做一次的動作（確認 Email、授權）只有文字，沒有「重新載入」 |

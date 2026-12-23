@@ -1,7 +1,7 @@
 ---
 // The one shell of every admin page: header (CycleUni wordmark, who is signed in, language), the navigation (drawn hidden behind neutral
-// bars; lib/shell.ts reveals only what GET /admin/me permits), and the page content, on screen from the start but inert until that answer. Static text is zh-TW from the dictionary; the page script
-// switches to the chosen language and, until then, the stylesheet hides translatable text (no flash of the wrong language).
+// bars; lib/shell.ts reveals only what GET /admin/me permits), and the page content, on screen from the start but inert until that answer. Static text is zh-TW from the dictionary; boot.js puts
+// the chosen language in as soon as the page is parsed and, until then, the stylesheet hides translatable text (no flash of the wrong language).
 import "../styles/admin.css";
 import { zh } from "../i18n";
 import { GROUPS, NAV, hrefOf } from "../nav";
@@ -15,6 +15,7 @@ interface Props {
 const { titleKey, current } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
+// boot.js stands before the title, so that the first title is already in the visitor's language; the build adds the texts after it (web/scripts/words.mjs).
 ---
 
 <!doctype html>
@@ -24,11 +25,11 @@ const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <meta name="robots" content="noindex" />
-    <title>{zh[titleKey]} | {zh.adminTitle}</title>
+    <script is:inline src="/account/boot.js"></script>
+    <title>{zh[titleKey]} | {zh.brand}</title>
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" href={`${base}/brand/cycleuni/cycleuni-icon-transparent-light.svg`} type="image/svg+xml" media="(prefers-color-scheme: light)" />
     <link rel="icon" href={`${base}/brand/cycleuni/cycleuni-icon-transparent-dark.svg`} type="image/svg+xml" media="(prefers-color-scheme: dark)" />
-    <script is:inline src="/account/boot.js"></script>
   </head>
   <body>
     <a class="skip" href="#main" data-t="skipToContent">{zh.skipToContent}</a>

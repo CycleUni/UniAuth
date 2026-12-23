@@ -1,4 +1,4 @@
-import { errorTextOf, fmtTime, lang, onLangChange, setLang, t } from "../i18n/runtime";
+import { errorTextOf, fmtTime, followAccount, lang, onLangChange, setLang, t } from "../i18n/runtime";
 import { formatAgo, formatDay, joinClauses } from "../i18n/format";
 import { $, busy, leaving as stuck, releaseBusy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
@@ -674,6 +674,7 @@ let asked = 0;
 /** One request for everything the page shows, which is also the sign-in check. `result` shows together with the new data. */
 async function load(result?: () => void): Promise<void> {
   const mine = ++asked;
+  const before = lang;
   let answer: Overview;
   try {
     answer = await api<Overview>("GET", "/me/overview");
@@ -691,6 +692,7 @@ async function load(result?: () => void): Promise<void> {
   }
   if (mine !== asked) return result?.(); // a later request has the newer answer
   const first = !data;
+  if (first && lang === before) followAccount(answer.me.locale); // not over a switch made while this was on its way
   data = answer;
   me = answer.me;
   setSignedInHint(true);

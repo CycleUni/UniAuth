@@ -1,8 +1,8 @@
 ---
 // Shared shell of every hosted page: head (viewport, color scheme, early boot script, stylesheet), header with the CycleUni
 // wordmark and the language switcher, <main>, and the footer with the terms and privacy links. The stylesheet and the page's script are bundled to external files (the CSP forbids inline script
-// and style). The static text is zh-TW (from the dictionary); the page script switches to the chosen language, and until then
-// the stylesheet hides translatable text so the wrong language never flashes.
+// and style). The static text is zh-TW (from the dictionary); boot.js puts the chosen language in as soon as the
+// page is parsed, and until then the stylesheet hides translatable text so the wrong language never flashes.
 import "../styles/styles.css";
 import { zhTW as zh, type Key } from "../i18n/zh-TW";
 
@@ -16,6 +16,7 @@ interface Props {
 // The footer's links are complete in the HTML when the build knows the address (scripts/shell.ts adapts them to the language).
 const about = typeof __PUBLIC_CONFIG__ !== "undefined" ? (__PUBLIC_CONFIG__?.about.cycleuni ?? "") : "";
 const { titleKey, wide = false, noindex = false } = Astro.props;
+// boot.js stands before the title, so that the first title is already in the visitor's language; the build adds the texts after it (web/scripts/words.mjs).
 ---
 
 <!doctype html>
@@ -25,12 +26,12 @@ const { titleKey, wide = false, noindex = false } = Astro.props;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     {noindex && <meta name="robots" content="noindex" />}
+    <script is:inline src="/account/boot.js"></script>
     <title>{zh[titleKey]} | {zh.brand}</title>
     <!-- As on cycleuni.com: the mark in the color the browser's own theme needs, and the site's favicon.ico for browsers that take neither -->
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" href="/account/brand/cycleuni/cycleuni-icon-transparent-light.svg" type="image/svg+xml" media="(prefers-color-scheme: light)" />
     <link rel="icon" href="/account/brand/cycleuni/cycleuni-icon-transparent-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)" />
-    <script is:inline src="/account/boot.js"></script>
   </head>
   <body>
     <a class="skip" href="#main" data-t="skipToContent">{zh.skipToContent}</a>

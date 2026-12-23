@@ -30,9 +30,10 @@ main:focus {
   outline: none;
 }
 
-/* No flash of the wrong language: boot.js sets .js; the page script sets .i18n-ready after translating. If the script never
-   runs, the text appears anyway after 3 seconds. */
-html.js:not(.i18n-ready) [data-t] {
+/* No flash of the wrong language: boot.js sets .js, and .i18n-ready after translating (the page script does it if the texts for
+   boot.js did not come). If neither runs, the text appears anyway after 3 seconds. */
+html.js:not(.i18n-ready) [data-t],
+html.js:not(.i18n-ready) #lang-switch {
   visibility: hidden;
   animation: reveal 0s linear 3s forwards;
 }

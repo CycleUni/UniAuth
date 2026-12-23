@@ -80,6 +80,10 @@ for (const file of htmlFiles) {
   }
   for (const m of body.matchAll(/\s(?:aria-label|title|placeholder|alt)="([^"]*)"/g))
     if (cjk.test(m[1]) && !dictionary.has(m[1])) problems.push(`${name}: attribute text not from the dictionary: ${m[1]}`);
+  // boot.js can only replace what is marked, and only once the texts are there.
+  for (const m of body.replace(/<title>.*?<\/title>/, '').matchAll(/<([^<>]*)>([^<>]+)</g))
+    if (cjk.test(m[2]) && !/\sdata-t="/.test(m[1])) problems.push(`${name}: text without data-t: ${m[2].trim()}`);
+  if (!/<script src="\/account\/boot\.js"><\/script><script src="\/account\/_astro\/words\.\w+\.js"><\/script>.*<title>/s.test(html)) problems.push(`${name}: boot.js and the texts (scripts/words.mjs) must come before <title>`);
   // Every data-t key must exist in both dictionaries.
   for (const m of body.matchAll(/\sdata-(?:t|tp|tl|tt|title)="([^"]+)"/g))
     if (!(m[1] in zhTW) || !(m[1] in en)) problems.push(`${name}: unknown i18n key ${m[1]}`);
