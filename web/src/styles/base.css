@@ -36,18 +36,24 @@ html.js:not(.i18n-ready) [data-t] {
   visibility: hidden;
   animation: reveal 0s linear 3s forwards;
 }
-/* The account page stays unseen until the sign-in check is done; if the script never runs it shows after 8 seconds. */
-html.js .shell-wait {
-  visibility: hidden;
-  animation: reveal 0s linear 8s forwards;
+/* Bars stand for the titles and labels meanwhile, so the page is never just empty (boot.js skips all this when the page is already in
+   the visitor's language). */
+html.js:not(.i18n-ready) :is(h1, h2, label:not(.sr-only), dt)[data-t] {
+  position: relative;
 }
-/* The "working" line shown meanwhile; it gives way to the page (home.ts removes it, or after the same 8 seconds). */
-html.js .shell-loading {
-  animation: conceal 0s linear 8s forwards;
+html.js:not(.i18n-ready) :is(h1, h2, label:not(.sr-only), dt)[data-t]::before {
+  content: "";
+  position: absolute;
+  inset: 0.2em auto 0.2em 0;
+  width: min(100%, 7em);
+  border-radius: var(--radius-s);
+  background: var(--line);
+  visibility: visible;
+  animation: bar-out 0s linear 3s forwards;
 }
-@keyframes conceal {
+@keyframes bar-out {
   to {
-    display: none;
+    visibility: hidden;
   }
 }
 @keyframes reveal {

@@ -14,6 +14,16 @@ export function fedcmSupported(): boolean {
   return brands.some((b) => b.brand === "Chromium" && Number(b.version) >= (/Android/.test(navigator.userAgent) ? 128 : 125));
 }
 
+/** The ID token in Google's FedCM answer: `{"id_token": "..."}`, or the token itself. */
+export function googleIdToken(token: string): string {
+  try {
+    const id = (JSON.parse(token) as { id_token?: unknown } | null)?.id_token;
+    return typeof id === "string" ? id : token;
+  } catch {
+    return token;
+  }
+}
+
 /** Tell the browser somebody is signed in, and close the window it opened for that. Does nothing in an ordinary tab. */
 export function closeFedcmWindow(): void {
   void (navigator as { login?: { setStatus(s: "logged-in"): Promise<void> } }).login?.setStatus("logged-in").catch(() => undefined);

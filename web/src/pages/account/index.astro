@@ -8,15 +8,15 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
 <Layout titleKey="accountTitle" wide>
-  <!-- The page is hidden until home.ts knows the person is signed in (see .shell-wait): a signed-out visitor is sent to sign-in without
-       seeing it. This line is seen meanwhile (and carries a failure, with "Try again"); beside the placeholders it is for screen readers only. -->
-  <div id="shell-loading" class="shell-loading">
+  <!-- For screen readers while the placeholders stand; on screen it carries a failure, with "Try again". -->
+  <div id="shell-loading" class="shell-loading sr-only">
     <p class="msg loading" id="load-msg" role="status" data-t="loading">{zh.loading}</p>
     <button type="button" class="secondary" id="load-retry" data-t="tryAgain" hidden>{zh.tryAgain}</button>
   </div>
-  <!-- `filling`: placeholders stand where the data will be (lists of grey rows, bars in empty values). -->
+  <!-- `filling`: placeholders stand where the data will be (lists of grey rows, bars in empty values), from the first paint: a page that is
+       only empty while it loads looks stuck. A visitor who turns out to be signed out goes on to sign-in. The parts are `inert` until then. -->
   <!-- [data-acts] is a group whose actions report in its own [data-state] line, next to what was pressed. -->
-  <div id="shell" class="shell-wait filling" aria-busy="true">
+  <div id="shell" class="filling" aria-busy="true">
   <section class="overview" id="overview" aria-labelledby="who-name">
     <div class="who">
       <div class="avatar" id="avatar" aria-hidden="true"></div>
@@ -53,7 +53,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <!-- For the page as a whole; what a button did is said in the button's own group. -->
       <Msg role="status" dock />
 
-      <section class="block" id="profile" aria-labelledby="profile-h">
+      <section class="block" inert id="profile" aria-labelledby="profile-h">
         <h2 id="profile-h" class="section-heading" data-t="profile">{zh.profile}</h2>
         <div class="panel">
         <form id="profile-form" class="stack" data-acts novalidate>
@@ -108,7 +108,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         </div>
       </section>
 
-      <section class="block" id="methods" aria-labelledby="methods-h">
+      <section class="block" inert id="methods" aria-labelledby="methods-h">
         <h2 id="methods-h" class="section-heading" data-t="methods">{zh.methods}</h2>
         <div class="panel">
         <div data-acts>
@@ -160,7 +160,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       </div>
       </section>
 
-      <section class="block" id="devices" aria-labelledby="devices-h">
+      <section class="block" inert id="devices" aria-labelledby="devices-h">
         <h2 id="devices-h" class="section-heading" data-t="devices">{zh.devices}</h2>
         <div class="panel stack" data-acts>
           <div id="device-list" class="list"></div>
@@ -171,7 +171,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         </div>
       </section>
 
-      <section class="block" id="school" aria-labelledby="school-h">
+      <section class="block" inert id="school" aria-labelledby="school-h">
         <h2 id="school-h" class="section-heading" data-t="schoolSection">{zh.schoolSection}</h2>
         <div class="panel">
           <div id="school-list" class="schools"></div>
@@ -179,14 +179,14 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         </div>
       </section>
 
-      <section class="block" id="usage" aria-labelledby="usage-h">
+      <section class="block" inert id="usage" aria-labelledby="usage-h">
         <h2 id="usage-h" class="section-heading" data-t="products">{zh.products}</h2>
         <div class="panel">
           <div id="product-list" class="list"></div>
         </div>
       </section>
 
-      <section class="block danger-zone" id="danger" aria-labelledby="danger-h">
+      <section class="block danger-zone" inert id="danger" aria-labelledby="danger-h">
         <h2 id="danger-h" class="section-heading" data-t="deleteAccount">{zh.deleteAccount}</h2>
         <div class="panel" data-acts>
           <p class="muted" data-t="deleteNote">{zh.deleteNote}</p>

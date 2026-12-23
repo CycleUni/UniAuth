@@ -120,6 +120,65 @@ a.brand:hover {
   }
 }
 
+/* Loading, on every page: a line runs along the foot of the header from the first paint until the page's script has taken over, and on
+   where the page as a whole still waits for its data (the account home's #shell, the staff console's #page). Not beside the turning mark
+   of a one-task page, which says the same. */
+html.js:not(.live) header.site::after,
+html:has(:is(#shell, #page)[aria-busy="true"]:not([hidden])) header.site::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: linear-gradient(var(--signal), var(--signal)) 0 0 / 30% 100% no-repeat;
+  opacity: 0;
+  animation:
+    appear var(--motion) linear var(--busy-delay) forwards,
+    load-line 1.4s ease-in-out infinite;
+}
+html:is(.no-form-yet, :has(.auth-card .msg.loading)) header.site::after {
+  display: none;
+}
+@keyframes load-line {
+  from {
+    background-position: -45% 0;
+  }
+  to {
+    background-position: 145% 0;
+  }
+}
+/* Still loading after some seconds (boot.js): said in words, with a way out, at the foot of the window so that nothing moves */
+.slow {
+  position: fixed;
+  z-index: 105;
+  right: var(--space-4);
+  bottom: max(var(--space-4), env(safe-area-inset-bottom));
+  left: var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: fit-content;
+  max-width: 480px;
+  min-height: 48px;
+  margin-inline: auto;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.slow button {
+  flex: none;
+}
+/* Without motion: the line stands still, whole */
+@media (prefers-reduced-motion: reduce) {
+  html header.site::after {
+    background-size: 100% 100% !important;
+    background-position: 0 0 !important;
+  }
+}
+
 footer.site {
   margin-top: var(--space-8);
   padding-block: var(--space-5);

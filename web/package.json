@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && node scripts/well-known.mjs",
+    "build": "astro build && node scripts/preload.mjs dist && node scripts/well-known.mjs",
     "typecheck": "astro check",
     "test": "vitest run",
     "verify": "node scripts/verify-dist.mjs",
