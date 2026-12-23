@@ -5,6 +5,8 @@ TURNSTILE_SITE_KEY=1x00000000000000000000AA
 GOOGLE_CLIENT_IDS=
 APPLE_CLIENT_IDS=
 APPLE_SERVICES_ID=
+# Origins the products may run passkeys from locally (replaces the production list of wrangler.jsonc)
+CLIENT_ORIGINS=
 
 # Secrets
 SECRET_KEY=change-me-to-a-random-string-of-at-least-32-chars

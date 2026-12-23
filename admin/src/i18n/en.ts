@@ -197,7 +197,7 @@ export const adminEn: Record<AdminKey, string> = {
   clientGoogle: "Google audiences",
   clientApple: "Apple audiences",
   clientRedirectsHelp: "One per line. https, local http or the app's own scheme.",
-  clientOriginsHelp: "One full origin per line, e.g. https://unibooks.app.",
+  clientOriginsHelp: "Read-only. Set by CLIENT_ORIGINS in the deployment configuration.",
   clientAudiencesHelp: "One client ID per line.",
   clientConsent: "terms: {document}",
   clientActiveLabel: "Active (when off, nobody can sign in to this product)",

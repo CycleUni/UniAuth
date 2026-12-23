@@ -7,7 +7,6 @@ import type { ConsentDocument } from './consents';
 export interface ClientRow {
   id: string;
   redirect_uris: string;
-  allowed_origins: string;
   google_audiences: string;
   apple_audiences: string;
   consent_document: ConsentDocument;
@@ -20,7 +19,6 @@ export async function readClient(env: Env, id: string): Promise<ClientRow | null
     .select({
       id: clients.id,
       redirect_uris: clients.redirectUris,
-      allowed_origins: clients.allowedOrigins,
       google_audiences: clients.googleAudiences,
       apple_audiences: clients.appleAudiences,
       consent_document: clients.consentDocument,

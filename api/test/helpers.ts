@@ -16,6 +16,12 @@ export const books = () => new UniBooksClient(ctx, env);
 export const cou = () => new UniCouClient(ctx, env);
 /** The same bindings with `ENVIRONMENT` set to production: rules that apply only there (dormant staff powers, passkey enforcement). */
 export const production = () => ({ ...env, ENVIRONMENT: 'production' as const }) as typeof env;
+/** What `CLIENT_ORIGINS` holds for a client, for the rest of the file (or until set again). */
+export function setOrigins(clientId: string, origins: string[]): void {
+  const e = env as { CLIENT_ORIGINS?: string };
+  const others = (e.CLIENT_ORIGINS ?? '').split(';').filter((p) => p && !p.startsWith(`${clientId}=`));
+  e.CLIENT_ORIGINS = [...others, `${clientId}=${origins.join(',')}`].join(';');
+}
 export const booksIn = (e: typeof env) => new UniBooksClient(ctx, e);
 export const couIn = (e: typeof env) => new UniCouClient(ctx, e);
 

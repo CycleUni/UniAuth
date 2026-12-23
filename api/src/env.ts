@@ -48,6 +48,11 @@ export interface Env {
   STAFF_SESSION_HOURS?: string;
   STAFF_IDLE_MINUTES?: string;
   STAFF_STEPUP_MINUTES?: string;
+  /**
+   * The origins each product may run passkeys from: `unicou=https://unicou.app,android:apk-key-hash:...;unibooks=...`. The only place they
+   * are set (lib/client-config.ts); published at /.well-known/webauthn, https ones only.
+   */
+  CLIENT_ORIGINS?: string;
   /** Custom URL schemes a client's redirect URIs may use (an app's own scheme), `unicou=com.cycleuni.app;unibooks=...`; default none. */
   CLIENT_APP_SCHEMES?: string;
   /** '0' turns the edge cache of the public GETs off (lib/edgeCache.ts). */

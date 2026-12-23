@@ -12,9 +12,10 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { isoBase64URL, isoUint8Array } from '@simplewebauthn/server/helpers';
-import { and, asc, count, eq, ne, sql } from 'drizzle-orm';
-import { clients, createDb, firstRow, passkeys, runBatch, type Statement, userIdentities, users, writtenRows } from '../db';
+import { and, asc, count, eq, ne } from 'drizzle-orm';
+import { createDb, firstRow, passkeys, runBatch, type Statement, userIdentities, users, writtenRows } from '../db';
 import type { Env } from '../env';
+import { clientOrigins } from '../lib/client-config';
 import { staffSignInEnforced } from '../lib/environment';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -94,29 +95,18 @@ const rp = (env: Env) => ({ rpID: env.RP_ID, rpName: 'CycleUni' });
 /**
  * Related Origin Requests: the RP ID stays cycleuni.com, but a product's page (e.g. https://unibooks.app) may run the
  * ceremony when cycleuni.com/.well-known/webauthn lists its origin. The HTTP routes only ever see SITE_ORIGIN; the RPC
- * calls also accept the calling client's own `allowed_origins`. The product passes the browser origin it saw, and it must
+ * calls also accept the calling client's own origins (`CLIENT_ORIGINS`). The product passes the browser origin it saw, and it must
  * match one of those exactly (the library then checks clientDataJSON against that single origin).
  */
-export async function allowedOrigins(env: Env, clientId?: string): Promise<string[]> {
-  if (!clientId) return [env.SITE_ORIGIN];
-  const row = await createDb(env.UNIAUTH_DB)
-    .select({ allowed_origins: clients.allowedOrigins })
-    .from(clients)
-    .where(and(eq(clients.id, clientId), sql`${clients.isActive} = 1`))
-    .then(firstRow);
-  if (!row) throw new AppError('common.errForbidden');
-  return [env.SITE_ORIGIN, ...(JSON.parse(row.allowed_origins) as string[])];
-}
+export const allowedOrigins = (env: Env, clientId?: string): string[] => [
+  env.SITE_ORIGIN,
+  ...(clientId ? clientOrigins(env, clientId) : []),
+];
 
 /** `origin` unset means SITE_ORIGIN (the HTTP routes). Anything outside the allowed set is refused. */
-async function resolveOrigin(env: Env, caller: Caller): Promise<string> {
+function resolveOrigin(env: Env, caller: Caller): string {
   const target = caller.origin ?? env.SITE_ORIGIN;
-  // An RPC call already holds the product's row (its `run()` guard): its `allowed_origins` spares a second read.
-  const allowed =
-    caller.clientId && caller.allowedOrigins !== undefined
-      ? [env.SITE_ORIGIN, ...(JSON.parse(caller.allowedOrigins) as string[])]
-      : await allowedOrigins(env, caller.clientId);
-  if (!allowed.includes(target)) throw new AppError('common.errForbiddenOrigin');
+  if (!allowedOrigins(env, caller.clientId).includes(target)) throw new AppError('common.errForbiddenOrigin');
   return target;
 }
 
@@ -124,8 +114,6 @@ async function resolveOrigin(env: Env, caller: Caller): Promise<string> {
 export interface Caller {
   clientId?: string | undefined;
   origin?: string | undefined;
-  /** The client's `allowed_origins` JSON as the RPC guard already read it (only with `clientId`). */
-  allowedOrigins?: string | undefined;
 }
 
 interface PasskeyRow {
@@ -188,7 +176,7 @@ export async function registrationOptions(env: Env, session: AuthSession) {
 
 /** The shared part; the HTTP wrapper checked the session's recency, a product checks its own. */
 export async function registrationOptionsFor(env: Env, userId: string, caller: Caller) {
-  await resolveOrigin(env, caller);
+  resolveOrigin(env, caller);
   const user = await requireLiveUser(env, userId);
   if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
   const own = await ownPasskeys(env, user.id);
@@ -221,7 +209,7 @@ export async function verifyRegistrationFor(
   input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined } & LangHint,
   caller: Caller,
 ) {
-  const expectedOrigin = await resolveOrigin(env, caller);
+  const expectedOrigin = resolveOrigin(env, caller);
   const user = await requireLiveUser(env, userId);
   if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
   const c = await takeChallenge(env, input.challengeId, 'reg');
@@ -349,7 +337,7 @@ export async function setPasskeyRequired(env: Env, session: AuthSession, on: boo
 // ── sign-in ──
 
 export async function loginOptions(env: Env, caller: Caller = {}) {
-  await resolveOrigin(env, caller);
+  resolveOrigin(env, caller);
   const options = await generateAuthenticationOptions({ rpID: env.RP_ID, userVerification: 'required', allowCredentials: [] });
   return { challengeId: await putChallenge(env, { type: 'auth', challenge: options.challenge }, LOGIN_CHALLENGE_TTL), options };
 }
@@ -403,7 +391,7 @@ export async function loginWithPasskey(
   caller: Caller = {},
   userId?: string,
 ): Promise<UserRow> {
-  const expectedOrigin = await resolveOrigin(env, caller); // before the challenge is spent
+  const expectedOrigin = resolveOrigin(env, caller); // before the challenge is spent
   const c = await takeChallenge(env, input.challengeId, 'auth');
   return (await checkAssertion(env, input.response, c.challenge, expectedOrigin, userId)).user;
 }

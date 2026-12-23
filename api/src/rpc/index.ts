@@ -232,26 +232,26 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /**
    * Passkeys (RP ID cycleuni.com). The product's page runs the WebAuthn ceremony at its own origin, which works when that
-   * origin is in this client's `allowed_origins` (published at /.well-known/webauthn); `origin` is the browser origin the
+   * origin is in this client's `CLIENT_ORIGINS` (published at /.well-known/webauthn); `origin` is the browser origin the
    * product saw and must match one of them exactly or SITE_ORIGIN. Discoverable credentials, user verification required.
    */
   passkeyLoginOptions(input: unknown): Promise<Result<{ challengeId: string; options: unknown }>> {
-    return this.run(async (client) => {
+    return this.run(async () => {
       const i = parse(passkeyOptionsInput, input ?? {});
       await ipLimit(this.env, i.clientIp);
-      return loginOptions(this.env, { clientId: this.clientId, origin: i.origin, allowedOrigins: client.allowed_origins });
+      return loginOptions(this.env, { clientId: this.clientId, origin: i.origin });
     });
   }
 
   /** A passkey alone signs in (possession plus user verification), also for accounts that require one as the second step. */
   signInWithPasskey(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run(async (client) => {
+    return this.run(async () => {
       const i = parse(passkeySignInInput, input);
       await ipLimit(this.env, i.clientIp);
       const user = await loginWithPasskey(
         this.env,
         { challengeId: i.challengeId, response: asAuthentication(i.response) },
-        { clientId: this.clientId, origin: i.origin, allowedOrigins: client.allowed_origins },
+        { clientId: this.clientId, origin: i.origin },
       );
       await recordSignIn(this.env, user, ['passkey'], { ip: i.clientIp });
       return this.productResult(user, 'passkey');
@@ -264,13 +264,12 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   }
 
   passkeyRegistrationOptions(input: unknown) {
-    return this.run(async (client) => {
+    return this.run(async () => {
       const i = parse(passkeyRegOptionsInput, input);
       await keyLimit(this.env, `passkey:${i.userId}`);
       return registrationOptionsFor(this.env, i.userId, {
         clientId: this.clientId,
         origin: i.origin,
-        allowedOrigins: client.allowed_origins,
       });
     });
   }
@@ -283,7 +282,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
         this.env,
         i.userId,
         { challengeId: i.challengeId, response: asRegistration(i.response), name: i.name, locale: i.locale },
-        { clientId: this.clientId, origin: i.origin, allowedOrigins: client.allowed_origins },
+        { clientId: this.clientId, origin: i.origin },
       );
       // A staff member's powers wake up with the first passkey: the answer carries the new standing.
       return this.withStanding(client, i.userId, out);
@@ -666,7 +665,6 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       const proof = i.proof.type === 'passkey' ? { ...i.proof, response: asAuthentication(i.proof.response) } : i.proof;
       return reauthForProduct(this.env, i.userId, proof, this.audiences(client), {
         clientId: this.clientId,
-        allowedOrigins: client.allowed_origins,
       });
     });
   }

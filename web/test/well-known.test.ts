@@ -26,6 +26,13 @@ describe("site-affiliations.json -> assetlinks.json", () => {
       expect(sites).toContain(new URL(url ?? "").origin);
     }
   });
+  it("drift: CLIENT_ORIGINS in wrangler vars has only listed sites, and exactly the listed Android certificates", () => {
+    const list = (Object.values(wrangler)[0] ?? "").match(/"CLIENT_ORIGINS":\s*"([^"]*)"/)?.[1] ?? "";
+    const origins = list.split(";").flatMap((p) => p.slice(p.indexOf("=") + 1).split(","));
+    for (const o of origins.filter((x) => x.startsWith("https:"))) expect(sites).toContain(o);
+    const hash = (print: string) => btoa(String.fromCharCode(...print.split(":").map((x) => parseInt(x, 16)))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    expect(origins.filter((x) => x.startsWith("android:")).sort()).toEqual(affiliations.androidApps.flatMap((a) => a.sha256.map((f) => `android:apk-key-hash:${hash(f)}`)).sort());
+  });
   const raw = Object.values(built)[0];
   it.skipIf(!raw)("dist/.well-known/assetlinks.json is the generated content", () => {
     expect(JSON.parse(raw as string)).toEqual(buildAssetlinks(affiliations));
