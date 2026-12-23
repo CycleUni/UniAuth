@@ -23,8 +23,12 @@ if (!existsSync(assetlinksFile)) problems.push('web/dist/.well-known/assetlinks.
 else {
   try {
     const list = JSON.parse(readFileSync(assetlinksFile, 'utf8'));
-    const sites = list.map((s) => s?.target?.site);
-    if (!Array.isArray(list) || sites.some((x) => typeof x !== 'string' || !x.startsWith('https://'))) problems.push('assetlinks.json: every target.site must be an https origin');
+    const apps = list.filter((s) => s?.target?.namespace === 'android_app').map((s) => s.target);
+    for (const a of apps)
+      if (typeof a.package_name !== 'string' || !a.sha256_cert_fingerprints?.length || a.sha256_cert_fingerprints.some((f) => !/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(f)))
+        problems.push(`assetlinks.json: ${a.package_name ?? 'an Android app'} must carry SHA-256 certificate fingerprints (AB:CD:...)`);
+    const sites = list.filter((s) => s?.target?.namespace !== 'android_app').map((s) => s?.target?.site);
+    if (sites.some((x) => typeof x !== 'string' || !x.startsWith('https://'))) problems.push('assetlinks.json: every target.site must be an https origin');
     for (const must of ['https://cycleuni.com', 'https://unibooks.app']) if (!sites.includes(must)) problems.push(`assetlinks.json lacks ${must}`);
     if (new Set(sites).size !== sites.length) problems.push('assetlinks.json has duplicate sites');
   } catch (e) {
