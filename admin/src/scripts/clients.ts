@@ -1,6 +1,6 @@
 import { joinClauses } from "@web/i18n/format";
 import { lang, t } from "../i18n/runtime";
-import { $, act, ask, badge, drawer, el, lines, say, show } from "../lib/dom";
+import { $, act, ask, badge, breakable, drawer, el, fact, lines, say, show } from "../lib/dom";
 import { api } from "../lib/api";
 import { listPage } from "../lib/listpage";
 import { begin } from "../lib/shell";
@@ -41,14 +41,11 @@ let openId: string | undefined;
 
 const FIELDS = [
   ["redirectUris", "clientRedirects", "clientRedirectsHelp"],
-  ["allowedOrigins", "clientOrigins", "clientOriginsHelp"],
   ["googleAudiences", "clientGoogle", "clientAudiencesHelp"],
   ["appleAudiences", "clientApple", "clientAudiencesHelp"],
 ] as const;
-type Field = (typeof FIELDS)[number][0];
-const platformOnly = (f: Field) => f === "googleAudiences" || f === "appleAudiences";
-// Set at deploy time; the server refuses a change.
-const readOnly = (f: Field) => f === "allowedOrigins";
+// Every field but the redirect URIs.
+const PLATFORM_ONLY = new Set<string>(FIELDS.slice(1).map((f) => f[0]));
 
 function openClient(c: Client): void {
   openId = c.id;
@@ -72,12 +69,22 @@ function renderDrawer(c: Client): void {
     ta.id = id;
     ta.rows = 4;
     ta.spellcheck = false;
-    ta.readOnly = !canWrite || readOnly(name[0]) || (platformOnly(name[0]) && !isPlatform);
+    ta.readOnly = !canWrite || (PLATFORM_ONLY.has(name[0]) && !isPlatform);
     ta.value = c[name[0]].join("\n");
     field.append(label, ta, el("p", t(name[2]), "hint"));
     return field;
   };
   for (const f of FIELDS) form.append(area(f));
+  // Set at deploy time, so plain text and not a field: nothing here can change it.
+  const row = (child: Node) => {
+    const div = el("div");
+    div.append(child);
+    return div;
+  };
+  const facts = el("dl", undefined, "facts");
+  const origins = c.allowedOrigins.length ? c.allowedOrigins.map(breakable) : [el("span", t("sanctionNoNote"))];
+  fact(facts, t("clientOrigins"), ...origins.map(row), row(el("span", t("clientOriginsHelp"), "muted")));
+  form.append(facts);
   const active = el("label", undefined, "check");
   const box = el("input");
   box.type = "checkbox";
@@ -105,7 +112,6 @@ async function save(c: Client, form: HTMLElement, err: HTMLElement, button: HTML
   const patch: Record<string, unknown> = {};
   const removedRedirects: string[] = [];
   for (const [name] of FIELDS) {
-    if (readOnly(name)) continue;
     const next = lines(($(`#c-${name}`, form) as HTMLTextAreaElement).value);
     if (JSON.stringify(next) !== JSON.stringify(c[name])) patch[name] = next;
     if (name === "redirectUris") removedRedirects.push(...c.redirectUris.filter((u) => !next.includes(u)));
