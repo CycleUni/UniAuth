@@ -26,7 +26,10 @@ const { titleKey, wide = false, noindex = false } = Astro.props;
     <meta name="color-scheme" content="light dark" />
     {noindex && <meta name="robots" content="noindex" />}
     <title>{zh[titleKey]} | {zh.brand}</title>
-    <link rel="icon" href="/account/brand/cycleuni/cycleuni-icon-transparent-light.svg" type="image/svg+xml" />
+    <!-- As on cycleuni.com: the mark in the color the browser's own theme needs, and the site's favicon.ico for browsers that take neither -->
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/account/brand/cycleuni/cycleuni-icon-transparent-light.svg" type="image/svg+xml" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="/account/brand/cycleuni/cycleuni-icon-transparent-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)" />
     <script is:inline src="/account/boot.js"></script>
   </head>
   <body>

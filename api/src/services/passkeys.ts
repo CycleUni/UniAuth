@@ -240,11 +240,7 @@ export async function verifyRegistrationFor(
     throw new AppError('auth.errPasskeyFailed');
   }
   const transports = info.credential.transports ?? input.response.response.transports;
-  const name = (
-    input.name?.trim() ||
-    providerOf(env, info.aaguid).provider ||
-    (info.credentialDeviceType === 'multiDevice' ? 'Passkey (synced)' : 'Passkey')
-  ).slice(0, 60);
+  const name = (input.name?.trim() || providerOf(env, info.aaguid).provider || 'Passkey').slice(0, 60);
   const at = now();
   // A staff member's powers wake up with the first passkey: the products' event is written by the same batch.
   const staffIntent = (await holdsStaffRole(env, user.id)) ? eventIntent(env, passkeyDraft(user.id)) : null;
