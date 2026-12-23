@@ -11,6 +11,7 @@ interface Client {
   id: string;
   name: string;
   redirectUris: string[];
+  /** Read-only: CLIENT_ORIGINS in the Worker's configuration. */
   allowedOrigins: string[];
   googleAudiences: string[];
   appleAudiences: string[];
@@ -33,7 +34,7 @@ const list = listPage<Client>({
 list.prepare();
 const me = await begin("clients.read");
 const canWrite = can(me, "clients.write");
-// Origins and audiences are trust anchors (WebAuthn related origins, which ID tokens count): the server lets only a platform administrator change them.
+// Audiences are trust anchors (which ID tokens count): the server lets only a platform administrator change them.
 const isPlatform = me.roles.some((r) => r.role === "platform_admin");
 const panel = drawer();
 let openId: string | undefined;
@@ -44,8 +45,10 @@ const FIELDS = [
   ["googleAudiences", "clientGoogle", "clientAudiencesHelp"],
   ["appleAudiences", "clientApple", "clientAudiencesHelp"],
 ] as const;
-// Every field but the redirect URIs.
-const PLATFORM_ONLY = new Set<string>(FIELDS.slice(1).map((f) => f[0]));
+type Field = (typeof FIELDS)[number][0];
+const platformOnly = (f: Field) => f === "googleAudiences" || f === "appleAudiences";
+// Set at deploy time; the server refuses a change.
+const readOnly = (f: Field) => f === "allowedOrigins";
 
 function openClient(c: Client): void {
   openId = c.id;
@@ -69,7 +72,7 @@ function renderDrawer(c: Client): void {
     ta.id = id;
     ta.rows = 4;
     ta.spellcheck = false;
-    ta.readOnly = !canWrite || (PLATFORM_ONLY.has(name[0]) && !isPlatform);
+    ta.readOnly = !canWrite || readOnly(name[0]) || (platformOnly(name[0]) && !isPlatform);
     ta.value = c[name[0]].join("\n");
     field.append(label, ta, el("p", t(name[2]), "hint"));
     return field;
@@ -102,6 +105,7 @@ async function save(c: Client, form: HTMLElement, err: HTMLElement, button: HTML
   const patch: Record<string, unknown> = {};
   const removedRedirects: string[] = [];
   for (const [name] of FIELDS) {
+    if (readOnly(name)) continue;
     const next = lines(($(`#c-${name}`, form) as HTMLTextAreaElement).value);
     if (JSON.stringify(next) !== JSON.stringify(c[name])) patch[name] = next;
     if (name === "redirectUris") removedRedirects.push(...c.redirectUris.filter((u) => !next.includes(u)));

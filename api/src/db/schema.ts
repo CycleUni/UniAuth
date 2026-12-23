@@ -111,7 +111,6 @@ export const clients = pgTable('clients', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   redirectUris: text('redirect_uris').notNull().default('[]'),
-  allowedOrigins: text('allowed_origins').notNull().default('[]'),
   googleAudiences: text('google_audiences').notNull().default('[]'),
   appleAudiences: text('apple_audiences').notNull().default('[]'),
   consentDocument: text('consent_document', { enum: ['unibooks', 'unicou'] }).notNull(),

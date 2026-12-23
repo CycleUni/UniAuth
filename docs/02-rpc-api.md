@@ -144,7 +144,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 
 Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unibooks.app`）要用同一把 passkey，靠 WebAuthn 的 Related Origin Requests：瀏覽器在 `https://cycleuni.com/.well-known/webauthn` 看到該來源被列入，就允許在那個來源上以 `cycleuni.com` 為 RP ID 完成儀式。儀式本身由產品頁面的瀏覽器執行（`navigator.credentials.get／create`），產品後端只轉送下列 RPC。
 
-**來源規則**：每個方法都帶瀏覽器看到的 `origin`（`location.origin`）。UniAuth 只接受 `SITE_ORIGIN` 與**呼叫者這個產品自己的 `clients.allowed_origins`** 的逐字相等比對；不符回 403 `common.errForbiddenOrigin`（在消耗 challenge 之前檢查），通過後只把這一個來源交給 WebAuthn 函式庫驗 `clientDataJSON.origin`。產品的手機 App 也走同一組方法：iOS 的來源就是 `SITE_ORIGIN`（`origin` 省略即可），Android 是 `android:apk-key-hash:…`，要先登記在 `allowed_origins`（[04](04-deployment.md) §10.2；不會公布在 `/.well-known/webauthn`）。HTTP 路由（`/account/api/*`）仍然只接受 `SITE_ORIGIN`。產品停用（`isActive=false`）時所有方法回 `common.errForbidden`。
+**來源規則**：每個方法都帶瀏覽器看到的 `origin`（`location.origin`）。UniAuth 只接受 `SITE_ORIGIN` 與**呼叫者這個產品自己在 `CLIENT_ORIGINS`（部署設定）的來源** 的逐字相等比對；不符回 403 `common.errForbiddenOrigin`（在消耗 challenge 之前檢查），通過後只把這一個來源交給 WebAuthn 函式庫驗 `clientDataJSON.origin`。產品的手機 App 也走同一組方法：iOS 的來源就是 `SITE_ORIGIN`（`origin` 省略即可），Android 是 `android:apk-key-hash:…`，要先寫進 `CLIENT_ORIGINS`（[04](04-deployment.md) §10.2；不會公布在 `/.well-known/webauthn`）。HTTP 路由（`/account/api/*`）仍然只接受 `SITE_ORIGIN`。產品停用（`isActive=false`）時所有方法回 `common.errForbidden`。
 
 | 方法 | 用途 |
 | --- | --- |
@@ -166,7 +166,7 @@ Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unib
 { "origins": ["https://unibooks.app", "https://unicou.app"] }
 ```
 
-內容動態取自所有**啟用中**產品的 `allowed_origins` 聯集：只收 https、去重、排除 `SITE_ORIGIN`、必須是純來源（無路徑／查詢）。規格限制最多 5 個不同的可註冊網域標籤（`unibooks.app` 的標籤是 `unibooks`），超過的來源會略過並在日誌留下警告。`Cache-Control: public, max-age=300`，不設 cookie。登記或修改來源：`PATCH /admin/clients/{id}`（`allowedOrigins`），最長 5 分鐘生效（瀏覽器另有自己的快取）。
+內容動態取自所有**啟用中**產品在 `CLIENT_ORIGINS` 的來源聯集：只收 https、去重、排除 `SITE_ORIGIN`、必須是純來源（無路徑／查詢）。規格限制最多 5 個不同的可註冊網域標籤（`unibooks.app` 的標籤是 `unibooks`），超過的來源會略過並在日誌留下警告。`Cache-Control: public, max-age=300`，不設 cookie。修改來源：改 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 並部署，之後最長 5 分鐘生效（瀏覽器另有自己的快取）。
 
 **產品端必須**：先以 `PublicKeyCredential.getClientCapabilities()` 檢查 `relatedOrigins` 是否為 true，不支援（Firefox、舊版 Chrome／Safari、部分密碼管理器）就隱藏 passkey 按鈕，退回密碼／Google／Apple，或導向 `/account` 託管頁（那裡的來源就是 `cycleuni.com`，不需要 related origins）。
 
@@ -443,7 +443,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /admin/schools`（單筆新增，body 同匯入的單筆 item，→ 201 `{school}`）、`PUT /admin/schools/{id}`（單筆修改：`name`、`translations`、`city`、`email_domains`、`student_email_domain`、`google_domains`、`is_active`，沒帶的欄位保留；`region`、`code`、主網域不可改，帶了 → 400；不存在 → 404）| `schools.write`。與匯入共用同一個規劃／寫入器：異動時 `schools.version +1`、該校 `version` 更新、發 `school.changed`，產品鏡像照舊以 `since` 取得；校驗失敗（未知地區／城市、網域屬別校、主網域已存在）→ 422 `{errors}` 且不寫入。每次實際異動寫一筆稽核（`admin.school_create`／`admin.school_edit`，`targetId`＝學校 id，edit 的 `detail.changes` 為變動欄位）。**不提供刪除**：停用用 `is_active:false`（產品以 `since` 取得後自行處理）|
 | `GET /admin/schools?region=`、`POST /admin/schools/import` | `schools.read`／`schools.write`。學校主檔（含停用）與 SchoolList 匯入：`{action:'preview'\|'apply', items[1..500]}`；有錯誤時回 422 且不寫入；每次異動 `version +1` 並發 `school.changed` |
 | `GET／PUT／DELETE /admin/schools/{id}/sso` | `schools.sso`（僅平台管理員）。校園 OIDC 設定；`client_secret` 只寫不讀（AES-GCM 密封）|
-| `GET /admin/clients`、`PATCH /admin/clients/{id}` | `clients.read`／`clients.write`。產品設定：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive` |
+| `GET /admin/clients`、`PATCH /admin/clients/{id}` | `clients.read`／`clients.write`。產品設定：`redirectUris`、`googleAudiences`、`appleAudiences`、`isActive`；`allowedOrigins` 唯讀（`CLIENT_ORIGINS`），送出會回 400 |
 | `GET /admin/student-id-requests?status=&region=&school=&before=&limit=` | 學生證審核佇列 `{pendingCount, requests[]}`（`before` 為 `createdAt` 游標，`limit` ≤100）；`student_id.review`，**限地區範圍** |
 | `GET /admin/student-id-requests/{id}`、`GET …/{id}/image` | `student_id.review`（限地區）。詳情（含同校同學號的其他帳號）；照片位元組（`private, no-store`、`nosniff`、`CSP: sandbox`，每次讀取寫稽核 `admin.student_id_image_viewed`）|
 | `POST /admin/student-id-requests/{id}/approve`、`…/reject` `{reason}` | `student_id.review`（限地區）。→ 204。核准與驗證寫入同一個 D1 batch；刪圖、寄信、發 `school.verified`／`school.declared`／`school.student_id_decided`。`school.errAlreadyDecided`、`school.errStudentNumberTaken`（409）|

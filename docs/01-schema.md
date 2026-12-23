@@ -210,7 +210,7 @@ CREATE TABLE clients (
   id               TEXT PRIMARY KEY NOT NULL,   -- 'unibooks' | 'unicou' | …
   name             TEXT NOT NULL,
   redirect_uris    TEXT NOT NULL,               -- JSON array，精確比對
-  allowed_origins  TEXT NOT NULL DEFAULT '[]',  -- 登出後導回等
+  allowed_origins  TEXT NOT NULL DEFAULT '[]',  -- 已不使用（來源改由 CLIENT_ORIGINS 決定），之後的 migration 會移除
   google_audiences TEXT NOT NULL DEFAULT '[]',  -- Web / iOS client id
   apple_audiences  TEXT NOT NULL DEFAULT '[]',  -- bundle id / Services ID
   consent_document TEXT NOT NULL,               -- 該產品需要的條款 document

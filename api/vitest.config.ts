@@ -21,6 +21,7 @@ export default defineConfig({
           // wrangler.jsonc carries the production ids, and .dev.vars may carry local overrides; pin all test bindings here.
           SITE_ORIGIN: 'https://cycleuni.com',
           RP_ID: 'cycleuni.com',
+          CLIENT_ORIGINS: '', // a test sets what it needs (test/helpers.ts setOrigins)
           MAIL_FROM: 'services@cycleuni.com',
           MAIL_FROM_NAME: 'CycleUni',
           MAILJET_API_KEY: '',

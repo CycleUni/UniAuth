@@ -53,7 +53,7 @@ A new product is not a configuration-only change. Today `ClientId` is a hardcode
 
 1. Add the new client ID to the `ClientId` union and create its entrypoint subclass.
 2. Add a per-product event queue binding on the UniAuth side (`UNIAUTH_EVENTS_<PRODUCT>`) and create the queue plus its dead-letter queue.
-3. Insert a row for the product in the `clients` table. Fields the RPC layer reads include `is_active`, `allowed_origins` (exact origins permitted for passkey ceremonies), `google_audiences` and `apple_audiences` (JSON arrays of accepted ID-token audiences for this product), and `consent_document` (the product's terms document key). Redirect URIs for web SSO are also registered per client and must match exactly at authorize time.
+3. Insert a row for the product in the `clients` table. Fields the RPC layer reads include `is_active`, `google_audiences` and `apple_audiences` (JSON arrays of accepted ID-token audiences for this product), and `consent_document` (the product's terms document key). Redirect URIs for web SSO are also registered per client and must match exactly at authorize time. The exact origins permitted for passkey ceremonies are not in the table: add them to `CLIENT_ORIGINS` in `api/wrangler.jsonc`.
 4. If the product has its own terms document, register its current version so consent checks include it. Every product's consent set is the CycleUni document plus its own document.
 
 Until the `clients` row exists with `is_active = 1`, every RPC method except `ping` fails with `common.errForbidden`. `ping()` returns `{ client, env }` without checking the row, which makes it the first connectivity test.
@@ -97,7 +97,7 @@ All sign-in paths end the same way: UniAuth returns the authenticated user, the 
 
 - **Password**: `signInWithPassword({ email, password, turnstileToken?, clientIp? })`. Turnstile verification and rate limiting run inside UniAuth; pass the client IP so limits apply per user, not per product Worker.
 - **Google / Apple**: `signInWithIdToken({ provider, credential, nonce?, name?, clientIp? })`. The ID token is verified against your product's registered audiences. If the identity belongs to a different account than the email suggests, the call returns a conflict with `extra.rebindToken`; complete the flow with `rebind({ rebindToken, proof })` after the user proves ownership of the existing account.
-- **Passkey**: `passkeyLoginOptions` then `signInWithPasskey`. The WebAuthn ceremony runs on your origin; the origin must exactly match one of your `allowed_origins` (or the UniAuth site origin). The relying party ID is `cycleuni.com`. A passkey alone signs in, including for accounts that require a passkey as second factor.
+- **Passkey**: `passkeyLoginOptions` then `signInWithPasskey`. The WebAuthn ceremony runs on your origin; the origin must exactly match one of your origins in `CLIENT_ORIGINS` (or the UniAuth site origin). The relying party ID is `cycleuni.com`. A passkey alone signs in, including for accounts that require a passkey as second factor.
 - **Web SSO**: redirect the browser to `/account/authorize` with PKCE (S256). The authorization code is single-use, lives 60 seconds, and is bound to client, redirect URI, and PKCE challenge. Exchange it with `exchangeCode({ code, codeVerifier, redirectUri })`. Consent is checked before the code is issued; missing consent returns `auth.errConsentRequired` and the user completes consent on the hosted page. The product must bind `state` to the browser session and verify it on return.
 - **Registration and password reset** happen in UniAuth only: `register` and `requestPasswordReset` always return `{ status: 'pending' }` and send mail, whether or not the email already has an account. Do not build product-local registration.
 
@@ -281,7 +281,8 @@ UniCou had no production users at integration time and needed no account import;
 Registration and configuration:
 
 - [ ] Client ID added to UniAuth, entrypoint class created, event queue and DLQ created
-- [ ] `clients` row inserted: `is_active`, `allowed_origins`, Google/Apple audiences, consent document, redirect URIs
+- [ ] `clients` row inserted: `is_active`, Google/Apple audiences, consent document, redirect URIs
+- [ ] `CLIENT_ORIGINS` in `api/wrangler.jsonc` lists the product's origins
 - [ ] Service binding and queue consumers configured in the product Worker
 - [ ] `ping()` returns your client ID and environment; a real RPC succeeds (proves the `clients` row is active)
 

@@ -59,7 +59,7 @@
 - [ ] 部署（**未驗證**）：先照 [04](04-deployment.md) §2.1 建好 Neon 資料庫與 Hyperdrive（`--caching-disabled true`，id 填進 `wrangler.jsonc`），再 `cd api && DATABASE_URL='<Neon 直連字串>' npm run deploy`（先 migrate 再 deploy）。首次沒有舊資料所以沒有東西可備份；**之後每次有新 migration 前先做 §1**。預期：`schema_migrations` 列出 0001、0002。再部署兩個產品（UniAuth 要先存在；各產品的部署指令見各自文件）。
 - [ ] `SECRET_KEY` 輪替演練（**破壞性演練，只在 §8 公開關卡之前**；一次即可）：照 04 §8 在 production 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。演練完刪掉 `SECRET_KEY_PREVIOUS`，把結果寫進紀錄。
 - [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不登記進測試清單，公開前不清）；測試帳號**只靠 id 清單辨認**（M6，使用者 2026-12-12 決定，沒有信箱網域或樣式標記，04 §9.3）：每建一個（含社群登入的）就**立刻**把 `users.id` 寫進切換紀錄的「測試資料清單」。
-- [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `allowedOrigins`（含 `https://`、無結尾斜線；**用 production 的產品網址**）、`googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 4 的規則。為測試加的額外項目（localhost 等）記進測試資料清單，§8 要移除。
+- [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 4 的規則。為測試加的額外項目（localhost 等）記進測試資料清單，§8 要移除。
 
 ## 3. 預發佈驗證（production，測試帳號）
 
@@ -84,7 +84,7 @@
 
 ### 3.3 Passkey 與 Related Origins
 
-- [ ] `curl -s https://cycleuni.com/.well-known/webauthn`。預期：JSON `origins` 只含啟用中產品的 https 來源（≤ 5 個不同網域）、**不含** `cycleuni.com` 自己；CDN 最長快取 5 分鐘，改了 `allowedOrigins` 要等。
+- [ ] `curl -s https://cycleuni.com/.well-known/webauthn`。預期：JSON `origins` 只含啟用中產品的 https 來源（≤ 5 個不同網域）、**不含** `cycleuni.com` 自己；CDN 最長快取 5 分鐘，改了 `CLIENT_ORIGINS` 並部署後要等。
 - [ ] 在 **Safari 18+**（macOS／iOS）、**Chrome 128+**、**實體安全金鑰**（YubiKey 之類，跨平台）各做：在產品網站（非 `cycleuni.com` origin）用 passkey 登入一位 `passkey_required` 帳號。預期：成功；`PublicKeyCredential.getClientCapabilities()` 的 `relatedOrigins` 為 true。
 - [ ] **Firefox**（不支援 ROR）：同一帳號從產品網站登入。預期：產品登入頁顯示「用 CycleUni 登入」，導向 `https://<站>/api/v1/auth/uniauth/start?...&require=passkey` → UniAuth `/account/authorize` 頁做 passkey → 回到產品且帶 `role`。若未顯示或登入失敗 → 員工無法在 Firefox 登入（Flutter App 沒有這條路，見 §7）。
 - [ ] 帳號層規則（[07](07-admin-roles.md) §7.1）：授予員工角色給**只有密碼**的帳號，預期「休眠」（快照 roles 為空，`staff.dormant`）；新增第一把 passkey 或連結 Google 後生效、舊 session 被撤銷；移除最後一種被拒（`auth.errStaffPasskeyRequired`）；只連結 Google 的員工用密碼登入被拒（`auth.errStaffPasswordSignIn`），用 Google 登入可進後台並完成敏感操作的再次確認。
@@ -158,12 +158,12 @@
 - Go：對帳全部吻合、`conflicts` 為空。Stop：筆數無法解釋 → 回滾匯入（§1 表）或 Time Travel，**不要切產品**。
 
 **步驟 4：登記 client（先讀再寫）**
-- [ ] `GET https://cycleuni.com/account/api/admin/clients`，把 `unibooks`、`unicou` 現有的 `redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences` 抄進紀錄。需要 `clients.write` 的人操作。
+- [ ] `GET https://cycleuni.com/account/api/admin/clients`，把 `unibooks`、`unicou` 現有的 `redirectUris`、`googleAudiences`、`appleAudiences` 抄進紀錄。需要 `clients.write` 的人操作。
 - [ ] **`redirectUris` 是整個陣列取代**（UniCou 06 §13.3：沒送的欄位才保留原值）。送出時一定要包含**現有的全部項目**再加新的：
   - `PATCH /admin/clients/unibooks`，`{"redirectUris":[…現有…, "https://<UniBooks 網站 origin>/api/v1/auth/uniauth/callback"]}`（路徑依 UniBooks `docs/uniauth-staff.md` 〈Passkey and the hosted page〉）
-  - `PATCH /admin/clients/unicou`，`{"redirectUris":[…現有…, "https://unicou.app/api/v1/auth/uniauth/callback"],"allowedOrigins":[…現有…, "https://unicou.app"]}`
+  - `PATCH /admin/clients/unicou`，`{"redirectUris":[…現有…, "https://unicou.app/api/v1/auth/uniauth/callback"]}`
   - 每條須 https（localhost／127.0.0.1 才可 http）、不含 `#`、一個 client 最多 20 條。只登記 production 的 callback；測試用的 localhost 項目公開前移除（§8）。
-- [ ] 同時設 `allowedOrigins`、`googleAudiences`、`appleAudiences`（04 §4、§5.1）。
+- [ ] 同時設 `googleAudiences`、`appleAudiences`（04 §4、§5.1）；確認 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 有產品的正式來源。
 - [ ] 再 `GET /admin/clients`，與抄錄對照：原有項目全在、新項目已加。`curl https://cycleuni.com/.well-known/webauthn` 現在含產品 origin。
 - Go：GET 對照無遺漏。Stop：少了舊項目 → 立刻用抄錄的值 PATCH 回去。
 

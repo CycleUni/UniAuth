@@ -18,10 +18,10 @@
 
 ## 3. client 設定的嚴格驗證
 
-- `redirect_uris`、`allowed_origins`：只收 `https:`；`http:` 只限 `localhost`、`127.0.0.1`、`[::1]` 且**正式環境不收**；不收萬用字元、帳密、fragment、反斜線、空白與控制字元；origin 必須等於 `url.origin`。
+- `redirect_uris` 與 `CLIENT_ORIGINS`（允許的來源，部署設定，後台與管理 API 都不能改）：只收 `https:`；`http:` 只限 `localhost`、`127.0.0.1`、`[::1]` 且**正式環境不收**；不收萬用字元、帳密、fragment、反斜線、空白與控制字元；origin 必須等於 `url.origin`。
 - 自訂 scheme（原生 app）：只有環境變數 `CLIENT_APP_SCHEMES`（`client=scheme,scheme;client2=...`）列出的，或該 client **原本就存有**的才收（沿用既有資料）。
 - Google audience 必須是 `*.apps.googleusercontent.com` 形式；Apple audience 為合法的 services/bundle id。只驗證**新增**的項目。
-- `allowedOrigins`、`googleAudiences`、`appleAudiences`（信任錨點）的變更只有 `platform_admin` 能做，其他人回 403。稽核 `admin.client_updated` 的 detail 含每個欄位的 `before`／`after`。
+- `googleAudiences`、`appleAudiences`（信任錨點）的變更只有 `platform_admin` 能做，其他人回 403。稽核 `admin.client_updated` 的 detail 含每個欄位的 `before`／`after`。
 
 ## 4. Google ID token 的 nonce
 

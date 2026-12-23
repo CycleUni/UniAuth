@@ -8,6 +8,8 @@ import { allTables } from '../src/db/schema';
 import { d1 } from './pg';
 
 const db = () => d1;
+/** Columns the code stopped using, dropped by a migration once that code is live (migrations run before the new Worker takes over). */
+const RETIRED: Record<string, readonly string[]> = { clients: ['allowed_origins'] };
 const configs = Object.values(allTables).map((t) => getTableConfig(t));
 
 describe('drizzle schema matches the migrations', () => {
@@ -25,7 +27,7 @@ describe('drizzle schema matches the migrations', () => {
       )
       .bind(name)
       .all<{ name: string; nn: boolean }>();
-    const fromDb = Object.fromEntries(results.map((r) => [r.name, r.nn]));
+    const fromDb = Object.fromEntries(results.filter((r) => !RETIRED[name]?.includes(r.name)).map((r) => [r.name, r.nn]));
     const fromSchema = Object.fromEntries(config.columns.map((c) => [c.name, c.notNull || c.primary]));
     // A composite primary key's columns are NOT NULL in the database but not marked primary on the column itself.
     for (const pk of config.primaryKeys) for (const c of pk.columns) fromSchema[c.name] = true;

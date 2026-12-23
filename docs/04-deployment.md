@@ -103,13 +103,13 @@
 
 ### 5.1 產品登記（`clients` 表）
 
-用管理 API 為每個產品設定，欄位：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive`。
+用管理 API 為每個產品設定，欄位：`redirectUris`、`googleAudiences`、`appleAudiences`、`isActive`。允許的來源不在這裡：它是部署設定（下方 `CLIENT_ORIGINS`），後台只能看。
 
-- **UniCou（`unicou.app`）的 client 資料是執行期資料，不在程式碼或 migration 裡**：`0001_init.sql` 只建立 `unicou` 這一列（名稱與同意文件，`allowed_origins`、`redirect_uris` 為空）。production 是否已有資料不能從 repo 得知，一律先 `GET /account/api/admin/clients` 再寫入（`redirectUris`、`allowedOrigins` 都是整個陣列取代）。要加上 unicou.app：
-  - `PATCH /account/api/admin/clients/unicou`，body `{"allowedOrigins":[…現有…,"https://unicou.app"],"redirectUris":[…現有…,"https://unicou.app/api/v1/auth/uniauth/callback"]}`（空的 client 就只有這兩項；callback 路徑見 UniCou `docs/06-standing-mirror.md` §13.3）。
-  - 之後 `curl https://cycleuni.com/.well-known/webauthn` 應含 `https://unicou.app`（最長 5 分鐘）；`web/site-affiliations.json` 已有它（§10）。
+- **UniCou（`unicou.app`）的 client 資料是執行期資料，不在程式碼或 migration 裡**：`0001_init.sql` 只建立 `unicou` 這一列（名稱與同意文件，`redirect_uris` 為空）。production 是否已有資料不能從 repo 得知，一律先 `GET /account/api/admin/clients` 再寫入（`redirectUris` 是整個陣列取代）。要加上 unicou.app：
+  - `PATCH /account/api/admin/clients/unicou`，body `{"redirectUris":[…現有…,"https://unicou.app/api/v1/auth/uniauth/callback"]}`（空的 client 就只有這一項；callback 路徑見 UniCou `docs/06-standing-mirror.md` §13.3）。
+  - `https://unicou.app` 要在 `CLIENT_ORIGINS`（已填）；`curl https://cycleuni.com/.well-known/webauthn` 應含 `https://unicou.app`（最長 5 分鐘）；`web/site-affiliations.json` 已有它（§10）。
 - `redirectUris` 只給「授權碼流程」（`/account/authorize`）用，須與請求逐字相同；UniBooks 目前走 RPC 直接驗證，登入頁不跳轉，這欄不影響它。
-- `allowedOrigins` 要列出產品**頁面的瀏覽器來源**（含 `https://`、不含路徑與結尾斜線），例如 `PATCH /account/api/admin/clients/unibooks` body `{"allowedOrigins":["https://unibooks.app"]}`。它同時決定兩件事：產品 RPC 的 passkey 方法接受哪些 `origin`，以及 `https://cycleuni.com/.well-known/webauthn` 公布哪些來源（只收啟用中產品的 https 來源，最多 5 個不同網域，CDN 快取最長 5 分鐘）。部署後用 `curl https://cycleuni.com/.well-known/webauthn` 確認。
+- **允許的來源**只由 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 決定（`產品=來源,來源;產品=來源`），改了要走 PR 並部署；管理 API 收到 `allowedOrigins` 會回 400，資料庫的 `clients.allowed_origins` 已不使用。要列出產品**頁面的瀏覽器來源**（含 `https://`、不含路徑與結尾斜線）與 Android App 的來源（§10.2）；不合格式的項目會被忽略並記警告，測試會檢查提交的值。它同時決定兩件事：產品 RPC 的 passkey 方法接受哪些 `origin`，以及 `https://cycleuni.com/.well-known/webauthn` 公布哪些來源（只收啟用中產品的 https 來源，最多 5 個不同網域，CDN 快取最長 5 分鐘）。部署後用 `curl https://cycleuni.com/.well-known/webauthn` 確認。
 - Passkey 跨來源（Related Origin Requests）的瀏覽器支援：Chrome／Edge 128+、Safari 18+；Firefox 不支援；1Password 等密碼管理器可能不支援 related origins。產品必須用 `PublicKeyCredential.getClientCapabilities()` 檢查 `relatedOrigins`，不支援時隱藏 passkey 或導向 `/account` 託管頁，並保留密碼／Google／Apple 的路徑（見 `02-rpc-api.md` §3.5）。
 - 把 `isActive` 設為 `false` 會讓該產品的**所有 RPC 呼叫**立刻被拒（`common.errForbidden`）。
 
@@ -287,7 +287,7 @@ rm users.json import.sql      # 含個資，不進 git，用完就刪
 - **測試帳號 id 清單是唯一的刪除依據（決定 M6，2026-12-12，使用者決定）**：清單只由「建立當下手動登記」而來，不由信箱樣式、網域、顯示名稱、建立時間查出來。刪除用**字面的 id 清單**，不在刪除當下重新用任何樣式查。**漏登記的帳號就不會被清**（會留到你手動發現），這是刻意的取捨：寧可留一個測試帳號，也不誤刪真人。
 - **顯示名稱**：以 `[TEST]` 開頭（只是方便人眼辨認，**不作為刪除依據**）。
 - **員工角色**：只授予測試帳號，或授予你**本人真實帳號**（不帶標記，不被清掉）。測試員工帳號的角色隨帳號一起刪。
-- **測試用的 client 設定**：為了測試加的 `redirectUris`、`allowedOrigins`（`localhost`、`127.0.0.1`、`workers.dev` 等）記進切換紀錄，切換前移除（§9.7）。
+- **測試用的 client 設定**：為了測試加的 `redirectUris`（`localhost`、`127.0.0.1`、`workers.dev` 等）記進切換紀錄，切換前移除（§9.7）。
 - **R2 物件**：測試用的學生證照片只能由測試帳號上傳；清理時以 `student_id_requests.image_key` 與 id 清單列出。
 - **產品端**：產品庫裡測試帳號以 UniAuth 的使用者 id 出現（需要產品旗標為 `uniauth` 才會有；真人未切換前通常沒有）；清理時用同一份 id 清單到產品端依 id 刪。
 - **紀錄**：切換紀錄開「測試資料清單」：序號範圍、**測試帳號 id 清單**、建立過的 client 變更、上傳過照片的帳號、做過的破壞性演練與是否已恢復。
@@ -325,7 +325,7 @@ rm users.json import.sql      # 含個資，不進 git，用完就刪
 - **`legacy` 模式的 mismatch 觀察**需要真實請求量（`UA_STANDING_SAMPLE` 約 1% 取樣），測試帳號的流量不足以代表。
 - **不同瀏覽器與裝置的長尾**（Safari 18+、Chrome 128+、Firefox、實體金鑰能測；密碼管理器長尾測不完）。
 - **`wrangler rollback`** 與 **Time Travel 還原**：預發佈期間可以演練（§9.2），但對「有真人資料」的庫的還原行為仍是未驗證。
-- **UniCou 的 `workers.dev` 位址**：不要登記進 `allowedOrigins`（`workers.dev` 在 related origins 的標籤計算上的行為**未驗證**，且同帳號的 `*.workers.dev` 是同 site，見 UniCou SDD R-20）；正式來源是 `https://unicou.app`。UniCou 的員工登入走託管頁重新導向，不靠 ROR。
+- **UniCou 的 `workers.dev` 位址**：不要寫進 `CLIENT_ORIGINS`（`workers.dev` 在 related origins 的標籤計算上的行為**未驗證**，且同帳號的 `*.workers.dev` 是同 site，見 UniCou SDD R-20）；正式來源是 `https://unicou.app`。UniCou 的員工登入走託管頁重新導向，不靠 ROR。
 - UniCou 的 Flutter Web 建置只讀 production 的 `vars`（`app/tool/defines.dart`），沒有其他環境可建；UniBooks 的前端建置 `client/scripts/set-env.js` 只有 production 一種設定。
 
 ### 9.6 指令
@@ -362,7 +362,7 @@ wrangler secret put MAILJET_SECRET_KEY
 # 5. 產品（UniAuth 要先存在）：各自的 deploy（各產品文件），以及它們各自需要的密鑰
 ```
 
-Migration 直接連 Neon（`DATABASE_URL`），不經 Hyperdrive；KV／R2 不寫 id，由 wrangler 首次部署時依名稱建立，Hyperdrive 的 id 要自己填（§2.1）。登記 production 的產品 client：照 §5.1 與 runbook §2，`allowedOrigins` 與 `redirectUris` 用 production 網址，測試用的額外項目（localhost 等）要記進清單並在公開前移除。
+Migration 直接連 Neon（`DATABASE_URL`），不經 Hyperdrive；KV／R2 不寫 id，由 wrangler 首次部署時依名稱建立，Hyperdrive 的 id 要自己填（§2.1）。登記 production 的產品 client：照 §5.1 與 runbook §2，`redirectUris` 用 production 網址，測試用的額外項目（localhost 等）要記進清單並在公開前移除。
 
 ### 9.7 測試資料清理（reset）：只刪測試帳號 id 的資料，不以時間刪
 
@@ -401,7 +401,7 @@ DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
 | --- | --- |
 | `mail_sent`（只有信件編號，7 天內自行清除） | **不刪**，等它自己清除（真人匯入後信件仍在去重） |
 | `event_outbox` | 不要整表刪。先確認 `SELECT COUNT(*) FROM event_outbox` 在 cron 之後為 0；不為 0 就等它排空（匯入真人之後裡面可能是真的事件）；三個 DLQ 深度為 0（DLQ 若只有測試訊息再清空） |
-| `clients` 的 `redirect_uris`／`allowed_origins` | 先 `GET /admin/clients`，只保留 production 的正式項目（沒有 localhost、127.0.0.1、`workers.dev` 測試項目、測試用的 https 網址），整個陣列 `PATCH` 回去（整個陣列取代，runbook §5 步驟 4） |
+| `clients` 的 `redirect_uris` | 先 `GET /admin/clients`，只保留 production 的正式項目（沒有 localhost、127.0.0.1、`workers.dev` 測試項目、測試用的 https 網址），整個陣列 `PATCH` 回去（整個陣列取代，runbook §5 步驟 4） |
 | KV（`UNIAUTH_KV`）與 Durable Object `CodeStore` | 都是短效資料（計數、單次授權碼與挑戰），自行過期，不用清 |
 | 你的測試裝置上的 passkey | 資料庫刪了之後，手機、瀏覽器、安全金鑰上的這些 passkey 變成無效，手動移除，免得公開後登入畫面出現無用選項 |
 | 產品端（UniBooks、UniCou） | 以第 1 步的 id 清單，刪測試使用者與其相關資料（刊登、訊息、檔案、R2 物件）、測試用的 `ua_standing` 鏡像列、產品佇列的殘留訊息。**依各產品文件逐表確認，未驗證；產品庫沒有「測試」標記，只有 id**。產品旗標在真人切換前沒有開過，通常沒有這些列 |
@@ -420,7 +420,7 @@ DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
 
 | 路徑 | 類型 | 內容與來源 | 負責 |
 | --- | --- | --- | --- |
-| `/.well-known/webauthn` | 動態（Worker，`run_worker_first`） | Related Origin Requests；來自資料庫 `clients.allowed_origins`（`services/wellknown.ts`），CDN 快取 5 分鐘 | UniAuth |
+| `/.well-known/webauthn` | 動態（Worker，`run_worker_first`） | Related Origin Requests；來自啟用中產品的 `CLIENT_ORIGINS`（`services/wellknown.ts`），CDN 快取 5 分鐘 | UniAuth |
 | `/.well-known/web-identity` | 動態（Worker，`run_worker_first`） | FedCM：指向 UniAuth 的設定檔（[02](02-rpc-api.md) §4.5） | UniAuth |
 | `/.well-known/assetlinks.json` | 靜態（Static Assets，**不**經 Worker） | Chrome「seamless credential sharing」：`web/site-affiliations.json` 的 `sites` 於建置時由 `web/scripts/well-known.mjs` 寫成 `dist/.well-known/assetlinks.json`；`Content-Type: application/json`、`Cache-Control: public, max-age=3600`（`web/public/_headers`） | UniAuth |
 | `/.well-known/apple-app-site-association` | 靜態（Static Assets） | iOS App 可使用 `cycleuni.com` 的通行密鑰與密碼（`webcredentials`）：`web/site-affiliations.json` 的 `iosApps`，同一支腳本產生；標頭同上。Apple 由自己的 CDN 取檔，更新最慢約一天才到裝置 | UniAuth |
@@ -454,8 +454,8 @@ Credential sharing 要雙向：`cycleuni.com` 列出產品網域，**每個產�
 ]
 ```
 
-  `https://unicou.app` 已列在 `web/site-affiliations.json`；它同時必須在 UniCou client 的 `allowed_origins`，否則 `/.well-known/webauthn` 不會列出。
-- 清單不能自動跟資料庫的 `allowed_origins` 同步（靜態檔，建置時產生）；`web/test/well-known.test.ts` 只檢查 wrangler 的 About 網域都在清單內。新增產品網域時兩處都要改。
+  `https://unicou.app` 已列在 `web/site-affiliations.json`；它同時必須在 `CLIENT_ORIGINS` 的 `unicou`，否則 `/.well-known/webauthn` 不會列出。
+- 這份清單與 `CLIENT_ORIGINS` 是兩個檔案；`web/test/well-known.test.ts` 檢查 `CLIENT_ORIGINS` 的網站都在清單內、Android 憑證兩邊完全相同。新增產品網域時兩處都要改。
 
 ### 10.2 產品的手機 App（通行密鑰）
 
@@ -464,7 +464,7 @@ App 以 `cycleuni.com` 為 RP ID 執行 WebAuthn，作業系統要在網域上�
 - **iOS**：`iosApps` 填 `<Team ID>.<bundle id>`（UniCou：已填）；App 端要有 `webcredentials:cycleuni.com`，Apple Developer 的 App ID 要開 Associated Domains。`clientDataJSON.origin` 是 `https://cycleuni.com`，不必登記來源。
 - **Android**：需要簽章憑證的 SHA-256 指紋（Play Console → 應用程式完整性 → 應用程式簽署金鑰；自行安裝的版本用的是另一把金鑰，指紋不同）。兩處都要填：
   1. `web/site-affiliations.json` 的 `androidApps[].sha256`，格式照 Play Console（`AB:CD:…`）。空的就不會列入檔案，Android 上不會出現通行密鑰。
-  2. 後台該產品的「允許的來源」加上 `android:apk-key-hash:<指紋的 base64url>`，換算：`echo 'AB:CD:…' | tr -d ':' | xxd -r -p | base64 | tr '+/' '-_' | tr -d '='`。
+  2. `api/wrangler.jsonc` 的 `CLIENT_ORIGINS`，該產品加上 `android:apk-key-hash:<指紋的 base64url>`，換算：`echo 'AB:CD:…' | tr -d ':' | xxd -r -p | base64 | tr '+/' '-_' | tr -d '='`。
   - UniCou 在 Play 有三張憑證：目前的傳統金鑰（`6E:FC:…`，也是 Play 的 Digital Asset Links 範例列的那一張），以及「Copy all certificate fingerprints」多列的兩張（後量子金鑰與 2026-12-17 換下的舊金鑰）。不同 Android 版本可能看到不同的一張，所以三張都登記。對應的來源：
     - `android:apk-key-hash:bvzWYVGyKkFg1rz6ALT7HyakTKxLmxivOEOmzzTt_Wk`
     - `android:apk-key-hash:SxiqUXJEucrn6RsXnsEzGnz2Fy_by0iVy--Y6L2gVfY`

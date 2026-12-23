@@ -2,12 +2,14 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { webauthn } from '../src/services/passkeys';
-import { books, captureMail, cou, seedUser, stubTurnstile } from './helpers';
+import { books, captureMail, cou, seedUser, setOrigins, stubTurnstile } from './helpers';
 import { d1 } from './pg';
 
 const ORIGIN = 'https://unibooks.app';
-const setClient = (id: string, origins: string[], active = 1) =>
-  d1.prepare('UPDATE clients SET allowed_origins = ?, is_active = ? WHERE id = ?').bind(JSON.stringify(origins), active, id).run();
+const setClient = (id: string, origins: string[], active = 1) => {
+  setOrigins(id, origins);
+  return d1.prepare('UPDATE clients SET is_active = ? WHERE id = ?').bind(active, id).run();
+};
 const wellKnown = () => app.request('/.well-known/webauthn', {}, env);
 
 let n = 0;
@@ -48,6 +50,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('/.well-known/webauthn', () => {
   it('lists the https origins of active clients, once each, without SITE_ORIGIN', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     await setClient('unibooks', [ORIGIN, 'https://cycleuni.com', 'http://insecure.example', 'https://www.unibooks.app']);
     await setClient('unicou', [ORIGIN, 'https://unicou.app', 'not a url', 'https://unicou.app/path']);
     const res = await wellKnown();

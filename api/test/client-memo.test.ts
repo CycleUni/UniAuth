@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { acceptAll, books, cou, login, pkce, post, registerRedirect, REDIRECT, seedUser, stubTurnstile } from './helpers';
+import { acceptAll, books, cou, login, pkce, post, registerRedirect, REDIRECT, seedUser, setOrigins, stubTurnstile } from './helpers';
 import { setQueryProbe } from '../src/db';
 import { d1 } from './pg';
 
@@ -55,8 +55,8 @@ describe('the clients row is read once per RPC call', () => {
     expect(result).toMatchObject({ ok: true, data: { missing: ['cycleuni'] } });
   });
 
-  it('passkey options check the origin against the same row', async () => {
-    await d1.prepare("UPDATE clients SET allowed_origins = '[\"https://unibooks.app\"]' WHERE id = 'unibooks'").run();
+  it('passkey options read the row for the active check only', async () => {
+    setOrigins('unibooks', ['https://unibooks.app']);
     let ok: unknown;
     expect(await clientReads(async () => (ok = await books().passkeyLoginOptions({ origin: 'https://unibooks.app' })))).toBe(1);
     expect(ok).toMatchObject({ ok: true });

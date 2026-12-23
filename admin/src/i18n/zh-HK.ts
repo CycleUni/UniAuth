@@ -197,7 +197,7 @@ export const adminZhHK: Record<AdminKey, string> = {
   clientGoogle: "Google audience",
   clientApple: "Apple audience",
   clientRedirectsHelp: "一行一個。https、本機 http 或 App 自己的 scheme。",
-  clientOriginsHelp: "一行一個完整來源，例如 https://unibooks.app。",
+  clientOriginsHelp: "唯讀，由部署設定的 CLIENT_ORIGINS 決定。",
   clientAudiencesHelp: "一行一個 client ID。",
   clientConsent: "條款：{document}",
   clientActiveLabel: "啟用（停用後這個產品無法登入）",

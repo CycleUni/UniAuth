@@ -1,5 +1,5 @@
 {
-  "note": "Sites that may use cycleuni.com's saved passkeys/passwords (Chrome seamless credential sharing, served as /.well-known/assetlinks.json). Each site must serve the matching file itself (docs/04 section 10). Keep in step with the products' allowedOrigins (the D1 clients table behind /.well-known/webauthn): web/test/well-known.test.ts checks the About origins in api/wrangler.jsonc against this list.",
+  "note": "Sites that may use cycleuni.com's saved passkeys/passwords (Chrome seamless credential sharing, served as /.well-known/assetlinks.json). Each site must serve the matching file itself (docs/04 section 10). Keep in step with CLIENT_ORIGINS in api/wrangler.jsonc (behind /.well-known/webauthn): web/test/well-known.test.ts compares them.",
   "sites": [
     "https://cycleuni.com",
     "https://unibooks.app",
