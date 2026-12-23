@@ -41,6 +41,15 @@ describe('linking by e-mail', () => {
     expect(res).toMatchObject({ ok: false, code: 'auth.errSecondFactorRequired' });
     expect(await links(id)).toBe(0);
     expect(mail).toEqual([]);
+    // Linked by its owner, the same Google account is enough on its own.
+    await d1
+      .prepare(
+        "INSERT INTO user_identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('google', 'gl2', ?, 'pk-link@example.com', 1, 1)",
+      )
+      .bind(id)
+      .run();
+    const linked = await books().signInWithIdToken({ provider: 'google', credential: await token(idp, 'gl2', 'pk-link@example.com') });
+    expect(linked).toMatchObject({ ok: true, data: { user: { id } } });
   });
 
   it('the notice is rendered in every language, with the provider and the way to reset the password', () => {

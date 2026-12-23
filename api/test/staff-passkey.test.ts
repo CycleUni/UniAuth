@@ -93,11 +93,11 @@ describe('a password alone never carries staff powers in production', () => {
     });
   });
 
-  it('Google and Apple need no second step unless the person switched it on', async () => {
+  it('Google and Apple need no second step; a school does when the person switched it on', async () => {
     const { id } = await staffWith(putPasskey);
     for (const method of ['google', 'apple', 'sso'] as const) {
       expect(await needsSecondStep(production(), { id, passkey_required: 0 }, method)).toBe(false);
-      expect(await needsSecondStep(production(), { id, passkey_required: 1 }, method)).toBe(true);
+      expect(await needsSecondStep(production(), { id, passkey_required: 1 }, method)).toBe(method === 'sso');
     }
   });
 

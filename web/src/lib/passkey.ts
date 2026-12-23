@@ -113,9 +113,19 @@ const toJSON = (cred: Credential | null): unknown =>
 export const passkeysSupported = (): boolean =>
   "PublicKeyCredential" in window && typeof navigator.credentials?.get === "function";
 
-export async function getAssertion(options: unknown): Promise<unknown> {
+/** Whether the browser can offer passkeys in a field's suggestions (`getAssertion` with `suggest`). */
+export async function suggestsPasskeys(): Promise<boolean> {
+  try {
+    return passkeysSupported() && (await PublicKeyCredential.isConditionalMediationAvailable?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** `suggest`: no window; the passkeys stand in the suggestions of the field with `autocomplete="webauthn"` until this signal ends it. */
+export async function getAssertion(options: unknown, suggest?: AbortSignal): Promise<unknown> {
   const publicKey = hasJsonHelpers() ? pkc().parseRequestOptionsFromJSON(options) : requestOptions(options);
-  return toJSON(await navigator.credentials.get({ publicKey }));
+  return toJSON(await navigator.credentials.get({ publicKey, ...(suggest ? { mediation: "conditional", signal: suggest } : {}) }));
 }
 export async function createCredential(options: unknown): Promise<unknown> {
   const publicKey = hasJsonHelpers() ? pkc().parseCreationOptionsFromJSON(options) : creationOptions(options);

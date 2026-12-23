@@ -341,11 +341,15 @@ async function staffPassword(env: Env, userId: string): Promise<'enough' | 'seco
   return row.passkey === 1 ? 'second_step' : 'refused';
 }
 
-/** Whether a passkey must follow this first factor: the account asks for it, or it is staff and only the password was given. */
+/**
+ * Whether a passkey must follow this first factor: the account's two-step verification is on, or it is staff and only the password was
+ * given. A linked Google or Apple account is enough on its own: those have their own second step. An address that merely matches is not
+ * (services/idsignin.ts refuses to link it to an account with two-step verification).
+ */
 export async function needsSecondStep(env: Env, user: { id: string; passkey_required: number }, method: Amr): Promise<boolean> {
   const rule = method === 'pwd' ? await staffPassword(env, user.id) : 'enough';
   if (rule === 'refused') throw new AppError('auth.errStaffPasswordSignIn');
-  return user.passkey_required === 1 || rule === 'second_step';
+  return rule === 'second_step' || (user.passkey_required === 1 && method !== 'google' && method !== 'apple');
 }
 
 /** Production: a provider vouching for a matching address does not get linked to a staff account; its owner links it when signed in. */

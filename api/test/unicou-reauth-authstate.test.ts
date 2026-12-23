@@ -113,7 +113,7 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
     const locked = await seedUser({ email: `rx-${crypto.randomUUID()}@example.edu`, password: 'right-password', active: false });
     expect(await cou().reauthProof({ userId: locked, proof })).toMatchObject({ ok: false, code: 'auth.errAccountDisabled' });
   });
-  it('an account that requires a passkey is not confirmed by a password or a Google token alone, but is by its passkey', async () => {
+  it('an account that requires a passkey is not confirmed by a password alone, but is by its Google account or its passkey', async () => {
     const id = await seedUser({ email: `rk-${crypto.randomUUID()}@example.edu`, password: 'right-password' });
     await linkGoogle(id, `rk-${id}`);
     const key = await putPasskey(id);
@@ -123,7 +123,7 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
       code: 'auth.errSecondFactorRequired',
     });
     const token = { type: 'google', credential: await idp.mint(google(`rk-${id}`)) };
-    expect(await cou().reauthProof({ userId: id, proof: token })).toMatchObject({ ok: false, code: 'auth.errSecondFactorRequired' });
+    expect(data(await cou().reauthProof({ userId: id, proof: token })).user.id).toBe(id);
     verifiedPasskey();
     expect(data(await cou().reauthProof({ userId: id, proof: await passkeyProof(key) })).user.id).toBe(id);
   });

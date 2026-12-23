@@ -161,7 +161,7 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 - **管理後台**：session 的 `amr` 要有一種密碼以外的登入方式，否則 403 `auth.errSecondFactorRequired`。敏感操作的再次確認同理：密碼不算；後台可用 passkey，或另開登入視窗用 Google／Apple 等重新登入（`admin/src/lib/stepup.ts`、`pages/confirmed.astro`；後台本身不載入第三方程式）。
 - **休眠**：持有產品角色但帳號只有密碼 → `getStaffScopes`／`getStanding` 回空的 `roles`／`permissions` 與 `dormant:true`（只看該產品的角色）；新增 passkey 或連結 Google／Apple 後 `standing_version` 增加並發 `standing.changed{reason:'passkey'}`，角色即時生效。
 - **員工用密碼登入**（託管頁、產品 RPC、`reauthProof`）：有 passkey → 必須再過 passkey；沒有 passkey 但連結了 Google／Apple／學校 → 403 `auth.errStaffPasswordSignIn`；只有密碼 → 可登入，但角色休眠（才能去帳號頁新增）。`services/staff.ts: needsSecondStep`。產品因此不必自己看 `amr`。
-- **不強制兩步驟驗證**：`passkey_required` 由員工自己決定；打開後 Google／Apple 登入也要再過 passkey。先前被自動打開的帳號可自行關閉。
+- **不強制兩步驟驗證**：`passkey_required` 由員工自己決定；打開後密碼與學校登入要再過 passkey，已連結的 Google／Apple 不用。先前被自動打開的帳號可自行關閉。
 - **舊 session**：員工新增第一種密碼以外的登入方式，或已有這種方式的帳號得到第一個角色時，`token_version+1`，讓只憑密碼開啟的產品 session 失效。
 - **不自動連結**：Google／Apple／學校帳號只是 Email 相符時，不會自動連到員工帳號（403 `auth.errStaffLinkFirst`）；員工先登入再到帳號頁連結。員工也不能只憑密碼把連結換到另一個 Google／Apple 帳號。
 - **不能自斷退路**：員工不能移除最後一種密碼以外的登入方式（409 `auth.errStaffPasskeyRequired`）。

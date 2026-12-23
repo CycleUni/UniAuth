@@ -81,7 +81,7 @@ const localeOf = (c: Ctx) => pickMailLang(c.req.header('Accept-Language')?.split
 
 /** Sign in to UniAuth itself: the browser gets a UniAuth session cookie; products only ever see the result through /authorize. */
 async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], pending: Statement[] = [], school?: SchoolClaims) {
-  // An account that requires a passkey (or staff, after a password) is not signed in by its first factor: the page gets a challenge to answer instead.
+  // A first factor that a passkey must follow (needsSecondStep) is not signed in by its first factor: the page gets a challenge to answer instead.
   if (!extra.includes('passkey') && (await needsSecondStep(c.env, user, amr))) {
     return c.json({ secondFactor: await beginSecondFactor(c.env, user, amr) });
   }
@@ -218,7 +218,7 @@ export const authRoutes = new Hono<AppEnv>()
     await recordSignIn(c.env, user, ['passkey'], { ip: ipOf(c), pending });
     return startSession(c, user, 'passkey', ['passkey'], pending);
   })
-  // After Google, Apple or a school by redirect: the browser that proved the first factor picks up its challenge, once.
+  // After a school by redirect: the browser that proved the first factor picks up its challenge, once.
   .post('/auth/second-factor/options', async (c) => {
     await ipLimit(c.env, ipOf(c));
     return c.json({ secondFactor: await resumeSecondFactor(c.env, takePendingCookie(c)) });

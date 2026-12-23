@@ -61,6 +61,8 @@ export const asRegistration = (v: z.infer<typeof registrationResponse>) => v as 
 export const webauthn = { verifyRegistrationResponse, verifyAuthenticationResponse };
 
 const CHALLENGE_TTL = 2 * MINUTE;
+/** The sign-in page's request waits in the e-mail field's suggestions, renewed before this (web/src/lib/passkey-autofill.ts). */
+const LOGIN_CHALLENGE_TTL = 10 * MINUTE;
 /** How long a first factor proven by redirect waits for the sign-in page to ask for its second step. */
 export const PENDING_TTL = 5 * MINUTE;
 export const MAX_PASSKEYS = 10;
@@ -349,7 +351,7 @@ export async function setPasskeyRequired(env: Env, session: AuthSession, on: boo
 export async function loginOptions(env: Env, caller: Caller = {}) {
   await resolveOrigin(env, caller);
   const options = await generateAuthenticationOptions({ rpID: env.RP_ID, userVerification: 'required', allowCredentials: [] });
-  return { challengeId: await putChallenge(env, { type: 'auth', challenge: options.challenge }), options };
+  return { challengeId: await putChallenge(env, { type: 'auth', challenge: options.challenge }, LOGIN_CHALLENGE_TTL), options };
 }
 
 async function checkAssertion(

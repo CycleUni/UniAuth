@@ -23,7 +23,7 @@
 - **綁定**：票只對簽發時的 `clientId` 有效（UniCou 的票在 UniBooks 的 binding 上無效），且只對該 `userId`。
 - **效期**：5 分鐘（敏感操作的一個流程）；`scope` 分為 `passkey.manage`、`password.change`、`school.manage`、`school.read`，一張票只帶一個 scope，降低外洩價值。
 - 一次性與否：`passkey.manage` 與 `password.change` 為**一次性**（`jti` 寫進 KV，TTL = 票效期，用過即刪）；`school.read` 可在效期內重用。
-- 簽發條件：`reauthProof` 成功（密碼、已綁 Google／Apple、或 passkey），或剛完成 `signInWithPassword`／`signInWithPasskey`／`signInWithIdToken` 且 `auth_time` 在 5 分鐘內。已 `passkey_required` 的帳號只接受含 passkey 的證明（沿用現有規則）。
+- 簽發條件：`reauthProof` 成功（密碼、已綁 Google／Apple、或 passkey），或剛完成 `signInWithPassword`／`signInWithPasskey`／`signInWithIdToken` 且 `auth_time` 在 5 分鐘內。已 `passkey_required` 的帳號不接受只有密碼的證明；已連結的 Google／Apple 或 passkey 都可以。
 
 ### 2.2 `user_products` 關係檢查
 

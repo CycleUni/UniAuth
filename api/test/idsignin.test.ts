@@ -291,11 +291,24 @@ describe('signInWithIdToken', () => {
     expect(await books().rebind({ rebindToken, proof })).toMatchObject({ ok: true, data: { user: { id } } });
   });
 
-  it('does not sign in a locked account or one that needs a passkey', async () => {
+  it('with two-step verification on, a password alone does not move the binding to another Google account', async () => {
+    const email = 'two-move@example.com';
+    const id = await seedUser({ email, password: 'right-password' });
+    await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+    await ask(await idp.mint(google('mv-old', { email })));
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+    const rebindToken = rebindTokenOf(await ask(await idp.mint(google('mv-new', { email }))));
+    const refused = await books().rebind({ rebindToken, proof: { type: 'password', password: 'right-password' } });
+    expect(refused).toMatchObject({ ok: false, code: 'auth.errSecondFactorRequired' });
+    const row = await d1.prepare('SELECT subject FROM user_identities WHERE user_id = ?').bind(id).first<{ subject: string }>();
+    expect(row?.subject).toBe('mv-old');
+  });
+
+  it('signs in to an account with two-step verification on, but not to a locked one', async () => {
     const first = await ask(await idp.mint(google('lk')));
     const id = first.ok ? first.data.user.id : '';
     await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
-    expect(await ask(await idp.mint(google('lk')))).toMatchObject({ code: 'auth.errSecondFactorRequired' });
+    expect(await ask(await idp.mint(google('lk')))).toMatchObject({ ok: true, data: { user: { id } } });
     await d1.prepare('UPDATE users SET passkey_required = 0, is_active = 0 WHERE id = ?').bind(id).run();
     expect(await ask(await idp.mint(google('lk')))).toMatchObject({ code: 'auth.errAccountDisabled' });
   });

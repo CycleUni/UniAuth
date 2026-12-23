@@ -1,5 +1,5 @@
 /**
- * The second step after a first factor proven by redirect (Google, Apple, a school). The page cannot be handed the passkey challenge in
+ * The second step after a first factor proven by redirect (a school). The page cannot be handed the passkey challenge in
  * the redirect, so the browser gets an HttpOnly cookie naming a single-use record (services/passkeys.ts `holdSecondFactor`), and the
  * sign-in page, told only `second_factor=1`, trades it for the challenge at POST /auth/second-factor/options.
  */
