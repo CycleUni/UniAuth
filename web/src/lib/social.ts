@@ -1,5 +1,5 @@
 import { publicConfig } from "./api";
-import { googleWidth, loadScript } from "./dom";
+import { loadScript } from "./dom";
 
 async function nonceHash(): Promise<{ raw: string; hashed: string }> {
   const raw = crypto.randomUUID();
@@ -11,36 +11,28 @@ async function nonceHash(): Promise<{ raw: string; hashed: string }> {
 }
 
 /**
- * Render the Google button (GIS). `onCredential(credential, nonce)`. Returns false when Google sign-in is off. `text` is the GIS
- * label: "signin_with" on the sign-in page, "continue_with" where an account links Google. The button follows the page's language
- * and color scheme (GIS does not follow either by itself).
+ * Ask the browser to show Google's account chooser over the page (Google Identity Services' prompt, through FedCM).
+ * `onCredential(credential, nonce)` when an account is chosen; nothing is heard when there is none to show or the person closes it.
+ * `wanted` is asked again once Google's script is here: the person may have started another way to sign in meanwhile.
  */
-export async function googleButton(
-  container: HTMLElement,
-  onCredential: (credential: string, nonce: string) => unknown,
-  text: "signin_with" | "continue_with" = "signin_with",
-): Promise<boolean> {
+export async function googlePrompt(wanted: () => boolean, onCredential: (credential: string, nonce: string) => unknown): Promise<void> {
   const { google_client_ids: ids } = await publicConfig();
-  if (!ids.length) return false;
+  if (!ids.length) return;
   if (!window.google?.accounts) await loadScript("https://accounts.google.com/gsi/client");
   const n = await nonceHash();
+  if (!wanted()) return;
   window.google!.accounts.id.initialize({
     client_id: ids[0],
     nonce: n.hashed,
-    use_fedcm_for_button: true, // the browser's own account chooser where it has one; Google's popup elsewhere
+    use_fedcm_for_prompt: true,
+    auto_select: false, // always a choice: signing out must not lead straight back in
+    context: "signin",
     callback: (r: { credential: string }) => onCredential(r.credential, n.raw),
   });
-  window.google!.accounts.id.renderButton(container, {
-    theme: matchMedia("(prefers-color-scheme: dark)").matches ? "filled_black" : "outline",
-    size: "large",
-    shape: "rectangular", // this and the logo's place: what the buttons under it copy (.social in account.css)
-    logo_alignment: "left",
-    text,
-    width: googleWidth(container.clientWidth || container.parentElement?.clientWidth || 320),
-    locale: document.documentElement.lang, // the page language the runtime applied
-  });
-  return true;
+  window.google!.accounts.id.prompt();
 }
+/** Take the chooser away, if it is there. */
+export const closeGooglePrompt = (): void => window.google?.accounts?.id.cancel();
 
 /**
  * Wire the "Sign in with Apple" button (Apple JS, popup). `onCredential(identityToken, rawNonce, name)`. Returns false when off.

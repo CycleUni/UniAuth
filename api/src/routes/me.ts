@@ -3,6 +3,8 @@ import { getCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { audiencesOf, proofBody } from '../lib/providers';
+import { AppError } from '../lib/errors';
+import { dropLink, heldLink } from '../lib/linkCookie';
 import { parse } from '../lib/validate';
 import { userLimit } from '../middleware/limit';
 import { requireSession } from '../middleware/session';
@@ -76,6 +78,15 @@ export const meRoutes = new Hono<AppEnv>()
     return c.json({
       identities: await linkProvider(c.env, c.get('session'), provider, body.credential, body.nonce, audiencesOf(c.env)[provider]),
     });
+  })
+  // The provider's answer came by redirect and waits in this browser's cookie (lib/linkCookie.ts).
+  .post('/me/identities/:provider/redirected', async (c) => {
+    const provider = parse(z.enum(['google', 'apple']), c.req.param('provider'));
+    const held = heldLink(c, c.get('session').userId, provider);
+    if (!held) throw new AppError('auth.errIdTokenInvalid');
+    const identities = await linkProvider(c.env, c.get('session'), provider, held.credential, held.nonce, audiencesOf(c.env)[provider]);
+    dropLink(c);
+    return c.json({ identities });
   })
   .delete('/me/identities/:provider', async (c) =>
     c.json({ identities: await unlinkProvider(c.env, c.get('session'), c.req.param('provider')) }),

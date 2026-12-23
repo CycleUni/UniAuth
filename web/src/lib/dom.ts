@@ -104,6 +104,3 @@ export function cooldown(button: ButtonLike, seconds: number, waiting: (left: nu
   }, 1000);
   return stop;
 }
-
-/** GIS draws its button 200 to 400px wide; ours fills the column it sits in, like the buttons under it. */
-export const googleWidth = (containerWidth: number): number => Math.round(Math.min(400, Math.max(200, containerWidth)));

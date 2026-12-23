@@ -299,7 +299,7 @@ UniAuth 自己的帳號中心則用「**10 分鐘內算最近登入**」（`RECE
 - 登入、登出時回 `Set-Login`，讓瀏覽器知道有沒有人登入；沒人登入就不會來問。
 - 產品頁的 CSP `connect-src` 要允許 `https://cycleuni.com`。
 
-UniAuth 登入頁自己的 Google 登入也用 FedCM（Google 的按鈕，`use_fedcm_for_button`；Chrome／Edge 125 以上），其他瀏覽器維持轉址。
+UniAuth 登入頁自己的 Google 登入也用 FedCM：確認沒有人登入後，請瀏覽器自動跳出 Google 的帳號視窗（GIS `prompt()`，`use_fedcm_for_prompt`；Chrome／Edge 125 以上）。頁面上的 Google 按鈕是我們自己的，一律走轉址；其他瀏覽器、瀏覽器裡沒有 Google 帳號、或使用者剛關掉視窗時，就只有按鈕。
 
 ## 5. UniAuth → 產品的事件
 
@@ -380,6 +380,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
 | `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗回 `/account/login?sso_error=<code>`；要 passkey 的帳號不建立 session，改走下面的「轉址登入的第二步」 |
 | `GET /auth/{google｜apple}/start?return=&lang=`、`POST /auth/{google｜apple}/callback` | 登入頁按鈕用的整頁轉址登入：state＋nonce 綁 `__Secure-ua_oauth` cookie（10 分鐘）；成功 303 回 `return`，失敗回 `/account/login?return=…&auth_error=<code>`（取消為 `cancelled`）；要 passkey 的帳號同上走第二步。只有 Email 相符、尚未連結的帳號若要求 passkey，仍回 `auth_error=auth.errSecondFactorRequired`，不連結也不進第二步 |
+| `GET /auth/google/start?link&lang=` → `/account?link=ready`、`POST /me/identities/google/redirected` | **帳號首頁連結 Google**。start 要有 session，且只接受本站發起（`Sec-Fetch-Site`）；callback 不登入也不連結，只把 ID token 放進 `__Secure-ua_link`（HttpOnly、`SameSite=Strict`、`Path=/account/api/me/identities`、5 分鐘，並記下發起的帳號），回到帳號首頁後由頁面呼叫後者，檢查與 `POST /me/identities/google` 相同。取消或失敗回 `/account?link=<cancelled｜code>` |
 | `POST /auth/second-factor/options` | **轉址登入的第二步**。Google／Apple／學校驗證成功但帳號要 passkey 時，callback 只設 `__Secure-ua_2fa`（HttpOnly、`SameSite=Lax`、`Path=/account/api/auth`、5 分鐘，對應 Durable Object 內的單次紀錄）並 303 到 `/account/login?return=…&second_factor=1`（網址不含任何憑證）。登入頁呼叫這支（無參數）換得 `{secondFactor:{challengeId, options}}`，之後同密碼登入：`POST /auth/second-factor/verify`，再前往 `return`。只能領一次；沒有 cookie、過期或用過回 400 `auth.errPasskeyChallenge`。session 與 `auth.login` 稽核都在 verify 通過後才寫，`amr` 為 `[google｜apple｜sso, passkey]`，學校資訊照樣帶進 session |
 | `POST /auth/passkey/options`、`POST /auth/passkey/verify` | discoverable credential 登入；verify 為 `{challenge_id, response}` |
 | `POST /auth/second-factor/verify` | `passkey_required` 的第二道驗證 `{challenge_id, response}`；challenge 來自登入回應（或 `/auth/second-factor/options`）的 `secondFactor`，2 分鐘內有效，一個 challenge 只能試一次 |

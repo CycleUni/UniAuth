@@ -6,6 +6,8 @@
  * bound by a SameSite=None cookie set at /start, and the nonce inside the id token (the same checks as the popup flow).
  * Any failure sends the browser back to the login page with `auth_error=<code>`; the page then shows the error and does not start again.
  * An account that requires a passkey gets no session here: the page asks for it (routes/secondStep.ts).
+ * With `link` at /start (the account page's Google button) nobody is signed in: the proven credential goes back to the page in an
+ * HttpOnly cookie (lib/linkCookie.ts), and the page links it with POST /me/identities/google/redirected.
  * Cancelling at the provider is not a failure: it comes back as `auth_error=cancelled`, which the page shows as a plain notice.
  */
 import { Hono } from 'hono';
@@ -14,12 +16,13 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AppEnv } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { holdLink } from '../lib/linkCookie';
 import { setSessionCookie } from '../lib/sessionCookie';
 import { audiencesOf } from '../lib/providers';
 import { ipApiLimit } from '../middleware/limit';
 import { pickMailLang } from '../mail/locales';
 import { idTokenSignIn } from '../services/idsignin';
-import { commitSession, sessionStatement, type Statement } from '../services/sessions';
+import { COOKIE_NAME, commitSession, readSession, sessionStatement, type Statement } from '../services/sessions';
 import { toSecondStep } from './secondStep';
 
 const BIND_COOKIE = '__Secure-ua_oauth';
@@ -34,14 +37,16 @@ const safeReturn = (r: string | undefined): string =>
   r && r.startsWith('/account') && !r.startsWith('//') && !r.includes('\\') ? r : '/account';
 const loginWithError = (c: Ctx, ret: string, code: string) =>
   c.redirect(`/account/login?return=${encodeURIComponent(ret)}&auth_error=${encodeURIComponent(code)}`, 303);
+/** The same for linking, which starts and ends on the account page. */
+const accountWithError = (c: Ctx, code: string) => c.redirect(`/account?link=${encodeURIComponent(code)}`, 303);
 /** The person said no at the provider: Google's `access_denied`, Apple's `user_cancelled_authorize`. Not an error worth a red message. */
 const providerCancelled = (error: string): boolean =>
   error === 'access_denied' || error === 'user_cancelled_authorize' || error === 'user_cancelled';
+/** `link`: the signed-in account that asked to link the provider, instead of signing in with it. */
+type Bound = { provider: string; state: string; nonce: string; ret: string; lang?: string; link?: string };
 /** Read and clear the /start binding; `ret` is already narrowed to this site's own account paths. */
-const boundOf = (
-  c: Ctx,
-): { bound: { provider: string; state: string; nonce: string; ret: string; lang?: string } | undefined; ret: string } => {
-  let bound: { provider: string; state: string; nonce: string; ret: string; lang?: string } | undefined;
+const boundOf = (c: Ctx): { bound: Bound | undefined; ret: string } => {
+  let bound: Bound | undefined;
   try {
     bound = JSON.parse(getCookie(c, BIND_COOKIE) ?? '') as typeof bound;
   } catch {
@@ -57,18 +62,32 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
     const ret = safeReturn(c.req.query('return'));
     if (!isProvider(provider)) return c.notFound();
     const clientId = provider === 'apple' ? c.env.APPLE_SERVICES_ID : (c.env.GOOGLE_CLIENT_IDS.split(',').filter(Boolean)[0] ?? '');
-    if (!clientId) return loginWithError(c, ret, 'common.errNotFound');
+    const linking = c.req.query('link') !== undefined;
+    if (!clientId) return linking ? accountWithError(c, 'common.errNotFound') : loginWithError(c, ret, 'common.errNotFound');
+    let link: string | undefined;
+    if (linking) {
+      // Only the account page's own button starts a link: another site must not send a signed-in person through it.
+      const site = c.req.header('Sec-Fetch-Site');
+      if (site !== undefined && site !== 'same-origin') return c.redirect('/account', 303);
+      link = (await readSession(c.env, getCookie(c, COOKIE_NAME)))?.userId;
+      if (!link) return c.redirect('/account/login?return=%2Faccount', 303);
+    }
     const state = randomToken();
     const nonce = randomToken();
     // The page language rides in the binding: a sign-in that creates or claims the account stores it as the locale.
     const lang = c.req.query('lang')?.slice(0, 16);
-    setCookie(c, BIND_COOKIE, JSON.stringify({ provider, state, nonce, ret, ...(lang ? { lang } : {}) }), {
-      path: BIND_PATH,
-      httpOnly: true,
-      secure: true,
-      sameSite: 'None', // the provider's form_post is a cross-site POST: Lax would not send it
-      maxAge: BIND_TTL,
-    });
+    setCookie(
+      c,
+      BIND_COOKIE,
+      JSON.stringify({ provider, state, nonce, ret, ...(lang ? { lang } : {}), ...(link ? { link } : {}) } satisfies Bound),
+      {
+        path: BIND_PATH,
+        httpOnly: true,
+        secure: true,
+        sameSite: 'None', // the provider's form_post is a cross-site POST: Lax would not send it
+        maxAge: BIND_TTL,
+      },
+    );
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: `${c.env.SITE_ORIGIN}${BIND_PATH}/${provider}/callback`,
@@ -94,7 +113,8 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
     const { bound, ret } = boundOf(c);
     const state = c.req.query('state') ?? '';
     if (!bound || bound.provider !== provider || !state || state !== bound.state) return loginWithError(c, ret, 'auth.errIdTokenInvalid');
-    return loginWithError(c, ret, providerCancelled(c.req.query('error') ?? '') ? 'cancelled' : 'auth.errIdTokenInvalid');
+    const code = providerCancelled(c.req.query('error') ?? '') ? 'cancelled' : 'auth.errIdTokenInvalid';
+    return bound.link ? accountWithError(c, code) : loginWithError(c, ret, code);
   })
   .post('/auth/:provider/callback', ipApiLimit, async (c) => {
     const provider = c.req.param('provider');
@@ -107,8 +127,13 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
     // Refusing at the provider comes back as `error` with no id_token (Google `access_denied`, Apple `user_cancelled_authorize`):
     // a cancellation, shown as a notice the person can simply retry from — not a verification failure.
     const providerError = typeof form.error === 'string' ? form.error : '';
-    if (providerCancelled(providerError)) return loginWithError(c, ret, 'cancelled');
-    if (!idToken) return loginWithError(c, ret, 'auth.errIdTokenInvalid');
+    const failed = (code: string) => (bound.link ? accountWithError(c, code) : loginWithError(c, ret, code));
+    if (providerCancelled(providerError)) return failed('cancelled');
+    if (!idToken) return failed('auth.errIdTokenInvalid');
+    if (bound.link) {
+      holdLink(c, { user: bound.link, provider, credential: idToken, nonce: bound.nonce });
+      return c.redirect('/account?link=ready', 303);
+    }
     let name: { givenName?: string | undefined; familyName?: string | undefined } = {};
     if (provider === 'apple' && typeof form.user === 'string') {
       try {

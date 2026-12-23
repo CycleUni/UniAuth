@@ -256,6 +256,7 @@ export const zhHK: Record<Key, string> = {
   passkeyCancelled: "已取消，可再試一次。",
   signInCancelled: "已取消登入，可再試一次。",
   linkGoogle: "連結 Google 帳戶",
+  continueGoogle: "使用 Google 繼續",
   passkeyMetaUnused: "建立於 {created}，尚未使用",
   ssoAccount: "校園帳戶",
 };

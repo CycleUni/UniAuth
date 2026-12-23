@@ -252,6 +252,7 @@ export const en: Record<Key, string> = {
   passkeyCancelled: "Cancelled. You can try again.",
   signInCancelled: "Sign-in cancelled. You can try again.",
   linkGoogle: "Link a Google account",
+  continueGoogle: "Continue with Google",
   passkeyMetaUnused: "Added {created}, not used yet",
   ssoAccount: "School account",
 };
