@@ -142,6 +142,80 @@ describe('admin school import over HTTP', () => {
   });
 });
 
+describe('the console: regions and the published list', () => {
+  beforeEach(stubTurnstile);
+  afterEach(() => vi.restoreAllMocks());
+  const RAW = 'https://raw.githubusercontent.com/CycleUni/SchoolList/refs/heads/main/schools.TW.json';
+  const source = (url: string, cookie: string) => call('GET', `/admin/schools/source?url=${encodeURIComponent(url)}`, undefined, cookie);
+  const signIn = async (email: string, platform: boolean) => {
+    const id = await seedUser({ email, password: 'right-password' });
+    if (platform) await d1.prepare('UPDATE users SET is_platform_admin = 1 WHERE id = ?').bind(id).run();
+    return login(email, 'right-password');
+  };
+  const addressOf = (input: RequestInfo | URL): string =>
+    input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+  const answer = (res: () => Response) => {
+    const real = globalThis.fetch;
+    return vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = addressOf(input);
+      return url.startsWith('https://raw.githubusercontent.com/') ? Promise.resolve(res()) : real(input, init);
+    });
+  };
+
+  it('lists each region with its cities and the languages of its school names', async () => {
+    const admin = await signIn('regions@example.com', true);
+    const res = await call('GET', '/admin/regions', undefined, admin);
+    const { regions } = await res.json<{ regions: { code: string; languages: string[]; cities: { code: string }[] }[] }>();
+    expect(regions.map((r) => [r.code, r.languages])).toEqual([
+      ['TW', ['zh-TW']],
+      ['HK', ['zh-HK']],
+    ]);
+    expect(regions[0]?.cities.map((c) => c.code)).toContain('TPE');
+    const plain = await signIn('regions-plain@example.com', false);
+    expect((await call('GET', '/admin/regions', undefined, plain)).status).toBe(403);
+    expect((await source(RAW, plain)).status).toBe(403);
+  });
+
+  it("fetches a list of CycleUni's on GitHub, and no other address", async () => {
+    const admin = await signIn('source@example.com', true);
+    const fetched = answer(() => Response.json({ items: [ntu] }));
+    expect(await (await source(RAW, admin)).json()).toEqual({ items: [ntu] });
+    const calls = () => fetched.mock.calls.filter(([u]) => addressOf(u).includes('github')).length;
+    expect(calls()).toBe(1);
+    expect(fetched.mock.calls.find(([u]) => addressOf(u) === RAW)?.[1]).toMatchObject({ redirect: 'manual' });
+    for (const bad of [
+      '',
+      'not a url',
+      RAW.replace('https:', 'http:'),
+      'https://raw.githubusercontent.com/Someone/SchoolList/main/schools.TW.json',
+      'https://raw.githubusercontent.com/CycleUni/../Someone/x.json',
+      'https://raw.githubusercontent.com/CycleUni/%2e%2e/Someone/x.json',
+      'https://raw.githubusercontent.com@evil.example/CycleUni/x.json',
+      'https://raw.githubusercontent.com.evil.example/CycleUni/x.json',
+      'https://raw.githubusercontent.com:8443/CycleUni/x.json',
+      'http://127.0.0.1/CycleUni/x.json',
+    ])
+      expect([bad, (await source(bad, admin)).status]).toEqual([bad, 400]);
+    expect(calls()).toBe(1);
+  });
+
+  it('says it is unavailable when the answer is no list', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const admin = await signIn('source-bad@example.com', true);
+    for (const res of [
+      () => new Response('404: Not Found', { status: 404 }),
+      () => new Response(null, { status: 302, headers: { Location: 'https://evil.example/' } }),
+      () => new Response('<html>'),
+      () => Response.json({ schools: [] }),
+      () => new Response('[]', { headers: { 'Content-Length': '9000000' } }),
+    ]) {
+      const spy = answer(res);
+      expect((await source(RAW, admin)).status).toBe(503);
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('single-school edit over HTTP', () => {
   beforeEach(stubTurnstile);
   afterEach(() => vi.restoreAllMocks());

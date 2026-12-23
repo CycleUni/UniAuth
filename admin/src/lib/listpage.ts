@@ -91,6 +91,10 @@ export function listPage<T, X = undefined>(o: ListPageOptions<T, X>) {
       items.replaceChildren(skeletonTable(o.cols()));
       status.textContent = t("listLoading");
     },
+    /** The columns are other ones now: the next draw builds the table anew. */
+    reshape(): void {
+      drawn = live = undefined;
+    },
     /** Why a search was not sent, in the status line. */
     refuse(text: string): void {
       status.textContent = text;

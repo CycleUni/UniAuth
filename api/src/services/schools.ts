@@ -171,6 +171,51 @@ export async function listCities(env: Env, regionCode: string) {
   }));
 }
 
+/**
+ * The languages a region's school names are translated into. `name` itself is the English one, so English is not listed. In code and not in
+ * the table: regions only ever come with a migration.
+ */
+const REGION_LANGUAGES: Readonly<Record<string, readonly string[]>> = { TW: ['zh-TW'], HK: ['zh-HK'] };
+
+/** The regions with their cities and languages, for the staff console's school pages. */
+export async function listAdminRegions(env: Env) {
+  const out = [];
+  for (const r of await listRegions(env))
+    out.push({ ...r, languages: REGION_LANGUAGES[r.code] ?? [], cities: await listCities(env, r.code) });
+  return out;
+}
+
+// ── a published school list ──
+
+const LIST_HOST = 'raw.githubusercontent.com';
+const LIST_OWNER = '/CycleUni/';
+const LIST_MAX_BYTES = 2_000_000;
+const LIST_TIMEOUT_MS = 10_000;
+
+/**
+ * The items of a school list published by CycleUni on GitHub. Fetched here because the console's pages may only talk to their own origin.
+ * Only our own organisation's files: this must not become a way to make the Worker request any address (so no redirect is followed either).
+ */
+export async function fetchSchoolList(address: string): Promise<unknown[]> {
+  const url = URL.parse(address);
+  if (url?.protocol !== 'https:' || url.host !== LIST_HOST || url.username || url.password || !url.pathname.startsWith(LIST_OWNER))
+    throw new AppError('common.errValidation', { url: 'invalid' });
+  let data: unknown;
+  try {
+    const res = await fetch(url.href, { redirect: 'manual', signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
+    if (res.status !== 200 || Number(res.headers.get('Content-Length') ?? 0) > LIST_MAX_BYTES) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    if (text.length > LIST_MAX_BYTES) throw new Error('too large');
+    data = JSON.parse(text);
+  } catch (e) {
+    console.warn('school list not fetched', url.href, e instanceof Error ? e.message : e);
+    throw new AppError('common.errUnavailable');
+  }
+  const items = Array.isArray(data) ? (data as unknown[]) : (data as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) throw new AppError('common.errUnavailable');
+  return items as unknown[];
+}
+
 // ── bulk import (same item shape as CycleUniProject/SchoolList: matching key = email_domain, a missing key keeps what is stored) ──
 
 const domain = z
