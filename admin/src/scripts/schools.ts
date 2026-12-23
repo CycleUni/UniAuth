@@ -1,4 +1,4 @@
-import { onLangChange, t } from "../i18n/runtime";
+import { lang, onLangChange, t } from "../i18n/runtime";
 import { $, act, ask, badge, bar, button, drawer, el, fact, failNote, lines, say, show } from "../lib/dom";
 import { ApiError, api, errorText } from "../lib/api";
 import { listPage } from "../lib/listpage";
@@ -19,6 +19,16 @@ interface School {
   googleDomains: string[];
   cityCode: string | null;
   isActive: boolean;
+}
+/** GET /admin/regions. `languages`: what school names are translated into there; the name itself is English. */
+interface Place {
+  code: string;
+  name: string;
+  translations: Record<string, Record<string, string>>;
+}
+interface Region extends Place {
+  languages: string[];
+  cities: Place[];
 }
 interface Report {
   applied: boolean;
@@ -45,11 +55,27 @@ interface Sso {
 
 const state = (s: School) => (s.isActive ? badge(t("schoolOpen"), "ok") : badge(t("schoolClosed"), "bad"));
 let schools: School[] = [];
+let regions: Region[] = [];
+
+// One region at a time, as in UniBooks: its schools, its languages, its published list. The choice is kept for the next visit.
+const REGION_KEY = "ua-admin-region";
+let region = "";
+try {
+  region = localStorage.getItem(REGION_KEY) ?? "";
+} catch {
+  /* storage blocked: the first region */
+}
+const regionOf = (code: string): Region | undefined => regions.find((r) => r.code === code);
+const placeName = (p: Place): string => p.translations[lang]?.name ?? p.name;
+const LANG_KEY: Record<string, string> = { "zh-TW": "langZhTW", "zh-HK": "langZhHK", en: "langEn" };
+const langLabel = (l: string): string => (LANG_KEY[l] ? t(LANG_KEY[l]!) : l);
+/** The region's languages, then any other the school already has a name in (so it can be seen and removed). */
+const nameLangs = (code: string, s?: School): string[] => [...new Set([...(regionOf(code)?.languages ?? []), ...Object.keys(s?.translations ?? {}).filter((l) => s!.translations[l]?.name)])];
 // The whole list comes at once and is filtered here, as one types.
 const list = listPage<School>({
   cols: () => [
     { key: "colName", title: (s) => s.name, subs: (s) => [s.id] },
-    { key: "filterRegion", w: "code", cell: (s) => s.regionCode },
+    ...(regionOf(region)?.languages ?? []).map((l) => ({ key: LANG_KEY[l] ?? l, cell: (s: School) => s.translations[l]?.name ?? el("span", t("schoolNameMissing"), "muted") })),
     {
       key: "schoolDomains",
       cell: (s) => {
@@ -63,11 +89,13 @@ const list = listPage<School>({
   key: (s) => s.id,
   open: (s) => open(s.id),
   async load() {
-    schools = (await api<{ schools: School[] }>("GET", "/admin/schools")).schools;
+    const [places, all] = await Promise.all([api<{ regions: Region[] }>("GET", "/admin/regions"), api<{ schools: School[] }>("GET", "/admin/schools")]);
+    regions = places.regions;
+    schools = all.schools;
     renderFilter();
     return { rows: filtered(), next: null };
   },
-  count: (v) => t("schoolCount", { shown: v.rows?.length ?? 0, total: schools.length }),
+  count: (v) => t("schoolCount", { shown: v.rows?.length ?? 0, total: schools.filter((s) => s.regionCode === region).length }),
 });
 
 list.prepare();
@@ -79,7 +107,6 @@ const panel = drawer();
 const bulk = drawer("bulk");
 let openId: string | undefined; // undefined: closed; "" : adding
 
-const LANGS = ["zh-TW", "zh-HK", "en"] as const;
 const input = (
   id: string,
   value = "",
@@ -111,6 +138,11 @@ const area = (id: string, value: string, rows = 3) => {
   a.spellcheck = false;
   return a;
 };
+const option = (value: string, text: string) => {
+  const o = el("option", text);
+  o.value = value;
+  return o;
+};
 const checkbox = (id: string, label: string, on: boolean) => {
   const w = el("label", undefined, "check");
   const c = el("input");
@@ -123,10 +155,9 @@ const checkbox = (id: string, label: string, on: boolean) => {
 
 function filtered(): School[] {
   const text = ($("#f-text") as HTMLInputElement).value.trim().toLowerCase();
-  const region = ($("#f-region") as HTMLSelectElement).value;
   const state = ($("#f-state") as HTMLSelectElement).value;
   return schools.filter((s) => {
-    if (region && s.regionCode !== region) return false;
+    if (s.regionCode !== region) return false;
     if (state && String(+s.isActive) !== state) return false;
     if (!text) return true;
     const hay = [
@@ -144,17 +175,26 @@ function filtered(): School[] {
 
 function renderFilter(): void {
   const sel = $<HTMLSelectElement>("#f-region");
-  const keep = sel.value;
-  sel.replaceChildren();
-  const all = el("option", t("filterAll"));
-  all.value = "";
-  sel.append(all);
-  for (const r of [...new Set(schools.map((s) => s.regionCode))].sort()) {
-    const o = el("option", r);
-    o.value = r;
-    sel.append(o);
+  if (!regionOf(region)) region = regions[0]?.code ?? "";
+  sel.replaceChildren(
+    ...regions.map((r) => {
+      const o = el("option", placeName(r));
+      o.value = r.code;
+      return o;
+    }),
+  );
+  sel.value = region;
+}
+
+function chooseRegion(code: string): void {
+  region = code;
+  try {
+    localStorage.setItem(REGION_KEY, code);
+  } catch {
+    /* storage blocked: this page only */
   }
-  sel.value = keep;
+  list.reshape(); // the name columns are the region's
+  refilter();
 }
 
 const refilter = (): void => list.edit(() => ({ rows: filtered() }));
@@ -177,25 +217,18 @@ function renderDrawer(): void {
   if (!s) return void body.append(editForm(undefined));
   const facts = el("dl", undefined, "facts");
   fact(facts, "ID", el("code", s.id));
-  fact(
-    facts,
-    t("filterRegion"),
-    `${s.regionCode}${s.cityCode ? `, ${s.cityCode}` : ""}`,
-  );
+  const home = regionOf(s.regionCode);
+  const city = home?.cities.find((c) => c.code === s.cityCode);
+  fact(facts, t("schoolRegion"), home ? placeName(home) : s.regionCode);
+  fact(facts, t("schoolCity"), city ? placeName(city) : (s.cityCode ?? t("detailNone")));
   fact(facts, t("schoolShortCode"), s.code);
-  for (const l of LANGS)
-    if (s.translations[l]?.name)
-      fact(
-        facts,
-        t(`lang${l === "zh-TW" ? "ZhTW" : l === "zh-HK" ? "ZhHK" : "En"}`),
-        s.translations[l]!.name!,
-      );
+  for (const l of nameLangs(s.regionCode, s)) fact(facts, langLabel(l), s.translations[l]?.name ?? t("schoolNameMissing"));
   fact(facts, t("schoolMainDomain"), s.emailDomain);
   fact(facts, t("schoolDomains"), s.emailDomains.join(", ") || t("detailNone"));
   fact(
     facts,
     t("schoolStudentDomain"),
-    s.studentEmailDomain || t("detailNone"),
+    s.studentEmailDomain || t("schoolStudentSame", { domain: s.emailDomain }),
   );
   fact(
     facts,
@@ -232,62 +265,63 @@ function renderDrawer(): void {
 
 function editForm(s: School | undefined): HTMLElement {
   const form = el("form", undefined, "stack");
-  const names = Object.fromEntries(
-    LANGS.map((l) => [l, s?.translations[l]?.name ?? ""]),
-  );
-  form.append(
-    field(
-      t("colName"),
-      input("s-name", s?.name, { required: true, maxLength: 200 }),
-    ),
-    field(
-      t("schoolMainDomain"),
-      input("s-domain", s?.emailDomain, { required: true, readOnly: !!s }),
-    ),
-    field(
-      t("filterRegion"),
-      input("s-region", s?.regionCode, {
-        required: true,
-        maxLength: 3,
-        readOnly: !!s,
+  const code = s?.regionCode ?? region;
+  const home = regionOf(code);
+  const langs = nameLangs(code, s);
+  const main = input("s-domain", s?.emailDomain, { required: true });
+  const extra = area("s-domains", (s?.emailDomains ?? []).join("\n"));
+  const student = el("select");
+  student.id = "s-student";
+  student.append(option("", ""));
+  student.value = "";
+  const google = el("fieldset");
+  // Both choose among the school's domains, so they follow what the two fields above say.
+  const picked = { student: s?.studentEmailDomain ?? "", google: new Set(s?.googleDomains) };
+  const drawDomains = () => {
+    const mine = main.value.trim().toLowerCase();
+    // A stored choice outside the list (a subdomain) stays on offer.
+    const all = [...new Set([mine, ...lines(extra.value.toLowerCase()), s?.studentEmailDomain ?? "", ...(s?.googleDomains ?? [])].filter(Boolean))];
+    if (!all.includes(picked.student)) picked.student = "";
+    student.replaceChildren(option("", t("schoolStudentSame", { domain: mine || t("schoolMainDomain") })), ...all.filter((d) => d !== mine).map((d) => option(d, d)));
+    student.value = picked.student === mine ? "" : picked.student;
+    google.replaceChildren(
+      el("legend", t("schoolGoogleDomains")),
+      ...all.map((d, i) => {
+        const box = checkbox(`s-google-${i}`, d, picked.google.has(d));
+        box.querySelector("input")!.addEventListener("change", (ev) => ((ev.target as HTMLInputElement).checked ? picked.google.add(d) : picked.google.delete(d)));
+        return box;
       }),
-      s ? t("schoolRegionFixed") : undefined,
-    ),
-    field(
-      t("schoolShortCode"),
-      input("s-code", s?.code, { maxLength: 24, readOnly: !!s }),
-      s ? undefined : t("schoolCodeHint"),
-    ),
-    field(
-      t("schoolCity"),
-      input("s-city", s?.cityCode ?? "", { maxLength: 8 }),
-    ),
-  );
-  const names3 = el("fieldset");
-  names3.append(el("legend", t("schoolNames")));
-  for (const l of LANGS)
-    names3.append(
-      field(
-        t(`lang${l === "zh-TW" ? "ZhTW" : l === "zh-HK" ? "ZhHK" : "En"}`),
-        input(`s-n-${l}`, names[l], { maxLength: 200 }),
-      ),
+      el("p", t("schoolGoogleHint"), "hint"),
     );
+    google.hidden = !all.length;
+    for (const d of picked.google) if (!all.includes(d)) picked.google.delete(d);
+  };
+  student.addEventListener("change", () => (picked.student = student.value));
+  main.addEventListener("input", drawDomains);
+  extra.addEventListener("input", drawDomains);
+  drawDomains();
+  const city = el("select");
+  city.id = "s-city";
+  city.append(option("", t("detailNone")), ...(home?.cities ?? []).map((c) => option(c.code, placeName(c))));
+  city.value = s?.cityCode ?? "";
+  // What cannot change is text, not a field.
+  const fixed = el("dl", undefined, "facts");
+  fact(fixed, t("schoolRegion"), home ? placeName(home) : code);
+  if (s) {
+    fact(fixed, t("schoolShortCode"), s.code);
+    fact(fixed, t("schoolMainDomain"), s.emailDomain);
+  }
   form.append(
-    names3,
-    field(
-      t("schoolDomains"),
-      area("s-domains", (s?.emailDomains ?? []).join("\n")),
-      t("schoolOnePerLine"),
-    ),
-    field(
-      t("schoolStudentDomain"),
-      input("s-student", s?.studentEmailDomain ?? ""),
-    ),
-    field(
-      t("schoolGoogleDomains"),
-      area("s-google", (s?.googleDomains ?? []).join("\n")),
-      t("schoolOnePerLine"),
-    ),
+    fixed,
+    el("p", t(s ? "schoolFixed" : "schoolRegionNew"), "hint"),
+    field(t("schoolNameMain"), input("s-name", s?.name, { required: true, maxLength: 200 }), t("schoolNameMainHint")),
+    ...langs.map((l) => field(t("schoolNameIn", { lang: langLabel(l) }), input(`s-n-${l}`, s?.translations[l]?.name ?? "", { maxLength: 200 }))),
+    ...(s ? [] : [field(t("schoolMainDomain"), main)]),
+    field(t("schoolDomains"), extra, t("schoolOnePerLine")),
+    field(t("schoolStudentDomain"), student),
+    google,
+    ...(s ? [] : [field(t("schoolShortCode"), input("s-code", "", { maxLength: 24 }), t("schoolCodeHint"))]),
+    field(t("schoolCity"), city),
     checkbox("s-active", t("schoolOpen"), s?.isActive ?? true),
   );
   const err = el("p", undefined, "msg");
@@ -311,16 +345,20 @@ function editForm(s: School | undefined): HTMLElement {
     const translations: Record<string, Record<string, string>> = JSON.parse(
       JSON.stringify(s?.translations ?? {}),
     );
-    for (const l of LANGS)
-      if (v(`s-n-${l}`))
-        translations[l] = { ...translations[l], name: v(`s-n-${l}`) };
+    for (const l of langs) {
+      const { name: _, ...rest } = translations[l] ?? {};
+      const name = v(`s-n-${l}`);
+      if (name) translations[l] = { ...rest, name };
+      else if (Object.keys(rest).length) translations[l] = rest;
+      else delete translations[l];
+    }
     const common = {
       name: v("s-name"),
       city: v("s-city") || null,
       translations,
       email_domains: lines(v("s-domains")),
-      student_email_domain: v("s-student"),
-      google_domains: lines(v("s-google")),
+      student_email_domain: picked.student,
+      google_domains: [...picked.google],
       is_active: ($("#s-active", form) as HTMLInputElement).checked,
     };
     const mine = openId;
@@ -336,7 +374,7 @@ function editForm(s: School | undefined): HTMLElement {
             : await api<{ school: School }>("POST", "/admin/schools", {
                 ...common,
                 email_domain: v("s-domain"),
-                region: v("s-region"),
+                region: code,
                 ...(v("s-code") ? { code: v("s-code") } : {}),
               }));
         } catch (e) {
@@ -393,7 +431,7 @@ function reportView(r: Report): HTMLElement {
   if (r.errors.length)
     for (const e of r.errors)
       line(`${e.email_domain} (#${e.index + 1}): ${e.error}`, "msg error");
-  for (const id of r.created) line(t("schoolWillCreate", { id }), "msg ok");
+  if (r.created.length) line(t("schoolWillCreate", { count: r.created.length, ids: r.created.join(", ") }), "msg ok");
   for (const m of r.modified)
     line(
       t("schoolWillChange", { id: m.id, changes: m.changes.join(", ") }),
@@ -551,6 +589,11 @@ const bulkReport = $("#bulk-report");
 const bulkApply = $<HTMLButtonElement>("#bulk-apply");
 const bulkPreview = $<HTMLButtonElement>("#bulk-preview");
 const bulkJson = $<HTMLTextAreaElement>("#bulk-json");
+const bulkUrl = $<HTMLInputElement>("#bulk-url");
+const bulkFetch = $<HTMLButtonElement>("#bulk-fetch");
+let filledUrl = ""; // the address this page filled in: it follows the region, one typed by hand stays
+let fetched = ""; // the text that came from an address
+const listUrl = (code: string): string => `https://raw.githubusercontent.com/CycleUni/SchoolList/refs/heads/main/schools.${code}.json`;
 let bulkItems: unknown[] = [];
 /** What was previewed is no longer what the field says: nothing to apply until it is previewed again. */
 function dropPreview(): void {
@@ -559,6 +602,45 @@ function dropPreview(): void {
   show(bulkMsg, "");
 }
 bulkJson.addEventListener("input", dropPreview);
+
+function openImport(): void {
+  if (!bulkUrl.value || bulkUrl.value === filledUrl) {
+    const next = listUrl(region);
+    if (next !== filledUrl && bulkJson.value === fetched) {
+      bulkJson.value = fetched = ""; // the other region's list
+      dropPreview();
+    }
+    bulkUrl.value = filledUrl = next;
+  }
+  bulk.open();
+}
+
+const fetchList = () => {
+  const url = bulkUrl.value.trim();
+  dropPreview();
+  return act(
+    bulkFetch,
+    async () => {
+      let items: unknown[];
+      try {
+        ({ items } = await api<{ items: unknown[] }>("GET", `/admin/schools/source?url=${encodeURIComponent(url)}`));
+      } catch (e) {
+        if (!(e instanceof ApiError) || (e.status !== 400 && e.status !== 503)) throw e;
+        return show(bulkMsg, t(e.status === 400 ? "schoolImportUrlRefused" : "schoolImportFetchFailed"), "error");
+      }
+      bulkJson.value = fetched = JSON.stringify(items, null, 2);
+      show(bulkMsg, t("schoolImportFetched", { count: items.length }), "ok");
+    },
+    (why) => show(bulkMsg, why, "error"),
+    [bulkPreview, bulkApply],
+  );
+};
+bulkFetch.addEventListener("click", () => void fetchList());
+bulkUrl.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter") return;
+  ev.preventDefault(); // the form's own button previews
+  if (!bulkFetch.disabled) void fetchList();
+});
 $("#bulk-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   if (bulkPreview.disabled) return;
@@ -570,7 +652,9 @@ $("#bulk-form").addEventListener("submit", (ev) => {
   } catch {
     return show(bulkMsg, t("schoolImportInvalid"), "error");
   }
-  const items = Array.isArray(parsed) ? parsed : [];
+  // A bare array, or SchoolList's own `{ items: [...] }`. An item that names no region belongs to the one on screen.
+  const found: unknown = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown } | null)?.items;
+  const items = (Array.isArray(found) ? found : []).map((x: unknown) => (x && typeof x === "object" && !("region" in x) ? { ...x, region } : x));
   if (!items.length) return show(bulkMsg, t("schoolImportEmpty"), "error");
   void act(
     bulkPreview,
@@ -604,9 +688,10 @@ if (canWrite) {
   add.addEventListener("click", () => open(""));
   const imp = $<HTMLButtonElement>("#import");
   imp.hidden = false;
-  imp.addEventListener("click", () => bulk.open());
+  imp.addEventListener("click", openImport);
 }
-for (const id of ["f-text", "f-region", "f-state"]) $(`#${id}`).addEventListener("input", refilter);
+for (const id of ["f-text", "f-state"]) $(`#${id}`).addEventListener("input", refilter);
+$("#f-region").addEventListener("change", (ev) => chooseRegion((ev.target as HTMLSelectElement).value));
 $("#filters").addEventListener("submit", (ev) => ev.preventDefault());
 panel.dlg.addEventListener("close", () => {
   if (!panel.dlg.open) openId = undefined;

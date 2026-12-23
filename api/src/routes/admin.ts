@@ -20,7 +20,7 @@ import {
   searchUsers,
   unlockUser,
 } from '../services/admin';
-import { importSchools, listSchools, saveSchool, schoolEdit } from '../services/schools';
+import { fetchSchoolList, importSchools, listAdminRegions, listSchools, saveSchool, schoolEdit } from '../services/schools';
 import {
   approveStudentIdRequest,
   getStudentIdRequest,
@@ -186,6 +186,9 @@ export const adminRoutes = new Hono<AppEnv>()
   .get('/admin/schools', need('schools.read'), async (c) =>
     c.json(await listSchools(c.env, { regionCode: c.req.query('region'), since: 0 })),
   )
+  .get('/admin/regions', need('schools.read'), async (c) => c.json({ regions: await listAdminRegions(c.env) }))
+  // The items of a list CycleUni publishes on GitHub, for the import form; nothing is written.
+  .get('/admin/schools/source', need('schools.write'), async (c) => c.json({ items: await fetchSchoolList(c.req.query('url') ?? '') }))
   .get('/admin/schools/:id/sso', need('schools.sso'), async (c) => {
     const config = await getSso(c.env, c.req.param('id'));
     if (!config) throw new AppError('common.errNotFound');

@@ -18,7 +18,7 @@ import { zh } from "../i18n";
       <input id="f-text" type="search" maxlength="60" autocomplete="off" />
     </div>
     <div class="field">
-      <label for="f-region" data-t="filterRegion">{zh.filterRegion}</label>
+      <label for="f-region" data-t="schoolRegion">{zh.schoolRegion}</label>
       <select id="f-region"></select>
     </div>
     <div class="field">
@@ -36,6 +36,14 @@ import { zh } from "../i18n";
   <Drawer id="bulk" titleKey="schoolImport" slot="after">
     <form id="bulk-form" class="stack">
       <p class="muted" data-t="schoolImportHelp">{zh.schoolImportHelp}</p>
+      <div class="field">
+        <label for="bulk-url" data-t="schoolImportUrl">{zh.schoolImportUrl}</label>
+        <div class="inline-field">
+          <input id="bulk-url" type="text" inputmode="url" class="mono" maxlength="300" autocomplete="off" spellcheck="false" aria-describedby="bulk-url-hint" />
+          <button id="bulk-fetch" type="button" class="secondary" data-t="schoolImportFetch">{zh.schoolImportFetch}</button>
+        </div>
+        <p id="bulk-url-hint" class="hint" data-t="schoolImportUrlHint">{zh.schoolImportUrlHint}</p>
+      </div>
       <div class="field">
         <label for="bulk-json" data-t="schoolImportJson">{zh.schoolImportJson}</label>
         <textarea id="bulk-json" class="mono" rows="10" spellcheck="false"></textarea>
