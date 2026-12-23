@@ -89,7 +89,7 @@ a.brand:hover {
 }
 @media (max-width: 600px) {
   .account-menu .who-name {
-    display: none; /* the overview right under the header names the person; the sign-out stays */
+    display: none; /* no room; the profile names the person, the sign-out stays */
   }
 }
 @media (max-width: 420px) {

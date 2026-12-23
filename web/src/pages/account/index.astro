@@ -1,5 +1,5 @@
 ---
-// The account home: who you are, profile, sign-in methods, passkeys, devices, products, delete. All text comes from the
+// The account home, one section at a time: profile, sign-in methods, devices, school, products, delete. All text comes from the
 // dictionaries (the page script translates it); home.ts fills in the values.
 import Layout from "../../layouts/Layout.astro";
 import Field from "../../components/Field.astro";
@@ -17,20 +17,11 @@ import { zhTW as zh } from "../../i18n/zh-TW";
        only empty while it loads looks stuck. A visitor who turns out to be signed out goes on to sign-in. The parts are `inert` until then. -->
   <!-- [data-acts] is a group whose actions report in its own [data-state] line, next to what was pressed. -->
   <div id="shell" class="filling" aria-busy="true">
-  <section class="overview" id="overview" aria-labelledby="who-name">
-    <div class="who">
-      <div class="avatar" id="avatar" aria-hidden="true"></div>
-      <div class="who-text">
-        <h1 id="who-name"></h1>
-        <p class="address" id="address"><span id="email"></span><span id="verified" class="badge"></span></p>
-      </div>
-    </div>
-  </section>
-
+  <h1 class="sr-only" data-t="accountTitle">{zh.accountTitle}</h1>
   <div class="home">
-    <nav class="side" data-tl="onThisPage" aria-label={zh.onThisPage}>
-      <a href="#overview" data-t="overview">{zh.overview}</a>
-      <a href="#profile" data-t="profile">{zh.profile}</a>
+    <!-- One section shows at a time: the one the address names, else the first (account.css, `:target`). -->
+    <nav class="side" data-tl="accountTitle" aria-label={zh.accountTitle}>
+      <a href="#profile" aria-current="page" data-t="profile">{zh.profile}</a>
       <a href="#methods" data-t="methods">{zh.methods}</a>
       <a href="#devices" data-t="devices">{zh.devices}</a>
       <a href="#school" data-t="schoolSection">{zh.schoolSection}</a>
@@ -45,6 +36,13 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <section class="block" inert id="profile" aria-labelledby="profile-h">
         <h2 id="profile-h" class="section-heading" data-t="profile">{zh.profile}</h2>
         <div class="panel">
+        <div class="who">
+          <div class="avatar" id="avatar" aria-hidden="true"></div>
+          <div class="who-text">
+            <p class="full-name" id="who-name"></p>
+            <p class="address" id="address"><span id="email"></span><span id="verified" class="badge"></span></p>
+          </div>
+        </div>
         <form id="profile-form" class="stack" data-acts novalidate>
           <div class="two">
             <Field id="family" tkey="familyName" autocomplete="family-name" maxlength={50} />

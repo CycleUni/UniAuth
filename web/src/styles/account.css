@@ -298,8 +298,9 @@ dialog#reader[open] {
 main.wide {
   padding-top: var(--space-6);
 }
-/* Who you are: picture, name and address, ruled below. No band, no card. */
-.overview {
+/* Who you are, at the top of the profile: picture, name and address, ruled below. */
+.block .who {
+  margin-bottom: var(--space-5);
   padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--line);
 }
@@ -308,8 +309,9 @@ main.wide {
   align-items: center;
   gap: var(--space-4);
 }
-.who h1 {
+.full-name {
   min-width: 0;
+  font-weight: 700;
   font-size: var(--text-2xl);
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -340,7 +342,7 @@ main.wide {
   margin-top: 2px;
 }
 @media (max-width: 600px) {
-  .who h1 {
+  .full-name {
     font-size: var(--text-xl);
   }
 }
@@ -475,7 +477,6 @@ html.no-form-yet .auth-card .msg:empty::before {
 .home {
   display: grid;
   gap: var(--space-4);
-  margin-top: var(--space-4);
 }
 .side {
   position: sticky;
@@ -509,7 +510,7 @@ html.no-form-yet .auth-card .msg:empty::before {
   color: var(--ink);
   border-bottom-color: var(--line-strong);
 }
-.side a[aria-current="true"] {
+.side a[aria-current] {
   color: var(--ink);
   border-bottom-color: var(--ink);
 }
@@ -523,8 +524,14 @@ html.no-form-yet .auth-card .msg:empty::before {
   padding-top: var(--space-3);
   border-top: 2px solid var(--ink);
 }
+/* One section at a time: the one the address names, else the first. Without scripts, and from the first paint. The margin keeps the page
+   at its top when the browser goes to the section. */
 .block[id] {
-  scroll-margin-top: calc(var(--header-h) + var(--tap-min) + var(--space-4));
+  scroll-margin-top: 100vh;
+}
+.sections:not(:has(> .block:target)) > .block:not(#profile),
+.sections:has(> .block:target) > .block:not(:target) {
+  display: none;
 }
 .block > h2 {
   margin-bottom: var(--space-4);
@@ -838,7 +845,6 @@ svg.passkey-icon {
     grid-template-columns: 168px minmax(0, 1fr);
     gap: var(--space-7);
     align-items: start;
-    margin-top: var(--space-6);
   }
   .home > .side {
     top: calc(var(--header-h) + var(--space-5));
@@ -860,14 +866,14 @@ svg.passkey-icon {
   .home > .side a:hover {
     border-left-color: var(--line-strong);
   }
-  .home > .side a[aria-current="true"] {
+  .home > .side a[aria-current] {
     border-left-color: var(--ink);
-  }
-  .block[id] {
-    scroll-margin-top: calc(var(--header-h) + var(--space-5));
   }
 }
 @media (max-width: 879px) {
+  main.wide:has(.home) {
+    padding-top: 0; /* the row of links stands right under the header */
+  }
   .msg-dock {
     top: calc(var(--header-h) + var(--tap-min) + var(--space-2));
   }
