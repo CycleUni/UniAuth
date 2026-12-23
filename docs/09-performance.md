@@ -150,7 +150,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 
 ### 3.5 靜態資產與快取
 
-- **確認只有兩類路徑會喚醒 Worker**：`wrangler.jsonc:23-28` `run_worker_first: ["/account/api/*", "/.well-known/webauthn"]`，其餘（`/account/*` 頁面、`/account/_astro/*`、`/account/admin/*`）由 Static Assets 直接回，**不喚醒 Worker、不計請求**（靜態資產請求免費）。`not_found_handling: "404-page"` 也不喚醒。（依文件行為與設定讀碼；未實際部署驗證。）
+- **確認只有兩類路徑會喚醒 Worker**：`wrangler.jsonc:23-28` `run_worker_first: ["/account/api/*", "/.well-known/webauthn"]`，其餘（`/account/*` 頁面、`/account/_astro/*`、`/account/admin/*`）由 Static Assets 直接回，**不喚醒 Worker、不計請求**（靜態資產請求免費）。例外是**沒有檔案的網址**（`not_found_handling: "none"`）：由 Worker 回 404 並標 `no-store`。Static Assets 會把 `_headers` 給該路徑的標頭一起套在 404 上，部署換版途中要不到的 `_astro` 檔案因此曾被瀏覽器記成「一年內都找不到」（2026-12-23 正式站實際發生）。（依文件行為與設定讀碼；未實際部署驗證。）
 - **問題 A（P0）**：`web/public/_headers` 的 `/account/*` 對**所有**檔案設 `Cache-Control: no-cache`，含帶雜湊的 `/account/_astro/*.js|css`、`woff2`（`dist/account/_astro/` 約 89 KB JS＋字型）。`no-cache` 表示每次載入都條件式重新驗證（304 往返，免費但慢）。文件確認多規則同名 header 會**逗號串接**（§0.2-2），所以直接新增一條 `/account/_astro/*` 寫 `max-age=31536000, immutable` 會變成 `no-cache, max-age=…, immutable`（互相衝突）。正確寫法：把 `/account/*` 的 `Cache-Control` 保留，再於其**後**加
 
   ```

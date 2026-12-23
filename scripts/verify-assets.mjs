@@ -34,9 +34,10 @@ else {
 const redirects = existsSync(new URL('web/dist/_redirects', root)) ? readFileSync(new URL('web/dist/_redirects', root), 'utf8') : '';
 if (!/^\/\.well-known\/change-password\s+\/account\s+302\s*$/m.test(redirects)) problems.push('web/dist/_redirects: /.well-known/change-password must redirect to /account with 302');
 if (wrangler.minify !== true) problems.push('wrangler.jsonc: minify must be true');
-if (wrangler.assets?.not_found_handling !== '404-page') problems.push('assets.not_found_handling must stay "404-page" (served without the Worker; "single-page-application" would too, but changes the 404 contract)');
+// A missing file must be answered by the Worker, uncached: Static Assets would give a missing bundle the year-long Cache-Control of its path.
+if (wrangler.assets?.not_found_handling !== 'none' || wrangler.assets?.binding !== 'ASSETS') problems.push('assets.not_found_handling must stay "none" with binding "ASSETS" (the Worker answers 404 without caching: api/src/middleware/error.ts)');
 
-if (!existsSync(new URL('web/dist/404.html', root))) problems.push('web/dist/404.html is missing: "404-page" would answer unknown /account/* URLs with an empty 404');
+if (!existsSync(new URL('web/dist/404.html', root))) problems.push('web/dist/404.html is missing: unknown /account/* URLs would get a bare "Not found"');
 
 let headers = existsSync(new URL('web/dist/_headers', root)) ? readFileSync(new URL('web/dist/_headers', root), 'utf8') : '';
 if (!headers) problems.push('web/dist/_headers is missing (build web/ first)');

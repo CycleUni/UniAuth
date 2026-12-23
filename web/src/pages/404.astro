@@ -1,7 +1,7 @@
 ---
-// The page Static Assets serves, with status 404, for any unknown URL under /account/* (api/wrangler.jsonc assets.not_found_handling
-// "404-page"; /account/api/* still answers JSON from the Worker). It is served at ANY depth (/account/x, /account/admin/x/y), so every
-// URL on it is absolute. The admin app's stricter CSP also covers it: it uses only own-origin files. Output: dist/404.html.
+// The page the Worker sends, with status 404 and uncached, for any unknown address under /account/* (api/src/middleware/error.ts;
+// /account/api/* answers JSON). It is served at ANY depth (/account/x, /account/admin/x/y), so every URL on it is absolute.
+// Output: dist/404.html.
 import Layout from "../layouts/Layout.astro";
 import Card from "../components/Card.astro";
 import { zhTW as zh } from "../i18n/zh-TW";

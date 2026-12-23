@@ -17,4 +17,23 @@ export const errorHandler: ErrorHandler<AppEnv> = (e, c) => {
   return c.json({ error: { code: 'common.errInternal' } }, 500);
 };
 
-export const notFound: NotFoundHandler<AppEnv> = (c) => c.json({ error: { code: 'common.errNotFound' } }, 404);
+/**
+ * The API answers its error envelope. Any other path under /account has no file in the hosted pages (wrangler.jsonc `assets`): a page
+ * address gets the "not found" page, a missing file just the status. Never stored: while a deploy spreads, a page of the new version may ask
+ * for a bundle where only the old one is known, and the next try must reach the server again.
+ */
+export const notFound: NotFoundHandler<AppEnv> = async (c) => {
+  if (!/^\/account(\/|$)/.test(c.req.path) || /^\/account\/api(\/|$)/.test(c.req.path)) {
+    return c.json({ error: { code: 'common.errNotFound' } }, 404);
+  }
+  const headers = new Headers({ 'Cache-Control': 'no-store' });
+  const isFile = /\.[a-z0-9]+$/i.test(c.req.path);
+  // A fresh request: the visitor's own conditions (If-None-Match, Range) are about another address.
+  const page = isFile ? null : await c.env.ASSETS.fetch(new URL('/404', c.req.url));
+  if (!page?.ok) return new Response('Not found', { status: 404, headers });
+  for (const name of ['Content-Type', 'Content-Security-Policy']) {
+    const value = page.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return new Response(page.body, { status: 404, headers });
+};
