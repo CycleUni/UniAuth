@@ -81,6 +81,7 @@ export const profilePatch = z
       .max(500)
       .refine((u) => u.startsWith('https://') && AVATAR_HOSTS.has(new URL(u).host), 'host')
       .nullable(),
+    showAvatar: z.boolean(),
   })
   .partial();
 
@@ -118,19 +119,30 @@ async function methodCount(env: Env, user: UserRow): Promise<number> {
   return (await identitiesOf(env, user.id)).length + (user.password_hash ? 1 : 0) + (await passkeyCount(env, user.id));
 }
 
-export async function getMe(env: Env, userId: string): Promise<AuthUser & { identities: Identity[]; passkeys: number }> {
+/** `picture`: the stored picture even while `showAvatar` is off (`avatarUrl` is null then), so its owner sees what the switch is about. */
+export async function getMe(
+  env: Env,
+  userId: string,
+): Promise<AuthUser & { picture: string | null; showAvatar: boolean; identities: Identity[]; passkeys: number }> {
   const user = await requireLiveUser(env, userId);
-  return { ...toAuthUser(user), identities: await identitiesOf(env, userId), passkeys: await passkeyCount(env, userId) };
+  return {
+    ...toAuthUser(user),
+    picture: user.avatar_url,
+    showAvatar: user.show_avatar === 1,
+    identities: await identitiesOf(env, userId),
+    passkeys: await passkeyCount(env, userId),
+  };
 }
 
 export async function updateProfile(env: Env, userId: string, patch: z.infer<typeof profilePatch>): Promise<AuthUser> {
   const user = await requireLiveUser(env, userId);
   const keys = ['displayName', 'givenName', 'familyName', 'locale', 'avatarUrl'] as const;
-  const set: Partial<Record<(typeof keys)[number], string | null>> = {};
+  const set: Partial<Record<(typeof keys)[number], string | null>> & { showAvatar?: number } = {};
   for (const key of keys) {
     const value = (patch as Record<string, string | null | undefined>)[key];
     if (value !== undefined) set[key] = value === '' ? null : value;
   }
+  if (patch.showAvatar !== undefined) set.showAvatar = patch.showAvatar ? 1 : 0;
   // The shown name follows the parts, so one a client composed or remembered cannot win; it counts only when both parts end up empty.
   if ('displayName' in set || 'givenName' in set || 'familyName' in set) {
     const part = (key: 'givenName' | 'familyName', stored: string | null) => (key in set ? set[key] : stored);

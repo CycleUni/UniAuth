@@ -75,6 +75,19 @@ import { zhTW as zh } from "../../i18n/zh-TW";
           </div>
         </form>
 
+        <!-- Only for an account that has a picture (Google gives one; Apple and schools do not). -->
+        <div class="group" id="picture-setting" data-acts hidden>
+          <div class="setting">
+            <div class="avatar" id="picture" aria-hidden="true"></div>
+            <div class="setting-text">
+              <label for="show-avatar" id="show-avatar-label" data-t="showAvatar">{zh.showAvatar}</label>
+              <p class="muted" id="show-avatar-text" data-t="showAvatarText">{zh.showAvatarText}</p>
+            </div>
+            <label class="switch"><input type="checkbox" role="switch" id="show-avatar" aria-labelledby="show-avatar-label" aria-describedby="show-avatar-text" /></label>
+          </div>
+          <p class="msg" id="show-avatar-state" role="status" data-state></p>
+        </div>
+
         <form id="username-form" class="group" data-acts novalidate>
           <!-- Not a Field: the "@" stands inside the box and is never part of the value (home.ts drops a typed or pasted one). -->
           <div class="inline-field">

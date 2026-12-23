@@ -24,6 +24,7 @@ export const users = pgTable(
     givenName: text('given_name'),
     familyName: text('family_name'),
     avatarUrl: text('avatar_url'),
+    showAvatar: integer('show_avatar').notNull().default(1),
     isActive: integer('is_active').notNull().default(1),
     lockReason: text('lock_reason'),
     passkeyRequired: integer('passkey_required').notNull().default(0),

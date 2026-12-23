@@ -9,6 +9,7 @@ import { withDb } from '../db';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
 import type { Env } from '../env';
+import { shownAvatar } from '../lib/avatar';
 import { AppError, ok, toResult, type Result } from '../lib/errors';
 import { now } from '../lib/time';
 import { normalizeEmail, parse } from '../lib/validate';
@@ -558,7 +559,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       const out: Record<string, PublicProfile> = {};
       if (userIds.length === 0) return out;
       for (const r of await visibleProfiles(this.env, userIds)) {
-        out[r.id] = { displayName: r.display_name, username: r.username, avatarUrl: r.avatar_url };
+        out[r.id] = { displayName: r.display_name, username: r.username, avatarUrl: shownAvatar(r) };
       }
       return out;
     });

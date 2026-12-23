@@ -16,6 +16,9 @@ import {
   type Idp,
 } from './helpers';
 import { app } from '../src/app';
+import { shownAvatar } from '../src/lib/avatar';
+import { authUserOf, readStandingRaw } from '../src/services/standing';
+import { visibleProfiles } from '../src/services/users';
 import { API } from './helpers';
 import { d1 } from './pg';
 
@@ -412,6 +415,39 @@ describe('linking sign-in methods', () => {
       expect((await unlink()).status).toBe(200);
       expect((await avatar()).avatarUrl).toBe(other);
     }
+  });
+
+  it('switching the picture off hides it from everyone but keeps it for its owner to switch on again', async () => {
+    const a = await account();
+    const picture = 'https://lh3.googleusercontent.com/a/me';
+    const minted = await idp.mint({ ...claims('show-a'), picture });
+    expect((await send('POST', '/me/identities/google', { credential: minted }, a.cookie)).status).toBe(200);
+    const seen = async () => {
+      const me = await (
+        await call('GET', '/me', undefined, a.cookie)
+      ).json<{ avatarUrl: string | null; picture: string | null; showAvatar: boolean; profileVersion: number }>();
+      const [other] = await visibleProfiles(env, [a.id]);
+      const { user } = await readStandingRaw(env, a.id);
+      if (!other || !user) throw new Error('the account is missing');
+      return { me, given: [me.avatarUrl, shownAvatar(other), authUserOf(user).avatarUrl] };
+    };
+    const before = await seen();
+    expect(before.given).toEqual([picture, picture, picture]);
+    expect(before.me).toMatchObject({ picture, showAvatar: true });
+
+    expect((await call('PATCH', '/me', { showAvatar: 'no' }, a.cookie)).status).toBe(400);
+    expect((await call('PATCH', '/me', { showAvatar: false }, a.cookie)).status).toBe(200);
+    const off = await seen();
+    expect(off.given).toEqual([null, null, null]);
+    expect(off.me).toMatchObject({ picture, showAvatar: false });
+    expect(off.me.profileVersion).toBeGreaterThan(before.me.profileVersion); // what makes the products' copies follow
+
+    // A new picture from Google does not switch it on.
+    const again = await idp.mint({ ...claims('show-a'), picture: `${picture}2` });
+    expect((await send('POST', '/me/identities/google', { credential: again }, a.cookie)).status).toBe(200);
+    expect((await seen()).me).toMatchObject({ avatarUrl: null, picture: `${picture}2`, showAvatar: false });
+    expect((await call('PATCH', '/me', { showAvatar: true }, a.cookie)).status).toBe(200);
+    expect((await seen()).given).toEqual([`${picture}2`, `${picture}2`, `${picture}2`]);
   });
 
   it('refuses to bind Google or a passkey to an account whose address was never confirmed (pre-registration takeover)', async () => {
