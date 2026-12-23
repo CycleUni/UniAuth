@@ -11,15 +11,15 @@ const pages = ['authorize', 'confirm-email', 'fedcm', 'forgot-password', 'login'
 
 for (const p of pages) if (!existsSync(join(dist, 'account', `${p}.html`))) problems.push(`missing account/${p}.html`);
 if (!existsSync(join(dist, 'account.html'))) problems.push('missing account.html (the /account page)');
-// not_found_handling "404-page" serves the nearest 404.html with status 404 for any unknown /account/* URL; the root one covers every depth.
-if (!existsSync(join(dist, '404.html'))) problems.push('missing 404.html (assets.not_found_handling "404-page" needs it)');
+// The Worker answers any unknown /account/* URL with this page and status 404, at every depth (api/src/middleware/error.ts).
+if (!existsSync(join(dist, '404.html'))) problems.push('missing 404.html (the Worker\'s "not found" page)');
 else if (!/<meta name="robots" content="noindex"/.test(readFileSync(join(dist, '404.html'), 'utf8'))) problems.push('404.html must be noindex');
 
 const headers = existsSync(join(dist, '_headers')) ? readFileSync(join(dist, '_headers'), 'utf8') : '';
 if (!headers) problems.push('missing _headers');
-// /account (the home page) and /account/* are separate rules; both must carry the same CSP.
-const csps = [...headers.matchAll(/^\/account(?:\/\*)?\n(?:[ \t]+.*\n?)*/gm)].map((m) => m[0].match(/Content-Security-Policy:\s*(.*)/)?.[1] ?? '');
-if (csps.length !== 2 || csps.some((c) => !c) || csps[0] !== csps[1]) problems.push('_headers needs the same Content-Security-Policy under /account and /account/*');
+// /account (the home page), /account/* and /404 are separate rules; all must carry the same CSP.
+const csps = [...headers.matchAll(/^\/(?:account(?:\/\*)?|404)\n(?:[ \t]+.*\n?)*/gm)].map((m) => m[0].match(/Content-Security-Policy:\s*(.*)/)?.[1] ?? '');
+if (csps.length !== 3 || csps.some((c) => !c || c !== csps[0])) problems.push('_headers needs the same Content-Security-Policy under /account, /account/* and /404');
 const csp = csps[0] ?? '';
 for (const directive of ['script-src', 'style-src']) {
   const value = csp.split(';').find((d) => d.trim().startsWith(directive)) ?? '';

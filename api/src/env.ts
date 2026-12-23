@@ -77,6 +77,8 @@ export interface Env {
   UNIAUTH_MAIL_QUEUE: Queue<MailMessage>;
   UNIAUTH_EVENTS_UNIBOOKS: Queue<AuthEventMessage>;
   UNIAUTH_EVENTS_UNICOU: Queue<AuthEventMessage>;
+  /** The hosted pages (web/dist); only read for the "not found" page (middleware/error.ts). */
+  ASSETS: Fetcher;
   UNIAUTH_LOGIN_IP_LIMIT: RateLimit;
   /** Looser than UNIAUTH_LOGIN_IP_LIMIT and counted before the Turnstile call (see limits.ts preChallengeLimit). */
   UNIAUTH_PRECHALLENGE_IP_LIMIT: RateLimit;
