@@ -9,7 +9,6 @@ import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey
 import { productMark } from "../lib/products";
 import { drawAvatar } from "../lib/avatar";
 import { canRemoveMethod } from "../lib/methods";
-import { readingIndex } from "../lib/nav-mark";
 import { cleanUsername, composeName } from "../lib/names";
 import { endEdit, fadeIn, settle, startEdit, syncList, visible, type Item } from "../lib/lists";
 import { readShape, writeShape } from "../lib/shape";
@@ -118,7 +117,9 @@ const drawList = (list: string, items: Item[], none: string): void => syncList($
 /** Ask first, in the page's own dialog, for an act that cannot be taken back with one press. */
 const sure = (title: string, text: string, ok: string): Promise<boolean> => confirmDialog({ title, text, ok, cancel: t("cancel") });
 
-let reauthReturn = "/account"; // where to go on after signing in again
+/** This page with the section that is open. */
+const here = (query = ""): string => `/account${query}${location.hash}`;
+let reauthReturn = here; // where to go on after signing in again
 /**
  * Ask for the password again and retry once when the server says the sign-in is not recent enough. False when nothing was done yet
  * because the page is leaving for the sign-in page (no password to ask for).
@@ -130,7 +131,7 @@ async function withReauth(fn: () => Promise<unknown>): Promise<boolean> {
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "auth.errRecentSignInRequired") throw e;
     if (!me.hasPassword) {
-      goto(`/account/login?reauth=1&return=${encodeURIComponent(reauthReturn)}`);
+      goto(`/account/login?reauth=1&return=${encodeURIComponent(reauthReturn())}`);
       return false;
     }
     const dlg = $<HTMLDialogElement>("#reauth");
@@ -155,7 +156,7 @@ function leave(path = "/account/login"): void {
 }
 /** After `leave` the page only waits to be replaced: nothing that would follow the action may run. */
 const gone = (): Promise<never> => new Promise(() => undefined);
-const toSignIn = () => leave(`/account/login?return=${encodeURIComponent("/account")}`);
+const toSignIn = () => leave(`/account/login?return=${encodeURIComponent(here())}`);
 // The page outlived its session: sign in again and come back here, instead of an error no retry can fix (api() does not settle then).
 setSessionEndHandler(toSignIn);
 /**
@@ -460,14 +461,17 @@ googleLink.addEventListener("click", () =>
 // Back with the browser's button, from its cache: the button works again.
 addEventListener("pageshow", (ev) => ev.persisted && releaseBusy());
 const linkAnswer = new URLSearchParams(location.search).get("link");
-if (linkAnswer) history.replaceState(null, "", location.pathname + location.hash); // reloading must not do it again
+if (linkAnswer) {
+  history.replaceState(null, "", location.pathname + location.hash); // reloading must not do it again
+  location.replace("#methods"); // the answer shows where the linking began
+}
 /** What Google answered, once the page stands. */
 async function linkReturned(): Promise<void> {
   if (!linkAnswer || !data) return;
   if (linkAnswer === "ready") {
-    reauthReturn = "/account?link=ready"; // Google's answer is kept for some minutes, so signing in again first does not lose it
+    reauthReturn = () => here("?link=ready"); // Google's answer is kept for some minutes, so signing in again first does not lose it
     await act(googleLink, () => api("POST", "/me/identities/google/redirected"));
-    reauthReturn = "/account";
+    reauthReturn = here;
   } else {
     const line = lineOf(googleLink);
     if (linkAnswer === "cancelled") put(line, t("passkeyCancelled"));
@@ -610,12 +614,14 @@ function drawPlaceholders(): void {
       byId(id).classList.remove("hidden");
     }
 }
-/** Keep the shape for the next visit. */
+/** Keep the shape for the next visit. A section that is out of sight has no sizes: what was known of it stays. */
 function remember(): void {
+  const before = readShape();
   const height = (el: Element) => Math.round(el.getBoundingClientRect().height * 100) / 100;
-  const rows: Record<string, number[]> = {};
-  for (const id of Object.keys(LISTS)) rows[id] = [...byId(id).children].map(height);
-  for (const id of VALUES) rows[id] = [height(byId(id))];
+  const rows: Record<string, number[]> = before?.width === innerWidth ? before.rows : {};
+  const inSight = (id: string) => visible(byId(id).closest(".block")!);
+  for (const id of Object.keys(LISTS)) if (inSight(id)) rows[id] = [...byId(id).children].map(height);
+  for (const id of VALUES) if (inSight(id)) rows[id] = [height(byId(id))];
   writeShape({ width: innerWidth, rows, parts: PARTS.filter((id) => isShown(byId(id))) });
 }
 
@@ -641,7 +647,6 @@ function arrive(answer: Overview): void {
   retry.hidden = true;
   show(loadMsg, t("loaded"));
   setTimeout(() => loadBox.remove(), 3000); // heard by then
-  if (location.hash && !scrollY) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 }
 /** Nothing to show yet: the reason and a way to try again, instead of a page of empty forms. */
 function failed(e: unknown): void {
@@ -915,38 +920,25 @@ publicConfig()
   })
   .catch(() => undefined);
 
-// The page navigation marks the section being read (aria-current), as a table of contents does. A section chosen by its link stays marked
-// until the person scrolls away: near the end of the page several links lead to the same scroll position.
+// One section shows at a time, chosen by the address (account.css), so Back, a reload and a link all lead to it.
 const links = [...document.querySelectorAll<HTMLAnchorElement>(".side a")];
-const sections = links.map((a) => $(a.hash));
-let chosen: { index: number; y: number } | null = null;
 function markSection(): void {
-  if (chosen && Math.abs(scrollY - chosen.y) > 2) chosen = null;
-  const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-  const stops = sections.map((el) => el.getBoundingClientRect().top + scrollY - padding - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0));
-  const index = chosen?.index ?? readingIndex(stops, scrollY, document.documentElement.scrollHeight - innerHeight);
-  links.forEach((a, i) => (i === index ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
+  const current = links.find((a) => a.hash === location.hash) ?? links[0]!;
+  for (const a of links) a === current ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  const nav = current.parentElement!; // on a phone the links are a row that can be wider than the screen
+  nav.scrollLeft = current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
 }
-/** The browser has scrolled to the address's section by now. */
-function markChosen(): void {
-  const index = links.findIndex((a) => a.hash === location.hash);
-  chosen = index < 0 ? null : { index, y: scrollY };
+markSection();
+addEventListener("hashchange", () => {
   markSection();
-}
+  if (data) remember(); // the sizes of the section that was out of sight until now
+});
 // The header repeats the name only while the one at the top of the page is out of sight (behind the header counts as that).
 const headerName = $("#header-name");
 headerName.classList.add("repeats");
 new IntersectionObserver(([e]) => headerName.classList.toggle("repeats", e!.isIntersecting), {
   rootMargin: `-${Math.round($("header.site").offsetHeight)}px 0px 0px 0px`,
 }).observe($("#who-name"));
-let marking = 0;
-const markSoon = () => (marking ||= requestAnimationFrame(() => ((marking = 0), markSection())));
-addEventListener("scroll", markSoon, { passive: true });
-addEventListener("resize", markSoon);
-new ResizeObserver(markSoon).observe(document.body); // the data arrives, a form unfolds
-addEventListener("hashchange", markChosen);
-for (const a of links) a.addEventListener("click", () => requestAnimationFrame(markChosen)); // the same link again changes no address
-
 onLangChange(() => {
   if (!data) return;
   for (const line of document.querySelectorAll<HTMLElement>("[data-state], #msg")) put(line, ""); // written in the other language

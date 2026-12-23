@@ -63,7 +63,7 @@ jobs:
         with:
           node-version: 24
       - run: node scripts/check-docs.mjs
-      - run: node --test scripts/
+      - run: npm run test:scripts
 
   # The full build (brand sync, build, merge:admin, asset verification) needs the logo submodule (vendor/cycleuni-logo), a PRIVATE
   # repository that this job's GITHUB_TOKEN cannot read. To run it here, the repository owner adds a secret CYCLEUNI_LOGO_TOKEN:

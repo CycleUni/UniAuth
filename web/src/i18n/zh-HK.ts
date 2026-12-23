@@ -99,7 +99,6 @@ export const zhHK: Record<Key, string> = {
   langEn: "English",
   signInToProduct: "登入以繼續使用 {product}",
   redirectingTo: "正在前往 {provider}…",
-  overview: "總覽",
   termsVersion: "版本 {version}",
   consentIntro: "繼續使用 {product} 前，請閱讀並同意以下條款。",
   confirmEmail: "確認電郵",
@@ -112,7 +111,6 @@ export const zhHK: Record<Key, string> = {
   notFoundHome: "前往帳戶首頁",
   termsFrameTitle: "條款內容",
   // Account home
-  onThisPage: "本頁內容",
   loading: "載入中…",
   loaded: "帳戶資料已載入。",
   tryAgain: "再試一次",
