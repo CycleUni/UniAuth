@@ -6,7 +6,7 @@
 import { ApiError, api, errorText } from "@web/lib/api";
 import { getAssertion, isCancelled, passkeysSupported } from "@web/lib/passkey";
 import { t } from "../i18n/runtime";
-import { busy, show } from "@web/lib/dom";
+import { busy, leaving, show } from "@web/lib/dom";
 import { el } from "./dom";
 import { working } from "./flash";
 
@@ -105,7 +105,10 @@ function ask(): Promise<boolean> {
       void run(other, async () => {
         // Signed in there as someone else: this page is no longer theirs to act on.
         const me = await api<{ user: { id: string } }>("GET", "/admin/me");
-        if (me.user.id !== userId) location.reload();
+        if (me.user.id !== userId) {
+          location.reload();
+          await leaving(); // or the refused call would go out again, under the other person's name, before the page is gone
+        }
       });
 
     const cancel = plain(t("cancel"), "secondary full cancel");
