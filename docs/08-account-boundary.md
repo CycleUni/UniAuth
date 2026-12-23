@@ -65,7 +65,7 @@
 | `signInWithPassword`、`signInWithIdToken`、`rebind` | `amr: ['pwd']／['google']／['apple']`，`authTime = now` | `rpc/index.ts: productResult` |
 | `signInWithPasskey` | `['passkey']` | 同上，`recordSignIn(..., ['passkey'])` |
 | `exchangeCode`（託管頁流程）| 託管頁那個 session 的 `amr`：密碼後再 passkey 為 `['pwd','passkey']`（`routes/auth.ts: startSession(c, user, first, ['passkey'])` → `createSession(..., [amr, ...extra])`）| `services/authorize.ts: exchangeCode` |
-| 帳號 `passkey_required=1` 時的密碼／Google／Apple RPC | **失敗**：`auth.errSecondFactorRequired`（RPC 不 defer，直接 fail closed，請產品把人導去託管頁）| `services/signin.ts: completeSignIn` |
+| 帳號 `passkey_required=1` 時的密碼 RPC（已連結的 Google／Apple 不受限） | **失敗**：`auth.errSecondFactorRequired`（RPC 不 defer，直接 fail closed，請產品把人導去託管頁）| `services/signin.ts: completeSignIn` |
 
 **所以 UniAuth 其實每次都回了 `amr`，缺口在 UniBooks**：
 

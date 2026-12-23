@@ -4,7 +4,8 @@ import { $, busy, leaving, releaseBusy, show, stale } from "../lib/dom";
 import { api, publicConfig } from "../lib/api";
 import { showError } from "../lib/restriction";
 import { answerSecondFactor, finishSignIn, goto, returnTarget, type SecondFactor, type SignInResult } from "../lib/session";
-import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
+import { getAssertion, isCancelled, passkeysSupported, suggestsPasskeys } from "../lib/passkey";
+import { passkeyAutofill, type Assertion } from "../lib/passkey-autofill";
 import { startTurnstile } from "../lib/turnstile";
 import { leaveIfSignedIn } from "../lib/guest";
 import { fedcmSupported } from "../lib/fedcm";
@@ -17,7 +18,26 @@ let engaged = false;
 const engage = () => {
   engaged = true;
   closeGooglePrompt();
+  autofill.stop();
 };
+
+/** Sign in with a passkey, whichever way it was picked. */
+const passkeySignIn = async ({ challengeId, response }: Assertion) => {
+  await api("POST", "/auth/passkey/verify", { challenge_id: challengeId, response });
+  await done();
+};
+const autofill = passkeyAutofill({
+  challenge: () => api("POST", "/auth/passkey/options", {}),
+  ask: getAssertion,
+  picked: (answer) => run(() => passkeySignIn(answer), $<HTMLButtonElement>("#submit")),
+  visible: () => document.visibilityState === "visible",
+});
+/** Passkeys in the e-mail field's suggestions, while the form is what the person sees. */
+async function offerPasskeys(): Promise<void> {
+  await signedOut; // someone already signed in is on the way out of this page
+  if (redirecting || $("#form").hidden || !$("#second-step").hidden || !(await suggestsPasskeys())) return;
+  await autofill.offer();
+}
 
 const msg = $("#msg");
 const qs = new URLSearchParams(location.search);
@@ -53,6 +73,7 @@ function restoreSignIn(cancelled: boolean): void {
   for (const id of FORM_PARTS) $(id).hidden = false;
   releaseBusy();
   say(() => show(msg, cancelled ? t("signInCancelled") : ""));
+  void offerPasskeys();
 }
 function startRedirect(provider: "apple" | "google"): void {
   redirecting = true;
@@ -148,6 +169,7 @@ const run = async (fn: () => Promise<unknown>, trigger?: HTMLButtonElement) => {
     }
   };
   await (trigger ? busy(trigger, t("working"), go) : go());
+  void offerPasskeys(); // still here: the attempt did not sign in
 };
 
 /**
@@ -204,20 +226,21 @@ $("#form").addEventListener("submit", (ev) => {
   );
 });
 
-// Passkeys need nothing from the server; a browser without them loses the button before it is ever seen in the right language.
+// Passkeys: in the e-mail field's suggestions. The button is for a browser that has passkeys but cannot suggest them, and for a product
+// that asked for one.
+void offerPasskeys();
+document.addEventListener("visibilitychange", () => void (document.visibilityState === "visible" && offerPasskeys()));
 if (passkeysSupported()) {
   const b = $<HTMLButtonElement>("#passkey");
+  if (wanted === "passkey") b.classList.remove("hidden");
+  else void suggestsPasskeys().then((can) => b.classList.toggle("hidden", can));
   b.addEventListener("click", () =>
     run(async () => {
       const { challengeId, options } = await api("POST", "/auth/passkey/options", {});
-      await api("POST", "/auth/passkey/verify", {
-        challenge_id: challengeId,
-        response: await getAssertion(options),
-      });
-      await done();
+      await passkeySignIn({ challengeId, response: await getAssertion(options) });
     }, b),
   );
-} else $("#passkey").classList.add("hidden");
+}
 
 /**
  * Google's account chooser, opened by the browser over this page (FedCM) as soon as it is known that nobody is signed in. It is an offer

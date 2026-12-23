@@ -29,7 +29,8 @@
 
 ## 5. 以 Email 綁定第三方身分
 
-- 帳號有 `passkey_required` 時，**不會**因為 Email 相符就自動綁定 Google／Apple／校園 SSO，回 `auth.errSecondFactorRequired`，要先用 passkey 登入再從帳號頁綁定；什麼都不寫入。（**已連結**的 Google／Apple／學校登入則會進第二步，見 [02](02-rpc-api.md) §6.2。）
+- 帳號有 `passkey_required` 時，**不會**因為 Email 相符就自動綁定 Google／Apple／校園 SSO，回 `auth.errSecondFactorRequired`，要先用 passkey 登入再從帳號頁綁定；什麼都不寫入。（**已連結**的學校登入會進第二步，已連結的 Google／Apple 直接登入，見 [02](02-rpc-api.md) §6.2。）
+- 同樣的帳號也不能**只憑密碼**把 Google／Apple 換綁到另一個帳號（`rebind` 回 `auth.errSecondFactorRequired`）：已連結的 Google／Apple 登入不再要求 passkey，否則知道密碼的人換綁後就能繞過第二步。
 - 每一次綁定（Email 相符、帳號頁綁定、校園 SSO 綁定）都寄一封 `security_notice`（`identityLinked`）到該帳號的信箱，語言依帳號 locale（zh-TW、zh-HK、en）。佇列失敗不影響登入。
 
 ## 6. 較小的項目

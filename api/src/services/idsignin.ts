@@ -30,7 +30,7 @@ export interface IdSignInInput {
   ip?: string | undefined;
   clientId?: string | undefined;
   locale?: MailLang;
-  /** Hosted page only: leave a `passkey_required` account for the second step instead of refusing it. */
+  /** Hosted page only: where a passkey must follow (`needsSecondStep`), leave it to the page instead of refusing. */
   deferSecondFactor?: boolean | undefined;
   /** Hosted page: sign-in writes are collected here for the caller's batch (see `completeSignIn`). */
   pending?: Statement[] | undefined;
@@ -281,8 +281,12 @@ export async function rebind(
     proven = (await identityOwner(env, proof.type, v.sub)) === user.id && !(proof.type === grant.provider && v.sub === grant.sub);
   }
   if (!proven) throw new AppError('auth.errInvalidCredentials');
-  // Before anything moves: a staff account's binding is not handed over for a password alone.
-  if (proof.type === 'password') await refuseStaffAutoLink(env, user.id);
+  // Before anything moves: with two-step verification on, or on a staff account, a password alone does not hand the binding over (the new
+  // Google / Apple account would then sign in without the passkey).
+  if (proof.type === 'password') {
+    if (user.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
+    await refuseStaffAutoLink(env, user.id);
+  }
 
   if ((await identityOwner(env, grant.provider, grant.sub)) !== null) throw new AppError('auth.errIdentityTaken');
   const db = createDb(env.UNIAUTH_DB);
