@@ -20,7 +20,7 @@ describe('UniBooks import', () => {
       base({
         id: 'ub-1',
         email: 'Mig.One@Example.com',
-        name: 'Mig One',
+        name: 'One, Mig', // the parts decide the shown name
         first_name: 'Mig',
         last_name: 'One',
         password_hash: hash,

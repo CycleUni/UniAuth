@@ -7,7 +7,7 @@ import { en } from '../src/i18n/en.ts';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
 const problems = [];
-const pages = ['authorize', 'confirm-email', 'forgot-password', 'login', 'register', 'reset-password', 'verify-email', 'verify-school-email'];
+const pages = ['authorize', 'confirm-email', 'fedcm', 'forgot-password', 'login', 'register', 'reset-password', 'verify-email', 'verify-school-email'];
 
 for (const p of pages) if (!existsSync(join(dist, 'account', `${p}.html`))) problems.push(`missing account/${p}.html`);
 if (!existsSync(join(dist, 'account.html'))) problems.push('missing account.html (the /account page)');
@@ -30,12 +30,19 @@ for (const directive of ['script-src', 'style-src']) {
 // Caching: hashed bundles immutable (detached from the /account/* no-cache, rule AFTER it), pages and boot.js revalidate.
 const ruleOf = (pattern) => headers.split(/\n(?=\S)/).findIndex((b) => b.startsWith(`${pattern}\n`));
 const wildcard = ruleOf('/account/*');
-for (const [pattern, value] of [['/account/_astro/*', 'public, max-age=31536000, immutable'], ['/account/brand/*', 'public, max-age=86400, stale-while-revalidate=604800']]) {
+for (const [pattern, value] of [['/account/_astro/*', 'public, max-age=31536000, immutable'], ['/account/passkey-icons/*', 'public, max-age=31536000, immutable'], ['/account/brand/*', 'public, max-age=86400, stale-while-revalidate=604800']]) {
   const i = ruleOf(pattern);
   const block = i < 0 ? '' : headers.split(/\n(?=\S)/)[i];
   if (i < 0 || !block.includes('! Cache-Control') || !block.includes(`Cache-Control: ${value}`) || i < wildcard) problems.push(`_headers: ${pattern} must detach Cache-Control and set "${value}", after /account/*`);
 }
 if (!/\/account\/\*\n(?:[ \t]+.*\n)*?[ \t]+Cache-Control: no-cache/.test(headers)) problems.push('_headers: /account/* (pages) must stay Cache-Control: no-cache');
+
+// Every icon the Worker's provider list names (api/src/lib/passkey-providers.json) is served, and nothing else is (scripts/sync-passkey-icons.mjs).
+const providers = JSON.parse(readFileSync(new URL('../../api/src/lib/passkey-providers.json', import.meta.url), 'utf8'));
+const listed = new Set(Object.values(providers).flatMap(([, ...files]) => files));
+const icons = existsSync(join(dist, 'account', 'passkey-icons')) ? readdirSync(join(dist, 'account', 'passkey-icons')) : [];
+for (const f of listed) if (!icons.includes(f)) problems.push(`passkey icon ${f} is in the provider list but not in dist/account/passkey-icons`);
+for (const f of icons) if (!listed.has(f)) problems.push(`dist/account/passkey-icons/${f} is not in the provider list`);
 
 // No page may need the Worker to load: the settings come inlined at build time (scripts/public-config.mjs). Only the consent step reads /config.
 const expectedAbout = readFileSync(new URL('../../api/wrangler.jsonc', import.meta.url), 'utf8').match(/"ABOUT_CYCLEUNI":\s*"([^"]+)"/)?.[1];
@@ -70,6 +77,8 @@ for (const file of htmlFiles) {
   // Every data-t key must exist in both dictionaries.
   for (const m of body.matchAll(/\sdata-(?:t|tp|tl|tt|title)="([^"]+)"/g))
     if (!(m[1] in zhTW) || !(m[1] in en)) problems.push(`${name}: unknown i18n key ${m[1]}`);
+  // The scripts replace the whole content of a data-t element (language, busy label), so an icon or other element inside it would vanish.
+  for (const m of body.matchAll(/<[a-z][^>]*\sdata-t="([^"]+)"[^>]*>[^<]*<(?!\/)/g)) problems.push(`${name}: data-t="${m[1]}" holds more than text`);
   if (/<style\b/i.test(html)) problems.push(`${name}: inline <style>`);
   if (/\sstyle\s*=/i.test(html)) problems.push(`${name}: style attribute`);
   if (/\son[a-z]+\s*=/i.test(html)) problems.push(`${name}: event-handler attribute`);

@@ -8,6 +8,8 @@ export interface Scope {
 export interface Me {
   user: { id: string; email: string; displayName: string };
   roles: { id: string; role: string; scopeType: "global" | "region" | "school"; scopeValue: string }[];
+  /** The step-up takes the password too (never in production). */
+  passwordStepUp?: boolean;
   permissions: Record<string, Scope>;
 }
 

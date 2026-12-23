@@ -19,6 +19,8 @@
  *     A row retired by an account merge (address merged+<id>@invalid.unibooks) is not an account and is skipped.
  *   - consents are not imported: everyone accepts the layered terms at their next sign-in.
  */
+import { nameColumns } from '../lib/names.ts'; // with its extension: scripts/migrate-unibooks.mjs runs this file in plain Node
+
 export interface UniBooksUser {
   id: string;
   email: string;
@@ -110,7 +112,8 @@ export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId
       continue;
     }
     const created = ms(u.created_at, at);
-    const display = (clean(u.name) || clean(`${u.first_name ?? ''} ${u.last_name ?? ''}`) || email.split('@')[0] || 'User').slice(0, 50);
+    const names = nameColumns({ displayName: clean(u.name), givenName: clean(u.first_name), familyName: clean(u.last_name) });
+    const display = names.displayName ?? (email.split('@')[0] || 'User').slice(0, 50);
     const locale = [u.email_language, u.site_language].some((l) => l?.toLowerCase().startsWith('en')) ? 'en' : 'zh-TW';
     const inactive = u.is_active === 0;
     const banned = u.is_banned === 1;
@@ -129,7 +132,7 @@ export function buildImport(rows: UniBooksUser[], opts: { now?: number; clientId
       else if (inactive) plan.productDisabled.push(u.id);
       const lastLogin = u.last_login_at ? ms(u.last_login_at, created) : null;
       plan.statements.push(
-        `INSERT INTO users (id, email, email_verified_at, password_hash, display_name, given_name, family_name, avatar_url, locale, is_active, activated_at, last_login_at, created_at, updated_at) VALUES (${q(u.id)}, ${q(email)}, ${pending ? 'NULL' : created}, ${q(u.password_hash || null)}, ${q(display)}, ${q(clean(u.first_name).slice(0, 50) || null)}, ${q(clean(u.last_name).slice(0, 50) || null)}, ${q(u.avatar_url?.startsWith('https://') ? u.avatar_url : null)}, ${q(locale)}, 1, ${pending ? 'NULL' : created}, ${lastLogin === null ? 'NULL' : lastLogin}, ${created}, ${ms(u.updated_at, created)});`,
+        `INSERT INTO users (id, email, email_verified_at, password_hash, display_name, given_name, family_name, avatar_url, locale, is_active, activated_at, last_login_at, created_at, updated_at) VALUES (${q(u.id)}, ${q(email)}, ${pending ? 'NULL' : created}, ${q(u.password_hash || null)}, ${q(display)}, ${q(names.givenName)}, ${q(names.familyName)}, ${q(u.avatar_url?.startsWith('https://') ? u.avatar_url : null)}, ${q(locale)}, 1, ${pending ? 'NULL' : created}, ${lastLogin === null ? 'NULL' : lastLogin}, ${created}, ${ms(u.updated_at, created)});`,
       );
       if (banned) {
         plan.bannedConverted.push(u.id);

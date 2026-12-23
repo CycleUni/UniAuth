@@ -45,7 +45,7 @@
    - **一次只跑一個**：`api/scripts/migrations.mjs` 整個套用過程持有 `pg_advisory_lock`（同一條連線；呼叫端必須是 `max: 1`，否則拒絕執行），兩個部署或部署加手動 `migrate` 會互相等待，不會同時套同一個檔案。
    - **不得改已套用的檔案**：每個檔案的 SHA-256 存在 `schema_migrations.checksum`，套用後讀回核對；之後檔案內容變了，下一次 `migrate` 直接失敗（要改就新增一個檔案）。有 checksum 之前的舊列在第一次執行時補上（信任當時的檔案內容）。
    - **expand／contract（向下相容）**：`npm run deploy` 與建議的 Workers Builds 指令都是**先 migrate、再 deploy**，所以 migration 套用完、新 Worker 上線之前（以及 `wrangler rollback` 之後），**舊版 Worker 會對著新 schema 跑**。因此每個 migration 必須讓舊版程式照常運作：只新增欄位（可為 NULL 或有預設）、新增表、新增索引（`IF NOT EXISTS`）；**不要在同一次發佈**改名、刪欄位、收緊 CHECK／NOT NULL、改欄位型別。要做這類破壞性改動就拆兩次發佈：先發一版程式不再使用舊欄位（expand 之後），下一次 migration 才刪（contract）。審 migration 的人要回答：「前一版 Worker 對這個 schema 還行嗎？」
-   - 事件 outbox 的 `claimed_until`（`0003_outbox_claim.sql`）、清理用索引（`0004_cleanup_indexes.sql`）都是這種純新增。
+   - 事件 outbox 的 `claimed_until`（`0003_outbox_claim.sql`）、清理用索引（`0004_cleanup_indexes.sql`）、使用者清單索引（`0006_users_created_index.sql`）都是這種純新增。`0005_display_name_from_parts.sql` 只改資料（以姓、名重寫 `display_name`，重跑不會再改），舊版 Worker 不受影響；舊的自由顯示名稱不留備份，要找回只能靠 Neon 時間點還原。
 4. **本機**：裝 Postgres 16，建 `uniauth_dev`（`createdb uniauth_dev`），`.dev.vars` 的 `DATABASE_URL` 與 `wrangler.jsonc` 的 `localConnectionString` 指向它；`npm run dev` 會先套 migration。測試用另一個資料庫 `uniauth_test`（`TEST_DATABASE_URL`，預設 `postgres://dev:dev@127.0.0.1:5432/uniauth_test`），每次跑測試都會重建。
 
 免費方案的用量：Hyperdrive 免費方案每天約 10 萬次查詢（**以 Cloudflare 現行價目為準**）；`runBatch` 把一組語句併成一次往返，但每個語句仍算一次查詢。
@@ -121,18 +121,11 @@
 psql "$DATABASE_URL" -c "UPDATE users SET is_platform_admin = 1 WHERE email = 'you@example.com'"
 ```
 
-先在 `/account` 註冊並新增一把 passkey，再執行上面的指令；**正式環境 `ENVIRONMENT=production` 時，沒有 passkey 的 session 一進 `/account/admin` 會看到「需要通行密鑰登入」的畫面**（API 回 403 `auth.errSecondFactorRequired`），這時用 passkey 登入（登入頁的「用通行密鑰登入」）再回到 `/account/admin`。本機開發（`ENVIRONMENT=development`）不要求 passkey。之後其他人的角色都在管理後台的「員工角色」頁（`POST /admin/staff`）授予與撤銷，並寫稽核；地區審核人員＝`student_id_reviewer`＋`scopeType:'region'`。既有的 UniBooks／UniCou 管理員用遷移工具對應成角色（03〈員工角色〉）；**遷移不會把任何人升成平台管理員**。最後一位平台管理員無法用 API 撤銷。
+先在 `/account` 註冊並新增 passkey 或連結 Google／Apple，再執行上面的指令；**正式環境 `ENVIRONMENT=production` 時，只用密碼登入的 session 一進 `/account/admin` 會看到「需要換一種方式登入」的畫面**（API 回 403 `auth.errSecondFactorRequired`），這時改用 passkey、Google 或 Apple 登入再回到 `/account/admin`。本機開發（`ENVIRONMENT=development`）不限登入方式。之後其他人的角色都在管理後台的「員工角色」頁（`POST /admin/staff`）授予與撤銷，並寫稽核；地區審核人員＝`student_id_reviewer`＋`scopeType:'region'`。既有的 UniBooks／UniCou 管理員用遷移工具對應成角色（03〈員工角色〉）；**遷移不會把任何人升成平台管理員**。最後一位平台管理員無法用 API 撤銷。
 
 standing 版本的觸發器（`trg_standing_*`，Postgres 的 plpgsql 觸發函式）在 `0001_init.sql` 裡，跟表一起建立；檢查：`SELECT tgname FROM pg_trigger WHERE tgname LIKE 'trg_standing%'`。
 
-**正式環境 passkey 補強（一次性 SQL，migration 不知道環境）：** 已有 passkey 的員工要開啟 `passkey_required`（沒有 passkey 的員工角色會休眠，直到註冊第一把）：
-
-```sql
-UPDATE users SET passkey_required = 1, token_version = token_version + 1
-WHERE passkey_required = 0
-  AND (is_platform_admin = 1 OR id IN (SELECT user_id FROM staff_roles))
-  AND id IN (SELECT user_id FROM passkeys);
-```
+**員工登入方式**：不需要補 SQL。只有密碼的員工角色會休眠，直到新增 passkey 或連結 Google／Apple（[07](07-admin-roles.md) §7.1）。
 
 **變數與 cron：** `UA_STANDING`（`mirror` 預設／`legacy`：舊形狀事件、不送新事件型別，部署期間回退用）；每日 cron 也結算到期的 suspension（登入時本來就即時結算），並刪除結束滿 2 年的制裁列（帳號已刪除者：刪帳與結束較晚者之後 1 年）。
 
@@ -305,7 +298,7 @@ rm users.json import.sql      # 含個資，不進 git，用完就刪
 
 | 項目 | 值 | 說明 |
 | --- | --- | --- |
-| `ENVIRONMENT` | `production` | 員工 passkey 規則照 production 強制：沒有 passkey 的員工休眠、`/account/admin` 需要 passkey session、不能刪最後一把 passkey、授予角色時自動 `passkey_required`。實作在 `api/src/lib/environment.ts` 的 `staffPasskeyEnforced()`（只有 `production` 為真；`development`、`test` 為假），所有檢查都經過它；測試：`api/test/staff-passkey.test.ts`。**本機與測試無法驗證這些規則的真實行為，預發佈驗證因為跑在 production 上，所以驗得到** |
+| `ENVIRONMENT` | `production` | 員工登入規則照 production 強制（[07](07-admin-roles.md) §7.1）：只有密碼的員工休眠、`/account/admin` 不接受只用密碼的 session、不能移除最後一種密碼以外的登入方式。實作在 `api/src/lib/environment.ts` 的 `staffSignInEnforced()`（只有 `production` 為真；`development`、`test` 為假），所有檢查都經過它；測試：`api/test/staff-passkey.test.ts`。**本機與測試無法驗證這些規則的真實行為，預發佈驗證因為跑在 production 上，所以驗得到** |
 | `RP_ID` / `SITE_ORIGIN` | `cycleuni.com` / `https://cycleuni.com` | 預發佈期間第一次在 production 註冊 passkey 就是 `RP_ID=cycleuni.com` 的首次實測 |
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET` | **真的 widget** 的金鑰（§5.3） | 三邊（UniAuth、UniBooks、UniCou）共用同一組；`npm run build:production` 在 site key 是 `TODO` 或空時會失敗。**不使用** Cloudflare 的測試金鑰 |
 | `MAILJET_SANDBOX` | **不設** | 信件是真的。預發佈期間一樣：只對你自己控制的信箱註冊與重設密碼 |
@@ -423,11 +416,12 @@ DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
 
 ## 10. `cycleuni.com/.well-known` 的歸屬（共用網域）
 
-`cycleuni.com` 根網域不是 UniAuth 獨佔：之後會有另一個專案（官方網站）擁有網域其餘部分。所以 UniAuth 的 Worker **不宣告 `/.well-known/*` 萬用字元**，只用明確路由（`api/wrangler.jsonc` 的 `routes`，`scripts/verify-assets.mjs` 會檢查「恰好這三條、沒有萬用字元」）。Cloudflare 的路由比對是最長（最具體）pattern 優先，所以這三條明確路由永遠勝過官方網站那邊可能宣告的 `cycleuni.com/*`；反過來，官方網站**不得**宣告 `/.well-known/*` 或下表之外的 UniAuth 路徑覆蓋，也不得自己提供這三個檔案。
+`cycleuni.com` 根網域不是 UniAuth 獨佔：之後會有另一個專案（官方網站）擁有網域其餘部分。所以 UniAuth 的 Worker **不宣告 `/.well-known/*` 萬用字元**，只用明確路由（`api/wrangler.jsonc` 的 `routes`，`scripts/verify-assets.mjs` 會檢查「恰好這四條、沒有萬用字元」）。Cloudflare 的路由比對是最長（最具體）pattern 優先，所以這四條明確路由永遠勝過官方網站那邊可能宣告的 `cycleuni.com/*`；反過來，官方網站**不得**宣告 `/.well-known/*` 或下表之外的 UniAuth 路徑覆蓋，也不得自己提供這四個檔案。
 
 | 路徑 | 類型 | 內容與來源 | 負責 |
 | --- | --- | --- | --- |
 | `/.well-known/webauthn` | 動態（Worker，`run_worker_first`） | Related Origin Requests；來自資料庫 `clients.allowed_origins`（`services/wellknown.ts`），CDN 快取 5 分鐘 | UniAuth |
+| `/.well-known/web-identity` | 動態（Worker，`run_worker_first`） | FedCM：指向 UniAuth 的設定檔（[02](02-rpc-api.md) §4.5） | UniAuth |
 | `/.well-known/assetlinks.json` | 靜態（Static Assets，**不**經 Worker） | Chrome「seamless credential sharing」：`web/site-affiliations.json` 的 `sites` 於建置時由 `web/scripts/well-known.mjs` 寫成 `dist/.well-known/assetlinks.json`；`Content-Type: application/json`、`Cache-Control: public, max-age=3600`（`web/public/_headers`） | UniAuth |
 | `/.well-known/change-password` | 靜態重新導向（`web/public/_redirects`） | `302` → `/account`（帳號設定頁，內含密碼區）。只轉址、沒有表單 | UniAuth |
 

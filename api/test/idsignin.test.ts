@@ -3,7 +3,21 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { app } from '../src/app';
 import { sha256Hex } from '../src/lib/crypto';
 import { FAIL_LIMIT } from '../src/services/limits';
-import { API, APPLE_ISS, GOOGLE_ISS, books, cou, post, rebindTokenOf, seedUser, setAudiences, stubIdp, type Idp } from './helpers';
+import {
+  API,
+  APPLE_ISS,
+  GOOGLE_ISS,
+  books,
+  captureMail,
+  cou,
+  linkParams,
+  post,
+  rebindTokenOf,
+  seedUser,
+  setAudiences,
+  stubIdp,
+  type Idp,
+} from './helpers';
 import { d1 } from './pg';
 
 const GID = 'gid.apps.googleusercontent.com';
@@ -42,20 +56,88 @@ describe('signInWithIdToken', () => {
   it('stores Google given/family name in the name fields, backfills them later, and never overwrites typed values', async () => {
     const claims = { name: '恭煥 周', given_name: '恭煥', family_name: '周' };
     const first = await ask(await idp.mint(google('gn', claims)));
-    expect(first).toMatchObject({ ok: true, data: { user: { displayName: '恭煥 周', givenName: '恭煥', familyName: '周' } } });
+    expect(first).toMatchObject({ ok: true, data: { user: { displayName: '周恭煥', givenName: '恭煥', familyName: '周' } } });
     const id = first.ok ? first.data.user.id : '';
     // An account created before the claims were read: the next Google sign-in fills the empty fields.
-    await d1.prepare('UPDATE users SET given_name = NULL, family_name = NULL WHERE id = ?').bind(id).run();
+    await d1.prepare("UPDATE users SET given_name = NULL, family_name = NULL, display_name = '恭煥 周' WHERE id = ?").bind(id).run();
     expect(await ask(await idp.mint(google('gn', claims)))).toMatchObject({
       ok: true,
-      data: { user: { givenName: '恭煥', familyName: '周' } },
+      data: { user: { displayName: '周恭煥', givenName: '恭煥', familyName: '周' } },
     });
     // Values the person typed themselves win over the provider profile.
     await d1.prepare("UPDATE users SET given_name = '自訂' WHERE id = ?").bind(id).run();
     expect(await ask(await idp.mint(google('gn', claims)))).toMatchObject({
       ok: true,
-      data: { user: { givenName: '自訂', familyName: '周' } },
+      data: { user: { displayName: '周自訂', givenName: '自訂', familyName: '周' } },
     });
+  });
+
+  it('uses the whole provider name only when the provider sends no parts', async () => {
+    const whole = await ask(await idp.mint(google('whole', { name: '周 恭煥' })));
+    expect(whole).toMatchObject({ ok: true, data: { user: { displayName: '周 恭煥', givenName: null, familyName: null } } });
+    const bare = await ask(await idp.mint(google('bare', { name: undefined })));
+    expect(bare).toMatchObject({ ok: true, data: { user: { displayName: 'bare' } } });
+    // The app's own `name` does not win over the parts either.
+    const parts = await ask(await idp.mint(google('parts', { given_name: 'Ada', family_name: 'Lovelace' })), { name: 'Countess' });
+    expect(parts).toMatchObject({ ok: true, data: { user: { displayName: 'Ada Lovelace' } } });
+  });
+
+  it('refreshes the avatar at each Google sign-in, and no other sign-in touches it', async () => {
+    const pic = (n: string) => `https://lh3.googleusercontent.com/a/${n}`;
+    const signIn = async (over: Record<string, unknown>) => {
+      const res = await ask(await idp.mint(google('av', over)));
+      return res.ok ? res.data.user : expect.fail(res.code);
+    };
+    const first = await signIn({ picture: pic('one') });
+    expect(first.avatarUrl).toBe(pic('one'));
+    const same = await signIn({ picture: pic('one') });
+    expect(same).toMatchObject({ avatarUrl: pic('one'), profileVersion: first.profileVersion }); // unchanged: nothing written
+    const changed = await signIn({ picture: pic('two') });
+    expect(changed.avatarUrl).toBe(pic('two'));
+    expect(changed.profileVersion).toBeGreaterThan(first.profileVersion); // how a product's mirror notices
+    expect((await signIn({})).avatarUrl).toBe(pic('two')); // a token without a picture says nothing about it
+
+    const apple = await books().signInWithIdToken({
+      provider: 'apple',
+      credential: await idp.mint({
+        iss: APPLE_ISS,
+        aud: AID,
+        sub: 'ap-av',
+        email: 'av@example.com',
+        email_verified: 'true',
+        nonce: await sha256Hex('raw'),
+      }),
+      nonce: 'raw',
+    });
+    expect(apple).toMatchObject({ ok: true, data: { user: { id: first.id, avatarUrl: pic('two') } } });
+  });
+
+  it('gives an existing account the Google avatar when its e-mail links it', async () => {
+    const id = await seedUser({ email: 'avlink@example.com', password: 'right-password' });
+    const picture = 'https://lh3.googleusercontent.com/a/link';
+    expect(await ask(await idp.mint(google('avlink', { picture })))).toMatchObject({
+      ok: true,
+      data: { user: { id, avatarUrl: picture } },
+    });
+  });
+
+  it('stores the name parts Apple shares with the app, composing the display name when none is sent', async () => {
+    const claims = {
+      iss: APPLE_ISS,
+      aud: AID,
+      sub: 'ap-n',
+      email: 'ap-n@example.com',
+      email_verified: 'true',
+      nonce: await sha256Hex('raw'),
+    };
+    const res = await books().signInWithIdToken({
+      provider: 'apple',
+      credential: await idp.mint(claims),
+      nonce: 'raw',
+      givenName: '小明',
+      familyName: '王',
+    });
+    expect(res).toMatchObject({ ok: true, data: { user: { displayName: '王小明', givenName: '小明', familyName: '王' } } });
   });
 
   it('refuses a token that is not valid for this product', async () => {
@@ -103,6 +185,48 @@ describe('signInWithIdToken', () => {
     const res = await ask(await idp.mint(google('vic', { email: 'victim@example.com' })));
     expect(res).toMatchObject({ ok: true, data: { user: { id, hasPassword: false, emailVerified: true, tokenVersion: 1 } } });
     expect((await post('/auth/login', { email: 'victim@example.com', password: 'attacker-chosen', turnstile: 'ok' })).status).toBe(401);
+  });
+
+  it('takes the profile from the provider when it claims an unconfirmed registration, not from whoever typed the form', async () => {
+    const mail = captureMail();
+    const email = 'typed@example.com';
+    await books().register({ email, password: 'long-enough-pw', displayName: 'Typed Name', turnstileToken: 'ok', clientIp: '203.0.113.8' });
+    expect(mail).toHaveLength(1);
+    const claims = { email, name: '恭煥 周', given_name: '恭煥', family_name: '周', picture: 'https://img.test/a.png' };
+    const profile = { displayName: '周恭煥', givenName: '恭煥', familyName: '周', avatarUrl: 'https://img.test/a.png' };
+    expect(await ask(await idp.mint(google('typed', claims)))).toMatchObject({ ok: true, data: { user: profile } });
+    // Neither the old confirmation link nor another sign-up on the now confirmed address brings a typed name back.
+    // The link is dead too: it carries the password chosen at sign-up, which must never open the claimed account.
+    expect((await post('/auth/email/verify', linkParams(mail[0]))).status).toBe(400);
+    expect((await post('/auth/login', { email, password: 'long-enough-pw', turnstile: 'ok' })).status).toBe(401);
+    await books().register({
+      email,
+      password: 'long-enough-pw',
+      displayName: 'Typed Again',
+      turnstileToken: 'ok',
+      clientIp: '203.0.113.8',
+    });
+    expect(await ask(await idp.mint(google('typed', claims)))).toMatchObject({ ok: true, data: { user: profile } });
+  });
+
+  it('without a provider name, a claimed registration gets the default name and a claimed invite keeps its own', async () => {
+    captureMail();
+    const apple = async (sub: string, email: string) =>
+      books().signInWithIdToken({
+        provider: 'apple',
+        credential: await idp.mint({ iss: APPLE_ISS, aud: AID, sub, email, email_verified: 'true', nonce: await sha256Hex('raw') }),
+        nonce: 'raw',
+      });
+    await books().register({
+      email: 'noname@example.com',
+      password: 'long-enough-pw',
+      displayName: 'Typed Name',
+      turnstileToken: 'ok',
+      clientIp: '203.0.113.9',
+    });
+    expect(await apple('nn', 'noname@example.com')).toMatchObject({ ok: true, data: { user: { displayName: 'noname' } } });
+    await cou().createInvite({ email: 'roster@example.com', displayName: 'Roster Name' });
+    expect(await apple('ro', 'roster@example.com')).toMatchObject({ ok: true, data: { user: { displayName: 'Roster Name' } } });
   });
 
   it('returns a rebind token when the account already has another Google account, and rebinds only with proof', async () => {

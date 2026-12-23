@@ -8,10 +8,8 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 <Layout titleKey="verifySchoolEmail" noindex>
   <Card tkey="verifySchoolEmail">
     <Msg role="status" loading />
-    <div class="links">
-      <a id="back" href="/" hidden></a>
-      <a href="/account" data-t="goAccount">{zh.goAccount}</a>
-    </div>
+    <a id="back" class="button full next" href="/" hidden></a>
+    <a class="button secondary full next" href="/account" data-t="goAccount">{zh.goAccount}</a>
   </Card>
   <script>
     import "../../scripts/verify-school-email";

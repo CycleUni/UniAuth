@@ -12,7 +12,6 @@ import {
   clients,
   createDb,
   outer,
-  passkeys,
   platformSettings,
   runBatch,
   schoolVerifications,
@@ -25,10 +24,10 @@ import {
   userSchools,
 } from '../db';
 import type { Env } from '../env';
-import { staffPasskeyEnforced } from '../lib/environment';
+import { staffSignInEnforced } from '../lib/environment';
 import { now } from '../lib/time';
 import type { AuthUser, ConsentDocument, Restriction, Scope, Standing, StandingResult, VerificationSnapshot } from '../rpc/types';
-import { roleDef, scopesOf, type Grant, type Product, type ScopeType } from './staff';
+import { hasStrongMethod, roleDef, scopesOf, type Grant, type Product, type ScopeType } from './staff';
 
 export const PRODUCTS = ['unibooks', 'unicou'] as const satisfies readonly Product[];
 export const isProduct = (s: string): s is Product => (PRODUCTS as readonly string[]).includes(s);
@@ -53,7 +52,8 @@ interface UserRow {
   updated_at: number;
   deleted_at: number | null;
   has_password: number;
-  has_passkey: number;
+  /** A sign-in method besides the password (services/staff.ts). */
+  has_strong_method: number;
   has_open_sanction: number;
 }
 interface RoleRow {
@@ -155,7 +155,7 @@ export function standingStatements(
         updated_at: u.updatedAt,
         deleted_at: u.deletedAt,
         has_password: sql<number>`(${u.passwordHash} IS NOT NULL)::int`,
-        has_passkey: sql<number>`(EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${outer(u.id)}))::int`,
+        has_strong_method: hasStrongMethod(outer(u.id)),
         has_open_sanction: sql<number>`(EXISTS (SELECT 1 FROM ${accountSanctions} WHERE ${accountSanctions.userId} = ${outer(u.id)} AND ${accountSanctions.liftedAt} IS NULL))::int`,
       })
       .from(u)
@@ -240,7 +240,7 @@ export function standingStatements(
       return {
         at,
         userId,
-        production: staffPasskeyEnforced(env),
+        production: staffSignInEnforced(env),
         user: rows<UserRow>(0)[0] ?? null,
         roles: rows<RoleRow>(1),
         sanctions: rows<SanctionRow>(2),
@@ -349,7 +349,7 @@ export function standingFor(raw: StandingRaw, product: Product, document: Consen
   const grants: Grant[] = raw.roles
     .filter((r) => roleDef(r.role)?.product === product)
     .map((r) => ({ id: '', userId: raw.userId, role: r.role, scopeType: r.scope_type, scopeValue: r.scope_value }));
-  const dormant = status === 'ok' && grants.length > 0 && raw.production && u?.has_passkey !== 1;
+  const dormant = status === 'ok' && grants.length > 0 && raw.production && u?.has_strong_method !== 1;
   const live = status === 'ok' && !dormant;
   const permissions: Record<string, Scope> = live ? Object.fromEntries(scopesOf(grants)) : {};
 

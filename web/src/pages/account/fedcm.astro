@@ -1,0 +1,18 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import Card from "../../components/Card.astro";
+import Msg from "../../components/Msg.astro";
+import { zhTW as zh } from "../../i18n/zh-TW";
+---
+
+<Layout titleKey="signIn">
+  <Card tkey="signIn">
+    <Msg role="status" loading />
+    <div class="links">
+      <a href="/account" data-t="accountTitle">{zh.accountTitle}</a>
+    </div>
+  </Card>
+  <script>
+    import "../../scripts/fedcm";
+  </script>
+</Layout>

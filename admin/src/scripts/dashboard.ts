@@ -1,43 +1,72 @@
 import { onLangChange, t } from "../i18n/runtime";
-import { $, el, show } from "../lib/dom";
-import { api, errorText } from "../lib/api";
-import { begin } from "../lib/shell";
-import { can, regionsFor, scopeText, type Me } from "../lib/perm";
-import { auditTable, type AuditEvent } from "../lib/views";
+import { $, bar, el, failNote, skeletonTable } from "../lib/dom";
+import { api } from "../lib/api";
+import { begin, pendingInNav } from "../lib/shell";
+import { can, regionsFor, scopeText } from "../lib/perm";
+import { auditColumns, auditTable, type AuditEvent } from "../lib/views";
+
+/** Each part of the page loads by itself: a bar or a table's shape, then the answer, or why not with its own retry. */
+type Part<T> = { state: "loading" } | { state: "failed"; error: unknown } | { state: "ready"; value: T };
+let pending: Part<number> = { state: "loading" };
+let recent: Part<AuditEvent[]> = { state: "loading" };
+
+const SHOWN = 8;
+const box = $("#recent");
+const number = $("#pending-number");
+const pendingBox = $("#pending");
+
+function drawPending(): void {
+  pendingBox.parentElement!.querySelector(".fail")?.remove();
+  pendingBox.hidden = pending.state === "failed";
+  if (pending.state === "failed") pendingBox.after(failNote(pending.error, loadPending));
+  else if (pending.state === "ready") number.textContent = String(pending.value);
+  else number.replaceChildren(bar());
+}
+function drawRecent(): void {
+  box.setAttribute("aria-busy", String(recent.state === "loading"));
+  if (recent.state === "failed") box.replaceChildren(failNote(recent.error, loadRecent));
+  else box.replaceChildren(recent.state === "loading" ? skeletonTable(auditColumns(), SHOWN) : auditTable(recent.value));
+}
+drawRecent(); // the cards have their bars in the page itself
 
 const me = await begin(null);
+const reviewer = can(me, "student_id.review");
+const auditor = can(me, "audit.read");
 
-/** Unknown until the count arrives (or when it failed): the card then shows a placeholder bar, never a false 0. */
-let pending: number | undefined;
-let events: AuditEvent[] | undefined;
-
-function draw(who: Me): void {
-  const roles = $("#roles");
-  roles.replaceChildren();
-  if (!who.roles.length) roles.append(el("li", t("dashNoRoles")));
-  for (const r of who.roles) roles.append(el("li", [t(`role_${r.role}`), scopeText(r)].filter(Boolean).join(": ")));
-  if (can(who, "student_id.review")) {
-    $("#card-pending").hidden = pending === undefined; // a failed count is reported in #msg, not shown as a number
-    $("#pending-number").textContent = pending === undefined ? "" : String(pending);
-    const regions = regionsFor(who, "student_id.review");
-    $("#pending-scope").textContent = regions === null ? t("scopeAllRegions") : t("scopeRegions", { regions: regions.join(", ") });
+async function loadPending(): Promise<void> {
+  pending = { state: "loading" };
+  drawPending();
+  try {
+    pending = { state: "ready", value: (await api<{ pendingCount: number }>("GET", "/admin/student-id-requests?limit=1&status=pending")).pendingCount };
+    pendingInNav(pending.value);
+  } catch (error) {
+    pending = { state: "failed", error };
   }
-  if (events) {
-    $("#recent").replaceChildren(auditTable(events));
-    $("#audit-section").hidden = false;
+  drawPending();
+}
+async function loadRecent(): Promise<void> {
+  recent = { state: "loading" };
+  drawRecent();
+  try {
+    recent = { state: "ready", value: (await api<{ events: AuditEvent[] }>("GET", `/admin/audit?limit=${SHOWN}`)).events };
+  } catch (error) {
+    recent = { state: "failed", error };
   }
+  drawRecent();
+}
+function drawWho(): void {
+  $("#roles").replaceChildren(...(me.roles.length ? me.roles.map((r) => el("li", [t(`role_${r.role}`), scopeText(r)].filter(Boolean).join(": "))) : [el("li", t("dashNoRoles"))]));
+  if (!reviewer) return;
+  const regions = regionsFor(me, "student_id.review");
+  $("#pending-scope").textContent = regions === null ? t("scopeAllRegions") : t("scopeRegions", { regions: regions.join(", ") });
 }
 
-{
-  // The card is there at once with a placeholder (the CSS draws a bar while the number is empty); the number fills it in.
-  if (can(me, "student_id.review")) $("#card-pending").hidden = false;
-  const jobs: Promise<unknown>[] = [];
-  if (can(me, "student_id.review"))
-    jobs.push(api<{ pendingCount: number }>("GET", "/admin/student-id-requests?limit=1&status=pending").then((r) => void (pending = r.pendingCount)));
-  if (can(me, "audit.read")) jobs.push(api<{ events: AuditEvent[] }>("GET", "/admin/audit?limit=8").then((r) => void (events = r.events)));
-  const results = await Promise.allSettled(jobs);
-  const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-  if (failed) show($("#msg"), errorText(failed.reason), "error");
-  draw(me);
-  onLangChange(() => draw(me));
-}
+if (!reviewer) $("#card-pending").remove();
+if (!auditor) $("#audit-section").remove();
+drawWho();
+onLangChange(() => {
+  drawWho();
+  if (reviewer) drawPending();
+  if (auditor) drawRecent();
+});
+await Promise.all([reviewer && loadPending(), auditor && loadRecent()]);

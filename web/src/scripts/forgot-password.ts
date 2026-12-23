@@ -1,6 +1,6 @@
 import { lang, t } from "../i18n/runtime";
 import { validateForm } from "../lib/validate";
-import { $, busy, show } from "../lib/dom";
+import { $, busy, show, stale } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 import { showSent } from "../lib/sent";
 import { startTurnstile } from "../lib/turnstile";
@@ -23,9 +23,9 @@ $("#form").addEventListener("submit", (ev) => {
   const send = () => api("POST", "/auth/password/forgot", { email, turnstile: token(), locale: lang });
   void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
     try {
-      show(msg, "");
+      stale(msg);
       await send();
-      showSent({ textKey: "forgotSent", email, resend: send });
+      showSent({ textKey: "forgotSent", email, resend: send, renew: token.renew });
     } catch (e) {
       show(msg, errorText(e), "error");
     }

@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
+import { webauthn } from '../src/services/passkeys';
 import { importSchools } from '../src/services/schools';
 import { unseal } from '../src/lib/seal';
 import {
@@ -185,14 +186,41 @@ describe('school sign-in', () => {
     expect((await (await call('GET', '/me', undefined, cookieOf(second.cb, '__Secure-ua_sid'))).json<{ id: string }>()).id).toBe(me1.id);
   });
 
+  it('fills the family and given name of new accounts, and of older ones that lack them', async () => {
+    const person = { sub: 'p-name', email: 'names@ssou.edu.tw', given_name: '小明', family_name: '王' };
+    const me = async (cb: Response) => (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json();
+    const names = { displayName: '王小明', givenName: '小明', familyName: '王' };
+    expect(await me((await signInAt(idp, person)).cb)).toMatchObject(names);
+    await d1.prepare("UPDATE users SET given_name = NULL, family_name = '自訂' WHERE email = 'names@ssou.edu.tw'").run();
+    expect(await me((await signInAt(idp, person)).cb)).toMatchObject({ ...names, displayName: '自訂小明', familyName: '自訂' });
+  });
+
+  it('derives the shown name from the parts when the school also sends a whole name, and fills them when it links an account', async () => {
+    const me = async (cb: Response) => (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json();
+    const names = { displayName: '王小明', givenName: '小明', familyName: '王' };
+    const person = { name: '小明 王', given_name: '小明', family_name: '王' };
+    expect(await me((await signInAt(idp, { ...person, sub: 'p-whole', email: 'whole@ssou.edu.tw' })).cb)).toMatchObject(names);
+    const id = await seedUser({ email: 'joined@ssou.edu.tw', password: 'right-password' });
+    expect(await me((await signInAt(idp, { ...person, sub: 'p-join', email: 'joined@ssou.edu.tw' })).cb)).toMatchObject({ id, ...names });
+  });
+
   it('links to an existing account with the same school address, and strips an unconfirmed look-alike password', async () => {
     const id = await seedUser({ email: 'squat@ssou.edu.tw', password: 'attacker-chosen', verified: false });
-    const { cb } = await signInAt(idp, { sub: 'p-3', email: 'squat@ssou.edu.tw', name: 'Real Owner' });
+    const { cb } = await signInAt(idp, {
+      sub: 'p-3',
+      email: 'squat@ssou.edu.tw',
+      name: 'Real Owner',
+      given_name: 'Real',
+      family_name: 'Owner',
+    });
     expect(cookieOf(cb, '__Secure-ua_sid')).toContain('=');
     expect(await (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json()).toMatchObject({
       id,
       hasPassword: false,
       emailVerified: true,
+      displayName: 'Real Owner',
+      givenName: 'Real',
+      familyName: 'Owner',
     });
     expect((await post('/auth/login', { email: 'squat@ssou.edu.tw', password: 'attacker-chosen', turnstile: 'ok' })).status).toBe(401);
   });
@@ -259,7 +287,7 @@ describe('school sign-in', () => {
     expect((await get('/sso/callback?error=access_denied&state=x')).headers.get('location')).toContain('sso_error');
   });
 
-  it('needs an e-mail claim, and sends accounts that require a passkey to the sign-in page', async () => {
+  it('needs an e-mail claim, and finishes accounts that require a passkey on the sign-in page, school included', async () => {
     const none = await signInAt(idp, { sub: 'p-8' });
     expect(none.cb.headers.get('location')).toBe('/account/login?sso_error=auth.errSchoolSsoNoEmail');
 
@@ -272,9 +300,33 @@ describe('school sign-in', () => {
       .bind(`sso-${id}`, id)
       .run();
     await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
-    const again = await signInAt(idp, { sub: 'p-9', email: 'p9@ssou.edu.tw' });
-    expect(again.cb.headers.get('location')).toBe('/account/login?sso_error=auth.errSecondFactorRequired');
+    const again = await signInAt(idp, { sub: 'p-9', email: 'p9@ssou.edu.tw', role: 'student' });
+    expect(again.cb.headers.get('location')).toBe(`/account/login?return=${encodeURIComponent('/account/me')}&second_factor=1`);
     expect(cookieOf(again.cb, '__Secure-ua_sid')).toBe('');
+
+    const { secondFactor } = await (
+      await post('/auth/second-factor/options', {}, cookieOf(again.cb, '__Secure-ua_2fa'))
+    ).json<{ secondFactor: { challengeId: string } }>();
+    vi.spyOn(webauthn, 'verifyAuthenticationResponse').mockResolvedValue({
+      verified: true,
+      authenticationInfo: { newCounter: 1, credentialBackedUp: true, credentialDeviceType: 'multiDevice' },
+    } as never);
+    const response = {
+      id: `sso-${id}`,
+      rawId: 'x',
+      type: 'public-key',
+      response: { clientDataJSON: 'x', authenticatorData: 'y', signature: 'z' },
+      clientExtensionResults: {},
+    };
+    const done = await post('/auth/second-factor/verify', { challenge_id: secondFactor.challengeId, response });
+    expect(cookieOf(done, '__Secure-ua_sid')).toContain('=');
+    // The products read the school from the session: the second step must not lose it.
+    const { results } = await d1
+      .prepare('SELECT amr, school_id, affiliation FROM auth_sessions WHERE user_id = ? ORDER BY created_at')
+      .bind(id)
+      .all<{ amr: string; school_id: string; affiliation: string }>();
+    expect(results).toHaveLength(2);
+    expect(results.at(-1)).toMatchObject({ amr: '["sso","passkey"]', school_id: SCHOOL, affiliation: 'student' });
   });
 
   it('only lands inside the account pages', async () => {

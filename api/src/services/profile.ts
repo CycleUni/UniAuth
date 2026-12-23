@@ -12,6 +12,7 @@ import {
   passkeys,
   platformSettings,
   runBatch,
+  type Statement,
   userConsents,
   userIdentities,
   userProducts,
@@ -20,9 +21,10 @@ import {
 } from '../db';
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
-import { staffPasskeyEnforced } from '../lib/environment';
+import { staffSignInEnforced } from '../lib/environment';
 import { nonceExemptOf } from '../lib/providers';
 import { AppError } from '../lib/errors';
+import { displayNameFrom } from '../lib/names';
 import { DAY, MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { resolveMailLang, type LangHint } from '../mail/locales';
@@ -34,14 +36,14 @@ import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure } from './limits';
-import { loginWithPasskey, type Caller } from './passkeys';
+import { loginWithPasskey, passkeyDraft, type Caller } from './passkeys';
 import { refuseIfRestricted } from './sanctions';
 import type { AuthSession } from './sessions';
 import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from './school-review';
 import { isProduct } from './standing';
-import { productsWithRoles, staffPurgeStatements } from './staff';
+import { endPasswordSessionsStatement, holdsStaffRole, needsSecondStep, productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { fillMissingNames, findById, findLiveByEmail, invalidateAllSessions, requireLiveUser, toAuthUser, type UserRow } from './users';
+import { findById, findLiveByEmail, invalidateAllSessions, refreshFromProvider, requireLiveUser, toAuthUser, type UserRow } from './users';
 
 /** How fresh a sign-in must be for the sensitive operations marked ✔ in the design table. */
 export const RECENT_WINDOW = 10 * MINUTE;
@@ -122,12 +124,18 @@ export async function getMe(env: Env, userId: string): Promise<AuthUser & { iden
 }
 
 export async function updateProfile(env: Env, userId: string, patch: z.infer<typeof profilePatch>): Promise<AuthUser> {
-  await requireLiveUser(env, userId);
+  const user = await requireLiveUser(env, userId);
   const keys = ['displayName', 'givenName', 'familyName', 'locale', 'avatarUrl'] as const;
   const set: Partial<Record<(typeof keys)[number], string | null>> = {};
   for (const key of keys) {
     const value = (patch as Record<string, string | null | undefined>)[key];
     if (value !== undefined) set[key] = value === '' ? null : value;
+  }
+  // The shown name follows the parts, so one a client composed or remembered cannot win; it counts only when both parts end up empty.
+  if ('displayName' in set || 'givenName' in set || 'familyName' in set) {
+    const part = (key: 'givenName' | 'familyName', stored: string | null) => (key in set ? set[key] : stored);
+    const shown = displayNameFrom(part('givenName', user.given_name), part('familyName', user.family_name));
+    if (shown) set.displayName = shown;
   }
   if (Object.keys(set).length > 0) {
     await createDb(env.UNIAUTH_DB)
@@ -226,6 +234,7 @@ export async function linkProvider(
   const user = await requireLiveUser(env, session.userId);
   if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
   const v = await verifyCredential(provider, credential, nonce, audiences, nonceExemptOf(env));
+  const profile = { ...v, avatarUrl: v.picture };
   const db = createDb(env.UNIAUTH_DB);
   const owner = await identityOwner(env, provider, v.sub);
   if (owner && owner.user_id !== user.id) {
@@ -239,7 +248,7 @@ export async function linkProvider(
     throw new AppError('auth.errIdentityTaken', undefined, { mergeToken: await issueMergeToken(env, user.id, owner.user_id) });
   }
   if (owner) {
-    await fillMissingNames(env, user, v);
+    await refreshFromProvider(env, user, profile);
     return identitiesOf(env, user.id);
   }
   const have = await db
@@ -248,19 +257,32 @@ export async function linkProvider(
     .where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, provider)))
     .then(firstRow);
   if (have) throw new AppError('common.errConflict', { provider: 'already_linked' });
-  await db.insert(userIdentities).values({
-    provider,
-    subject: v.sub,
-    userId: user.id,
-    email: v.email,
-    emailVerified: v.emailVerified ? 1 : 0,
-    createdAt: now(),
-    lastUsedAt: now(),
-  });
-  await fillMissingNames(env, user, v);
+  const at = now();
+  // As with a first passkey (services/passkeys.ts): it may wake a staff member's powers, so the products are told.
+  const staffIntent = (await holdsStaffRole(env, user.id)) ? eventIntent(env, passkeyDraft(user.id)) : null;
+  await runBatch(db, [
+    db.insert(userIdentities).values({
+      provider,
+      subject: v.sub,
+      userId: user.id,
+      email: v.email,
+      emailVerified: v.emailVerified ? 1 : 0,
+      createdAt: at,
+      lastUsedAt: at,
+    }),
+    endPasswordSessionsStatement(env, user.id, at, 'first_method'),
+    ...(staffIntent?.statements ?? []),
+  ]);
+  if (staffIntent) await publishEvent(env, passkeyDraft(user.id), { intent: staffIntent });
+  const refreshed = await refreshFromProvider(env, user, profile);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider } });
-  await notifyIdentityLinked(env, user, provider === 'google' ? 'Google' : 'Apple');
+  await notifyIdentityLinked(env, refreshed, provider === 'google' ? 'Google' : 'Apple');
   return identitiesOf(env, user.id);
+}
+
+/** Google serves profile pictures from googleusercontent.com (lh3.…). */
+function isGoogleAvatar(url: string | null): url is string {
+  return url !== null && URL.canParse(url) && /(^|\.)googleusercontent\.com$/.test(new URL(url).hostname);
 }
 
 export async function unlinkProvider(env: Env, session: AuthSession, provider: string): Promise<Identity[]> {
@@ -269,9 +291,23 @@ export async function unlinkProvider(env: Env, session: AuthSession, provider: s
   const mine = (await identitiesOf(env, user.id)).find((i) => i.provider === provider);
   if (!mine) throw new AppError('common.errNotFound');
   if ((await methodCount(env, user)) <= 1) throw new AppError('auth.errLastSignInMethod');
-  await createDb(env.UNIAUTH_DB)
-    .delete(userIdentities)
-    .where(and(eq(userIdentities.userId, user.id), sql`${userIdentities.provider} = ${provider}`));
+  // Production: a method besides the password is what makes staff powers count (docs/07 §7.1): the last one stays.
+  if (staffSignInEnforced(env) && (await methodCount(env, { ...user, password_hash: null })) <= 1 && (await holdsStaffRole(env, user.id))) {
+    throw new AppError('auth.errStaffPasskeyRequired');
+  }
+  const db = createDb(env.UNIAUTH_DB);
+  await runBatch(db, [
+    db.delete(userIdentities).where(and(eq(userIdentities.userId, user.id), sql`${userIdentities.provider} = ${provider}`)),
+    // The picture came with the Google account and goes with it; one from anywhere else stays.
+    ...(provider === 'google' && isGoogleAvatar(user.avatar_url)
+      ? [
+          db
+            .update(users)
+            .set({ avatarUrl: null, updatedAt: now() })
+            .where(and(eq(users.id, user.id), eq(users.avatarUrl, user.avatar_url))),
+        ]
+      : []),
+  ]);
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.unlink', detail: { provider } });
   return identitiesOf(env, user.id);
 }
@@ -381,9 +417,8 @@ export async function reauthenticate(
 }
 
 /**
- * The staff console's step-up (`POST /admin/reauth`): a passkey of the person's own, or (outside production, where staff passkeys are
- * not enforced) the same proofs as `reauthenticate`. In production a password or a provider token alone does not refresh a staff
- * session: the passkey is what makes staff powers count (docs/08 A1), so it is what confirms a sensitive step too.
+ * The staff console's step-up (`POST /admin/reauth`): a passkey of the person's own, or the same proofs as `reauthenticate`. In
+ * production a password does not refresh a staff session: it never carries staff powers (docs/07 §7.1), so it confirms no sensitive step.
  */
 export async function stepUpStaff(
   env: Env,
@@ -395,7 +430,7 @@ export async function stepUpStaff(
   if (proof.type === 'passkey') {
     await loginWithPasskey(env, proof, {}, user.id);
   } else {
-    if (staffPasskeyEnforced(env)) throw new AppError('auth.errSecondFactorRequired');
+    if (proof.type === 'password' && staffSignInEnforced(env)) throw new AppError('auth.errSecondFactorRequired');
     await proveOwner(env, user, proof, audiences);
   }
   await markRecent(env, session);
@@ -479,7 +514,8 @@ export async function reauthForProduct(
   } else {
     await proveOwner(env, user, proof, audiences);
     // A first factor alone does not confirm an account that requires a passkey.
-    if (user.passkey_required === 1) throw new AppError('auth.errSecondFactorRequired');
+    if (await needsSecondStep(env, user, proof.type === 'password' ? 'pwd' : proof.type))
+      throw new AppError('auth.errSecondFactorRequired');
   }
   await audit(env, {
     actorId: user.id,
@@ -647,17 +683,18 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
   const id = user.id;
   const photoKeys = await studentIdKeysOf(env, id);
   const staffProducts = await productsWithRoles(env, id);
-  // Read before the batch removes the rows: they decide who hears `account.deleted`.
   const db = createDb(env.UNIAUTH_DB);
-  const used = (await db.select({ client_id: userProducts.clientId }).from(userProducts).where(eq(userProducts.userId, id)))
-    .map((r) => r.client_id)
-    .filter(isProduct);
-  // The events are written by this batch (the recipients are known before it removes the rows they come from), so a Worker that dies
-  // right after the commit still tells the products: the drain sends them.
-  const deleted = eventIntent(env, { type: 'account.deleted', userId: id }, { recipients: used });
+  // The events are written by this batch, so a Worker that dies right after the commit still tells the products: the drain sends them.
+  // Who hears `account.deleted` is read from `user_products` inside the batch, just before it removes those rows.
+  const deleted = eventIntent(env, { type: 'account.deleted', userId: id });
   const staffEvents = staffProducts.map((product) => ({ draft: { type: 'staff.changed', userId: id, product } as const }));
   const staffIntents = staffEvents.map((e) => eventIntent(env, e.draft));
-  await runBatch(db, [
+  // The rows it removes are exactly the products the outbox rows were written for: nobody adds one in between (the lock below).
+  const forgetProducts = db.delete(userProducts).where(eq(userProducts.userId, id)).returning({ client_id: userProducts.clientId });
+  const statements: Statement[] = [
+    // First: waits for a product sign-in that is adding its `user_products` row (its foreign key holds a KEY SHARE lock on the account)
+    // and holds off later ones until the commit. The UPDATE below would not: it takes a weaker lock.
+    db.select({ id: users.id }).from(users).where(eq(users.id, id)).for('update'),
     // Staff roles never outlive the account (docs/07-admin-roles.md).
     ...staffPurgeStatements(env, id),
     // School data goes with the account: the campus address and the student number are released (docs/06-school-verification.md §5).
@@ -695,10 +732,12 @@ export async function deleteAccount(env: Env, session: AuthSession): Promise<voi
     db.delete(oneTimeTokens).where(eq(oneTimeTokens.userId, id)),
     db.delete(authSessions).where(eq(authSessions.userId, id)),
     db.delete(userConsents).where(eq(userConsents.userId, id)),
-    db.delete(userProducts).where(eq(userProducts.userId, id)),
     ...deleted.statements,
+    forgetProducts,
     ...staffIntents.flatMap((i) => i.statements),
-  ]);
+  ];
+  const results = await runBatch(db, statements);
+  const used = (results[statements.indexOf(forgetProducts)] as { client_id: string }[]).map((r) => r.client_id).filter(isProduct);
   await deleteStudentIdObjects(env, id, photoKeys);
   await audit(env, { actorId: id, actorKind: 'user', action: 'account.deleted' });
   await publishEvent(env, { type: 'account.deleted', userId: id }, { recipients: used, intent: deleted });

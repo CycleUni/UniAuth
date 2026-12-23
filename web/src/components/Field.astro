@@ -10,8 +10,10 @@ interface Props {
   required?: boolean;
   minlength?: number;
   maxlength?: number;
+  /** Id of the field this one must repeat (the new password typed twice). */
+  match?: string;
 }
-const { id, tkey, type = "text", autocomplete, required = false, minlength, maxlength } = Astro.props;
+const { id, tkey, type = "text", autocomplete, required = false, minlength, maxlength, match } = Astro.props;
 ---
 
 <div class="field">
@@ -22,6 +24,7 @@ const { id, tkey, type = "text", autocomplete, required = false, minlength, maxl
     {required}
     {minlength}
     {maxlength}
+    data-match={match}
     aria-describedby={`${id}-err`}
   />
   <p class="field-error" id={`${id}-err`} role="alert" hidden></p>

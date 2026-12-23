@@ -27,11 +27,14 @@ export async function googleButton(
   window.google!.accounts.id.initialize({
     client_id: ids[0],
     nonce: n.hashed,
+    use_fedcm_for_button: true, // the browser's own account chooser where it has one; Google's popup elsewhere
     callback: (r: { credential: string }) => onCredential(r.credential, n.raw),
   });
   window.google!.accounts.id.renderButton(container, {
     theme: matchMedia("(prefers-color-scheme: dark)").matches ? "filled_black" : "outline",
     size: "large",
+    shape: "rectangular", // this and the logo's place: what the buttons under it copy (.social in account.css)
+    logo_alignment: "left",
     text,
     width: googleWidth(container.clientWidth || container.parentElement?.clientWidth || 320),
     locale: document.documentElement.lang, // the page language the runtime applied

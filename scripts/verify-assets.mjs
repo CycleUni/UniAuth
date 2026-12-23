@@ -11,11 +11,11 @@ const wrangler = parseJsonc(readFileSync(new URL('api/wrangler.jsonc', root), 'u
 
 // Only the API and the WebAuthn related-origins document reach the Worker code; pages, bundles, /account/admin/* are served by Static Assets.
 const first = JSON.stringify(wrangler.assets?.run_worker_first);
-if (first !== JSON.stringify(['/account/api/*', '/.well-known/webauthn'])) problems.push(`assets.run_worker_first must be exactly ["/account/api/*","/.well-known/webauthn"], is ${first}`);
-// cycleuni.com is shared with the future official website: UniAuth owns exactly three /.well-known paths, never a wildcard (docs/04 section 10).
+if (first !== JSON.stringify(['/account/api/*', '/.well-known/webauthn', '/.well-known/web-identity'])) problems.push(`assets.run_worker_first must be exactly ["/account/api/*","/.well-known/webauthn","/.well-known/web-identity"], is ${first}`);
+// cycleuni.com is shared with the future official website: UniAuth owns exactly four /.well-known paths, never a wildcard (docs/04 section 10).
 // assetlinks.json and change-password are static (not in run_worker_first); webauthn is the dynamic one.
 const wellKnownRoutes = (wrangler.routes ?? []).map((r) => r.pattern).filter((p) => p.includes('/.well-known'));
-const wantRoutes = ['cycleuni.com/.well-known/assetlinks.json', 'cycleuni.com/.well-known/change-password', 'cycleuni.com/.well-known/webauthn'];
+const wantRoutes = ['cycleuni.com/.well-known/assetlinks.json', 'cycleuni.com/.well-known/change-password', 'cycleuni.com/.well-known/web-identity', 'cycleuni.com/.well-known/webauthn'];
 if (JSON.stringify([...wellKnownRoutes].sort()) !== JSON.stringify(wantRoutes)) problems.push(`wrangler routes under /.well-known must be exactly ${wantRoutes.join(', ')} (no wildcard), are ${wellKnownRoutes.join(', ')}`);
 if ((wrangler.routes ?? []).some((r) => r.pattern.includes('*') && r.pattern !== 'cycleuni.com/account/*')) problems.push('the only wildcard route allowed is cycleuni.com/account/*');
 const assetlinksFile = new URL('web/dist/.well-known/assetlinks.json', root);
@@ -70,6 +70,7 @@ const expect = (path, want) => {
 expect('/account/_astro/api.B6kCGemS.js', 'public, max-age=31536000, immutable');
 expect('/account/_astro/plus-jakarta-sans-latin-wght-normal.eXO_dkmS.woff2', 'public, max-age=31536000, immutable');
 expect('/account/brand/cycleuni/cycleuni-icon-transparent-light.svg', 'public, max-age=86400, stale-while-revalidate=604800');
+expect('/account/passkey-icons/62ef07f809c7.svg', 'public, max-age=31536000, immutable');
 expect('/account/login', 'no-cache');
 expect('/account', 'no-cache');
 expect('/account/boot.js', 'no-cache');

@@ -42,6 +42,7 @@ export const users = pgTable(
     standingVersion: integer('standing_version').notNull().default(0),
   },
   (t) => [
+    index('ix_users_created').on(t.createdAt, t.id),
     index('ix_users_invite_expiry')
       .on(t.inviteExpiresAt)
       .where(sql`activated_at IS NULL`),

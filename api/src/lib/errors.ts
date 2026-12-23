@@ -47,8 +47,12 @@ export const ERROR_CODES = {
   'auth.errPasskeyFailed': 401,
   'auth.errPasskeyLimit': 409,
   'auth.errPasskeyNeeded': 409,
-  /** Production: a person who holds a staff role must keep `passkey_required` on and keep a passkey. */
+  /** Production: a person who holds a staff role must keep one sign-in method that is not a password. */
   'auth.errStaffPasskeyRequired': 409,
+  /** Production: staff with Google, Apple or a school linked (and no passkey for a second step) cannot sign in by password. */
+  'auth.errStaffPasswordSignIn': 403,
+  /** Production: a matching address does not link a provider to a staff account; they sign in and link it themselves. */
+  'auth.errStaffLinkFirst': 403,
   'auth.errPasswordNotSet': 409,
   'users.errEmailTaken': 409,
 

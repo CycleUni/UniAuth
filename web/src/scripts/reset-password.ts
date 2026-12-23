@@ -1,6 +1,6 @@
 import { lang, t } from "../i18n/runtime";
 import { validateForm } from "../lib/validate";
-import { $, busy, show } from "../lib/dom";
+import { $, busy, show, stale } from "../lib/dom";
 import { api, errorText } from "../lib/api";
 
 const msg = $("#msg");
@@ -10,7 +10,7 @@ $("#form").addEventListener("submit", (ev) => {
   if (!validateForm($("#form"))) return;
   void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
     try {
-      show(msg, "");
+      stale(msg);
       await api("POST", "/auth/password/reset", {
         id: q.get("id") ?? "",
         token: q.get("token") ?? "",
@@ -19,6 +19,7 @@ $("#form").addEventListener("submit", (ev) => {
         locale: lang,
       });
       // The result replaces the form: the link is spent, so there is nothing left to submit. Every session ended (server side).
+      show(msg, "");
       $("#form").hidden = true;
       $("#done").hidden = false;
       $("#done-title").focus();

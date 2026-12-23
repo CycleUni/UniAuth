@@ -36,6 +36,11 @@ export interface SessionCheck {
   tokenVersion: number;
   consentsOutdated: boolean;
   user?: AuthUser;
+  /**
+   * Only with status 'deleted', and only when it is certain: the person deleted the account ('account'), or it was folded into another
+   * one ('merged'; its data belongs to the surviving account). Absent = not known. A product may delete its data on 'account' alone.
+   */
+  deletion?: 'account' | 'merged';
 }
 
 export type ClientId = 'unibooks' | 'unicou';
@@ -90,7 +95,7 @@ export interface Standing {
   tokenVersion: number;
   /** Set exactly when status is 'locked'. */
   restriction: Restriction | null;
-  /** This product's roles only. Empty when locked or deleted. `dormant`: holds roles here but has no passkey yet, so the roles are empty until one is registered. */
+  /** This product's roles only. Empty when locked or deleted. `dormant`: holds roles here but can only sign in by password, so the roles are empty until a passkey, Google, Apple or a school is added. */
   staff: {
     roles: { role: string; scopeType: 'global' | 'region' | 'school'; scopeValue: string }[];
     permissions: Record<string, Scope>;

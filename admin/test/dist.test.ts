@@ -14,7 +14,7 @@ describe("admin dist", () => {
     const dist = new URL("../dist/", import.meta.url).pathname;
     const BASE = '/account/admin';
     const problems: string[] = [];
-    const pages = ['index', 'users', 'clients', 'terms', 'settings', 'schools', 'student-ids', 'verifications', 'staff', 'audit'];
+    const pages = ['index', 'users', 'clients', 'terms', 'settings', 'schools', 'student-ids', 'verifications', 'staff', 'audit', 'confirmed'];
     for (const p of pages) if (!existsSync(join(dist, `${p}.html`))) problems.push(`missing ${p}.html`);
 
     const headers = existsSync(join(dist, '_headers')) ? readFileSync(join(dist, '_headers'), 'utf8') : '';

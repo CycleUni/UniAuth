@@ -41,7 +41,11 @@ describe('administration', () => {
       });
     }
     expect((await call('GET', '/admin/users?q=a', undefined, cookie)).status).toBe(400);
-    expect(await (await call('GET', '/admin/users?q=%25%25', undefined, cookie)).json()).toEqual({ users: [] }); // % is not a wildcard
+    expect(await (await call('GET', '/admin/users?q=%25%25', undefined, cookie)).json()).toEqual({
+      users: [],
+      total: 0,
+      nextCursor: null,
+    }); // % is not a wildcard
 
     const res = await call('GET', `/admin/users/${id}`, undefined, cookie);
     const body = await res.json<{ user: Record<string, unknown>; products: unknown[] }>();
@@ -174,7 +178,7 @@ describe('administration', () => {
     expect((await call('GET', '/admin/audit?before=abc', undefined, cookie)).status).toBe(400);
   });
 
-  it('asks administrators for a passkey in production', async () => {
+  it('refuses administrators who signed in with a password alone in production', async () => {
     const prod = { ...env, ENVIRONMENT: 'production' };
     const res = await app.request(`${API}/admin/clients`, { headers: { Cookie: cookie } }, prod);
     expect(res.status).toBe(403);

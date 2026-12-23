@@ -8,7 +8,7 @@
 1. 帳號共用，所以**管理角色搬進 UniAuth**。UniAuth 有自己的管理後台（`/account/admin`），負責**跨產品**的事：使用者、條款、client、學校主檔、學生證審核、學校驗證、稽核、員工角色。**產品專屬的管理**（停權、刊登、訂單、檢舉、課程…）留在各產品自己的後台。
 2. 地區範圍的審核人員（UniBooks 的 staff＋`staff_managed_regions`）在 UniAuth 以 **`student_id_reviewer`（範圍＝地區）** 表達：台北的審核人員**看不到、也不能核准**香港的申請。
 3. 產品繼續管自己的後台，但**角色資料在 UniAuth**：產品用 RPC `getStaffScopes`／`checkStaff` 問「這個人在我這個產品是什麼角色、範圍是什麼」。UniAuth 永遠只回答**那個產品自己的**角色。
-4. **正式環境所有員工 session 都要帶 passkey**（不只平台管理員）。
+4. **正式環境的員工 session 不接受只用密碼登入**（不只平台管理員）；passkey、Google、Apple、學校 SSO 都可以（§7.1）。
 5. 授權檢查**每次都讀 D1**，沒有快取，所以撤銷**下一個請求就生效**。
 
 ## 2. 現況（遷移前）
@@ -66,7 +66,7 @@ CREATE TABLE staff_roles (
 
 ## 5. 管理 API 的授權
 
-`/admin/*` 的中介層順序：`requireStaff`（session → 以 D1 讀出這個人此刻的授權 → 至少要有一項 UniAuth 後台權限，否則 403 `common.errForbidden` → 正式環境 session 沒有 passkey 則 403 `auth.errSecondFactorRequired`）→ `adminLimit`（每人每分鐘 60 次）→ 路由自己的 `requirePermission(<權限>)`。**順序是故意的**：不是員工的帳號永遠只得到 `errForbidden`，不會知道「少一把 passkey」。每個 `/admin` 路由都必須掛 `requirePermission`——測試 `every admin route is guarded by a permission` 走訪 `adminRoutes.routes`，缺一個就失敗（預設拒絕）。
+`/admin/*` 的中介層順序：`requireStaff`（session → 以 D1 讀出這個人此刻的授權 → 至少要有一項 UniAuth 後台權限，否則 403 `common.errForbidden` → 正式環境 session 只用密碼登入則 403 `auth.errSecondFactorRequired`）→ `adminLimit`（每人每分鐘 60 次）→ 路由自己的 `requirePermission(<權限>)`。**順序是故意的**：不是員工的帳號永遠只得到 `errForbidden`，不會知道「少一把 passkey」。每個 `/admin` 路由都必須掛 `requirePermission`——測試 `every admin route is guarded by a permission` 走訪 `adminRoutes.routes`，缺一個就失敗（預設拒絕）。
 
 | 路由                                                                               | 權限                                  | 範圍行為                                |
 | ---------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------- |
@@ -75,7 +75,8 @@ CREATE TABLE staff_roles (
 | `GET /admin/staff?user=&role=`                                                     | `staff.read`                          | 列出授權（含平台管理員）                |
 | `POST /admin/staff`                                                                | `staff.manage`                        | 授予                                    |
 | `DELETE /admin/staff/{id}`                                                         | `staff.manage`                        | 撤銷；id 可為 `platform_admin:<userId>` |
-| `GET /admin/users`、`/admin/users/{id}`                                            | `users.read`                          | —                                       |
+| `GET /admin/users`                                                                 | `users.read`                          | 只有 `platform_admin` 能不搜尋就列出全部帳號（分頁、總數、狀態篩選）；`user_support`、`auditor` 必須以 2 字以上搜尋，最多 50 筆，伺服器強制（見 [02](02-rpc-api.md) §6.4） |
+| `GET /admin/users/{id}`                                                            | `users.read`                          | —                                       |
 | `POST /admin/users/{id}/lock｜unlock`                                              | `users.lock`                          | —                                       |
 | `GET /admin/users/{id}/sanctions`                                                  | `users.read`                          | —                                       |
 | `POST /admin/users/{id}/sanctions`、`POST /admin/sanctions/{id}/lift`              | `security_lock`：`users.lock`；`ban`／`suspension`：`users.ban` | 對員工帳號另需 `staff.manage`；對自己 409 |
@@ -110,7 +111,7 @@ CREATE TABLE staff_roles (
 }
 ```
 
-沒有任何 UniAuth 後台權限（包含只有產品角色的人）→ 403 `common.errForbidden`；正式環境沒有 passkey → 403 `auth.errSecondFactorRequired`（後台應導向 passkey 登入）。
+沒有任何 UniAuth 後台權限（包含只有產品角色的人）→ 403 `common.errForbidden`；正式環境只用密碼登入 → 403 `auth.errSecondFactorRequired`（後台導向登入頁）。
 
 ### 5.3 授予與撤銷
 
@@ -138,7 +139,7 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 - **UniBooks 的對應**：`unibooks.admin` ＝ 舊 `isAdmin`；`unibooks.staff` ＝ 舊 `isStaff`；`managedRegions` ＝ 該權限的 `scope.global ? null : scope.regions`（和現有 `managedRegions()` 同樣的語意）。`users.role` 與 `staff_managed_regions` 之後**不再是真相來源**，只可能留作快取。
 - **UniCou 的對應**：`unicou.admin`＝平台管理員；`unicou.school_admin` 的 `scope.schools`（或 `global`）＝可管理的學校，取代 `admin_scope`＋`users.school_id`。
 - **快取建議**：產品的管理請求量低，**每個管理請求直接問**最簡單也最正確（RPC 是同一個 colo 的 service binding）。若要快取：只快取**「允許」**的結果，TTL ≤ 60 秒，key＝`userId`；收到 `staff.changed`（§7）就清掉該 `userId` 的快取。不要快取拒絕。帳號被鎖定時產品本來就會經 `account.locked` 事件與 `checkSession` 讓 session 失效。
-- **第二因素**：RPC 只收 `userId`，不知道 session 有沒有 passkey。產品管理後台要自己在 session 端要求（UniCou 已有 `requireSecondFactor`／`ADMIN_PASSKEY_REQUIRED`；UniBooks 比照）。UniAuth 後台本身的 passkey 規則由 UniAuth 執行（§5）。
+- **第二因素**：RPC 只收 `userId`，不知道 session 有沒有 passkey。產品管理後台要自己在 session 端要求（UniCou 已有 `requireSecondFactor`／`ADMIN_PASSKEY_REQUIRED`；UniBooks 比照）。UniAuth 後台本身的登入方式規則由 UniAuth 執行（§5、§7.1）。
 
 ## 7. 事件 `staff.changed`
 
@@ -153,14 +154,17 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 - 授予或撤銷**該產品的角色**、帳號刪除或合併而移除該產品的角色時發送；**只送給那個產品**（不看 `user_products`：被授權的人可能還沒用過該產品）。UniAuth 自己的後台角色（`student_id_reviewer` 等）不發事件（UniAuth 每次都讀 D1）。
 - 消費規則同其他事件：至少一次、無序、可重複；收到就丟掉該 `userId` 的快取，下次再呼叫 `getStaffScopes`。事件是快路徑，**真相永遠是 RPC**。
 
-## 7.1 休眠角色與 passkey（決定 A1）
+## 7.1 員工的登入方式：密碼以外都可以（2026-12-22 使用者決定，取代 A1「一定要 passkey」）
 
-正式環境（`ENVIRONMENT=production`；本機開發與測試不適用）中：
+正式環境（`ENVIRONMENT=production`；本機開發與測試不適用）中，**只用密碼的登入永遠不帶員工權限**，passkey、Google、Apple、學校 SSO 都可以。以下稱這四種為「密碼以外的登入方式」。
 
-- **持有任何員工角色（含 `platform_admin`）的帳號必須有 passkey**。授予角色時若對方已有 passkey，同一個 batch 把 `passkey_required=1` 並 `token_version+1`；第一把 passkey 註冊時同樣處理。
-- **休眠**：持有產品角色但還沒有 passkey → `getStaffScopes`／`getStanding` 回空的 `roles`／`permissions` 與 `dormant:true`（只看該產品的角色）；註冊 passkey 後 `standing_version` 增加並發 `standing.changed{reason:'passkey'}`，角色即時生效。
-- **不能自斷退路**：員工不能刪最後一把 passkey、不能關閉 `passkey_required`（409 `auth.errStaffPasskeyRequired`）。
-- 既有員工的 `passkey_required` 不會被 migration 改（migration 不知道環境）：上線時依 [04](04-deployment.md) §5.2 的 SQL 一次補上。
+- **管理後台**：session 的 `amr` 要有一種密碼以外的登入方式，否則 403 `auth.errSecondFactorRequired`。敏感操作的再次確認同理：密碼不算；後台可用 passkey，或另開登入視窗用 Google／Apple 等重新登入（`admin/src/lib/stepup.ts`、`pages/confirmed.astro`；後台本身不載入第三方程式）。
+- **休眠**：持有產品角色但帳號只有密碼 → `getStaffScopes`／`getStanding` 回空的 `roles`／`permissions` 與 `dormant:true`（只看該產品的角色）；新增 passkey 或連結 Google／Apple 後 `standing_version` 增加並發 `standing.changed{reason:'passkey'}`，角色即時生效。
+- **員工用密碼登入**（託管頁、產品 RPC、`reauthProof`）：有 passkey → 必須再過 passkey；沒有 passkey 但連結了 Google／Apple／學校 → 403 `auth.errStaffPasswordSignIn`；只有密碼 → 可登入，但角色休眠（才能去帳號頁新增）。`services/staff.ts: needsSecondStep`。產品因此不必自己看 `amr`。
+- **不強制兩步驟驗證**：`passkey_required` 由員工自己決定；打開後 Google／Apple 登入也要再過 passkey。先前被自動打開的帳號可自行關閉。
+- **舊 session**：員工新增第一種密碼以外的登入方式，或已有這種方式的帳號得到第一個角色時，`token_version+1`，讓只憑密碼開啟的產品 session 失效。
+- **不自動連結**：Google／Apple／學校帳號只是 Email 相符時，不會自動連到員工帳號（403 `auth.errStaffLinkFirst`）；員工先登入再到帳號頁連結。員工也不能只憑密碼把連結換到另一個 Google／Apple 帳號。
+- **不能自斷退路**：員工不能移除最後一種密碼以外的登入方式（409 `auth.errStaffPasskeyRequired`）。
 - 平台制裁在生效的帳號沒有任何員工權限（`getStanding` 的 `staff` 為空）。
 
 ## 8. 帳號生命週期
@@ -190,14 +194,14 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 ## 10. 管理後台應用程式與建置
 
 - **位置**：repo 根目錄 `admin/`（Astro，靜態輸出）。`astro.config` 要設 `base: '/account/admin'`；以 `site`／`trailingSlash` 對齊 web（`html_handling: drop-trailing-slash`）。
-- **API**：同源呼叫 `/account/api/admin/*`（既有路由不變，只是權限更細）。先 `GET /admin/me`，依 `permissions` 畫導覽；遇到 403 `auth.errSecondFactorRequired` 導向登入頁做 passkey。
+- **API**：同源呼叫 `/account/api/admin/*`（既有路由不變，只是權限更細）。先 `GET /admin/me`，依 `permissions` 畫導覽；遇到 403 `auth.errSecondFactorRequired` 導向登入頁，用密碼以外的方式登入。
 - **資產配置**：一個 Worker 只有一個 assets 目錄（`../web/dist`），所以**建置時把 `admin/dist` 併進 `web/dist/account/admin`**。根目錄 `package.json`：`npm run build` ＝ 建 web → `build:admin`（沒有 `admin/package.json` 就略過）→ `merge:admin`（`admin/dist` → `web/dist/account/admin`，用 `fs.cpSync`；先刪舊的目標）。`npm run check` 也會在 `admin/` 存在時跑它的 `check`。Astro 每次建置會清 `web/dist`，所以**一定要在 web 之後併**（`build` 已排好順序）。
 - **標頭**：Workers assets 只讀 `dist/_headers`（根）。管理後台要自己的 CSP 時，在 `admin/public/_headers` 以**絕對路徑**寫（`/account/admin/*`），`merge:admin` 會把它**附加**到 `web/dist/_headers` 並從複製的目錄移除（重複執行不會重複附加）。
 - **路徑**：`/account/admin`、`/account/admin/…` 由 assets 直接服務（`wrangler.jsonc` 的 `run_worker_first` 只有 API 與 well-known）；與 web 既有的 `/account/admin-terms`、`admin-school-ids`、`admin-school-verifications` 不衝突（那三頁已由後台取代，舊網址由 `web/public/_redirects` 301 導向）。
 
 ## 11. 啟動第一位平台管理員
 
-仍是 SQL（`UPDATE users SET is_platform_admin = 1 WHERE email = '…'`，04 §5.2）；之後的授權都用 `POST /admin/staff`。正式環境該帳號要先在 UniAuth 註冊 passkey（只有 passkey 的 session 才能進 `/admin/*`）。**不要**透過 API 以外的方式改 `staff_roles`，除了遷移工具與緊急修復（會留在 D1 的 time travel，但沒有稽核列）。
+仍是 SQL（`UPDATE users SET is_platform_admin = 1 WHERE email = '…'`，04 §5.2）；之後的授權都用 `POST /admin/staff`。正式環境該帳號要先在 UniAuth 註冊 passkey 或連結 Google／Apple（只用密碼的 session 進不了 `/admin/*`）。**不要**透過 API 以外的方式改 `staff_roles`，除了遷移工具與緊急修復（會留在 D1 的 time travel，但沒有稽核列）。
 
 ## 12. 稽核
 
@@ -207,5 +211,5 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 
 - `verification_manager` 的地區範圍用在「撤銷」；**讀取** `edu_email`／學號不在列表回應中（維持 06 §7 的形狀）。
 - 授權目前**沒有到期日**；需要時加 `expires_at` 欄位（不用重建表）。
-- 「授予」沒有要求最近重新登入（`requireRecent`）；正式環境已經要求 passkey session。
+- 「授予」沒有要求最近重新登入（`requireRecent`）；正式環境已經不接受只用密碼的 session。
 - 未驗證：正式環境的 passkey 閘門（本機 `ENVIRONMENT=development` 不要求）；產品端（UniBooks、UniCou）實際改呼叫 RPC；真實 Workers 環境中的 RPC 與事件投遞。

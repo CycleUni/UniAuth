@@ -116,11 +116,12 @@ Concurrent first sign-ins can race the insert; catch the unique violation, re-re
 
 ### 3.3 Session checking at refresh
 
-The product checks UniAuth when the refresh token rotates, not on every request. The current entry point is `getStanding({ userId })`, which returns the full standing snapshot plus the `AuthUser` when status is `ok`. (`checkSession` still exists and returns `{ status, tokenVersion, consentsOutdated, user? }`, but it is superseded by `getStanding`; new integrations should use `getStanding`. Both `getStanding` and `checkSession` backfill the `user_products` marker on success — see §6.2.)
+The product checks UniAuth when the refresh token rotates, not on every request. The current entry point is `getStanding({ userId })`, which returns the full standing snapshot plus the `AuthUser` when status is `ok`. (`checkSession` still exists and returns `{ status, tokenVersion, consentsOutdated, user?, deletion? }`, but it is superseded by `getStanding`; new integrations should use `getStanding`. Both `getStanding` and `checkSession` backfill the `user_products` marker on success — see §6.2.)
 
 Interpret the result:
 
 - `status` other than `ok` (`locked`, `deleted`, `not_found`): revoke the refresh family. For `not_found`, revoke only if the family has a recorded `tokenVersion`; a family with no recorded version may predate UniAuth integration (for example a legacy school login) and should be allowed to continue while stamping the check time.
+- `deleted` from `checkSession` may carry `deletion`: only `'account'` (the person deleted the account) lets a product run its account deletion here, as a fallback for a lost `account.deleted` event. On `'merged'`, a missing or an unknown value, only revoke: a merged-away account's data belongs to the surviving account.
 - `emailVerified === false`: revoke.
 - Returned `tokenVersion` differs from the family's recorded version: the credentials changed (password change, sign-out-everywhere). Revoke the family.
 - Otherwise: rotate, update the recorded `tokenVersion` and check time, refresh the profile mirror and standing mirror.

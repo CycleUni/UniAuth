@@ -8,19 +8,24 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
 <Layout titleKey="accountTitle" wide>
-  <!-- Hidden until home.ts knows the person is signed in (see .shell-wait): a signed-out visitor is sent to sign-in without seeing this page. -->
-  <div id="shell-loading" class="shell-loading"><p class="msg loading" role="status" data-t="working">{zh.working}</p></div>
-  <div id="shell" class="shell-wait">
-  <!-- The overview is the warm band above the page navigation and the sections. -->
+  <!-- The page is hidden until home.ts knows the person is signed in (see .shell-wait): a signed-out visitor is sent to sign-in without
+       seeing it. This line is seen meanwhile (and carries a failure, with "Try again"); beside the placeholders it is for screen readers only. -->
+  <div id="shell-loading" class="shell-loading">
+    <p class="msg loading" id="load-msg" role="status" data-t="loading">{zh.loading}</p>
+    <button type="button" class="secondary" id="load-retry" data-t="tryAgain" hidden>{zh.tryAgain}</button>
+  </div>
+  <!-- `filling`: placeholders stand where the data will be (lists of grey rows, bars in empty values). -->
+  <!-- [data-acts] is a group whose actions report in its own [data-state] line, next to what was pressed. -->
+  <div id="shell" class="shell-wait filling" aria-busy="true">
   <section class="overview" id="overview" aria-labelledby="who-name">
     <div class="who">
       <div class="avatar" id="avatar" aria-hidden="true"></div>
       <h1 id="who-name"></h1>
     </div>
-    <dl class="facts">
+    <dl class="facts" id="facts">
       <div>
         <dt data-t="email">{zh.email}</dt>
-        <dd><span id="email"></span> <span id="verified" class="badge"></span></dd>
+        <dd class="address"><span id="email"></span><span id="verified" class="badge"></span></dd>
       </div>
       <div>
         <dt data-t="methods">{zh.methods}</dt>
@@ -32,7 +37,6 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       </div>
     </dl>
   </section>
-
 
   <div class="home">
     <nav class="side" data-tl="onThisPage" aria-label={zh.onThisPage}>
@@ -46,13 +50,13 @@ import { zhTW as zh } from "../../i18n/zh-TW";
     </nav>
 
     <div class="sections">
+      <!-- For the page as a whole; what a button did is said in the button's own group. -->
       <Msg role="status" dock />
 
       <section class="block" id="profile" aria-labelledby="profile-h">
         <h2 id="profile-h" class="section-heading" data-t="profile">{zh.profile}</h2>
         <div class="panel">
-        <form id="profile-form" class="stack">
-          <h3 data-t="groupBasics">{zh.groupBasics}</h3>
+        <form id="profile-form" class="stack" data-acts novalidate>
           <div class="two">
             <Field id="family" tkey="familyName" autocomplete="family-name" maxlength={50} />
             <Field id="given" tkey="givenName" autocomplete="given-name" maxlength={50} />
@@ -65,62 +69,111 @@ import { zhTW as zh } from "../../i18n/zh-TW";
               <option value="en" data-t="langEn">{zh.langEn}</option>
             </select>
           </div>
-          <button data-t="save">{zh.save}</button>
+          <div class="act-line">
+            <button data-t="save">{zh.save}</button>
+            <p class="msg" id="profile-state" role="status" data-state></p>
+          </div>
         </form>
 
-        <form id="username-form" class="stack group">
-          <Field id="username" tkey="username" maxlength={20} autocomplete="off" />
-          <button class="secondary" data-t="saveUsername">{zh.saveUsername}</button>
+        <form id="username-form" class="group" data-acts novalidate>
+          <!-- Not a Field: the "@" stands inside the box and is never part of the value (home.ts drops a typed or pasted one). -->
+          <div class="inline-field">
+            <div class="field">
+              <label for="username" data-t="username">{zh.username}</label>
+              <div class="prefixed">
+                <span class="prefix" aria-hidden="true">@</span>
+                <input id="username" type="text" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="username-hint username-state" />
+              </div>
+              <p class="sr-only" id="username-hint" data-t="usernameHint">{zh.usernameHint}</p>
+            </div>
+            <button class="secondary" data-t="saveUsername">{zh.saveUsername}</button>
+          </div>
+          <p class="msg" id="username-state" role="status" data-state></p>
         </form>
 
-        <form id="email-form" class="stack group">
-          <h3 data-t="email">{zh.email}</h3>
-          <Field id="new-email" tkey="newEmail" type="email" autocomplete="off" />
-          <button class="secondary" data-t="sendConfirmation">{zh.sendConfirmation}</button>
-        </form>
+        <!-- Forms that are seldom needed wait behind a row that shows the present state. -->
+        <div class="group" data-acts>
+          <details class="fold">
+            <summary>
+              <span class="fold-text"><span class="fold-title" data-t="email">{zh.email}</span><small id="email-now"></small></span>
+              <span class="fold-act button secondary"><span class="when-closed" data-t="change">{zh.change}</span><span class="when-open" data-t="close">{zh.close}</span></span>
+            </summary>
+            <form id="email-form" class="stack" novalidate>
+              <Field id="new-email" tkey="newEmail" type="email" autocomplete="off" required />
+              <button data-t="sendConfirmation">{zh.sendConfirmation}</button>
+            </form>
+          </details>
+          <p class="msg" id="email-state" role="status" data-state></p>
+        </div>
         </div>
       </section>
 
       <section class="block" id="methods" aria-labelledby="methods-h">
         <h2 id="methods-h" class="section-heading" data-t="methods">{zh.methods}</h2>
         <div class="panel">
-        <div id="method-list" class="list"></div>
-        <div id="google-link-wrap" class="stack group hidden">
-          <h3 data-t="linkGoogle">{zh.linkGoogle}</h3>
-          <div id="google-link" class="social"></div>
+        <div data-acts>
+        <details class="fold">
+          <summary>
+            <span class="fold-text"><span class="fold-title" data-t="password">{zh.password}</span><small id="password-now"></small></span>
+            <span class="fold-act button secondary"><span class="when-closed" id="password-act" data-t="change">{zh.change}</span><span class="when-open" data-t="close">{zh.close}</span></span>
+          </summary>
+          <form id="password-form" class="stack" novalidate>
+            <div id="current-wrap">
+              <Field id="current" tkey="currentPassword" type="password" autocomplete="current-password" />
+            </div>
+            <Field id="newpw" tkey="newPassword" type="password" minlength={8} autocomplete="new-password" required />
+            <button data-t="setPassword">{zh.setPassword}</button>
+            <div id="drop-password-wrap" class="drop-password hidden">
+              <button type="button" class="danger" id="drop-password" data-t="removePassword">{zh.removePassword}</button>
+            </div>
+          </form>
+        </details>
+        <p class="msg" id="password-state" role="status" data-state></p>
         </div>
-        <form id="password-form" class="stack group">
-          <h3 data-t="passwordSettings">{zh.passwordSettings}</h3>
-          <div id="current-wrap">
-            <Field id="current" tkey="currentPassword" type="password" autocomplete="current-password" />
-          </div>
-          <Field id="newpw" tkey="newPassword" type="password" minlength={8} autocomplete="new-password" />
-          <button data-t="setPassword">{zh.setPassword}</button>
-          <div id="drop-password-wrap" class="drop-password">
-            <button type="button" class="danger" id="drop-password" data-t="removePassword">{zh.removePassword}</button>
-          </div>
-        </form>
-        <div class="stack group">
+        <div class="linked" data-acts>
+        <div id="method-list" class="list"></div>
+        <div id="google-link-wrap" class="link-row hidden">
+          <h3 data-t="linkGoogle">{zh.linkGoogle}</h3>
+          <div id="google-link"></div>
+        </div>
+        <p class="msg" id="method-state" role="status" data-state></p>
+        </div>
+        <div class="stack group" data-acts>
           <h3 data-t="passkeys">{zh.passkeys}</h3>
           <div id="passkey-list" class="list"></div>
-          <label class="check"><input type="checkbox" id="required" /><span data-t="passkeyRequired">{zh.passkeyRequired}</span></label>
-          <button id="add-passkey" data-t="addPasskey">{zh.addPasskey}</button>
+          <div class="act-line">
+            <button class="secondary" id="add-passkey" data-t="addPasskey">{zh.addPasskey}</button>
+            <p class="msg" id="passkey-state" role="status" data-state></p>
+          </div>
+        </div>
+        <div class="group" data-acts>
+          <div class="setting">
+            <div class="setting-text">
+              <label for="required" id="required-label" data-t="passkeyRequired">{zh.passkeyRequired}</label>
+              <p class="muted" id="required-text" data-t="twoStepText">{zh.twoStepText}</p>
+              <p class="muted" id="required-hint" data-t="twoStepNeedsPasskey" hidden>{zh.twoStepNeedsPasskey}</p>
+            </div>
+            <label class="switch"><input type="checkbox" role="switch" id="required" disabled aria-labelledby="required-label" aria-describedby="required-text required-hint" /></label>
+          </div>
+          <p class="msg" id="required-state" role="status" data-state></p>
         </div>
       </div>
       </section>
 
       <section class="block" id="devices" aria-labelledby="devices-h">
         <h2 id="devices-h" class="section-heading" data-t="devices">{zh.devices}</h2>
-        <div class="panel">
-        <div id="device-list" class="list"></div>
-        <button class="secondary" id="logout-all" data-t="signOutAll">{zh.signOutAll}</button>
-      </div>
+        <div class="panel stack" data-acts>
+          <div id="device-list" class="list"></div>
+          <div class="act-line">
+            <button class="secondary" id="logout-all" data-t="signOutAll">{zh.signOutAll}</button>
+            <p class="msg" id="device-state" role="status" data-state></p>
+          </div>
+        </div>
       </section>
 
       <section class="block" id="school" aria-labelledby="school-h">
         <h2 id="school-h" class="section-heading" data-t="schoolSection">{zh.schoolSection}</h2>
         <div class="panel">
-          <p class="muted" data-t="schoolIntro">{zh.schoolIntro}</p>
           <div id="school-list" class="schools"></div>
           <p class="note" id="school-manage"></p>
         </div>
@@ -129,16 +182,19 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <section class="block" id="usage" aria-labelledby="usage-h">
         <h2 id="usage-h" class="section-heading" data-t="products">{zh.products}</h2>
         <div class="panel">
-        <div id="product-list" class="list"></div>
-      </div>
+          <div id="product-list" class="list"></div>
+        </div>
       </section>
 
       <section class="block danger-zone" id="danger" aria-labelledby="danger-h">
         <h2 id="danger-h" class="section-heading" data-t="deleteAccount">{zh.deleteAccount}</h2>
-        <div class="panel">
-        <p class="muted" data-t="deleteNote">{zh.deleteNote}</p>
-        <button class="danger" id="delete" data-t="deleteMine">{zh.deleteMine}</button>
-      </div>
+        <div class="panel" data-acts>
+          <p class="muted" data-t="deleteNote">{zh.deleteNote}</p>
+          <div class="act-line">
+            <button class="danger" id="delete" data-t="deleteMine">{zh.deleteMine}</button>
+            <p class="msg" id="delete-state" role="status" data-state></p>
+          </div>
+        </div>
       </section>
     </div>
   </div>

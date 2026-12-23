@@ -1,4 +1,6 @@
+import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
+import { deleteAccount } from '../src/services/profile';
 import { books, cou, seedUser } from './helpers';
 import { d1 } from './pg';
 
@@ -23,6 +25,20 @@ describe('checkSession', () => {
     expect(await cou().checkSession({ userId: gone })).toMatchObject({ data: { status: 'deleted' } });
     expect(await cou().checkSession({ userId: 'missing' })).toMatchObject({ data: { status: 'not_found' } });
     expect(await cou().checkSession({ userId: bumped })).toMatchObject({ data: { status: 'ok', tokenVersion: 1 } });
+  });
+
+  it("says 'account' for a deletion by the person, and nothing when the row does not tell how it was retired", async () => {
+    const id = await seedUser({ email: 'self@example.com', password: 'x' });
+    const live = await cou().checkSession({ userId: id });
+    expect(live.ok && 'deletion' in live.data).toBe(false);
+    await deleteAccount(env, { userId: id, sidHash: 'x', authTime: Date.now(), amr: ['pwd'] });
+    expect(await cou().checkSession({ userId: id })).toMatchObject({ data: { status: 'deleted', deletion: 'account' } });
+
+    const unknown = await seedUser({ email: 'unknown@example.com' });
+    await d1.prepare('UPDATE users SET deleted_at = 5 WHERE id = ?').bind(unknown).run();
+    const res = await cou().checkSession({ userId: unknown });
+    expect(res).toMatchObject({ data: { status: 'deleted' } });
+    expect(res.ok && 'deletion' in res.data).toBe(false);
   });
 });
 

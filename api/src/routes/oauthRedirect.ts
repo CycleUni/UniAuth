@@ -5,6 +5,7 @@
  * The provider's POST is cross-site, so these two routes sit outside sameOriginGuard; what protects them is the `state`
  * bound by a SameSite=None cookie set at /start, and the nonce inside the id token (the same checks as the popup flow).
  * Any failure sends the browser back to the login page with `auth_error=<code>`; the page then shows the error and does not start again.
+ * An account that requires a passkey gets no session here: the page asks for it (routes/secondStep.ts).
  * Cancelling at the provider is not a failure: it comes back as `auth_error=cancelled`, which the page shows as a plain notice.
  */
 import { Hono } from 'hono';
@@ -13,11 +14,13 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AppEnv } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { setSessionCookie } from '../lib/sessionCookie';
 import { audiencesOf } from '../lib/providers';
 import { ipApiLimit } from '../middleware/limit';
 import { pickMailLang } from '../mail/locales';
 import { idTokenSignIn } from '../services/idsignin';
-import { SESSION_TTL, COOKIE_NAME, commitSession, sessionStatement, type Statement } from '../services/sessions';
+import { commitSession, sessionStatement, type Statement } from '../services/sessions';
+import { toSecondStep } from './secondStep';
 
 const BIND_COOKIE = '__Secure-ua_oauth';
 const BIND_PATH = '/account/api/auth';
@@ -106,13 +109,14 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
     const providerError = typeof form.error === 'string' ? form.error : '';
     if (providerCancelled(providerError)) return loginWithError(c, ret, 'cancelled');
     if (!idToken) return loginWithError(c, ret, 'auth.errIdTokenInvalid');
-    let name: string | undefined;
+    let name: { givenName?: string | undefined; familyName?: string | undefined } = {};
     if (provider === 'apple' && typeof form.user === 'string') {
       try {
         const n = (JSON.parse(form.user) as { name?: { firstName?: string; lastName?: string } }).name;
-        name = [n?.firstName, n?.lastName].filter(Boolean).join(' ') || undefined;
+        const part = (x: unknown) => (typeof x === 'string' ? x.slice(0, 100) : undefined);
+        name = { givenName: part(n?.firstName), familyName: part(n?.lastName) };
       } catch {
-        name = undefined;
+        // An unreadable name is no reason to refuse the sign-in.
       }
     }
     try {
@@ -122,21 +126,20 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
         provider,
         credential: idToken,
         nonce: bound.nonce,
-        ...(name ? { name } : {}),
+        ...name,
         audiences: audiencesOf(c.env)[provider],
         ip,
         locale: bound.lang ? pickMailLang(bound.lang) : pickMailLang(c.req.header('Accept-Language')?.split(',')[0]),
         deferSecondFactor: true,
         pending,
       });
-      // An account that requires a passkey needs the page's second step, which a redirect cannot carry: sign in on the page.
-      if (user.passkey_required === 1) return loginWithError(c, ret, 'auth.errSecondFactorRequired');
+      if (user.passkey_required === 1) return await toSecondStep(c, user, provider, ret);
       const { sid, statement } = await sessionStatement(c.env, user.id, [provider], {
         ip,
         userAgent: c.req.header('User-Agent'),
       });
       await commitSession(c.env, [...pending, statement]);
-      setCookie(c, COOKIE_NAME, sid, { path: '/account', httpOnly: true, secure: true, sameSite: 'Lax', maxAge: SESSION_TTL / 1000 });
+      setSessionCookie(c, sid);
       return c.redirect(ret, 303);
     } catch (e) {
       if (e instanceof AppError) return loginWithError(c, ret, e.code);

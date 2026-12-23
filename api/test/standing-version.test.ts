@@ -212,14 +212,14 @@ describe('write-site inventory', () => {
       'services/invites.ts': 9, // the stale-account cleanup deletes the user's sanctions with the user: no standing to mirror; invite dates are not standing
       'services/merge.ts': 12, // + the sanction carry-over (insert on the survivor, switch it off); the final standing_version bump covers both
       'services/passkeys.ts': 6,
-      'services/profile.ts': 14, // +1 setLocale: the locale is profile data, not standing (no standing_version bump) // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
+      'services/profile.ts': 15, // +1 unlinkProvider clears the avatar that came from Google (avatar_url is profile data, not standing) // +1 setLocale: the locale is profile data, not standing (no standing_version bump) // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
       'services/sanctions.ts': 9, // the two lift paths share reopenStatement(); + reviewSanction's reviewed_at (a review is not a standing change: the trigger watches lifted_at / expires_at only)
       'services/school-review.ts': 8,
       'services/school-verification.ts': 5, // declareSchool and the e-mail verification share one user_schools upsert
       'services/signin.ts': 3,
       'services/sso.ts': 1,
       'services/staff.ts': 7,
-      'services/users.ts': 5, // + claimUnverifiedAccount + fillMissingNames (profile name columns only, not standing)
+      'services/users.ts': 5, // + claimUnverifiedAccount + refreshFromProvider (profile name and avatar columns only, not standing)
     });
   });
 });

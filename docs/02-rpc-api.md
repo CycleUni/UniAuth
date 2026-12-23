@@ -56,7 +56,7 @@ type Result<T> = Ok<T> | Err;
 | 401 | `common.errUnauthorized`、`auth.errInvalidCredentials`、`auth.errSessionExpired`、`auth.errRecentSignInRequired`、`auth.errIdTokenInvalid`、`auth.errSchoolSsoFailed`、`auth.errPasskeyFailed` |
 | 403 | `common.errForbidden`、`common.errForbiddenOrigin`、`auth.errAccountDisabled`、`auth.errAccountRestricted`（有制裁在生效；`extra:{kind,reasonCode,publicNote,expiresAt,appealUrl}`，安全鎖定的 `publicNote` 恆為 null，網頁登入回應同形）、`auth.errConsentRequired`、`auth.errSecondFactorRequired`、`auth.errEmailUnverified` |
 | 404 | `common.errNotFound`、`auth.errSchoolSsoUnavailable` |
-| 409 | `common.errConflict`、`auth.errGoogleAccountMismatch`、`auth.errAppleAccountMismatch`、`auth.errIdentityTaken`、`auth.errLastSignInMethod`、`auth.errPasskeyLimit`、`auth.errPasskeyNeeded`、`auth.errStaffPasskeyRequired`（正式環境員工不能刪最後一把 passkey 或關閉 passkey_required）、`auth.errPasswordNotSet`、`users.errEmailTaken`、`users.errUsernameTaken`、`users.errUsernameReserved` |
+| 409 | `common.errConflict`、`auth.errGoogleAccountMismatch`、`auth.errAppleAccountMismatch`、`auth.errIdentityTaken`、`auth.errLastSignInMethod`、`auth.errPasskeyLimit`、`auth.errPasskeyNeeded`、`auth.errStaffPasskeyRequired`（正式環境員工不能移除最後一種密碼以外的登入方式）、`auth.errPasswordNotSet`、`users.errEmailTaken`、`users.errUsernameTaken`、`users.errUsernameReserved` |
 | 429 | `common.errThrottled`、`users.errUsernameCooldown` |
 | 500／503 | `common.errInternal`／`common.errUnavailable`、`auth.errProviderNotConfigured` |
 
@@ -91,10 +91,10 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | --- | --- |
 | `ping()` → `{client, env}` | 連線檢查，回傳這個 binding 解析出的產品身分；不檢查 `is_active` |
 | `exchangeCode({code, codeVerifier, redirectUri})` → `Result<ExchangeResult>` | 網頁與原生 App 的 SSO 主路徑（§4.1）。code 單次、60 秒、綁 `client_id`、`redirectUri` 與 PKCE；任何不符一律 `auth.errInvalidCode`。成功時 upsert `user_products`；帳號被鎖回 `auth.errAccountDisabled` |
-| `signInWithIdToken({provider:'google'\|'apple', credential, nonce?, name?, clientIp?})` → `Result<ExchangeResult>` | 原生 App：產品後端轉送 ID token。依 `clients.google_audiences／apple_audiences` 驗 `aud`（**沒有 `platform` 欄位**，平台由 audience 清單涵蓋）；規則：已綁→登入；未綁→以已驗證 Email 對應並連結；否則建立。該帳號已有另一個 Google／Apple 時回 409 `auth.errGoogleAccountMismatch／errAppleAccountMismatch`，`extra = {rebindToken, email(遮罩), methods}` |
+| `signInWithIdToken({provider:'google'\|'apple', credential, nonce?, name?, givenName?, familyName?, clientIp?})` → `Result<ExchangeResult>` | 原生 App：產品後端轉送 ID token。依 `clients.google_audiences／apple_audiences` 驗 `aud`（**沒有 `platform` 欄位**，平台由 audience 清單涵蓋）；規則：已綁→登入；未綁→以已驗證 Email 對應並連結；否則建立。該帳號已有另一個 Google／Apple 時回 409 `auth.errGoogleAccountMismatch／errAppleAccountMismatch`，`extra = {rebindToken, email(遮罩), methods}`。姓、名只補空欄位，`displayName` 由姓名組成，`name` 只在兩者都沒有時使用；Google 的 `picture` 有變就更新 `avatarUrl`（[01](01-schema.md) §2.1） |
 | `signInWithPassword({email, password, turnstileToken, clientIp?})` → `Result<ExchangeResult>` | 原生 App 的密碼登入（網頁走託管頁）。順序：Turnstile（缺 token 即失敗，`auth.errTurnstileFailed`）→ IP 限流 → 每地址限流 → 失敗鎖定 → 驗密碼；錯誤一律 `auth.errInvalidCredentials`（防列舉）。帳號要求 passkey 時回 `auth.errSecondFactorRequired`，產品改導向託管頁 |
 | `rebind({rebindToken, proof, clientIp?})` → `Result<ExchangeResult>` | 換綁 Google／Apple；`proof` 為 `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`（帳號現有登入方式的證明）。沒有 `platform` 欄位 |
-| `register({email, password, displayName, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 原生 App 註冊（**統一開放**）。寄驗證信由 UniAuth 負責；無論地址是否已有帳號都回同樣結果 |
+| `register({email, password, displayName, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 原生 App 註冊（**統一開放**）。寄驗證信由 UniAuth 負責；無論地址是否已有帳號都回同樣結果。這裡沒有姓、名，所以 `displayName` 原樣存下，直到帳號有姓或名 |
 | `requestPasswordReset({email, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 忘記密碼；一律同樣結果（防列舉） |
 | `changePassword({userId, currentPassword, newPassword, locale?})` → `{status:'changed'}` | 產品內改密碼（產品已確認自己的 session 是近期登入，UniAuth 不再檢查）：驗證目前密碼（沒有密碼回 `auth.errPasswordNotSet`）、設新密碼、`token_version +1`、撤銷該使用者所有 UniAuth session |
 
@@ -107,7 +107,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | 方法 | 用途 |
 | --- | --- |
 | `getStanding({userId})` → `Result<StandingResult>`（**新**，一次 `db.batch`＝一趟 D1）| 單一入口：`{userId, status:'ok'\|'locked'\|'deleted'\|'not_found', version, tokenVersion, restriction:{kind,reasonCode,publicNote,expiresAt,appealUrl}\|null, user?, staff:{roles,permissions,dormant}, school:{promptedAt,declared,verifications(無 eduEmail／studentNumber)}, terms:{current,accepted}, readAt}`，已依呼叫的產品過濾（看不到別的產品的角色，也看不到 `platform_admin`）。`version` ＝ `users.standing_version`；`tokenVersion` 另以 MAX 套用。`restriction.expiresAt`：任一生效制裁沒有結束時間則為 null，否則取最大者；到期**以本地時鐘為準**，到期後 `status` 已回 `ok`（由 UniAuth 惰性／cron 結算，不發事件）。登入結果（`ExchangeResult.standing`）與寫入類 RPC（`acceptConsents`、`declareSchool`、`startSchoolEmailVerification`（已驗證時）、`verifySchoolEmailWithGoogle`、`unbindSchoolVerification`、`verifyPasskeyRegistration`）的回應都帶同一份 `standing`（同一趟 batch，不多一次往返）。細節與消費端規則見 [11](11-standing-sync.md) |
-| `checkSession({userId})` → `Result<{status:'ok'\|'locked'\|'deleted'\|'not_found', tokenVersion, consentsOutdated: boolean, user?}>` | 產品在 **refresh 輪替時**呼叫。輸入只有 `userId`（**不帶** tokenVersion）；產品自己比對回傳的 `tokenVersion` 與本地記錄，不同＝已改密碼／登出所有裝置，應撤銷整個 refresh family。`status='ok'` 時一併回最新 `user`（更新鏡像）|
+| `checkSession({userId})` → `Result<{status:'ok'\|'locked'\|'deleted'\|'not_found', tokenVersion, consentsOutdated: boolean, user?, deletion?: 'account'\|'merged'}>` | 產品在 **refresh 輪替時**呼叫。輸入只有 `userId`（**不帶** tokenVersion）；產品自己比對回傳的 `tokenVersion` 與本地記錄，不同＝已改密碼／登出所有裝置，應撤銷整個 refresh family。`status='ok'` 時一併回最新 `user`（更新鏡像）。`status='deleted'` 時 `deletion` 說明原因：`'account'`＝本人刪除帳號，`'merged'`＝已併入另一個帳號（資料屬於留下的帳號）；無法確定時不帶此欄位。產品**只有**在 `'account'` 時才可據此刪除自己的資料（`account.deleted` 事件遺失時的補救），其他情況只撤銷 session |
 | `setInitialUsername({userId, username})` → `Result<{username, profileVersion}>` | 使用者在產品內**第一次**輸入使用者名稱：只在帳號還沒有 username 時有效（之後要改或清除只能在帳號中心，受冷卻期限制）。規則同 `PUT /me/username`：`^@` 與大小寫先正規化，格式 `[a-z0-9_]{3,20}` 否則 `common.errValidation`；保留字 `users.errUsernameReserved`；已被占用 `users.errUsernameTaken`；已經有 username → `common.errConflict`；使用者不存在或已刪除 → `common.errNotFound`。稽核 `account.username_changed`（`actorKind='client'`、`client_id`＝呼叫的 binding）。不發事件；另一個產品在下一次 `getStanding`／`checkSession` 的 `user.username` 看到 |
 | `setLocale({userId, locale})` → `Result<SetLocaleResult>`（`{locale, profileVersion}`）| 使用者在產品內選了語言：寫入 `users.locale`（**一句 UPDATE**，同時把 `updated_at` 設為現在，即 `profileVersion`）。`locale` 只能是 `zh-TW`／`zh-HK`／`en`，否則 `common.errValidation`；使用者不存在或已刪除 → `common.errNotFound`；產品被停用 → `common.errForbidden`。稽核 `account.locale_changed`（`actorKind='client'`、`client_id`＝呼叫的 binding、`detail={locale}`，不含個資）。**不發事件、不動 `standing_version`**（語言不屬於 standing）：另一個產品在下一次 `getStanding`／`checkSession` 的 `user.locale`（`profileVersion` 變大）看到新值，見 [11](11-standing-sync.md) §7 |
 | `getAuthState({userId})` → `Result<{user, identities:[{provider, email, createdAt}]}>` | 產品的「我的登入方式」頁：帳號（`user.hasPassword` 看有沒有密碼）與已連結的 Google／Apple／學校身分，依連結時間排序。不存在或已刪除 → `common.errNotFound`；停用 → `auth.errAccountDisabled` |
@@ -150,11 +150,13 @@ Passkey 的 RP ID 固定為 `cycleuni.com`。產品頁面（例如 `https://unib
 | --- | --- |
 | `passkeyLoginOptions({origin?, clientIp?})` → `{challengeId, options}` | 登入用的 `PublicKeyCredentialRequestOptions`（`rpId=cycleuni.com`、`userVerification=required`、不帶 `allowCredentials`＝可探索憑證）。challenge 存 Durable Object，2 分鐘、單次。`origin` 省略視為 `SITE_ORIGIN`。`clientIp` 套登入類 IP 限流 |
 | `signInWithPasskey({challengeId, response, origin, clientIp?, turnstileToken?})` → `Result<ExchangeResult>` | `response` 是瀏覽器的 `AuthenticationResponseJSON`。成功回與 `signInWithPassword` 相同的 `ExchangeResult`（`ctx.amr=['passkey']`、`isNewToProduct`、`consentsRequired`）。passkey 本身已含兩個因素，所以 `passkey_required` 的帳號也能直接登入。失敗：`auth.errPasskeyChallenge`（過期／已用）、`auth.errPasskeyFailed`、`auth.errAccountDisabled`。`turnstileToken` 接受但不要求（與 HTTP 路由相同，passkey 無法被猜測） |
-| `listPasskeys({userId})` → `{passkeys:[{id, name, deviceType, backedUp, createdAt, lastUsedAt}]}` | 該使用者的 passkey |
+| `listPasskeys({userId})` → `{passkeys:[{id, name, deviceType, backedUp, createdAt, lastUsedAt, aaguid, provider, iconLight, iconDark}]}` | 該使用者的 passkey。`provider` 是建立它的密碼管理器或裝置名稱（依 `aaguid` 查內建清單，例如 `Google Password Manager`），`iconLight`／`iconDark` 是圖示的絕對網址（`https://cycleuni.com/account/passkey-icons/…`，兩者可能相同）；`aaguid` 為 null、全零或不在清單時，這三個欄位都是 null；清單中少數項目有名稱但沒有圖示 |
 | `passkeyRegistrationOptions({userId, origin})` → `{challengeId, options}` | 註冊用選項（`residentKey=required`、`userVerification=required`、排除已註冊的）。最多 10 把：`auth.errPasskeyLimit` |
-| `verifyPasskeyRegistration({userId, challengeId, response, origin, name?, locale?})` → `{id, name}` | `response` 是 `RegistrationResponseJSON`；challenge 必須是同一個 `userId` 領的（否則 `auth.errPasskeyChallenge`）。成功寫 `passkey.added` 稽核並寄「新增 passkey」通知信給使用者 |
+| `verifyPasskeyRegistration({userId, challengeId, response, origin, name?, locale?})` → `{id, name}` | `response` 是 `RegistrationResponseJSON`；challenge 必須是同一個 `userId` 領的（否則 `auth.errPasskeyChallenge`）。沒給 `name` 時用提供者名稱，查不到才用 `Passkey (synced)`／`Passkey`。成功寫 `passkey.added` 稽核並寄「新增 passkey」通知信給使用者 |
 | `renamePasskey({userId, id, name})` → `{id, name}` | 名稱 1～60 字（去頭尾空白）；不是這位使用者的 passkey 回 404 |
 | `deletePasskey({userId, id})` → `{status:'deleted'}` | 與 HTTP 相同：刪除後若沒有任何登入方式（其他 passkey、Google／Apple 綁定、密碼）回 409 `auth.errLastSignInMethod`；刪掉最後一把 passkey 會自動關閉 `passkey_required` |
+
+提供者清單與圖示來自社群維護的 [passkey-authenticator-aaguids](https://github.com/passkeydeveloper/passkey-authenticator-aaguids)，用 `node scripts/sync-passkey-icons.mjs` 更新（產生 `api/src/lib/passkey-providers.json` 與 `web/public/account/passkey-icons/`，兩者都進版控；圖示檔名是內容雜湊，可永久快取）。
 
 管理類方法（`list／registration／verify／rename／delete`）與 `changePassword` 一樣：**產品要先確認自己的 session 是近期登入**，UniAuth 不再檢查（HTTP 版用 `RECENT_WINDOW`）。管理類方法以 `passkey:<userId>` 限流（每分鐘 10 次）。
 
@@ -280,6 +282,25 @@ UniAuth 自己的帳號中心則用「**10 分鐘內算最近登入**」（`RECE
 - 產品要改這些欄位，導向帳號中心（`/account`）；之後下一次 `checkSession` 以 `profileVersion` 發現異動並更新鏡像。
 - 這些欄位在產品的 `users` 表是 UniAuth 的快取，不是來源；遷移時 UniBooks 現有欄位自然成為初始鏡像。
 
+### 4.5 FedCM（瀏覽器的帳號選擇視窗）
+
+產品網頁可以請瀏覽器顯示「目前在 CycleUni 登入的帳號」，使用者選了就登入，不必離開頁面。UniAuth 是 FedCM 的身分提供者（`api/src/routes/fedcm.ts`）；瀏覽器不支援或使用者關掉視窗時，產品照舊走 §4.1 的轉址。
+
+| 端點 | 作用 |
+|---|---|
+| `GET /.well-known/web-identity` | 指向唯一的設定檔。必須在 `cycleuni.com` 根網域，`wrangler.jsonc` 有獨立路由並列入 `run_worker_first` |
+| `GET /account/api/fedcm/config.json` | 其餘端點、登入頁與圖示 |
+| `GET /account/api/fedcm/accounts` | 這個瀏覽器登入的帳號（沒有登入回 401）；瀏覽器不會透露是哪個產品在問 |
+| `GET /account/api/fedcm/client-metadata` | 產品的條款與隱私權頁 |
+| `POST /account/api/fedcm/assertion` | 使用者選了帳號：`params`（JSON）帶 `redirect_uri`、`code_challenge`、`nonce?`，回 `{token}`。`token` 就是 §4.1 的授權碼，產品用同一個 `exchangeCode` 兌換；`redirect_uri` 必須已登記，且來源等於發問頁面的 `Origin` |
+
+- 有條款還沒同意時，回 `{continue_on}`：瀏覽器用小視窗開 `/account/authorize?…&fedcm=1`，同意後把授權碼交回產品頁。
+- 瀏覽器發這些請求時只帶 `SameSite=None` 的 cookie。`__Secure-ua_sid` 維持 `Lax`；另有同值的 `__Secure-ua_fedcm`，路徑只限 `/account/api/fedcm`，其他路由不讀它。帳號與換碼端點只接受 `Sec-Fetch-Dest: webidentity`，網頁無法自己送出這個標頭。
+- 登入、登出時回 `Set-Login`，讓瀏覽器知道有沒有人登入；沒人登入就不會來問。
+- 產品頁的 CSP `connect-src` 要允許 `https://cycleuni.com`。
+
+UniAuth 登入頁自己的 Google 登入也用 FedCM（Google 的按鈕，`use_fedcm_for_button`；Chrome／Edge 125 以上），其他瀏覽器維持轉址。
+
 ## 5. UniAuth → 產品的事件
 
 不做反向 binding（避免循環相依與部署順序問題），改用 **每個產品一條 Queue**（UniAuth 是 producer，`wrangler.jsonc` 不列 consumer，由各產品 Worker 的 `queue()` 消費）：
@@ -354,12 +375,14 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | 方法 路徑 | 說明 |
 | --- | --- |
 | `POST /auth/login` | `{email, password, turnstile}`；錯誤一律 `auth.errInvalidCredentials`。成功回 `{user}` 並設 `ua_sid`；帳號要 passkey 時不設 cookie，回 `{secondFactor:{challengeId, options}}` |
-| `POST /auth/register` | `{email, password, display_name, turnstile}`，寄驗證信，一律 202 `{status:'pending'}` |
-| `POST /auth/google`、`POST /auth/apple` | `{credential, nonce?, name?}`（網頁 GIS／Apple JS 回傳），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
+| `POST /auth/register` | `{email, password, display_name, given_name?, family_name?, turnstile}`（有姓或名時 `display_name` 由伺服器重組，送來的值不採用），寄驗證信，一律 202 `{status:'pending'}` |
+| `POST /auth/google`、`POST /auth/apple` | `{credential, nonce?, name?, given_name?, family_name?}`（網頁 GIS／Apple JS 回傳；姓、名只有 Apple 需要傳，Google 讀 ID token），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
-| `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗或要 passkey 的帳號回 `/account/login?sso_error=<code>` |
+| `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗回 `/account/login?sso_error=<code>`；要 passkey 的帳號不建立 session，改走下面的「轉址登入的第二步」 |
+| `GET /auth/{google｜apple}/start?return=&lang=`、`POST /auth/{google｜apple}/callback` | 登入頁按鈕用的整頁轉址登入：state＋nonce 綁 `__Secure-ua_oauth` cookie（10 分鐘）；成功 303 回 `return`，失敗回 `/account/login?return=…&auth_error=<code>`（取消為 `cancelled`）；要 passkey 的帳號同上走第二步。只有 Email 相符、尚未連結的帳號若要求 passkey，仍回 `auth_error=auth.errSecondFactorRequired`，不連結也不進第二步 |
+| `POST /auth/second-factor/options` | **轉址登入的第二步**。Google／Apple／學校驗證成功但帳號要 passkey 時，callback 只設 `__Secure-ua_2fa`（HttpOnly、`SameSite=Lax`、`Path=/account/api/auth`、5 分鐘，對應 Durable Object 內的單次紀錄）並 303 到 `/account/login?return=…&second_factor=1`（網址不含任何憑證）。登入頁呼叫這支（無參數）換得 `{secondFactor:{challengeId, options}}`，之後同密碼登入：`POST /auth/second-factor/verify`，再前往 `return`。只能領一次；沒有 cookie、過期或用過回 400 `auth.errPasskeyChallenge`。session 與 `auth.login` 稽核都在 verify 通過後才寫，`amr` 為 `[google｜apple｜sso, passkey]`，學校資訊照樣帶進 session |
 | `POST /auth/passkey/options`、`POST /auth/passkey/verify` | discoverable credential 登入；verify 為 `{challenge_id, response}` |
-| `POST /auth/second-factor/verify` | `passkey_required` 的第二道驗證 `{challenge_id, response}`；challenge 來自登入回應的 `secondFactor`，一個 challenge 只能試一次 |
+| `POST /auth/second-factor/verify` | `passkey_required` 的第二道驗證 `{challenge_id, response}`；challenge 來自登入回應（或 `/auth/second-factor/options`）的 `secondFactor`，2 分鐘內有效，一個 challenge 只能試一次 |
 | `POST /auth/rebind` | `{rebind_token, proof}`，同 RPC `rebind` |
 | `POST /auth/logout`、`POST /auth/logout-all` | 清 `ua_sid`；`logout-all`（需登入）另 `token_version +1` 並撤銷全部 session |
 | `POST /auth/password/forgot`、`POST /auth/password/reset` | forgot `{email, turnstile}` 一律 202 `{status:'pending'}`（防列舉）；reset `{id, token, password}` → 204，成功後 `token_version +1`、撤銷全部 `auth_sessions` |
@@ -368,23 +391,22 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /authorize` | 需登入。確認授權並核發 code（§4.1）→ `{redirect}` |
 | `POST /consents` | 需登入。`{document, version}` 同意條款 → 204；版本不是目前版本回 409 |
 
-> **規劃中（尚未實作）**：`POST /auth/second-factor/options`（第二道驗證的 options 已隨登入回應的 `secondFactor` 一併給出，不需要另一支）。
-
 ### 6.3 帳號中心（需登入；per user 限流，見 §7）
 
 | 方法 路徑 | 說明 | 需最近登入 |
 | --- | --- | --- |
-| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl`（任一個）| — |
+| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl`（任一個）。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
 | `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在 | — |
 | `GET /me/identities` | 已連結的登入方式 | — |
 | `POST /me/identities/google｜apple` | `{credential, nonce?}` 連結；屬於另一帳號時回 409 `auth.errIdentityTaken`＋`mergeToken`（對方要 passkey 則 `auth.errPasskeyNeeded`）| ✔ |
-| `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）| ✔ |
+| `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）；解除 Google 時一併清掉來自 Google 的頭像 | ✔ |
 | `POST /me/merge` | `{merge_token}` → `{requestId, status:'done'\|'pending'}`（200／202），見 §5 | ✔ |
 | `GET /me/merge/{id}` | 查合併請求 `{requestId, status, reason}`；逾時顯示 `failed`／`timeout` | — |
 | `PUT /me/password`、`DELETE /me/password` | `{password, current_password?}`／`{current_password?}` 設定／修改／移除密碼（移除須仍有其他登入方式）；其他瀏覽器登出，本機保留 | ✔ |
 | `POST /me/email` | `{email}` 申請改 Email，寄確認信到新信箱；一律 202（地址已有帳號時改寄通知，不透露）| ✔ |
-| `GET /me/passkeys`、`POST /me/passkeys/register/options｜verify`、`DELETE /me/passkeys/{id}` | 最多 10 把；verify 為 `{challenge_id, response, name?}` → 201 | 註冊／刪除 ✔ |
+| `GET /me/passkeys`、`POST /me/passkeys/register/options｜verify`、`DELETE /me/passkeys/{id}` | 最多 10 把；清單欄位同 §3.5 `listPasskeys`（`/me/overview` 的 `passkeys` 也是）；verify 為 `{challenge_id, response, name?}` → 201 `{id, name}`，省略 `name` 時用提供者名稱 | 註冊／刪除 ✔ |
+| `PATCH /me/passkeys/{id}` | `{name}` 改名（去頭尾空白後 1～60 字，否則 400）→ `{id, name}`；不是自己的 passkey 回 404 | — |
 | `PUT /me/passkey-required` | `{required: boolean}`，至少有一把 passkey 才能開 | ✔ |
 | `GET /me/sessions`、`DELETE /me/sessions/{id}` | UniAuth 登入裝置；撤銷時 `token_version +1`，各產品下次 refresh 失效 | — |
 | `GET /me/school` | 自己的學校狀態：`{userId, promptedAt, declared:[{regionCode, schoolId, updatedAt}], verifications:[{id, regionCode, schoolId, method, eduEmail, studentNumber, verifiedAt, lastReverifiedAt, expiresAt, active, live}], studentIdRequests:[每地區最新一筆 {id, regionCode, schoolId, studentNumber, status, rejectReason, createdAt, updatedAt, reviewedAt}], schools:{[schoolId]: {id, regionCode, code, name, translations}}}`（`schools` 是上面提到的每所學校的名稱，頁面不必再查）。信箱與學號是本人自己的資料；失效滿 90 天後會是 `null`（06 §5.1）| — |
@@ -408,7 +430,8 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 |
 | --- | --- |
-| `GET /admin/users?q=`、`GET /admin/users/{id}` | `users.read`。查詢（Email／username／id）；**不顯示密碼雜湊與 token** |
+| `GET /admin/users?q=&state=&cursor=` | `users.read`。**`platform_admin`**：不帶 `q` 就是全部帳號，依建立時間新到舊（同一毫秒再依 id）每頁 50 筆，`q`（Email 開頭／username 開頭／id，至少 2 字）與 `state`（`active`／`locked`／`deleted`）縮小同一份清單；回 `{users, total, nextCursor}`，下一頁把 `nextCursor` 帶進 `cursor`（之後的頁不再回 `total`，最後一頁 `nextCursor` 為 `null`）。**其他持有者**（`user_support`、`auditor`）：一定要有 2 字以上的 `q`（否則 400 `fields.q='too_short'`），只回 `{users}`、最新 50 筆；帶 `state` 或 `cursor` 回 403。稽核 `admin.users_listed`（沒有 `q`）或 `admin.users_searched`，只記筆數與 `state`，不記查詢文字與游標 |
+| `GET /admin/users/{id}` | `users.read`。單一帳號；**不顯示密碼雜湊與 token**。稽核 `admin.user_viewed` |
 | `POST /admin/users/{id}/lock｜unlock` | `users.lock`。舊入口保留：lock 建立 `security_lock`（內部備註 `{reason}`，稽核不含原因），unlock 只解除 security_lock（沒有可解除的，或仍有其他制裁而維持鎖定 → 409 `common.errConflict`，`fields.user='locked_by_other_sanction'`）|
 | `GET /admin/users/{id}/sanctions` | `users.read`。含 `internalNote` 的員工檢視 |
 | `POST /admin/users/{id}/sanctions` `{kind, reasonCode, publicNote?, internalNote?, expiresAt?, appealUrl?}` | `security_lock` 需 `users.lock`；`ban`／`suspension` 需 `users.ban`（`platform_admin`、`user_support`）。ban／suspension 必填 `publicNote`；suspension 必填 `expiresAt`（> 現在 60 秒、≤ 5 年）；對員工帳號另需 `staff.manage`；對自己 → 409；最後一位平台管理員 → 409 `admin.errLastPlatformAdmin`。同一個 batch：寫制裁、`is_active=0`、`token_version+1`、結束 session、寫稽核；之後發事件 |
@@ -431,7 +454,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 ### 6.5 刪除帳號的跨產品阻擋
 
-`DELETE /me`（需最近登入）目前的實作：**軟刪除**——釋放 Email、使用者名稱、名稱、頭像與所有登入方式，保留資料列讓產品的外鍵仍有指向，`token_version +1`，**刪除**（不只撤銷）該人的 `auth_sessions`、`user_consents`、`user_products`（`account_sanctions` 與 `audit_events` 保留，見 08 P2），發 `account.deleted`。UniAuth **不詢問**各產品（`AUTH.beforeDelete` 並未實作，反向詢問會引入兩階段刪除的複雜度）；產品消費事件時，若遇到無法匿名化的情況（如主授教師）**改為保留課程並標示已刪除使用者**，不阻擋。代價是產品要把「不可阻擋的刪除」納入設計；使用者應先在各產品完成必要動作（如 UniCou 的課程移交）。
+`DELETE /me`（需最近登入）目前的實作：**軟刪除**——釋放 Email、使用者名稱、名稱、頭像與所有登入方式，保留資料列讓產品的外鍵仍有指向，`token_version +1`，**刪除**（不只撤銷）該人的 `auth_sessions`、`user_consents`、`user_products`（`account_sanctions` 與 `audit_events` 保留，見 08 P2），發 `account.deleted`（收件產品在同一個 transaction 內、刪除 `user_products` 之前讀取，並先鎖住帳號列，所以刪除當下才登入的產品也收得到）。UniAuth **不詢問**各產品（`AUTH.beforeDelete` 並未實作，反向詢問會引入兩階段刪除的複雜度）；產品消費事件時，若遇到無法匿名化的情況（如主授教師）**改為保留課程並標示已刪除使用者**，不阻擋。代價是產品要把「不可阻擋的刪除」納入設計；使用者應先在各產品完成必要動作（如 UniCou 的課程移交）。
 
 ## 7. 限流與防濫用
 
@@ -439,7 +462,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 範圍 | 規則 | 備註 |
 | --- | --- | --- |
-| 登入類：RPC `signInWithPassword`／`signInWithIdToken`／`rebind`／`register`／`requestPasswordReset`，HTTP `/auth/login｜google｜apple｜rebind｜register｜password/forgot`、`/auth/passkey/*`、`/auth/second-factor/verify`、`/sso/start｜callback` | per IP **6000/min**（校園 NAT，承襲 UniCou `LOGIN_IP_LIMIT`）；IPv6 以 **/64** 為單位計（`ipKey`，IPv4-mapped 位址視為其 IPv4）| RPC 的 IP 由產品以 `clientIp` 傳入（信任 binding 的呼叫者）；沒傳就不限 |
+| 登入類：RPC `signInWithPassword`／`signInWithIdToken`／`rebind`／`register`／`requestPasswordReset`，HTTP `/auth/login｜google｜apple｜rebind｜register｜password/forgot`、`/auth/passkey/*`、`/auth/second-factor/options｜verify`、`/sso/start｜callback` | per IP **6000/min**（校園 NAT，承襲 UniCou `LOGIN_IP_LIMIT`）；IPv6 以 **/64** 為單位計（`ipKey`，IPv4-mapped 位址視為其 IPv4）| RPC 的 IP 由產品以 `clientIp` 傳入（信任 binding 的呼叫者）；沒傳就不限 |
 | 寄信類（註冊、忘記密碼；RPC 與 HTTP 同） | **送 Turnstile 前**先過 `UNIAUTH_PRECHALLENGE_IP_LIMIT`（12000/分，不與登入額度共用）；每 IP（IPv6 /64）**每小時 `MAIL_IP_PER_HOUR`（預設 10）、每日 `MAIL_IP_PER_DAY`（預設 50）**封，不論寄給誰；每位址每小時 6 封，位址以 `canonicalMailbox` 計（去掉 `+tag`；Gmail 另去掉點、`googlemail.com` 視為 `gmail.com`；存的位址不變）；若設了 `MAIL_DAILY_CAP`（**預設關閉**；正整數才啟用，讀 `mail_sent`、KV 快取 60 秒），全平台 24 小時內已寄達該數量時，註冊與忘記密碼都回 503 `common.errUnavailable`；「已有帳號」通知每收件人 24 小時一封 | 三個數字是 wrangler vars（`api/wrangler.jsonc`）；校園共用 IP 一個班級同時註冊要留餘裕，調整前先看 `mailip` 被擋的比例 |
 | 登入失敗 | 不存在的位址：KV 失敗計數照舊（鎖定行為與存在的帳號不可區分），但 `auth.login_failed` 稽核列每 IP 每分鐘最多 10 筆；存在的帳號每次都記。`auth.login_failed` 保留 30 天（其他稽核仍 365 天）。`/auth/*` 請求本文上限 16 KB（413） | |
 | 密碼登入、註冊、忘記密碼 | per email **10/min**（各自獨立計數）| 另需 Turnstile（缺 token 即失敗）|
@@ -536,9 +559,9 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 帳號中心：資料與使用者名稱、重新驗證 `POST /me/reauth`（10 分鐘內算「最近登入」；產品端用 `reauthProof`、`getAuthState`）、連結／解除 Google／Apple、設定／修改／移除密碼（其他瀏覽器登出，本機保留）、改 Email（確認連結寄到新信箱，完成後全部重新登入）、登入裝置、使用過的產品、條款同意、`logout-all`、刪除帳號（軟刪除並發 `account.deleted`）| — | `/me*`、`/auth/email/change`、`/auth/logout-all` |
 
-| Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/verify` |
+| Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／Google／Apple／學校 SSO 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，轉址登入由 `/auth/second-factor/options` 領取，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/options｜verify` |
 
-| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號導回登入頁）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
+| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號在登入頁完成第二步）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時；提交為單一 D1 batch，原子；passkey 保護的帳號不可被併入 `errPasskeyNeeded`）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
 | 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences、啟用狀態；只有列表與修改）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |
@@ -551,6 +574,6 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 產品端整合：UniCou 分支 `feat/uniauth-integration`（自 main）已加 `UNICOU_AUTH` service binding 與型別化 client（`api/src/lib/uniauth.ts`），`AUTH_BACKEND=uniauth` 時 UniCou 的密碼與 Google/Apple 登入走 UniAuth（鏡像使用者列、同 id；預設 `local` 不變）；UniBooks 分支 `feat/uniauth-integration` 同樣以 `AUTH_BACKEND=uniauth` 切換密碼與 Google 登入；兩個產品都已消費事件佇列（`account.deleted`、`account.locked`；`account.merged` 兩個產品都會搬移自己的資料並回報（遇到規則拒絕時回報失敗與原因，UniAuth 保留兩個帳號）；UniCou 的 rebind 也走 UniAuth；同意畫面（`/account/authorize`）以 `?embed` 框架嵌入各 About 站的服務條款與隱私權聲明（網址由 vars `ABOUT_*` 設定；UniBooks-About 已加 embed 模式，分支 `feat/embed-mode`，CycleUni 自己的 About 站與 UniCou 網域尚未上線）；條款同意由產品畫面透過 RPC `getTerms`／`acceptConsents` 記錄到 UniAuth（UniCou 的 `POST /me/terms`；UniBooks 登入回 `terms_required`，`GET/POST /auth/terms`，Angular 畫面還沒做）），UniCou 的邀請改由 `createInvite` 取 id | — | — |
 
-尚未實作：§3 與 §6 以「規劃中（尚未實作）」標示的項目（`startSso`、`checkSessions`、`revokeAll`、`getUser`、`updateProfile`／`setUsername` RPC、RPC 版 `deleteAccount`、`GET /authorize/context`、`/me/avatar`、`/me/identities/sso`、`POST／PATCH /admin/schools`、`POST /admin/clients`、`sso/test`、跨產品合併、code 重放偵測、RPC 讀取限流、Analytics Engine）；另有產品端帳號中心功能（passkey、學校 SSO、改密碼等）改走 UniAuth、SSO 帳號要 passkey 時的第二步頁面、SSO 帳號中心連結、頭像上傳、管理後台畫面（`admin/`，[07](07-admin-roles.md) §10；現有只有條款等三頁）、頁面的自動化測試。
+尚未實作：§3 與 §6 以「規劃中（尚未實作）」標示的項目（`startSso`、`checkSessions`、`revokeAll`、`getUser`、`updateProfile`／`setUsername` RPC、RPC 版 `deleteAccount`、`GET /authorize/context`、`/me/avatar`、`/me/identities/sso`、`POST／PATCH /admin/schools`、`POST /admin/clients`、`sso/test`、跨產品合併、code 重放偵測、RPC 讀取限流、Analytics Engine）；另有產品端帳號中心功能（passkey、學校 SSO、改密碼等）改走 UniAuth、SSO 帳號中心連結、頭像上傳、管理後台畫面（`admin/`，[07](07-admin-roles.md) §10；現有只有條款等三頁）、頁面的自動化測試。
 
 | 員工角色（[07](07-admin-roles.md)）：`staff_roles`（migration `0010`）、每個 `/admin/*` 路由的權限檢查、地區範圍的學生證審核與驗證撤銷、`GET /admin/me`、授予／撤銷 API、產品 RPC、`staff.changed` 事件、帳號刪除／合併的處理、既有管理員的遷移工具（`api/src/migrate/staff-roles.ts`）、公開 `GET /schools` 與 `GET /me/school`、失效驗證的 90 天清除 | `getStaffScopes`、`checkStaff` | `/admin/me`、`/admin/staff*`、`/schools`、`/me/school` |

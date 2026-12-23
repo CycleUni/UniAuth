@@ -1,12 +1,28 @@
 // Step-up: a sensitive staff route answers `auth.errRecentSignInRequired` when the sign-in is older than the server's window
 // (STAFF_STEPUP_MINUTES). The page does not navigate away: a dialog asks for a passkey (or the password, outside production),
 // POST /admin/reauth refreshes the session's sign-in time, and the call that was refused runs again. Whatever the person had typed
-// in the drawer or form stays where it was.
+// in the drawer or form stays where it was. Google, Apple and school sign-in run on the sign-in page, in a window of its own (no
+// third-party script is allowed here, admin/public/_headers); pages/confirmed.astro then says so on CONFIRMED and closes it.
 import { ApiError, api, errorText } from "@web/lib/api";
 import { getAssertion, isCancelled, passkeysSupported } from "@web/lib/passkey";
 import { t } from "../i18n/runtime";
+import { busy, leaving, show } from "@web/lib/dom";
+import { el } from "./dom";
+import { working } from "./flash";
 
 export const STEP_UP_CODE = "auth.errRecentSignInRequired";
+
+/** The channel on which the sign-in window reports back (same origin only). */
+export const CONFIRMED = "ua-staff-confirmed";
+const SIGN_IN = `/account/login?reauth=1&return=${encodeURIComponent("/account/admin/confirmed")}`;
+
+let passwordAllowed = false;
+let userId = "";
+/** From GET /admin/me: whether the password confirms (never in production), and who this page belongs to. */
+export function allowPasswordStepUp(allowed: boolean, id: string): void {
+  passwordAllowed = allowed;
+  userId = id;
+}
 
 let pending: Promise<boolean> | undefined;
 
@@ -26,101 +42,117 @@ export async function withStepUp<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The dialog: the passkey first, then the sign-in window, then (development only) the password with its own button, then Cancel. One
+ * column, so the order reads the same on every width. Only the pressed button shows that it works; the others wait.
+ */
 function ask(): Promise<boolean> {
   return new Promise((resolve) => {
-    const dlg = document.createElement("dialog");
-    dlg.className = "narrow";
+    const dlg = el("dialog", undefined, "narrow step-up");
     dlg.setAttribute("aria-labelledby", "stepup-title");
-    const form = document.createElement("form");
-    form.className = "stack";
-    form.noValidate = true;
-    const h = document.createElement("h2");
+    dlg.setAttribute("aria-describedby", "stepup-text");
+    const h = el("h2", t("stepUpTitle"));
     h.id = "stepup-title";
-    h.textContent = t("stepUpTitle");
-    const p = document.createElement("p");
-    p.textContent = t("stepUpText");
-    const msg = document.createElement("p");
-    msg.className = "msg";
+    const p = el("p", t("stepUpText"));
+    p.id = "stepup-text";
+    const msg = el("p", undefined, "msg");
     msg.setAttribute("role", "alert");
-    form.append(h, p, msg);
 
-    const actions = document.createElement("div");
-    actions.className = "actions";
-    const button = (label: string, cls: string, type: "button" | "submit" = "button") => {
-      const b = document.createElement("button");
-      b.type = type;
-      b.className = cls;
-      b.textContent = label;
+    const plain = (label: string, cls: string) => {
+      const b = el("button", label, cls);
+      b.type = "button";
       return b;
     };
-    const fail = (e: unknown) => {
-      msg.textContent = isCancelled(e) ? "" : errorText(e);
-    };
-    let busy = false;
-    const run = async (fn: () => Promise<void>) => {
-      if (busy) return;
-      busy = true;
-      msg.textContent = "";
-      for (const b of dlg.querySelectorAll("button, input")) (b as HTMLButtonElement).disabled = true;
-      try {
-        await fn();
-        done(true);
-      } catch (e) {
-        fail(e);
-        for (const b of dlg.querySelectorAll("button, input")) (b as HTMLButtonElement).disabled = false;
-      } finally {
-        busy = false;
-      }
+    /** Confirm with `fn`. Cancel stays usable: a passkey window can be left open for minutes. */
+    const run = async (pressed: HTMLButtonElement, fn: () => Promise<unknown>) => {
+      if (pressed.disabled || dlg.querySelector("[aria-busy]")) return;
+      const others = [...dlg.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")].filter((x) => x !== pressed && x !== cancel);
+      show(msg, "");
+      for (const x of others) x.disabled = true;
+      const said = working(t("working"));
+      await busy(pressed, t("working"), async () => {
+        try {
+          await fn();
+          done(true);
+        } catch (e) {
+          if (!isCancelled(e)) show(msg, errorText(e), "error");
+        } finally {
+          said();
+        }
+      });
+      for (const x of others) x.disabled = false;
     };
 
-    if (passkeysSupported()) {
-      const pk = button(t("stepUpPasskey"), "", "button");
-      pk.addEventListener("click", () =>
-        run(async () => {
-          const { challengeId, options } = await api<{ challengeId: string; options: unknown }>("POST", "/auth/passkey/options", {});
-          const response = await getAssertion(options);
-          await api("POST", "/admin/reauth", { type: "passkey", challengeId, response });
-        }),
-      );
-      actions.append(pk);
-    }
-    // The password is the fallback where passkeys are not enforced (development, tests); in production the server refuses it for staff.
-    const field = document.createElement("div");
-    field.className = "field";
-    const label = document.createElement("label");
-    label.htmlFor = "stepup-password";
-    label.textContent = t("stepUpPassword");
-    const input = document.createElement("input");
-    input.id = "stepup-password";
-    input.type = "password";
-    input.autocomplete = "current-password";
-    field.append(label, input);
-    const ok = button(t("confirm"), "secondary", "submit");
-    const cancel = button(t("cancel"), "secondary");
-    cancel.addEventListener("click", () => done(false));
-    form.addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      if (!input.value) return void (msg.textContent = t("errValidation"));
-      void run(async () => {
-        await api("POST", "/admin/reauth", { type: "password", password: input.value });
-      });
+    const ways = el("div", undefined, "ways");
+    const pk = plain(t("stepUpPasskey"), "full");
+    pk.addEventListener("click", () =>
+      run(pk, async () => {
+        const { challengeId, options } = await api<{ challengeId: string; options: unknown }>("POST", "/auth/passkey/options", {});
+        const response = await getAssertion(options);
+        await api("POST", "/admin/reauth", { type: "passkey", challengeId, response });
+      }),
+    );
+    const passkeys = passkeysSupported();
+    if (passkeys) ways.append(pk);
+    const other = plain(t("stepUpSignIn"), passkeys ? "secondary full" : "full");
+    other.addEventListener("click", () => {
+      if (window.open(SIGN_IN, "ua-staff-signin", "popup,width=480,height=720")) show(msg, t("stepUpWaiting"));
+      else show(msg, t("stepUpBlocked"), "error");
     });
-    form.append(field);
-    actions.append(ok, cancel);
-    form.append(actions);
-    dlg.append(form);
+    ways.append(other);
+    const channel = new BroadcastChannel(CONFIRMED);
+    channel.onmessage = () =>
+      void run(other, async () => {
+        // Signed in there as someone else: this page is no longer theirs to act on.
+        const me = await api<{ user: { id: string } }>("GET", "/admin/me");
+        if (me.user.id !== userId) {
+          location.reload();
+          await leaving(); // or the refused call would go out again, under the other person's name, before the page is gone
+        }
+      });
+
+    const cancel = plain(t("cancel"), "secondary full cancel");
+    cancel.addEventListener("click", () => done(false));
+
+    dlg.append(h, p, msg, ways);
+    // The password is offered only where the server takes it (development, tests).
+    if (passwordAllowed) {
+      const form = el("form", undefined, "password");
+      form.noValidate = true;
+      const label = el("label", t("stepUpPassword"));
+      label.htmlFor = "stepup-password";
+      const input = el("input");
+      input.id = "stepup-password";
+      input.type = "password";
+      input.autocomplete = "current-password";
+      const ok = el("button", t("confirm"), "secondary");
+      const line = el("div", undefined, "inline-field");
+      line.append(input, ok);
+      form.append(label, line);
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        if (!input.value) return show(msg, t("errValidation"), "error");
+        void run(ok, () => api("POST", "/admin/reauth", { type: "password", password: input.value }));
+      });
+      dlg.append(form);
+    }
+    dlg.append(cancel);
     dlg.addEventListener("cancel", (ev) => {
       ev.preventDefault();
       done(false);
     });
 
+    let over = false;
     function done(result: boolean): void {
+      if (over) return; // cancelled while a confirmation was on its way
+      over = true;
+      channel.close();
       dlg.close();
       dlg.remove();
       resolve(result);
     }
     document.body.append(dlg);
     dlg.showModal();
-    input.focus();
+    (passkeys ? pk : other).focus();
   });
 }

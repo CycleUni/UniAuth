@@ -14,7 +14,7 @@
 | `STAFF_IDLE_MINUTES` | 60 | 站務人員工作階段**閒置**上限 |
 | `STAFF_STEPUP_MINUTES` | 15 | 高風險操作要求 `authTime` 在這段時間內 |
 
-逾時回 `auth.errStaffSessionExpired`（401；非站務人員不會得知任何事）。高風險操作（修改 client、設定／刪除學校 SSO 密鑰、授予／撤銷站務角色、檢視學生證照片）回 `auth.errRecentSignInRequired`，後台跳出重新驗證視窗（passkey 或密碼），完成後**自動重試同一個請求**，表單內容不會遺失。正式環境下，被要求 passkey 的站務人員只能用 passkey 重新驗證。API：`POST /admin/reauth`；稽核 `admin.step_up`。
+逾時回 `auth.errStaffSessionExpired`（401；非站務人員不會得知任何事）。高風險操作（修改 client、設定／刪除學校 SSO 密鑰、授予／撤銷站務角色、檢視學生證照片）回 `auth.errRecentSignInRequired`，後台跳出重新驗證視窗（passkey，或另開視窗用 Google／Apple 等重新登入；密碼只在非正式環境可用），完成後**自動重試同一個請求**，表單內容不會遺失。正式環境下，被要求 passkey 的站務人員只能用 passkey 重新驗證。API：`POST /admin/reauth`；稽核 `admin.step_up`。
 
 ## 3. client 設定的嚴格驗證
 
@@ -29,7 +29,7 @@
 
 ## 5. 以 Email 綁定第三方身分
 
-- 帳號有 `passkey_required` 時，**不會**因為 Email 相符就自動綁定 Google／Apple／校園 SSO，回 `auth.errSecondFactorRequired`，要先用 passkey 登入再從帳號頁綁定；什麼都不寫入。
+- 帳號有 `passkey_required` 時，**不會**因為 Email 相符就自動綁定 Google／Apple／校園 SSO，回 `auth.errSecondFactorRequired`，要先用 passkey 登入再從帳號頁綁定；什麼都不寫入。（**已連結**的 Google／Apple／學校登入則會進第二步，見 [02](02-rpc-api.md) §6.2。）
 - 每一次綁定（Email 相符、帳號頁綁定、校園 SSO 綁定）都寄一封 `security_notice`（`identityLinked`）到該帳號的信箱，語言依帳號 locale（zh-TW、zh-HK、en）。佇列失敗不影響登入。
 
 ## 6. 較小的項目

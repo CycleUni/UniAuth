@@ -4,6 +4,7 @@ import { createDb, firstRow, platformSettings, users } from '../db';
 import type { Env } from '../env';
 import { hashPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { nameColumns } from '../lib/names';
 import { verifyTurnstile } from '../lib/turnstile';
 import { normalizeEmail } from '../lib/validate';
 import { pickMailLang, resolveMailLang, resolveUnclaimedMailLang } from '../mail/locales';
@@ -21,7 +22,10 @@ const send = (env: Env, msg: MailMessage) => env.UNIAUTH_MAIL_QUEUE.send(msg);
 export interface RegisterInput {
   email: string;
   password: string;
+  /** Used only when neither part is given. */
   displayName: string;
+  givenName?: string | undefined;
+  familyName?: string | undefined;
   turnstileToken?: string | undefined;
   ip?: string | undefined;
   /** The language the person is registering in; it becomes a new account's stored locale and the mail's language. */
@@ -57,6 +61,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   await mailBreaker(env);
 
   const hint = { locale: input.locale, acceptLanguage: input.acceptLanguage };
+  const displayName = nameColumns(input).displayName ?? input.displayName;
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
   const existing = await findLiveByEmail(env, email);
 
@@ -74,22 +79,35 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   let user = existing;
   if (!user) {
     try {
-      user = await createUser(env, { email, displayName: input.displayName, passwordHash, emailVerified: false, locale: lang });
+      user = await createUser(env, {
+        email,
+        displayName,
+        givenName: input.givenName ?? null,
+        familyName: input.familyName ?? null,
+        passwordHash,
+        emailVerified: false,
+        locale: lang,
+      });
     } catch (e) {
       // Two submits at once: the other one created the row; carry on with it (the answer is the same either way).
       user = await findLiveByEmail(env, email);
       if (!user) throw e;
     }
   }
-  // The password chosen by whoever holds the mailbox wins: it travels in the link and is applied when the link is followed,
+  // The password and name chosen by whoever holds the mailbox win: they travel in the link and are applied when the link is followed,
   // so a stranger who registered the address first (and could already sign in) loses their password and sessions.
   await voidTokens(env, 'verify_email', user.id);
-  const { id, token } = await issueToken(env, 'verify_email', user.id, { passwordHash });
+  const { id, token } = await issueToken(env, 'verify_email', user.id, {
+    passwordHash,
+    displayName,
+    ...(input.givenName ? { givenName: input.givenName } : {}),
+    ...(input.familyName ? { familyName: input.familyName } : {}),
+  });
   await send(env, {
     type: 'account_link',
     kind: 'verifyEmail',
     to: email,
-    name: user.display_name,
+    name: displayName,
     lang,
     path: `/account/verify-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
   });
@@ -102,7 +120,7 @@ export async function verifyEmail(env: Env, input: { id: string; token: string; 
   if (!spent) throw new AppError('auth.errTokenInvalid');
   const user = await findById(env, spent.userId);
   if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
-  const chosen = spent.payload.passwordHash;
+  const { passwordHash: chosen, displayName, givenName, familyName } = spent.payload;
   if (user.email_verified_at === null) {
     // First confirmation: the person who holds the mailbox takes the account over cleanly (see claimUnverifiedAccount), in
     // the language they are claiming it in when the page named one.
@@ -111,6 +129,8 @@ export async function verifyEmail(env: Env, input: { id: string; token: string; 
       user.id,
       { hash: chosen ?? user.password_hash },
       input.locale ? pickMailLang(input.locale) : undefined,
+      // Links mailed before the name travelled with them leave the profile as it is.
+      displayName ? { displayName, fallbackName: displayName, givenName, familyName } : undefined,
     );
     await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
     return;

@@ -1,7 +1,7 @@
 # 資料歸屬表：一個欄位該放 UniAuth、UniBooks 還是 UniCou
 
 > 用途：新增欄位或資料時，查這份表決定放哪裡，以及哪些東西**不得**離開 UniAuth。事實依據是 2026-12-12 讀程式的結果（括號內是位置），不是記憶。
-> 範圍：UniAuth `api/src`（migration 目錄 `api/src/db/migrations`，目前 `0001_init.sql`、`0002_seed_geo.sql`、`0003_outbox_claim.sql`，D1 時期的 0001–0016 已合併進 `0001_init.sql`）、UniBooks `server/src`（至 `0015_ua_standing`）、UniCou `api/src`（至 `0003_ua_standing`）。UniBooks／UniCou 都在 `feat/uniauth-integration` 分支，**2026-12-18 讀本機檢出的 `wrangler.jsonc`：UniBooks（`feat/uniauth-integration`）是 `AUTH_BACKEND: "local"`、`UA_STANDING: "legacy"`；UniCou（`fix/design-review-p0`）是 `AUTH_BACKEND: "uniauth"`，沒有設 `UA_STANDING`（預設值未驗證）；UniAuth 自己的 `UA_STANDING` 是 `mirror`**（會隨分支與部署變動，以各 repo 現況為準）；本文的「產品端」描述的是 uniauth 模式的程式行為，不是已上線狀態。
+> 範圍：UniAuth `api/src`（migration 目錄 `api/src/db/migrations`，目前 `0001_init.sql`、`0002_seed_geo.sql`、`0003_outbox_claim.sql`、`0004_cleanup_indexes.sql`、`0005_display_name_from_parts.sql`、`0006_users_created_index.sql`，D1 時期的 0001–0016 已合併進 `0001_init.sql`）、UniBooks `server/src`（至 `0015_ua_standing`）、UniCou `api/src`（至 `0003_ua_standing`）。UniBooks／UniCou 都在 `feat/uniauth-integration` 分支，**2026-12-18 讀本機檢出的 `wrangler.jsonc`：UniBooks（`feat/uniauth-integration`）是 `AUTH_BACKEND: "local"`、`UA_STANDING: "legacy"`；UniCou（`fix/design-review-p0`）是 `AUTH_BACKEND: "uniauth"`，沒有設 `UA_STANDING`（預設值未驗證）；UniAuth 自己的 `UA_STANDING` 是 `mirror`**（會隨分支與部署變動，以各 repo 現況為準）；本文的「產品端」描述的是 uniauth 模式的程式行為，不是已上線狀態。
 > 相關：[01](01-schema.md)（schema）、[06](06-school-verification.md)、[07](07-admin-roles.md)、[08](08-account-boundary.md)（邊界討論）、[11](11-standing-sync.md)（快照與事件）、[13](13-privacy-text-gaps.md)（隱私文字缺口）。標「未驗證」者是我沒能從程式確認的。
 > **隱私缺口修正（2026-12-12，決定見 [08](08-account-boundary.md) P1–P4）：** 授權碼不再帶學號且 `auth_sessions.student_no` 不再寫入（0015 清舊值）；刪帳會刪除 `auth_sessions`、`user_consents`、`user_products`；90 天清除後發 `school.pii_cleared` 給 UniBooks。下表與 §3–§5 已照新行為改寫，已修正處標「（已修正）」。
 
@@ -41,7 +41,7 @@
 | `one_time_tokens`（`token_hash`、`payload`） | UniAuth | 無 | 否（原始 token 只在信件連結） | 到期後 1 天由 cron 刪；刪帳全刪 | `payload` 內有 `school_email` 的校園信箱、`email_change` 的新信箱 |
 | `user_consents`、`terms_versions`、`platform_settings('terms.*')` | UniAuth | UniBooks `ua_terms`＋`ua_state`、UniCou `ua_terms`＋`ua_state`（版本閘門套用） | **是**：本人是否持有該產品文件與 `cycleuni` 的目前版本，及目前版本與發佈時間；`consent.changed` 事件 | `user_consents`：刪帳時刪除（已修正，08 P2）；未確認註冊被清時也一併刪 | 條款版本歷史永久保留 |
 | `platform_settings`（`username.cooldown_days`、`signup.paused`） | UniAuth | 無 | 否 | — | |
-| `user_products`（`client_id`、`first/last_seen_at`） | UniAuth | 無 | 否（用來決定事件寄給誰） | 刪帳時刪除（已修正，08 P2；事件收件者在刪除前讀取）；未確認註冊清除時也刪 | 收件者清單在 batch 前讀出再傳給 `publishEvent` |
+| `user_products`（`client_id`、`first/last_seen_at`） | UniAuth | 無 | 否（用來決定事件寄給誰） | 刪帳時刪除（已修正，08 P2；事件收件者在同一個 transaction 內、刪除前讀取）；未確認註冊清除時也刪 | 收件者清單在 batch 前讀出再傳給 `publishEvent` |
 | `clients`（redirect、allowed origins、audiences） | UniAuth | 無 | 否（`allowed_origins` 經 `/.well-known/webauthn` 公開） | — | 設定資料 |
 | `auth_sessions`（含 `school_id`、`student_no`、`affiliation`、`ip_hash`、`user_agent`） | UniAuth | 產品另有各自的 refresh／session | 否；`school_id` 與 `affiliation` 隨授權碼進 `ctx`，**學號不再**（已修正，08 P1，見 §3） | 到期後 1 天刪（`cleanup`）；**刪帳時整列刪除**（已修正，08 P2） | `student_no` 欄位已不寫入也不讀取，恆為 NULL（0015 清舊值） |
 | 短效：`auth_codes`（DO，60 秒）、`webauthn_challenges`（DO）、`sso_flows`（DO，10 分鐘）、rebind／merge 的 `link_tokens`（KV，10 分鐘） | UniAuth | 無 | 否 | 到期自動 | **01 §3 把 `sso_flows` 寫成 KV，程式是 DO**。`auth_requests`：`api/src` 找不到表或 KV 鍵，保存方式**未驗證** |

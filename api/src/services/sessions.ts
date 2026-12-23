@@ -112,6 +112,16 @@ export async function revokeSession(env: Env, sid: string): Promise<void> {
     .where(and(eq(authSessions.sidHash, await sha256Hex(sid)), isNull(authSessions.revokedAt)));
 }
 
+/**
+ * Why a retired account is gone, from the address `deleteAccount` (profile.ts) or the merge commit (merge.ts) left on the row; it stays
+ * for good, while a `merge_requests` row is cleaned up after 30 days. Any other address says nothing.
+ */
+function deletionOf(user: UserRow): Pick<SessionCheck, 'deletion'> {
+  if (user.email === `deleted-${user.id}@deleted.invalid`) return { deletion: 'account' };
+  if (user.email === `merged-${user.id}@deleted.invalid`) return { deletion: 'merged' };
+  return {};
+}
+
 /** Products call this when they rotate a refresh token (docs/02-rpc-api.md §3.2). */
 export async function checkSession(env: Env, userId: string, clientDocument: ConsentDocument, clientId?: string): Promise<SessionCheck> {
   const db = createDb(env.UNIAUTH_DB);
@@ -130,7 +140,9 @@ export async function checkSession(env: Env, userId: string, clientDocument: Con
   const account = results[0] as UserRow[];
   const user: UserRow | null = account[0] ?? null;
   if (!user) return { status: 'not_found', tokenVersion: 0, consentsOutdated: false };
-  if (user.deleted_at !== null) return { status: 'deleted', tokenVersion: user.token_version, consentsOutdated: false };
+  if (user.deleted_at !== null) {
+    return { status: 'deleted', tokenVersion: user.token_version, consentsOutdated: false, ...deletionOf(user) };
+  }
   if (user.is_active !== 1) return { status: 'locked', tokenVersion: user.token_version, consentsOutdated: false };
   const missing = missingFromRows(results[1] as Parameters<typeof missingFromRows>[0], clientDocument);
   // The calling product holds a live session for this person: make sure it is marked as knowing them, or

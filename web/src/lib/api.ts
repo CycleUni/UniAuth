@@ -31,8 +31,26 @@ export const setSessionEndHandler = (handler: (() => void) | undefined): void =>
   onSessionEnd = handler;
 };
 
+/**
+ * Told the body of every request that was sent and failed (refused by the server or lost on the network), before the caller sees the
+ * error: the human check's token is spent then, and lib/turnstile.ts gets the next one without each page having to ask.
+ */
+let onRequestFailed: ((body: unknown) => void) | undefined;
+export const setRequestFailedHandler = (handler: ((body: unknown) => void) | undefined): void => {
+  onRequestFailed = handler;
+};
+
 // The API answers with JSON the pages do not validate; call sites say what they expect with the type argument.
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  try {
+    return await request<T>(method, path, body);
+  } catch (e) {
+    onRequestFailed?.(body);
+    throw e;
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   // A write with no payload still sends an empty JSON object: the API's CSRF guard requires application/json on
   // cookie-authenticated writes, and a bodyless POST/DELETE (sign-out, removing a device) carries no Content-Type
   // for it to accept — the guard refused those, so sign-out silently never cleared the session.
@@ -76,8 +94,6 @@ export interface PublicConfig {
 export interface Config extends PublicConfig {
   terms: Record<string, string>;
 }
-// The Worker's public vars, inlined at build time (web/scripts/public-config.mjs); null when the build could not read them.
-declare const __PUBLIC_CONFIG__: PublicConfig | null | undefined;
 let configPromise: Promise<Config> | undefined;
 /** GET /config: the dynamic part (`terms`, the published document versions) and everything else. Only the consent step needs it. */
 export const config = (): Promise<Config> => (configPromise ??= api<Config>("GET", "/config"));

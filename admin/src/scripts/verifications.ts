@@ -1,6 +1,7 @@
-import { fmtTime, onLangChange, t } from "../i18n/runtime";
-import { $, badge, button, el, emptyNote, reasonDialog, show, table } from "../lib/dom";
-import { api, errorText } from "../lib/api";
+import { t } from "../i18n/runtime";
+import { $, badge, button, el, reasonDialog, say, stamp, val, type Column } from "../lib/dom";
+import { api } from "../lib/api";
+import { listPage, onFilter } from "../lib/listpage";
 import { begin } from "../lib/shell";
 import { can, regionsFor } from "../lib/perm";
 import { METHOD_KEY, regionFilter } from "../lib/views";
@@ -21,103 +22,92 @@ interface Row {
 }
 
 const PAGE = 50;
-const me = await begin("school_verification.read");
-const canRevoke = can(me, "school_verification.revoke");
-const regionOf = regionFilter(regionsFor(me, "school_verification.read"), $("#scope-notice"));
-const msg = $("#msg");
-const items = $("#items");
-const more = $<HTMLButtonElement>("#more");
-let rows: Row[] = [];
-let filters = "";
+let canRevoke = true; // the shape of the table until the permissions are known
 let target: Row | undefined;
 
-const confirmText = () => (target ? t("revokeConfirm", { user: target.user.email, school: target.schoolId, region: target.regionCode }) : "");
+const list = listPage<Row>({
+  more: $<HTMLButtonElement>("#more"),
+  cols: () => {
+    const cols: Column<Row>[] = [
+      { key: "colUser", title: (v) => v.user.displayName, subs: (v) => [v.user.email] },
+      {
+        key: "detailSchool",
+        cell: (v) => {
+          const d = el("div", `${v.schoolId} (${v.regionCode})`);
+          d.append(el("span", t(METHOD_KEY[v.method]), "sub"));
+          return d;
+        },
+      },
+      { key: "colVerified", w: "date", cell: (v) => stamp(v.verifiedAt) },
+      { key: "colExpires", w: "date", cell: (v) => stamp(v.expiresAt) },
+      {
+        key: "colState",
+        w: "state",
+        at: "corner",
+        cell: (v) => {
+          const expired = v.active && v.expiresAt !== null && v.expiresAt < Date.now();
+          return badge(t(!v.active ? "stateRevoked" : expired ? "stateExpired" : "stateActive"), !v.active || expired ? "bad" : "ok");
+        },
+      },
+    ];
+    // What was done to a revoked one takes the place of its button
+    cols.push({
+      key: canRevoke ? "colActions" : "colDetail",
+      w: "act",
+      at: "foot",
+      cell: (v) => {
+        if (!v.active) {
+          const d = el("div", v.revokedReason ?? "");
+          d.append(el("span", undefined, "sub"));
+          d.lastElementChild!.append(stamp(v.revokedAt));
+          return d;
+        }
+        if (!canRevoke) return "";
+        return button(t("revoke"), () => {
+          target = v;
+          revoke.open(t("revokeConfirm", { user: v.user.email, school: v.schoolId, region: v.regionCode }));
+        }, "danger small");
+      },
+    });
+    return cols;
+  },
+  key: (v) => v.id,
+  async load(query, before) {
+    const p = new URLSearchParams(query);
+    p.set("limit", String(PAGE));
+    if (before) p.set("before", before);
+    const { verifications: rows } = await api<{ verifications: Row[] }>("GET", `/admin/school-verifications?${p}`);
+    return { rows, next: rows.length < PAGE ? null : String(rows[rows.length - 1]!.createdAt) };
+  },
+});
 const revoke = reasonDialog(
   "revoke",
-  async (why) => {
-    if (!target) return;
-    await api("POST", `/admin/school-verifications/${encodeURIComponent(target.id)}/revoke`, { reason: why });
-    await load();
-    show(msg, t("revokedDone"), "ok");
+  async (reason) => {
+    const row = target;
+    if (!row) return undefined;
+    await api("POST", `/admin/school-verifications/${encodeURIComponent(row.id)}/revoke`, { reason });
+    return () => {
+      // The row follows at once; it leaves a list that shows only the valid ones.
+      const gone = new URLSearchParams(list.query()).get("active") === "1";
+      list.edit((rows) => ({ rows: gone ? rows.filter((v) => v.id !== row.id) : rows.map((v) => (v.id === row.id ? { ...v, active: false, revokedAt: Date.now(), revokedReason: reason } : v)) }));
+      say(t("revokedDone"));
+    };
   },
-  errorText,
   () => t("reasonRequired"),
 );
 
-function query(before?: number): string {
-  const p = new URLSearchParams({ limit: String(PAGE) });
-  const active = ($("#f-active") as HTMLSelectElement).value;
-  const user = ($("#f-user") as HTMLInputElement).value.trim();
-  const school = ($("#f-school") as HTMLInputElement).value.trim();
-  if (active) p.set("active", active);
-  if (user) p.set("user", user);
+list.prepare();
+const me = await begin("school_verification.read");
+canRevoke = can(me, "school_verification.revoke");
+const regionOf = regionFilter(regionsFor(me, "school_verification.read"), $("#scope-notice"));
+
+function search(): Promise<void> {
+  const p = new URLSearchParams();
+  if (val("f-active")) p.set("active", val("f-active"));
+  if (val("f-user")) p.set("user", val("f-user"));
   if (regionOf()) p.set("region", regionOf());
-  if (school) p.set("school", school);
-  if (before !== undefined) p.set("before", String(before));
-  return p.toString();
+  if (val("f-school")) p.set("school", val("f-school"));
+  return list.start(p.toString());
 }
-
-function renderList(): void {
-  items.replaceChildren();
-  if (!rows.length) return void items.append(emptyNote());
-  items.append(
-    table<Row>(
-      [
-        {
-          key: "colUser",
-          cell: (v) => {
-            const d = el("div");
-            d.append(el("strong", v.user.displayName), el("span", v.user.email, "sub"));
-            return d;
-          },
-        },
-        { key: "detailSchool", cell: (v) => `${v.schoolId} (${v.regionCode})` },
-        { key: "colMethod", cell: (v) => t(METHOD_KEY[v.method]) },
-        { key: "colVerified", nowrap: true, cell: (v) => fmtTime(v.verifiedAt) },
-        { key: "colExpires", nowrap: true, cell: (v) => fmtTime(v.expiresAt) },
-        {
-          key: "colState",
-          nowrap: true,
-          cell: (v) => {
-            const expired = v.active && v.expiresAt !== null && v.expiresAt < Date.now();
-            const d = el("div");
-            d.append(badge(t(!v.active ? "stateRevoked" : expired ? "stateExpired" : "stateActive"), !v.active || expired ? "bad" : "ok"));
-            if (!v.active) d.append(el("span", t("verRevokedAt", { time: fmtTime(v.revokedAt), reason: v.revokedReason ?? "" }), "sub"));
-            return d;
-          },
-        },
-        ...(canRevoke
-          ? [{ key: "colActions", cell: (v: Row) => (v.active ? button(t("revoke"), () => { target = v; revoke.open(confirmText()); }, "danger small") : "") }]
-          : []),
-      ],
-      rows,
-    ),
-  );
-}
-
-async function load(append = false): Promise<void> {
-  try {
-    if (!append) filters = query();
-    const before = append ? rows[rows.length - 1]?.createdAt : undefined;
-    const res = await api<{ verifications: Row[] }>("GET", `/admin/school-verifications?${append ? query(before) : filters}`);
-    rows = append ? [...rows, ...res.verifications] : res.verifications;
-    more.hidden = res.verifications.length < PAGE;
-    show(msg, "");
-    renderList();
-  } catch (e) {
-    show(msg, errorText(e), "error");
-  }
-}
-
-$("#filters").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  void load();
-});
-revoke.dlg.addEventListener("close", () => (target = undefined));
-more.addEventListener("click", () => void load(true));
-onLangChange(() => {
-  show(msg, "");
-  renderList();
-  revoke.setText(confirmText());
-});
-await load();
+onFilter(search);
+await search();

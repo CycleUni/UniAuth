@@ -20,14 +20,13 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         </div>
         <Field id="email" tkey="email" type="email" autocomplete="email" required />
         <Field id="password" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
+        <Field id="password-again" tkey="newPasswordAgain" type="password" autocomplete="new-password" match="password" required />
       </div>
       <TurnstileSlot />
       <button class="full" id="submit" data-t="register">{zh.register}</button>
     </form>
     <Msg />
-    <div class="links" id="links">
-      <a id="login" href="/account/login" data-t="signIn">{zh.signIn}</a>
-    </div>
+    <p class="card-foot" id="links"><span data-t="haveAccount">{zh.haveAccount}</span> <a id="login" href="/account/login" data-t="signIn">{zh.signIn}</a></p>
   </Card>
   <script>
     import "../../scripts/register";

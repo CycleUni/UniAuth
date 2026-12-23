@@ -17,6 +17,7 @@
     { "pattern": "cycleuni.com/account", "zone_name": "cycleuni.com" },
     { "pattern": "cycleuni.com/account/*", "zone_name": "cycleuni.com" },
     { "pattern": "cycleuni.com/.well-known/webauthn", "zone_name": "cycleuni.com" },
+    { "pattern": "cycleuni.com/.well-known/web-identity", "zone_name": "cycleuni.com" }, // FedCM, routes/fedcm.ts
     // Static files (Static Assets, no Worker call). cycleuni.com is shared with the future official website: NO /.well-known/* wildcard; docs/04 section 10.
     { "pattern": "cycleuni.com/.well-known/assetlinks.json", "zone_name": "cycleuni.com" },
     { "pattern": "cycleuni.com/.well-known/change-password", "zone_name": "cycleuni.com" },
@@ -30,7 +31,7 @@
     "directory": "../web/dist",
     "html_handling": "drop-trailing-slash",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/account/api/*", "/.well-known/webauthn"],
+    "run_worker_first": ["/account/api/*", "/.well-known/webauthn", "/.well-known/web-identity"],
   },
   "vars": {
     "ENVIRONMENT": "production",
