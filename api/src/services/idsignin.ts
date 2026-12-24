@@ -268,7 +268,7 @@ export async function rebind(
   if (!user || user.deleted_at !== null || !current || current.subject === grant.sub) throw new AppError('auth.errRebindTokenInvalid');
 
   const proof = input.proof;
-  let proven = false;
+  let proven: boolean;
   if (proof.type === 'password') {
     // Same failure counter as sign-in: this is a password check too, and rebind tokens are cheap to get.
     const failures = await assertNotLockedOut(env, user.email);

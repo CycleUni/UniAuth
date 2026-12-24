@@ -86,7 +86,7 @@ export async function verifyIdToken(
 
   const jwk = (await fetchJwks(opts.certsUrl)).keys.find((k) => k.kid === header.kid);
   if (!jwk) throw invalid();
-  let ok = false;
+  let ok: boolean;
   try {
     const key = await crypto.subtle.importKey(
       'jwk',
