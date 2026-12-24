@@ -80,9 +80,9 @@
 | 位置 | 誰用 | 怎麼設 |
 | --- | --- | --- |
 | 環境變數 `GOOGLE_CLIENT_IDS`（逗號分隔） | UniAuth **自己的託管頁**與 `/account/api` 的 HTTP 路由 | `wrangler.jsonc` 的 `vars` |
-| `clients.google_audiences`（JSON 陣列） | 產品經 **RPC** 呼叫 `signInWithIdToken` | `PATCH /account/api/admin/clients/unibooks`，body `{"googleAudiences":["<id>", …]}` |
+| 環境變數 `CLIENT_GOOGLE_AUDIENCES`（`產品=id,id;產品=id`） | 產品經 **RPC** 呼叫 `signInWithIdToken` | `wrangler.jsonc` 的 `vars` |
 
-`google_audiences` 是 UniAuth 驗證 Google ID token 時的「允許名單」：token 裡的 `aud`（發給哪個 client ID）不在清單內就拒絕（`auth.errIdTokenInvalid`），清單是空的則回 `auth.errProviderNotConfigured`。目的是避免別人的網站或 App 拿到使用者的 Google token 後冒充登入。Apple 的 `apple_audiences` 同理（Web 用 Services ID，App 用 bundle ID）。
+`CLIENT_GOOGLE_AUDIENCES` 是 UniAuth 驗證 Google ID token 時的「允許名單」：token 裡的 `aud`（發給哪個 client ID）不在清單內就拒絕（`auth.errIdTokenInvalid`），清單是空的則回 `auth.errProviderNotConfigured`。目的是避免別人的網站或 App 拿到使用者的 Google token 後冒充登入。Apple 的 `CLIENT_APPLE_AUDIENCES` 同理（Web 用 Services ID，App 用 bundle ID）。
 
 **Google Cloud 主控台要申請的 client ID**
 
@@ -101,15 +101,15 @@
 
 ## 5. 容易漏掉的設定
 
-### 5.1 產品登記（`clients` 表）
+### 5.1 產品登記
 
-用管理 API 為每個產品設定，欄位：`redirectUris`、`googleAudiences`、`appleAudiences`、`isActive`。允許的來源不在這裡：它是部署設定（下方 `CLIENT_ORIGINS`），後台只能看。
+`clients` 表只有產品的 id、名稱與條款文件。其餘都是部署設定（`api/wrangler.jsonc` 的 `vars`，程式在 `lib/client-config.ts`），後台與管理 API 只能看；要改就走 PR 並部署。格式都是 `產品=項目,項目;產品=項目`，不合格式的項目會被忽略並記警告，測試會檢查提交的值：
 
-- **UniCou（`unicou.app`）的 client 資料是執行期資料，不在程式碼或 migration 裡**：`0001_init.sql` 只建立 `unicou` 這一列（名稱與同意文件，`redirect_uris` 為空）。production 是否已有資料不能從 repo 得知，一律先 `GET /account/api/admin/clients` 再寫入（`redirectUris` 是整個陣列取代）。要加上 unicou.app：
-  - `PATCH /account/api/admin/clients/unicou`，body `{"redirectUris":[…現有…,"https://unicou.app/api/v1/auth/uniauth/callback"]}`（空的 client 就只有這一項；callback 路徑見 UniCou `docs/06-standing-mirror.md` §13.3）。
-  - `https://unicou.app` 要在 `CLIENT_ORIGINS`（已填）；`curl https://cycleuni.com/.well-known/webauthn` 應含 `https://unicou.app`（最長 5 分鐘）；`web/site-affiliations.json` 已有它（§10）。
-- `redirectUris` 只給「授權碼流程」（`/account/authorize`）用，須與請求逐字相同；UniBooks 目前走 RPC 直接驗證，登入頁不跳轉，這欄不影響它。
-- **允許的來源**只由 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 決定（`產品=來源,來源;產品=來源`），改了要走 PR 並部署；管理 API 收到 `allowedOrigins` 會回 400，資料庫沒有這個欄位（`0009_drop_allowed_origins.sql` 移除）。要列出產品**頁面的瀏覽器來源**（含 `https://`、不含路徑與結尾斜線）與 Android App 的來源（§10.2）；不合格式的項目會被忽略並記警告，測試會檢查提交的值。它同時決定兩件事：產品 RPC 的 passkey 方法接受哪些 `origin`，以及 `https://cycleuni.com/.well-known/webauthn` 公布哪些來源（只收啟用中產品的 https 來源，最多 5 個不同網域，CDN 快取最長 5 分鐘）。部署後用 `curl https://cycleuni.com/.well-known/webauthn` 確認。
+- `CLIENT_REDIRECT_URIS`：登入後可以送回的網址，必須與請求完全相同。只收 https，或 App 自己的 scheme（`com.cycleuni.app:/sso`）；http 只限本機且正式環境不收。
+- `CLIENT_GOOGLE_AUDIENCES`、`CLIENT_APPLE_AUDIENCES`：見 §4。
+- UniBooks 還在用自己的帳號，所以這些設定裡目前只有 UniCou；切換前要先加上（runbook）。
+- `CLIENTS_OFF`：停用的產品（逗號分隔的 id），預設空白。停用後無法登入該產品，它的 RPC 也全部被拒；緊急停用就是填上 id 再部署。
+- **允許的來源**只由 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 決定（`產品=來源,來源;產品=來源`），改了要走 PR 並部署。要列出產品**頁面的瀏覽器來源**（含 `https://`、不含路徑與結尾斜線）與 Android App 的來源（§10.2）；不合格式的項目會被忽略並記警告，測試會檢查提交的值。它同時決定兩件事：產品 RPC 的 passkey 方法接受哪些 `origin`，以及 `https://cycleuni.com/.well-known/webauthn` 公布哪些來源（只收啟用中產品的 https 來源，最多 5 個不同網域，CDN 快取最長 5 分鐘）。部署後用 `curl https://cycleuni.com/.well-known/webauthn` 確認。
 - Passkey 跨來源（Related Origin Requests）的瀏覽器支援：Chrome／Edge 128+、Safari 18+；Firefox 不支援；1Password 等密碼管理器可能不支援 related origins。產品必須用 `PublicKeyCredential.getClientCapabilities()` 檢查 `relatedOrigins`，不支援時隱藏 passkey 或導向 `/account` 託管頁，並保留密碼／Google／Apple 的路徑（見 `02-rpc-api.md` §3.5）。
 - 把 `isActive` 設為 `false` 會讓該產品的**所有 RPC 呼叫**立刻被拒（`common.errForbidden`）。
 
@@ -228,7 +228,7 @@ cd ../../UniBooks/server
 | 用測試帳號走註冊、登入、改密碼、passkey、合併、制裁、學生證審核、刪帳 | 只用 §9.3 的測試帳號；信箱必須是你自己控制的 |
 | 破壞性演練：暫時移除 `MAILJET_API_KEY` 看郵件重試與 DLQ、讓某個 events queue 沒有 consumer 看 `event_outbox`、`SECRET_KEY` 輪替演練、`wrangler rollback`、一次性 passkey SQL 的實跑 | 做完立即恢復（補回密鑰、恢復 consumer、刪除 `SECRET_KEY_PREVIOUS`），並記進切換紀錄；先做 §9.4 的備份 |
 | 改 UniAuth 自己的 `UA_STANDING`、`ENVIRONMENT` 相關行為並重新部署，反覆切換 | UniAuth 的回滾旗標每次都實際試一遍。**不包含產品的 `AUTH_BACKEND`／`UA_STANDING`**：那是真人在用的 Worker（§9.2a） |
-| 在 UniAuth 後台建立與改動 clients、制裁、員工角色 | 公開前要清理（§9.7） |
+| 在 UniAuth 後台建立與改動制裁、員工角色 | 公開前要清理（§9.7） |
 | 對 production 打壓測（k6 等） | 只在關卡之前；會消耗真的 rate-limit 與用量，先看帳單與配額；**未驗證** |
 
 **即使還沒公開，這些仍是真的，必須照常保護：**
@@ -401,7 +401,7 @@ DELETE FROM audit_events WHERE actor_id IN <T> OR target_id IN <T>;
 | --- | --- |
 | `mail_sent`（只有信件編號，7 天內自行清除） | **不刪**，等它自己清除（真人匯入後信件仍在去重） |
 | `event_outbox` | 不要整表刪。先確認 `SELECT COUNT(*) FROM event_outbox` 在 cron 之後為 0；不為 0 就等它排空（匯入真人之後裡面可能是真的事件）；三個 DLQ 深度為 0（DLQ 若只有測試訊息再清空） |
-| `clients` 的 `redirect_uris` | 先 `GET /admin/clients`，只保留 production 的正式項目（沒有 localhost、127.0.0.1、`workers.dev` 測試項目、測試用的 https 網址），整個陣列 `PATCH` 回去（整個陣列取代，runbook §5 步驟 4） |
+| `CLIENT_REDIRECT_URIS` | 只保留 production 的正式項目（沒有 localhost、127.0.0.1、`workers.dev` 測試項目、測試用的 https 網址） |
 | KV（`UNIAUTH_KV`）與 Durable Object `CodeStore` | 都是短效資料（計數、單次授權碼與挑戰），自行過期，不用清 |
 | 你的測試裝置上的 passkey | 資料庫刪了之後，手機、瀏覽器、安全金鑰上的這些 passkey 變成無效，手動移除，免得公開後登入畫面出現無用選項 |
 | 產品端（UniBooks、UniCou） | 以第 1 步的 id 清單，刪測試使用者與其相關資料（刊登、訊息、檔案、R2 物件）、測試用的 `ua_standing` 鏡像列、產品佇列的殘留訊息。**依各產品文件逐表確認，未驗證；產品庫沒有「測試」標記，只有 id**。產品旗標在真人切換前沒有開過，通常沒有這些列 |

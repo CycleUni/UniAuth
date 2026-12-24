@@ -21,9 +21,9 @@ async function issueCode(cookie: string): Promise<{ code: string; verifier: stri
 }
 
 describe('authorization code flow', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     stubTurnstile();
-    await registerRedirect();
+    registerRedirect();
   });
   afterEach(() => vi.restoreAllMocks());
 

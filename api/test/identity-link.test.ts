@@ -13,7 +13,9 @@ const links = async (id: string) =>
 
 describe('linking by e-mail', () => {
   let idp: Idp;
-  beforeAll(() => setAudiences());
+  beforeAll(() => {
+    setAudiences();
+  });
   beforeEach(async () => {
     idp = await stubIdp();
   });

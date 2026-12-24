@@ -44,7 +44,7 @@ psql "$DATABASE_URL" -1 -v ON_ERROR_STOP=1 -f import.sql   # Neon 直連字串�
 1. 把 UniBooks 切到 UniAuth：部署 `uniauth` Worker 後，把 UniBooks 的 `AUTH_BACKEND` 設為 `uniauth`。登入、註冊、忘記密碼、改密碼都由 UniBooks 頁面透過 Service Binding RPC 交給 UniAuth，**不跳轉**；使用者用原本的密碼／Google 登入即可。
 2. 寄通知給 `passkey-owners` 清單。
 3. 觀察 `audit_events` 的 `auth.login` 與 `auth.login_failed`。
-4. 在 UniAuth 為 UniBooks 登記 `redirect_uris`、`google_audiences`（`PATCH /admin/clients/unibooks`）。
+4. 在 UniAuth 為 UniBooks 登記 redirect URI 與 Google audience（`api/wrangler.jsonc` 的 `CLIENT_REDIRECT_URIS`、`CLIENT_GOOGLE_AUDIENCES`）。
 
 回復：匯入是單純 `INSERT`，需要重來時刪除 `user_products`、`user_identities`、`users` 內這批 id 的列再重跑；切換前 UniBooks 仍用自己的登入，不受影響。
 

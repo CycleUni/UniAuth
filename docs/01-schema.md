@@ -26,7 +26,7 @@
 | | `one_time_tokens` | 重設密碼、改 Email、驗證信 |
 | | `user_consents` | 條款同意（分層文件）|
 | | `user_products` | 使用者開通了哪些產品 |
-| 登入流程 | `clients` | 接入的產品（redirect URI、allowed aud）|
+| 登入流程 | `clients` | 接入的產品（id、名稱、條款文件；其餘是部署設定，[04](04-deployment.md) §5.1）|
 | | `auth_sessions` | UniAuth 自己的 SSO 登入狀態（cookie 對應）|
 | | `auth_requests` | authorize 請求暫存（PKCE、state）|
 | | `auth_codes` | 單次授權碼 |

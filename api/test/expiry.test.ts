@@ -20,7 +20,7 @@ describe('lifetimes', () => {
   });
 
   it('an authorization code works inside its lifetime and not after it', async () => {
-    await registerRedirect();
+    registerRedirect();
     const issue = async (email: string) => {
       await seedUser({ email, password: 'right-password' });
       const cookie = await login(email, 'right-password');

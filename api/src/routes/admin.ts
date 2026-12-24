@@ -6,7 +6,6 @@ import { anyStaff, requirePermission as need, requireRecentAuth as recent, requi
 import { adminLimit } from '../middleware/limit';
 import { audit } from '../services/audit';
 import {
-  clientPatch,
   getUserDetail,
   listClients,
   listSettings,
@@ -14,7 +13,6 @@ import {
   publishTerms,
   termsInput,
   lockUser,
-  patchClient,
   putSetting,
   queryAudit,
   searchUsers,
@@ -151,13 +149,6 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .get('/admin/clients', need('clients.read'), async (c) => c.json({ clients: await listClients(c.env) }))
-  .patch('/admin/clients/:id', need('clients.write'), recent, async (c) =>
-    c.json({
-      client: await patchClient(c.env, c.get('session').userId, c.req.param('id'), parse(clientPatch, await c.req.json()), {
-        platformAdmin: isPlatformAdmin(c),
-      }),
-    }),
-  )
   .get('/admin/audit', need('audit.read'), async (c) => {
     const q = c.req.query();
     const before = q.before === undefined ? undefined : Number(q.before);

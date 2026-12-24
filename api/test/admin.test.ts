@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
-import { API, call, login, post, seedUser, stubTurnstile } from './helpers';
+import { API, call, login, post, seedUser, stubTurnstile, setAudiences, setClient, setOff, setOrigins } from './helpers';
 import { d1 } from './pg';
 
 let adminCookie: string | undefined;
@@ -100,32 +100,28 @@ describe('administration', () => {
       expect((await call('GET', path, undefined, plain)).status).toBe(403);
   });
 
-  it('edits a product client: redirect URIs are validated, audiences and the active flag change', async () => {
-    const ok = await call(
-      'PATCH',
-      '/admin/clients/unibooks',
+  it('shows what the deploy configuration lets each product do, and has no way to change it', async () => {
+    setClient('CLIENT_REDIRECT_URIS', 'unibooks', ['https://unibooks.app/auth/callback']);
+    setAudiences(['gid.apps.googleusercontent.com'], ['com.cycleuni.unibooks']);
+    setOrigins('unibooks', ['https://unibooks.app']);
+    setOff('unicou');
+    const { clients } = await (await call('GET', '/admin/clients', undefined, cookie)).json<{ clients: unknown[] }>();
+    expect(clients).toEqual([
       {
-        redirectUris: ['https://unibooks.app/auth/callback', 'http://localhost:5173/cb'],
+        id: 'unibooks',
+        name: expect.any(String) as string,
+        consentDocument: 'unibooks',
+        redirectUris: ['https://unibooks.app/auth/callback'],
+        allowedOrigins: ['https://unibooks.app'],
         googleAudiences: ['gid.apps.googleusercontent.com'],
+        appleAudiences: ['com.cycleuni.unibooks'],
         isActive: true,
       },
-      cookie,
-    );
-    expect(await ok.json()).toMatchObject({
-      client: {
-        id: 'unibooks',
-        redirectUris: ['https://unibooks.app/auth/callback', 'http://localhost:5173/cb'],
-        googleAudiences: ['gid.apps.googleusercontent.com'],
-      },
-    });
-    for (const bad of ['http://evil.test/cb', 'javascript:alert(1)', 'https://x.test/cb#frag', 'not a url']) {
-      expect((await call('PATCH', '/admin/clients/unibooks', { redirectUris: [bad] }, cookie)).status).toBe(400);
-    }
-    expect((await call('PATCH', '/admin/clients/nope', {}, cookie)).status).toBe(404);
-    expect(await (await call('GET', '/admin/clients', undefined, cookie)).json()).toMatchObject({
-      clients: [{ id: 'unibooks' }, { id: 'unicou' }],
-    });
-    await d1.prepare("UPDATE clients SET redirect_uris = '[]', google_audiences = '[]' WHERE id = 'unibooks'").run();
+      expect.objectContaining({ id: 'unicou', redirectUris: [], isActive: false }),
+    ]);
+    setOff();
+    for (const method of ['PATCH', 'PUT', 'POST', 'DELETE'])
+      expect((await call(method, '/admin/clients/unibooks', { isActive: false }, cookie)).status).toBe(404);
   });
 
   it('changes settings from a whitelist (terms versions have their own endpoint)', async () => {

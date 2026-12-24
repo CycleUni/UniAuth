@@ -14,14 +14,14 @@
 | `STAFF_IDLE_MINUTES` | 60 | 站務人員工作階段**閒置**上限 |
 | `STAFF_STEPUP_MINUTES` | 15 | 高風險操作要求 `authTime` 在這段時間內 |
 
-逾時回 `auth.errStaffSessionExpired`（401；非站務人員不會得知任何事）。高風險操作（修改 client、設定／刪除學校 SSO 密鑰、授予／撤銷站務角色、檢視學生證照片）回 `auth.errRecentSignInRequired`，後台跳出重新驗證視窗（passkey，或另開視窗用 Google／Apple 等重新登入；密碼只在非正式環境可用），完成後**自動重試同一個請求**，表單內容不會遺失。正式環境下，被要求 passkey 的站務人員只能用 passkey 重新驗證。API：`POST /admin/reauth`；稽核 `admin.step_up`。
+逾時回 `auth.errStaffSessionExpired`（401；非站務人員不會得知任何事）。高風險操作（設定／刪除學校 SSO 密鑰、授予／撤銷站務角色、檢視學生證照片）回 `auth.errRecentSignInRequired`，後台跳出重新驗證視窗（passkey，或另開視窗用 Google／Apple 等重新登入；密碼只在非正式環境可用），完成後**自動重試同一個請求**，表單內容不會遺失。正式環境下，被要求 passkey 的站務人員只能用 passkey 重新驗證。API：`POST /admin/reauth`；稽核 `admin.step_up`。
 
 ## 3. client 設定的嚴格驗證
 
-- `redirect_uris` 與 `CLIENT_ORIGINS`（允許的來源，部署設定，後台與管理 API 都不能改）：只收 `https:`；`http:` 只限 `localhost`、`127.0.0.1`、`[::1]` 且**正式環境不收**；不收萬用字元、帳密、fragment、反斜線、空白與控制字元；origin 必須等於 `url.origin`。
-- 自訂 scheme（原生 app）：只有環境變數 `CLIENT_APP_SCHEMES`（`client=scheme,scheme;client2=...`）列出的，或該 client **原本就存有**的才收（沿用既有資料）。
-- Google audience 必須是 `*.apps.googleusercontent.com` 形式；Apple audience 為合法的 services/bundle id。只驗證**新增**的項目。
-- `googleAudiences`、`appleAudiences`（信任錨點）的變更只有 `platform_admin` 能做，其他人回 403。稽核 `admin.client_updated` 的 detail 含每個欄位的 `before`／`after`。
+- 全部是部署設定（`api/wrangler.jsonc`），後台與管理 API 都不能改；不合規則的項目不生效並記警告。
+- `CLIENT_REDIRECT_URIS` 與 `CLIENT_ORIGINS`（允許的來源）：只收 `https:`；`http:` 只限 `localhost`、`127.0.0.1`、`[::1]` 且**正式環境不收**；不收萬用字元、帳密、fragment、反斜線、空白與控制字元；origin 必須等於 `url.origin`。
+- 自訂 scheme（原生 app）：可以列在 `CLIENT_REDIRECT_URIS`；瀏覽器會執行或開啟內容的 scheme（`javascript:`、`data:`、`file:`…）不收。
+- Google audience 必須是 `*.apps.googleusercontent.com` 形式；Apple audience 為合法的 services/bundle id。
 
 ## 4. Google ID token 的 nonce
 

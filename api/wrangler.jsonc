@@ -52,6 +52,13 @@
     // them, read-only). android:apk-key-hash is a signing certificate of the Android app; web/site-affiliations.json lists the same ones as
     // fingerprints and web/test/well-known.test.ts compares the two. docs/04 §4, §10.2.
     "CLIENT_ORIGINS": "unicou=https://unicou.app,android:apk-key-hash:bvzWYVGyKkFg1rz6ALT7HyakTKxLmxivOEOmzzTt_Wk,android:apk-key-hash:SxiqUXJEucrn6RsXnsEzGnz2Fy_by0iVy--Y6L2gVfY,android:apk-key-hash:K-pj-ecQSGlCY8HTUmU9QZpQT0Et9TZhmvg1KtEkRRU",
+    // Where each product's sign-in codes may be sent, and which Google / Apple client ids' ID tokens count for it (same form as above).
+    // UniBooks is not here yet: it still has its own accounts (AUTH_BACKEND "local"). Add it before it moves over.
+    "CLIENT_REDIRECT_URIS": "unicou=https://unicou.app/login,https://unicou.app/admin/login/,https://unicou.app/mcp/callback",
+    "CLIENT_GOOGLE_AUDIENCES": "unicou=357464662760-0hmus4jd5htv2f0q84kjr2i4ra6hsofh.apps.googleusercontent.com",
+    "CLIENT_APPLE_AUDIENCES": "unicou=com.cycleuni.unicou,com.cycleuni.auth",
+    // Products switched off, comma separated: nobody can sign in to them. Emergency stop: "unicou", then deploy.
+    "CLIENTS_OFF": "",
     // Id of the current SECRET_KEY inside sealed values (lib/seal.ts). Change it together with the secret; rotation: docs/04-deployment.md §8.
     "SECRET_KEY_ID": "k1",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGzpiF8cnnnGuCCL",

@@ -140,7 +140,7 @@ describe('school sign-in', () => {
   });
 
   it('creates an account, a UniAuth session that carries the school to the products, and lands on the page asked for', async () => {
-    await registerRedirect();
+    registerRedirect();
     const { cb } = await signInAt(idp, { sub: 'p-1', email: 'Stu@SSOU.edu.tw', name: 'Stu', student_id: 'B123', role: 'student' });
     expect(cb.status).toBe(302);
     expect(cb.headers.get('location')).toBe('/account/me');

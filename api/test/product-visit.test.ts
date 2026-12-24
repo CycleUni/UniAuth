@@ -14,9 +14,9 @@ async function code(cookie: string) {
 }
 
 describe('exchangeCode: visit, audit and terms in one batch', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     stubTurnstile();
-    await registerRedirect();
+    registerRedirect();
   });
   afterEach(() => vi.restoreAllMocks());
 

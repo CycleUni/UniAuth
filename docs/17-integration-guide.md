@@ -53,10 +53,10 @@ A new product is not a configuration-only change. Today `ClientId` is a hardcode
 
 1. Add the new client ID to the `ClientId` union and create its entrypoint subclass.
 2. Add a per-product event queue binding on the UniAuth side (`UNIAUTH_EVENTS_<PRODUCT>`) and create the queue plus its dead-letter queue.
-3. Insert a row for the product in the `clients` table. Fields the RPC layer reads include `is_active`, `google_audiences` and `apple_audiences` (JSON arrays of accepted ID-token audiences for this product), and `consent_document` (the product's terms document key). Redirect URIs for web SSO are also registered per client and must match exactly at authorize time. The exact origins permitted for passkey ceremonies are not in the table: add them to `CLIENT_ORIGINS` in `api/wrangler.jsonc`.
+3. Insert a row for the product in the `clients` table. It holds the id, the name and `consent_document` (the product's terms document key). Everything else is deploy configuration in `api/wrangler.jsonc`: `CLIENT_REDIRECT_URIS` (redirect URIs for web SSO, matched exactly at authorize time), `CLIENT_GOOGLE_AUDIENCES` and `CLIENT_APPLE_AUDIENCES` (ID-token audiences accepted for this product), and `CLIENT_ORIGINS` (the exact origins permitted for passkey ceremonies).
 4. If the product has its own terms document, register its current version so consent checks include it. Every product's consent set is the CycleUni document plus its own document.
 
-Until the `clients` row exists with `is_active = 1`, every RPC method except `ping` fails with `common.errForbidden`. `ping()` returns `{ client, env }` without checking the row, which makes it the first connectivity test.
+Until the `clients` row exists, and while `CLIENTS_OFF` lists the product, every RPC method except `ping` fails with `common.errForbidden`. `ping()` returns `{ client, env }` without checking the row, which makes it the first connectivity test.
 
 ### 2.2 Bind the product Worker
 
@@ -281,10 +281,10 @@ UniCou had no production users at integration time and needed no account import;
 Registration and configuration:
 
 - [ ] Client ID added to UniAuth, entrypoint class created, event queue and DLQ created
-- [ ] `clients` row inserted: `is_active`, Google/Apple audiences, consent document, redirect URIs
-- [ ] `CLIENT_ORIGINS` in `api/wrangler.jsonc` lists the product's origins
+- [ ] `clients` row inserted: id, name, consent document
+- [ ] `CLIENT_REDIRECT_URIS`, `CLIENT_GOOGLE_AUDIENCES`, `CLIENT_APPLE_AUDIENCES` and `CLIENT_ORIGINS` in `api/wrangler.jsonc` list the product
 - [ ] Service binding and queue consumers configured in the product Worker
-- [ ] `ping()` returns your client ID and environment; a real RPC succeeds (proves the `clients` row is active)
+- [ ] `ping()` returns your client ID and environment; a real RPC succeeds (proves the product is registered and on)
 
 Sign-in and sessions:
 

@@ -463,7 +463,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 學校主檔 | `schools.read`；編輯／新增／匯入需 `schools.write`；SSO 需 `schools.sso` | 一次看一個地區（記在瀏覽器），名稱欄位依地區的語言；匯入預先填好該地區的 GitHub 清單網址。`GET /admin/regions`、`GET /admin/schools`、`GET /admin/schools/source?url=`、`POST /admin/schools`／`PUT /admin/schools/{id}`（單筆新增／編輯，直接儲存）、`POST /admin/schools/import`（批次，預覽→套用）、`GET／PUT／DELETE /admin/schools/{id}/sso` |
 | 學生證審核 | `student_id.review`（依地區） | `GET /admin/student-id-requests`、`…/{id}`、`…/{id}/image`（blob）、`POST …/approve｜reject` |
 | 學校驗證 | `school_verification.read`；撤銷需 `.revoke`（依地區） | `GET /admin/school-verifications`、`POST …/{id}/revoke` |
-| 產品登記 | `clients.read`；改需 `clients.write` | `GET /admin/clients`、`PATCH /admin/clients/{id}`（危險變更先確認：停用產品、拿掉 redirect URI） |
+| 產品登記 | `clients.read` | `GET /admin/clients`。唯讀：值都是部署設定（[04](04-deployment.md) §5.1），以純文字顯示，沒有欄位與儲存按鈕 |
 | 條款版本 | `terms.read`；發布需 `terms.publish` | `GET /admin/terms`、`POST /admin/terms/{document}`（行為與舊頁相同） |
 | 平台設定 | `settings.read`；改需 `settings.write` | `GET /admin/settings`、`PUT /admin/settings/{key}` |
 | 稽核紀錄 | `audit.read` | `GET /admin/audit?action=&actor=&target=&before=` |

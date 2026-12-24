@@ -348,7 +348,7 @@ describe('linking sign-in methods', () => {
   let idp: Idp;
   beforeEach(async () => {
     stubTurnstile();
-    await setAudiences();
+    setAudiences();
     idp = await stubIdp();
   });
   afterEach(() => vi.restoreAllMocks());

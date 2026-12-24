@@ -445,7 +445,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /admin/regions` | `schools.read`。啟用中的地區：名稱、城市，以及學校名稱要翻譯的語言 `languages`（TW `zh-TW`、HK `zh-HK`；`name` 本身是英文）。語言寫在程式（`services/schools.ts`），不在資料庫 |
 | `GET /admin/schools/source?url=` | `schools.write`。抓 CycleUni 在 GitHub 公布的清單，回 `{items}`，不寫入。只收 `https://raw.githubusercontent.com/CycleUni/…`（其他 → 400），不跟隨轉址，上限 2 MB、10 秒；抓不到 → 503 |
 | `GET／PUT／DELETE /admin/schools/{id}/sso` | `schools.sso`（僅平台管理員）。校園 OIDC 設定；`client_secret` 只寫不讀（AES-GCM 密封）|
-| `GET /admin/clients`、`PATCH /admin/clients/{id}` | `clients.read`／`clients.write`。產品設定：`redirectUris`、`googleAudiences`、`appleAudiences`、`isActive`；`allowedOrigins` 唯讀（`CLIENT_ORIGINS`），送出會回 400 |
+| `GET /admin/clients` | `clients.read`。產品設定（唯讀，沒有修改的路由）：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive`，都來自部署設定（`lib/client-config.ts`，[04](04-deployment.md) §5.1） |
 | `GET /admin/student-id-requests?status=&region=&school=&before=&limit=` | 學生證審核佇列 `{pendingCount, requests[]}`（`before` 為 `createdAt` 游標，`limit` ≤100）；`student_id.review`，**限地區範圍** |
 | `GET /admin/student-id-requests/{id}`、`GET …/{id}/image` | `student_id.review`（限地區）。詳情（含同校同學號的其他帳號）；照片位元組（`private, no-store`、`nosniff`、`CSP: sandbox`，每次讀取寫稽核 `admin.student_id_image_viewed`）|
 | `POST /admin/student-id-requests/{id}/approve`、`…/reject` `{reason}` | `student_id.review`（限地區）。→ 204。核准與驗證寫入同一個 D1 batch；刪圖、寄信、發 `school.verified`／`school.declared`／`school.student_id_decided`。`school.errAlreadyDecided`、`school.errStudentNumberTaken`（409）|
@@ -569,7 +569,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號在登入頁完成第二步）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時；提交為單一 D1 batch，原子；passkey 保護的帳號不可被併入 `errPasskeyNeeded`）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
-| 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（redirect URI 驗證、audiences、啟用狀態；只有列表與修改）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |
+| 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（唯讀列表）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |
 
 | 學校驗證（[06](06-school-verification.md)）：宣告學校、信箱與 Google 驗證、學生證申請與審核、撤銷、到期提醒、事件、合併與刪除處理、每日維護（migration `0009`、R2 `UNIAUTH_STUDENT_IDS`）| `getSchoolStatus`、`getSchoolStatuses`、`declareSchool`、`startSchoolEmailVerification`、`confirmSchoolEmail`、`verifySchoolEmailWithGoogle`、`unbindSchoolVerification`、`submitStudentIdVerification`、`cancelStudentIdVerification` | `POST /school/email/confirm`、`/admin/student-id-requests*`、`/admin/school-verifications*` |
 

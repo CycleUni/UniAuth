@@ -6,6 +6,7 @@ import { CHALLENGE_RE, VERIFIER_RE, s256 } from '../lib/pkce';
 import { MINUTE, SECOND, now } from '../lib/time';
 import type { AuthContext, AuthUser, ClientId, Standing } from '../rpc/types';
 import { audit, auditStatement, type AuditInput } from './audit';
+import { clientRedirectUris } from '../lib/client-config';
 import { readClient, type ClientRow } from './clients';
 import { missingConsents, missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
 import { refuseIfRestricted } from './sanctions';
@@ -31,7 +32,7 @@ interface CodeGrant {
 /** `known` is the row the caller already read in this call (the RPC `run()` guard): no second read. */
 async function loadClient(env: Env, id: string, known?: ClientRow): Promise<ClientRow> {
   const client = known ?? (await readClient(env, id));
-  if (!client || client.is_active !== 1) throw new AppError('auth.errInvalidRedirect');
+  if (!client) throw new AppError('auth.errInvalidRedirect');
   return client;
 }
 
@@ -60,8 +61,7 @@ export interface AuthorizeInput {
  */
 export async function authorize(env: Env, session: AuthSession, input: AuthorizeInput): Promise<{ redirect: string }> {
   const client = await loadClient(env, input.clientId);
-  const allowed = JSON.parse(client.redirect_uris) as string[];
-  if (!allowed.includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
+  if (!clientRedirectUris(env, client.id).includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
   if (!CHALLENGE_RE.test(input.codeChallenge)) throw new AppError('common.errValidation', { code_challenge: 'invalid' });
 
   // No `requireLiveUser` here: the session read behind `session` already joined users on is_active = 1 AND deleted_at IS NULL.
@@ -102,7 +102,7 @@ export async function cancelAuthorize(
   input: { clientId: string; redirectUri: string; state: string },
 ): Promise<{ redirect: string }> {
   const client = await loadClient(env, input.clientId);
-  if (!(JSON.parse(client.redirect_uris) as string[]).includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
+  if (!clientRedirectUris(env, client.id).includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
   const url = new URL(input.redirectUri);
   url.searchParams.set('error', 'access_denied');
   url.searchParams.set('state', input.state);

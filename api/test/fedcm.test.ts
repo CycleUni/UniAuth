@@ -37,7 +37,7 @@ describe('FedCM identity provider', () => {
   let id: string;
   beforeEach(async () => {
     stubTurnstile();
-    await registerRedirect('unicou', BACK);
+    registerRedirect('unicou', BACK);
     EMAIL = `fedcm-${crypto.randomUUID()}@example.com`;
     id = await seedUser({ email: EMAIL, password: PASSWORD });
   });

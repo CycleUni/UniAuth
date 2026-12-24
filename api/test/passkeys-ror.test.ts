@@ -2,13 +2,16 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { webauthn } from '../src/services/passkeys';
-import { books, captureMail, cou, seedUser, setOrigins, stubTurnstile } from './helpers';
+import { books, captureMail, cou, seedUser, setOff, setOrigins, stubTurnstile } from './helpers';
 import { d1 } from './pg';
 
 const ORIGIN = 'https://unibooks.app';
+const off = new Set<string>();
 const setClient = (id: string, origins: string[], active = 1) => {
   setOrigins(id, origins);
-  return d1.prepare('UPDATE clients SET is_active = ? WHERE id = ?').bind(active, id).run();
+  if (active) off.delete(id);
+  else off.add(id);
+  setOff(...off);
 };
 const wellKnown = () => app.request('/.well-known/webauthn', {}, env);
 
@@ -51,8 +54,8 @@ afterEach(() => vi.restoreAllMocks());
 describe('/.well-known/webauthn', () => {
   it('lists the https origins of active clients, once each, without SITE_ORIGIN', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await setClient('unibooks', [ORIGIN, 'https://cycleuni.com', 'http://insecure.example', 'https://www.unibooks.app']);
-    await setClient('unicou', [ORIGIN, 'https://unicou.app', 'not a url', 'https://unicou.app/path']);
+    setClient('unibooks', [ORIGIN, 'https://cycleuni.com', 'http://insecure.example', 'https://www.unibooks.app']);
+    setClient('unicou', [ORIGIN, 'https://unicou.app', 'not a url', 'https://unicou.app/path']);
     const res = await wellKnown();
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('application/json');
@@ -64,15 +67,15 @@ describe('/.well-known/webauthn', () => {
   });
 
   it('leaves out inactive clients', async () => {
-    await setClient('unibooks', [ORIGIN]);
-    await setClient('unicou', ['https://unicou.app'], 0);
+    setClient('unibooks', [ORIGIN]);
+    setClient('unicou', ['https://unicou.app'], 0);
     expect(await (await wellKnown()).json()).toEqual({ origins: [ORIGIN] });
   });
 
   it('keeps to five registrable domains', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await setClient('unibooks', ['a', 'b', 'c', 'd', 'e', 'f'].map((l) => `https://${l}.example`).concat('https://sub.a.example'));
-    await setClient('unicou', []);
+    setClient('unibooks', ['a', 'b', 'c', 'd', 'e', 'f'].map((l) => `https://${l}.example`).concat('https://sub.a.example'));
+    setClient('unicou', []);
     const { origins } = await (await wellKnown()).json<{ origins: string[] }>();
     expect(origins).toEqual(['a', 'b', 'c', 'd', 'e'].map((l) => `https://${l}.example`).concat('https://sub.a.example'));
     expect(warn).toHaveBeenCalledOnce();
@@ -80,10 +83,10 @@ describe('/.well-known/webauthn', () => {
 });
 
 describe('passkeys over RPC: the origin gate', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     stubTurnstile();
-    await setClient('unibooks', [ORIGIN]);
-    await setClient('unicou', ['https://unicou.app']);
+    setClient('unibooks', [ORIGIN]);
+    setClient('unicou', ['https://unicou.app']);
   });
 
   it('accepts SITE_ORIGIN and the client own origins, nothing else', async () => {
@@ -104,7 +107,7 @@ describe('passkeys over RPC: the origin gate', () => {
   it("takes an Android app's own origin once it is registered, and never publishes it to browsers", async () => {
     const app = `android:apk-key-hash:${'A'.repeat(43)}`;
     expect(await cou().passkeyLoginOptions({ origin: app })).toMatchObject({ ok: false, code: 'common.errForbiddenOrigin' });
-    await setClient('unicou', ['https://unicou.app', app]);
+    setClient('unicou', ['https://unicou.app', app]);
     expect(await cou().passkeyLoginOptions({ origin: app })).toMatchObject({ ok: true });
     expect(await books().passkeyLoginOptions({ origin: app })).toMatchObject({ ok: false, code: 'common.errForbiddenOrigin' });
     expect(await (await wellKnown()).json()).toEqual({ origins: [ORIGIN, 'https://unicou.app'] });
@@ -182,7 +185,7 @@ describe('passkeys over RPC: the origin gate', () => {
 
   it('refuses an inactive client on every method', async () => {
     const a = await account();
-    await setClient('unibooks', [ORIGIN], 0);
+    setClient('unibooks', [ORIGIN], 0);
     const gone = { ok: false, code: 'common.errForbidden' };
     expect(await books().passkeyLoginOptions({ origin: ORIGIN })).toMatchObject(gone);
     expect(await books().signInWithPasskey({ challengeId: 'x', response: assertion('x'), origin: ORIGIN })).toMatchObject(gone);
@@ -216,9 +219,9 @@ describe('passkeys over RPC: the origin gate', () => {
 });
 
 describe('passkey management over RPC', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     stubTurnstile();
-    await setClient('unibooks', [ORIGIN]);
+    setClient('unibooks', [ORIGIN]);
   });
 
   it('registers from a related origin, lists, renames and mails the owner', async () => {

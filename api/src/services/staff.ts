@@ -24,7 +24,6 @@ export const PERMISSIONS = [
   'users.lock',
   'users.ban',
   'clients.read',
-  'clients.write',
   'terms.read',
   'terms.publish',
   'schools.read',
@@ -70,7 +69,7 @@ export const ROLES = {
   /** Maintains the school master data (not the sign-in provider secrets: that is platform_admin). */
   school_editor: { scopes: ['global'], product: null, permissions: ['schools.read', 'schools.write'] },
   terms_editor: { scopes: ['global'], product: null, permissions: ['terms.read', 'terms.publish'] },
-  client_admin: { scopes: ['global'], product: null, permissions: ['clients.read', 'clients.write'] },
+  client_admin: { scopes: ['global'], product: null, permissions: ['clients.read'] },
   /** Customer support: find an account, lock or unlock it, and (docs/08 C1) ban or suspend it. Staff accounts still need `staff.manage`. */
   user_support: { scopes: ['global'], product: null, permissions: ['users.read', 'users.lock', 'users.ban'] },
   /** Read only. No photos, no changes. */

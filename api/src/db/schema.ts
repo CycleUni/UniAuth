@@ -110,11 +110,7 @@ export const userConsents = pgTable(
 export const clients = pgTable('clients', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
-  redirectUris: text('redirect_uris').notNull().default('[]'),
-  googleAudiences: text('google_audiences').notNull().default('[]'),
-  appleAudiences: text('apple_audiences').notNull().default('[]'),
   consentDocument: text('consent_document', { enum: ['unibooks', 'unicou'] }).notNull(),
-  isActive: integer('is_active').notNull().default(1),
   createdAt: ms('created_at').notNull(),
 });
 

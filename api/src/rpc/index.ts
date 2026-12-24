@@ -14,6 +14,7 @@ import { AppError, ok, toResult, type Result } from '../lib/errors';
 import { now } from '../lib/time';
 import { normalizeEmail, parse } from '../lib/validate';
 import { exchangeCode, recordProductVisit, type ExchangeResult } from '../services/authorize';
+import { clientActive, clientAudiences } from '../lib/client-config';
 import { readClient, type ClientRow } from '../services/clients';
 import { acceptConsent, currentVersion, DOCUMENTS, missingConsents, type ConsentDocument } from '../services/consents';
 import { passwordSignIn, recordSignIn } from '../services/signin';
@@ -354,7 +355,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.run(async () => confirmSchoolEmail(this.env, parse(confirmSchoolEmailInput, input)));
   }
 
-  /** A campus Google account proves the address (verified against this product's `google_audiences`). */
+  /** A campus Google account proves the address (verified against this product's `CLIENT_GOOGLE_AUDIENCES`). */
   verifySchoolEmailWithGoogle(input: unknown) {
     return this.run(async (client) => {
       const i = parse(schoolGoogleInput, input);
@@ -362,7 +363,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
         userId: i.userId,
         credential: i.credential,
         nonce: i.nonce,
-        audiences: this.audiences(client).google,
+        audiences: this.audiences().google,
       });
       return this.withStanding(client, i.userId, out);
     });
@@ -408,9 +409,9 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   private run<T>(fn: (client: ClientRow) => Promise<T>): Promise<Result<T>> {
     return this.call(async () => {
-      // The one read of this product's row in this call: `fn` gets it, so audiences, origins, documents and redirect URIs cost nothing more.
+      // The one read of this product's row in this call: `fn` gets it, so its terms document costs nothing more.
       const client = await readClient(this.env, this.clientId);
-      if (!client || client.is_active !== 1) throw new AppError('common.errForbidden');
+      if (!client) throw new AppError('common.errForbidden');
       return fn(client);
     });
   }
@@ -422,8 +423,8 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return { user: toAuthUser(row), ctx: { authTime: at, amr: [amr] }, ...visit };
   }
 
-  private audiences(client: ClientRow): Record<Provider, string[]> {
-    return { google: JSON.parse(client.google_audiences) as string[], apple: JSON.parse(client.apple_audiences) as string[] };
+  private audiences(): Record<Provider, string[]> {
+    return clientAudiences(this.env, this.clientId);
   }
 
   /**
@@ -431,9 +432,9 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * this product's own audiences. A 409 mismatch carries `extra.rebindToken` for `rebind`.
    */
   signInWithIdToken(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run(async (client) => {
+    return this.run(async () => {
       const i = parse(idTokenInput, input);
-      const audiences = this.audiences(client)[i.provider];
+      const audiences = this.audiences()[i.provider];
       const { user } = await idTokenSignIn(this.env, {
         provider: i.provider,
         credential: i.credential,
@@ -452,12 +453,12 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Move a Google/Apple binding after a mismatch, proven with one of the account's existing sign-in methods. */
   rebind(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run(async (client) => {
+    return this.run(async () => {
       const i = parse(rebindInput, input);
       const user = await rebind(this.env, {
         rebindToken: i.rebindToken,
         proof: i.proof,
-        audiences: this.audiences(client),
+        audiences: this.audiences(),
         ip: i.clientIp,
         clientId: this.clientId,
       });
@@ -537,7 +538,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
       // The product guard (`run`) would cost a round trip of its own: its `clients` read rides in this batch instead.
       // `recipients: true` rides along too, so backfilling `user_products` costs zero extra reads and zero steady-state writes.
       const raw = await readStandingRaw(this.env, userId, { clientId: this.clientId, recipients: true });
-      if (!raw.client || raw.client.is_active !== 1) throw new AppError('common.errForbidden');
+      if (!raw.client || !clientActive(this.env, this.clientId)) throw new AppError('common.errForbidden');
       const result = standingResultFor(raw, this.clientId, raw.client.consent_document);
       if (result.status === 'ok' && !raw.products.includes(this.clientId)) {
         await ensureProduct(this.env, userId, this.clientId, raw.at).catch(() => undefined);
@@ -660,10 +661,10 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * creates anything, and UniAuth's own sessions keep their auth_time: the product records the new time on its own session.
    */
   reauthProof(input: unknown) {
-    return this.run(async (client) => {
+    return this.run(async () => {
       const i = parse(reauthProofInput, input);
       const proof = i.proof.type === 'passkey' ? { ...i.proof, response: asAuthentication(i.proof.response) } : i.proof;
-      return reauthForProduct(this.env, i.userId, proof, this.audiences(client), {
+      return reauthForProduct(this.env, i.userId, proof, this.audiences(), {
         clientId: this.clientId,
       });
     });

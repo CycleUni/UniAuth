@@ -15,7 +15,9 @@ const ask = (e: typeof env, credential: string, nonce?: string) =>
 
 describe('Google nonce', () => {
   let idp: Idp;
-  beforeAll(() => setAudiences());
+  beforeAll(() => {
+    setAudiences();
+  });
   beforeEach(async () => {
     idp = await stubIdp();
   });
