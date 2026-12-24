@@ -18,12 +18,13 @@ export const errorHandler: ErrorHandler<AppEnv> = (e, c) => {
 };
 
 /**
- * The API answers its error envelope. Any other path under /account has no file in the hosted pages (wrangler.jsonc `assets`): a page
- * address gets the "not found" page, a missing file just the status. Never stored: while a deploy spreads, a page of the new version may ask
- * for a bundle where only the old one is known, and the next try must reach the server again.
+ * The API answers its error envelope. Any other path that begins with /account (the route is `cycleuni.com/account*`, so /accounts too)
+ * has no file in the hosted pages (wrangler.jsonc `assets`): a page address gets the "not found" page, a missing file just the status.
+ * Never stored: while a deploy spreads, a page of the new version may ask for a bundle where only the old one is known, and the next try
+ * must reach the server again.
  */
 export const notFound: NotFoundHandler<AppEnv> = async (c) => {
-  if (!/^\/account(\/|$)/.test(c.req.path) || /^\/account\/api(\/|$)/.test(c.req.path)) {
+  if (!c.req.path.startsWith('/account') || /^\/account\/api(\/|$)/.test(c.req.path)) {
     return c.json({ error: { code: 'common.errNotFound' } }, 404);
   }
   const headers = new Headers({ 'Cache-Control': 'no-store' });

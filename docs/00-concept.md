@@ -19,7 +19,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
                                         └─ HTTP：cycleuni.com/account（登入頁）、cycleuni.com/account/api/*（Hono API）
 ```
 
-- **網域與路徑（已決定）**：Worker 以 Workers Route `cycleuni.com/account/*` 掛在根網域下；頁面在 `/account/…`，API 一律在 `/account/api/*`（前端 Static Assets 與 API 同源，與 UniBooks／UniCou 的單一 Worker 做法一致，只有 `/account/api/*` 先跑 Worker）。
+- **網域與路徑（已決定）**：Worker 以 Workers Route `cycleuni.com/account*` 掛在根網域下；頁面在 `/account/…`，API 一律在 `/account/api/*`（前端 Static Assets 與 API 同源，與 UniBooks／UniCou 的單一 Worker 做法一致，只有 `/account/api/*` 先跑 Worker）。
 - **後端框架（已決定）**：Hono（與兩個產品相同），RPC 的 `WorkerEntrypoint` 與 HTTP 路由共用同一組 service 層。
 
 - UniAuth 獨佔自己的資料庫（Neon Postgres，經 Hyperdrive）、KV、DO（限流、challenge）、Queue（寄信）。
@@ -144,7 +144,7 @@ UniBooks 已上線；UniCou 當時**從未部署過遠端資料庫**（UniBooks�
 - **Passkey 綁 RP ID**：UniAuth 的 RP ID 為 `cycleuni.com`；UniBooks 現有 passkey 是 `unibooks.app`，換過去後無法使用。選項：(a) 規劃重新註冊（站內提示，密碼／Google 登入照常，因為已決定保留密碼）；(b) 評估 WebAuthn Related Origin Requests 的瀏覽器支援度。需先看使用者實際裝置分布。
 - **根網域同源風險**：`cycleuni.com/account` 與根網域其他頁面（官網等）同 origin，任何一頁的 XSS 都能碰到帳號頁。需要：嚴格 CSP、帳號頁不載入第三方腳本、官網內容與帳號 Worker 分開部署但審查同等嚴格。
 - **Cookie 限制**：`__Host-` 前綴要求 `Path=/`，不適用於 `/account`。UniAuth 的 SSO cookie 改用 `__Secure-` 前綴、`Path=/account`、`HttpOnly`、`SameSite=Lax`、不設 `Domain`。
-- **路由優先順序**：`cycleuni.com/*` 若另有 Worker 或靜態站，`/account/*` 的 route 必須更具體並優先（UniBooks 的 `/about`、`/event` 已是這種做法）。
+- **路由優先順序**：`cycleuni.com/*` 若另有 Worker 或靜態站，`/account*` 的 route 必須更具體並優先（UniBooks 的 `/about`、`/event` 已是這種做法）。
 - **寄信**：UniBooks 的重設密碼、改 Email 需要信件；UniCou 目前不寄信。UniAuth 要自己擁有郵件 Queue（Mailjet），寄信網域用 `cycleuni.com`，需設定 SPF／DKIM／DMARC。
 - **Apple `sub` 綁開發者團隊**：Apple 登入須從一開始就註冊在同一個 CycleUni 開發者團隊下，之後換團隊會改變 `sub`。
 - **Google／Apple 網頁設定跟著 auth 網域**：Google「已授權的 JavaScript 來源」填 `https://cycleuni.com`（來源不含路徑）；Apple Return URL 填 `https://cycleuni.com/account/…`；原產品網域的設定保留到遷移結束。

@@ -33,7 +33,7 @@ describe('app', () => {
       });
 
     it('gets the page with its policy, status 404, never stored', async () => {
-      for (const path of ['/account/nope', '/account/admin/nope/deeper']) {
+      for (const path of ['/account/nope', '/account/admin/nope/deeper', '/accounts']) {
         asked.length = 0;
         const res = await app.request(path, { headers: { 'If-None-Match': '"x"' } }, pages(page));
         expect(res.status).toBe(404);

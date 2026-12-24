@@ -19,7 +19,7 @@
 
 | 資源 | 名稱 | 用途 |
 | --- | --- | --- |
-| Worker | `uniauth` | 路由 `cycleuni.com/account/*`（只有 `/account/api/*` 先進 Worker，其餘為靜態頁）與 `cycleuni.com/.well-known/webauthn`（passkey 的 related origins 清單，Worker 動態產生；同樣列在 `run_worker_first`，不會被靜態資源蓋掉）。`cycleuni.com` 的其他網站不能自己提供這個路徑 |
+| Worker | `uniauth` | 路由 `cycleuni.com/account*`（`*` 前面沒有斜線：Cloudflare 拿整個網址比對，含 `?` 之後的參數，寫成 `/account` 加 `/account/*` 會漏掉 `/account?link=ready`；官方網站因此不能有以 `/account` 開頭的頁面。只有 `/account/api/*` 先進 Worker，其餘為靜態頁）與 `cycleuni.com/.well-known/webauthn`（passkey 的 related origins 清單，Worker 動態產生；同樣列在 `run_worker_first`，不會被靜態資源蓋掉）。`cycleuni.com` 的其他網站不能自己提供這個路徑 |
 | Hyperdrive | `uniauth`（binding `UNIAUTH_DB`） | 連到 Neon 的 Postgres（§2.1）。**不會自動建立**：要先 `wrangler hyperdrive create`，id 填進 `wrangler.jsonc`，**一定要關快取** |
 | KV | `UNIAUTH_KV` | 登入失敗計數、合併權杖、換綁權杖、信件頻率 |
 | Durable Object | `CodeStore` | 授權碼、WebAuthn 挑戰、SSO state（單次使用） |
