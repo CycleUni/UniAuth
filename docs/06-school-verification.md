@@ -178,7 +178,7 @@ Google ID token 的 email 必須 `email_verified`、網域在該校 `google_doma
 
 ## 6. 寄信
 
-全部由 UniAuth 寄（`services@cycleuni.com`），三個語言（en、zh-TW、zh-HK），沿用 `locale` → 帳號 locale → en 的選用順序；`startSchoolEmailVerification` 與（RPC 會帶的）`locale` 一致。
+全部由 UniAuth 寄（`services@cycleuni.com`），三個語言（en、zh-TW、zh-HK），沿用帳號 locale → 請求的 `locale` → en 的選用順序（[02](02-rpc-api.md) 的「語言」）；`startSchoolEmailVerification` 帶的 `locale` 只是備用，不會蓋過帳號已存的語言。
 
 | 信 | 型別 | 收件者 |
 | --- | --- | --- |
