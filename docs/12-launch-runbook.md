@@ -160,7 +160,7 @@
 **步驟 4：登記 client（先讀再寫）**
 - [ ] 在 `api/wrangler.jsonc` 的 `CLIENT_REDIRECT_URIS` 加上產品的 callback，**保留現有的全部項目**，走 PR 並部署：
   - `unibooks`：`https://<UniBooks 網站 origin>/api/v1/auth/uniauth/callback`（路徑依 UniBooks `docs/uniauth-staff.md` 〈Passkey and the hosted page〉）
-  - `unicou`：`https://unicou.app/auth/callback`（App、管理後台與 MCP 共用）
+  - `unicou`：`https://unicou.app/auth/callback`（網頁版 App、管理後台與 MCP 共用）、`https://unicou.app/api/v1/auth/sso/callback`（手機與桌面 App）
   - 每條須 https（localhost／127.0.0.1 才可 http）、不含 `#`、一個 client 最多 20 條。只登記 production 的 callback；測試用的 localhost 項目公開前移除（§8）。
 - [ ] 同時設 `googleAudiences`、`appleAudiences`（04 §4、§5.1）；確認 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 有產品的正式來源。
 - [ ] 部署後在後台「產品」頁核對：原有項目全在、新項目已加。`curl https://cycleuni.com/.well-known/webauthn` 現在含產品 origin。
