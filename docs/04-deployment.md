@@ -162,7 +162,11 @@ UniBooks 與 UniCou 在 `AUTH_BACKEND=uniauth` 時**不自己驗證** Turnstile�
 
 ### 5.6 `/account/admin` 有兩份 CSP（刻意的）
 
-員工後台（`/account/admin/*`）同時符合 web 的 `/account/*` 規則與 admin 自己的規則（`admin/public/_headers`，建置時由 `merge:admin` 附加到 `web/dist/_headers`），Cloudflare 會把兩份 `Content-Security-Policy` 都送出（以 `, ` 連接）。瀏覽器對每一份都會執行，所以這些頁面受**較嚴格的 admin 版本**限制（只連自己的來源、`frame-src 'none'`、沒有第三方 script／style），web 版開給 Google／Apple／Turnstile 的許可在這裡等於沒有作用。其他頁面（`/account`、`/account/*`）只有一份。`npm run verify:assets` 會檢查：admin 路徑恰好兩份、其中一份的 `script-src`／`style-src`／`connect-src` 只有 `'self'`、`frame-src`／`frame-ancestors` 是 `'none'`、沒有 `unsafe-inline` 或 https 來源；其餘路徑恰好一份。要放寬 admin 就得改 admin 的規則並同步改這個檢查。
+員工後台（`/account/admin/*`）同時符合 web 的 `/account/*` 規則與 admin 自己的規則（`admin/public/_headers`，建置時由 `merge:admin` 附加到 `web/dist/_headers`），Cloudflare 會把兩份 `Content-Security-Policy` 都送出（以 `, ` 連接）。瀏覽器對每一份都會執行，所以這些頁面受**較嚴格的 admin 版本**限制（只連自己的來源、`frame-src 'none'`、沒有第三方 script／style），web 版開給 Google／Apple／Turnstile／Cloudflare Web Analytics 的許可在這裡等於沒有作用。其他頁面（`/account`、`/account/*`）只有一份。`npm run verify:assets` 會檢查：admin 路徑恰好兩份、其中一份的 `script-src`／`style-src`／`connect-src` 只有 `'self'`、`frame-src`／`frame-ancestors` 是 `'none'`、沒有 `unsafe-inline` 或 https 來源；其餘路徑恰好一份。要放寬 admin 就得改 admin 的規則並同步改這個檢查。
+
+### 5.7 Cloudflare Web Analytics
+
+Cloudflare 後台開啟自動加入後，會自己把分析程式放進網頁。`web/public/_headers` 的 `script-src` 只放行 `https://static.cloudflareinsights.com/beacon.min.js/` 這個路徑（`web/scripts/verify-dist.mjs` 會檢查），數據送往本站的 `/cdn-cgi/rum`。它送出頁面路徑、來源網址與載入速度，網址的 query 與 `#` 會先去掉，所以信件連結的 token 不會送出；不使用 Cookie。員工後台維持不放行。要停用就在 Cloudflare 後台關閉。
 
 ## 6. 本機驗證 RPC
 
