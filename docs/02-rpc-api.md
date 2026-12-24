@@ -213,7 +213,7 @@ interface SchoolBrief {                         // 批次、給別人看的徽�
 | `declareSchool` | `{userId, regionCode, schoolId: string \| null, skip?: boolean}` → `{declared: {regionCode, schoolId} \| null, promptedAt}`。`skip:true`（不需 `schoolId`）只記錄「已問過」。有**有效驗證**的地區：改成別校或清除 → `school.errLockedByVerification`；學校不存在／停用／不屬該地區 → `school.errUnknownSchool`；地區不存在 → `common.errValidation`（`fields.regionCode`）|
 | `startSchoolEmailVerification` | `{userId, eduEmail?, regionCode?, locale?}` → `{status:'sent', eduEmail, schoolId}` 或 `{status:'verified', eduEmail, schoolId, verification}`。給 `eduEmail`：寄連結到**校園信箱**（`account_link` kind `schoolEmail`，24 小時）；該地址若就是帳號**已確認**的登入信箱則立即驗證（不寄信）。省略 `eduEmail`、給 `regionCode`：續期已綁地址（沒有 → `school.errNoEmailToRenew`）。錯誤：`school.errNotSupported`（網域無對應學校）、`school.errEmailTaken`、`common.errThrottled`（每使用者 10/分鐘、每校園地址 6/小時、每使用者 6/小時）、`common.errValidation`（`fields.eduEmail`：不是單一合法地址）|
 | `confirmSchoolEmail` | `{id, token}` → `{status:'verified'\|'already', userId, regionCode, schoolId, expiresAt}`。無效／過期／被新連結取代 → `auth.errTokenInvalid`；確認當下地址已被別人占用 → `school.errEmailTaken`。託管頁用的是同一個函式的 HTTP 版（§6.1）|
-| `verifySchoolEmailWithGoogle` | `{userId, credential, nonce?}` → `VerificationView`。以該產品的 `google_audiences` 驗 token；要求 `email_verified`、信箱網域在該校 `google_domains`、且 `hd` 為該校網域（個人 Google 帳號沒有 `hd`，一律拒絕）。錯誤：`school.errGoogleDomain`、`auth.errEmailUnverified`、`auth.errIdTokenInvalid`、`school.errEmailTaken`（該 Google 帳號已是別人的登入方式，或地址被占用）|
+| `verifySchoolEmailWithGoogle` | `{userId, credential, nonce?}` → `VerificationView`。以該產品的 `CLIENT_GOOGLE_AUDIENCES` 驗 token；要求 `email_verified`、信箱網域在該校 `google_domains`、且 `hd` 為該校網域（個人 Google 帳號沒有 `hd`，一律拒絕）。錯誤：`school.errGoogleDomain`、`auth.errEmailUnverified`、`auth.errIdTokenInvalid`、`school.errEmailTaken`（該 Google 帳號已是別人的登入方式，或地址被占用）|
 | `unbindSchoolVerification` | `{userId, regionCode}` → `{status:'unbound'}`。沒有有效綁定 → `school.errNotVerified`。宣告學校保留；該信箱仍屬於這一列（別的帳號不能用）|
 | `submitStudentIdVerification` | `{userId, schoolId, studentNumber, contentType: 'image/jpeg'\|'image/png'\|'image/webp'\|'image/gif', image: Uint8Array \| ArrayBuffer}` → `StudentIdRequestView`（`status:'pending'`）。**產品先檢查自己的政策（該校是否開放學生證驗證）**。檢查順序與錯誤：`school.errUnknownSchool`、`school.errInvalidStudentNumber`（去空白、大寫後 `^[A-Z0-9-]{4,20}$`）、`school.errAlreadyVerified`（該地區已有有效驗證）、`school.errPending`、`common.errThrottled`（每使用者 24 小時 5 次）、`school.errImageType`（類型不支援，或位元組的魔術數字與 `contentType` 不符）、`school.errImageInvalid`（空）、`school.errImageTooLarge`（> 5 MiB）|
 | `cancelStudentIdVerification` | `{userId, regionCode}` → `{status:'cancelled'}`；沒有審核中 → `school.errNoPending`。刪除照片 |
@@ -251,7 +251,7 @@ interface SchoolBrief {                         // 批次、給別人看的徽�
 
 - `/account/authorize` 是**靜態頁**；它從網址讀取參數，**直接把欄位 POST 到 `/account/api/authorize`**（沒有 `request` 識別碼，也沒有 `GET /authorize/context`）。
 - `POST /authorize` 欄位：`client_id`、`redirect_uri`、`state`、`code_challenge`、`code_challenge_method`（只接受 `S256`）、`nonce?`、`prompt?`（只接受 `login`）、`max_age?`（整數秒，**30～86400**）、`require?`（只接受 `passkey`：session 的 `amr` 沒有 passkey 就回 `auth.errSecondFactorRequired`，託管頁改要求使用者用 passkey 登入；供不能用跨站 passkey 的瀏覽器改走本站來源）。回 `{redirect}`（已帶 `code` 與 `state`）。
-- `redirect_uri` 必須**精確**等於 `clients.redirect_uris` 其中之一，否則 `auth.errInvalidRedirect`（client 不存在或停用也是這個代碼）；`state` 由產品綁瀏覽器（cookie）驗證；`nonce` 帶回 `ctx.nonce`。
+- `redirect_uri` 必須**精確**等於 `CLIENT_REDIRECT_URIS` 其中之一，否則 `auth.errInvalidRedirect`（client 不存在或停用也是這個代碼）；`state` 由產品綁瀏覽器（cookie）驗證；`nonce` 帶回 `ctx.nonce`。
 - **code**：單次、**60 秒**、存在 Durable Object（`CodeStore`）內原子消耗，只存 code 的雜湊；綁 `client_id`、`redirect_uri`、PKCE challenge。
 - **新鮮度**：`prompt=login` 要求 session 的 `authTime` 在 **2 分鐘**內（頁面會讓使用者重登）；`max_age=N` 要求在 N 秒內；兩者並用取較小值。不符回 401 `auth.errRecentSignInRequired`。
 - `POST /authorize/cancel`（不需要 session）：使用者在託管頁按「取消，回到 {product}」時呼叫。欄位：`client_id`、`redirect_uri`、`state`。`redirect_uri` 必須與登記的完全相同（同 `POST /authorize`，所以頁面不會變成開放轉址），回 `{redirect}`，帶 `error=access_denied` 與原本的 `state`（RFC 6749 §4.1.2.1）。產品的 callback 要把它當成「使用者取消」，回到登入前的畫面，不顯示錯誤。成本：一次 D1 讀取（`clients`），沒有寫入；只用平台的 IP 計數器限流，不呼叫 DO。
@@ -487,7 +487,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 - **cookie**：`__Secure-ua_sid`、`HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/account`、不設 `Domain`；**30 天絕對期限、7 天閒置**（閒置以 `last_seen_at` 判斷，最多每 5 分鐘更新一次）。session 隨使用者鎖定／刪除即失效。
 - **CSRF**：所有寫入 API 檢查 `Origin`／`Sec-Fetch-Site`（§6）。`/authorize` 沒有額外的 `request` 識別碼；防護來自 `SameSite=Lax` cookie、Origin 檢查，以及 `redirect_uri` 必須精確比對、`state` 由產品驗證。
-- **Open redirect**：所有 `redirect_uri`、`return_to` 只接受 `clients.redirect_uris` 或帳號中心內部路徑。
+- **Open redirect**：所有 `redirect_uri`、`return_to` 只接受 `CLIENT_REDIRECT_URIS` 或帳號中心內部路徑。
 - **Code**：60 秒、單次、與 `client_id`、`redirect_uri`、PKCE 綁定；DO 內原子消耗。**規劃中（尚未實作）**：重放偵測時撤銷該 code 簽發的 session。
 - **Token 雜湊**：`ua_sid`、code、一次性 token 只存 SHA-256。
 - **稽核**：登入成功／失敗、code 核發／兌換、連結／解除、合併、密碼與 Email 變更、passkey 變更、後台操作都寫 `audit_events`（保留 365 天）；`detail_json` 不含祕密。
