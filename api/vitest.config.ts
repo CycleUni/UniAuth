@@ -7,7 +7,7 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: './wrangler.jsonc' },
       miniflare: {
-        // The tests run against a local Postgres (test/global-setup.ts creates it), reached through the same Hyperdrive binding as production.
+        // The tests run against a local Postgres (test/setup-db.mjs creates it), reached through the same Hyperdrive binding as production.
         hyperdrives: { UNIAUTH_DB: TEST_DATABASE_URL },
         bindings: {
           ENVIRONMENT: 'test',

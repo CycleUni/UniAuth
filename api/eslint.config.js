@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint';
 import globals from 'globals';
 
 export default tseslint.config(
-  { ignores: ['node_modules', 'dist', '.wrangler', 'coverage', 'eslint.config.js', 'scripts'] },
+  { ignores: ['node_modules', 'dist', '.wrangler', 'coverage', 'eslint.config.js', 'scripts', 'test/setup-db.mjs'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
