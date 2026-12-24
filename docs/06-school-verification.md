@@ -88,7 +88,7 @@
 | `declareSchool({userId, regionCode, schoolId \| null, skip?})` | 宣告／清除學校；`skip:true` 只蓋「已問過」章。有有效驗證的地區不能改成別校或清除（`school.errLockedByVerification`）|
 | `startSchoolEmailVerification({userId, eduEmail?, regionCode?, locale?})` | 寄驗證信到校園信箱；若該地址就是**已確認**的登入信箱則立即驗證（取代 UniBooks `/verify/auto`）；省略 `eduEmail` 並給 `regionCode` ＝續期已綁地址（取代 `/verify/renew`）|
 | `confirmSchoolEmail({id, token})` | 點信件連結後的確認（取代 `POST /verify`）。也有 HTTP 版供託管頁使用 |
-| `verifySchoolEmailWithGoogle({userId, credential, nonce?})` | 校園 Google 帳號驗證（取代 `/verify/google`）；用該產品登記的 `google_audiences` 驗 token |
+| `verifySchoolEmailWithGoogle({userId, credential, nonce?})` | 校園 Google 帳號驗證（取代 `/verify/google`）；用該產品登記的 `CLIENT_GOOGLE_AUDIENCES` 驗 token |
 | `unbindSchoolVerification({userId, regionCode})` | 使用者自己解除（取代 `/verify/unbind`）|
 | `submitStudentIdVerification({userId, schoolId, studentNumber, contentType, image})` | 一次呼叫完成「上傳＋送件」：`image` 是 `Uint8Array`／`ArrayBuffer`，上限 5 MiB，JPEG／PNG／WebP／GIF |
 | `cancelStudentIdVerification({userId, regionCode})` | 使用者取消審核中的申請（刪圖）|
