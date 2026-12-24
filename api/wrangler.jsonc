@@ -16,11 +16,13 @@
   "previews": {},
   // Bundle 1.85 MB -> 1.04 MB (docs/09-performance.md 2); add upload_source_maps if readable production stack traces are needed.
   "minify": true,
-  // Route (not a Custom Domain): cycleuni.com has other content, /account/* is only ours. Needs the zone in this account.
+  // Route (not a Custom Domain): cycleuni.com has other content, /account and below is only ours. Needs the zone in this account.
+  // "account*" without the slash: a pattern is held against the whole address, query included, so "/account" alone does not match
+  // /account?link=ready and the official website answers it with its own 404. It also takes any other path that begins with /account:
+  // the website must not have one (the Worker answers those with the "not found" page, middleware/error.ts).
   // The second route is the WebAuthn related-origins document (passkeys of cycleuni.com used from the products' own origins).
   "routes": [
-    { "pattern": "cycleuni.com/account", "zone_name": "cycleuni.com" },
-    { "pattern": "cycleuni.com/account/*", "zone_name": "cycleuni.com" },
+    { "pattern": "cycleuni.com/account*", "zone_name": "cycleuni.com" },
     { "pattern": "cycleuni.com/.well-known/webauthn", "zone_name": "cycleuni.com" },
     { "pattern": "cycleuni.com/.well-known/web-identity", "zone_name": "cycleuni.com" }, // FedCM, routes/fedcm.ts
     // Static files (Static Assets, no Worker call). cycleuni.com is shared with the future official website: NO /.well-known/* wildcard; docs/04 section 10.

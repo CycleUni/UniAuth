@@ -17,7 +17,9 @@ if (first !== JSON.stringify(['/account/api/*', '/.well-known/webauthn', '/.well
 const wellKnownRoutes = (wrangler.routes ?? []).map((r) => r.pattern).filter((p) => p.includes('/.well-known'));
 const wantRoutes = ['cycleuni.com/.well-known/apple-app-site-association', 'cycleuni.com/.well-known/assetlinks.json', 'cycleuni.com/.well-known/change-password', 'cycleuni.com/.well-known/web-identity', 'cycleuni.com/.well-known/webauthn'];
 if (JSON.stringify([...wellKnownRoutes].sort()) !== JSON.stringify(wantRoutes)) problems.push(`wrangler routes under /.well-known must be exactly ${wantRoutes.join(', ')} (no wildcard), are ${wellKnownRoutes.join(', ')}`);
-if ((wrangler.routes ?? []).some((r) => r.pattern.includes('*') && r.pattern !== 'cycleuni.com/account/*')) problems.push('the only wildcard route allowed is cycleuni.com/account/*');
+// Without a slash before the "*": "/account" and "/account/*" both miss /account?link=ready (a route is matched with the query).
+const wildcards = (wrangler.routes ?? []).map((r) => r.pattern).filter((p) => p.includes('*'));
+if (JSON.stringify(wildcards) !== JSON.stringify(['cycleuni.com/account*'])) problems.push(`the one wildcard route must be cycleuni.com/account*, is ${wildcards.join(', ') || 'missing'}`);
 const assetlinksFile = new URL('web/dist/.well-known/assetlinks.json', root);
 if (!existsSync(assetlinksFile)) problems.push('web/dist/.well-known/assetlinks.json is missing (web build writes it)');
 else {
