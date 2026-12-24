@@ -126,8 +126,8 @@ describe('the values committed in wrangler.jsonc', () => {
 
   it('UniCou can be signed in to', () => {
     expect(clientOrigins(prod, 'unicou')).toContain('https://unicou.app');
-    // The address all of UniCou shares, and the ones of versions before it: the app, its admin console and its MCP server.
-    for (const path of ['/auth/callback', '/login', '/admin/login/', '/mcp/callback'])
+    // The address all of UniCou shares, the one its phone and desktop apps come back to, and the ones of versions before it: the app, its admin console and its MCP server.
+    for (const path of ['/auth/callback', '/api/v1/auth/sso/callback', '/login', '/admin/login/', '/mcp/callback'])
       expect(clientRedirectUris(prod, 'unicou')).toContain(`https://unicou.app${path}`);
     expect(clientAudiences(prod, 'unicou').google).not.toEqual([]);
     expect(clientAudiences(prod, 'unicou').apple).not.toEqual([]);
