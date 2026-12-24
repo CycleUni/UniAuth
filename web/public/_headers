@@ -1,20 +1,23 @@
 # img-src: account pictures come from Google, or from UniBooks for accounts brought over from there (api/src/migrate/unibooks.ts).
+# script-src, static.cloudflareinsights.com: Cloudflare Web Analytics, which Cloudflare itself adds to the pages (dashboard, automatic
+# setup). Only that script's path, not the host. It reports to this site (/cdn-cgi/rum) and drops the query and the fragment of the
+# address, so the tokens of the mailed links stay here. The staff admin's own policy still blocks it.
 # /account (the account home) is not matched by /account/*, so it needs its own rule with the same headers.
 /account
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com; style-src 'self' https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://assets.unibooks.app; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self' https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://assets.unibooks.app; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Cache-Control: no-cache
 
 /account/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com; style-src 'self' https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://assets.unibooks.app; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self' https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://assets.unibooks.app; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Cache-Control: no-cache
 
 # The "not found" page: the Worker reads it from here and passes its policy on (api/src/middleware/error.ts).
 /404
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com; style-src 'self' https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://assets.unibooks.app; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com https://challenges.cloudflare.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self' https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com https://assets.unibooks.app; font-src 'self'; connect-src 'self' https://accounts.google.com https://appleid.apple.com; frame-src https://cycleuni.com https://unibooks.app https://unicou.app https://accounts.google.com https://challenges.cloudflare.com https://appleid.apple.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
 
 # Caching. Cloudflare joins the same header from every matching rule with commas, so a rule that wants a different value must
 # first detach what earlier rules set ("! Cache-Control") and must come AFTER them (docs/09-performance.md 3.5). Order matters here.

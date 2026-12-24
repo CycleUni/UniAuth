@@ -27,6 +27,10 @@ for (const directive of ['script-src', 'style-src']) {
   if (value.includes("'unsafe-inline'")) problems.push(`CSP ${directive} allows 'unsafe-inline'`);
 }
 
+// Cloudflare Web Analytics (Cloudflare adds the script itself): the one script by its path, never the whole host.
+const analytics = (csp.match(/\S*cloudflareinsights\.com[^\s;]*/g) ?? []).join(' ');
+if (analytics !== 'https://static.cloudflareinsights.com/beacon.min.js/') problems.push(`CSP must allow only Web Analytics' own script (…/beacon.min.js/), has "${analytics}"`);
+
 // Caching: hashed bundles immutable (detached from the /account/* no-cache, rule AFTER it), pages and boot.js revalidate.
 const ruleOf = (pattern) => headers.split(/\n(?=\S)/).findIndex((b) => b.startsWith(`${pattern}\n`));
 const wildcard = ruleOf('/account/*');
