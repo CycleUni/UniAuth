@@ -15,7 +15,7 @@ describe('merging accounts', () => {
   let sent: AuthEventMessage[];
   beforeEach(async () => {
     stubTurnstile();
-    await setAudiences();
+    setAudiences();
     idp = await stubIdp();
     sent = [];
     for (const q of [env.UNIAUTH_EVENTS_UNIBOOKS, env.UNIAUTH_EVENTS_UNICOU]) {

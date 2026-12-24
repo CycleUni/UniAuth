@@ -25,12 +25,12 @@
 
 | 角色                   | 允許的範圍     | 權限                                                                                                                                | 用途                                                             |
 | ---------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `platform_admin`       | global         | **所有 UniAuth 後台權限**（下表前 17 項），**不含**任何產品權限                                                                     | 平台維運。存成 `users.is_platform_admin`（見 §4）                |
+| `platform_admin`       | global         | **所有 UniAuth 後台權限**（下方清單），**不含**任何產品權限                                                                     | 平台維運。存成 `users.is_platform_admin`（見 §4）                |
 | `student_id_reviewer`  | global、region | `student_id.review`                                                                                                                 | 看學生證照片、核准、拒絕（**限範圍內的地區**）                   |
 | `verification_manager` | global、region | `school_verification.read`、`school_verification.revoke`                                                                            | 客服查詢與撤銷學校驗證（限地區）                                 |
 | `school_editor`        | global         | `schools.read`、`schools.write`                                                                                                     | 維護學校主檔（**不含**校園 SSO 設定與密鑰）                      |
 | `terms_editor`         | global         | `terms.read`、`terms.publish`                                                                                                       | 發布條款版本                                                     |
-| `client_admin`         | global         | `clients.read`、`clients.write`                                                                                                     | 產品登記（redirect URI、audiences…）                             |
+| `client_admin`         | global         | `clients.read`                                                                                                                      | 查看產品登記（唯讀）                             |
 | `user_support`         | global         | `users.read`、`users.lock`、`users.ban`                                                                                              | 查帳號、鎖定／解鎖、平台停權（ban／suspension）                  |
 | `auditor`              | global         | `audit.read`、`users.read`、`clients.read`、`terms.read`、`schools.read`、`settings.read`、`school_verification.read`、`staff.read` | 唯讀；**沒有**學生證照片、不能改任何東西                         |
 | `unibooks_admin`       | global         | `unibooks.admin`、`unibooks.staff`                                                                                                  | 對應 UniBooks `role='admin'`（產品自己執行）                     |
@@ -38,7 +38,7 @@
 | `unicou_admin`         | global         | `unicou.admin`、`unicou.school_admin`                                                                                               | 對應 UniCou `admin`＋`admin_scope='platform'`                    |
 | `unicou_school_admin`  | school         | `unicou.school_admin`                                                                                                               | 對應 UniCou `admin`＋`admin_scope='school'`（`users.school_id`） |
 
-UniAuth 後台權限（`platform_admin` 全有）：`users.read`、`users.lock`、`users.ban`（建立／解除 ban 與 suspension）、`clients.read`、`clients.write`、`terms.read`、`terms.publish`、`schools.read`、`schools.write`、`schools.sso`、`settings.read`、`settings.write`、`audit.read`、`student_id.review`、`school_verification.read`、`school_verification.revoke`、`staff.read`、`staff.manage`。只有 `platform_admin` 有 `schools.sso`（密鑰）、`settings.write`、`staff.manage`。
+UniAuth 後台權限（`platform_admin` 全有）：`users.read`、`users.lock`、`users.ban`（建立／解除 ban 與 suspension）、`clients.read`、`terms.read`、`terms.publish`、`schools.read`、`schools.write`、`schools.sso`、`settings.read`、`settings.write`、`audit.read`、`student_id.review`、`school_verification.read`、`school_verification.revoke`、`staff.read`、`staff.manage`。只有 `platform_admin` 有 `schools.sso`（密鑰）、`settings.write`、`staff.manage`。
 
 規則：
 
@@ -81,7 +81,7 @@ CREATE TABLE staff_roles (
 | `GET /admin/users/{id}/sanctions`                                                  | `users.read`                          | —                                       |
 | `POST /admin/users/{id}/sanctions`、`POST /admin/sanctions/{id}/lift`              | `security_lock`：`users.lock`；`ban`／`suspension`：`users.ban` | 對員工帳號另需 `staff.manage`；對自己 409 |
 | `GET /admin/sanctions/review-due`、`POST /admin/sanctions/{id}/review`             | `users.ban`                           | 永久停權複審：列出逾 2 年未複審者／記錄一次複審（稽核 `admin.sanction_reviewed`）；只限生效中的 `ban`；對員工帳號另需 `staff.manage` |
-| `GET /admin/clients`、`PATCH /admin/clients/{id}`                                  | `clients.read`／`clients.write`       | —                                       |
+| `GET /admin/clients`                                                               | `clients.read`                        | —                                       |
 | `GET /admin/audit`                                                                 | `audit.read`                          | —                                       |
 | `GET /admin/terms`、`POST /admin/terms/{document}`                                 | `terms.read`／`terms.publish`         | —                                       |
 | `GET /admin/settings`、`PUT /admin/settings/{key}`                                 | `settings.read`／`settings.write`     | —                                       |

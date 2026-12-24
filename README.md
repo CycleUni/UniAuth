@@ -111,7 +111,7 @@ UniCou 的管理員有三層（`users.admin_scope`）：`super`（超級管理�
 
 後端與託管頁已可用（約 150 個測試）：密碼、Google、Apple 登入與換綁、註冊與 Email 確認、忘記密碼、授權碼流程、帳號狀態檢查、寄信（`services@cycleuni.com`，Mailjet）。細節與未做項目見 [docs/02-rpc-api.md](docs/02-rpc-api.md) §13。
 
-部署前要設定的 secrets：`SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`；以及 `GOOGLE_CLIENT_IDS`、`APPLE_CLIENT_IDS`、`APPLE_SERVICES_ID`、`TURNSTILE_SITE_KEY`（vars）和 `clients` 表裡兩個產品的 `redirect_uris`、`google_audiences`、`apple_audiences`。
+部署前要設定的 secrets：`SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`；以及 `GOOGLE_CLIENT_IDS`、`APPLE_CLIENT_IDS`、`APPLE_SERVICES_ID`、`TURNSTILE_SITE_KEY`與兩個產品的 `CLIENT_REDIRECT_URIS`、`CLIENT_GOOGLE_AUDIENCES`、`CLIENT_APPLE_AUDIENCES`、`CLIENT_ORIGINS`（vars）。
 
 ## 品牌素材（子模組）
 

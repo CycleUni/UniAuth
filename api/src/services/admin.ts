@@ -17,13 +17,13 @@ import {
   users,
 } from '../db';
 import type { Env } from '../env';
-import { clientAppSchemes, clientOrigins, parsed, webUrlOk } from '../lib/client-config';
+import { clientActive, clientAudiences, clientOrigins, clientRedirectUris } from '../lib/client-config';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
 import { currentVersion, DOCUMENTS } from './consents';
-import { edgePurge, PURGE_CONFIG, PURGE_WEBAUTHN } from '../lib/edgeCache';
+import { edgePurge, PURGE_CONFIG } from '../lib/edgeCache';
 import { eventIntent, publishEvent } from './events';
 
 const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
@@ -199,118 +199,23 @@ export { lockUser, unlockUser } from './sanctions';
 
 // ── clients ──
 
-/**
- * What a client's lists may hold (docs/16-hardening.md §3). `redirect_uris` decide where a sign-in code is sent, `google_audiences` / `apple_audiences` decide which ID
- * tokens count as proof of an address. The origins are not here: they are deploy configuration (lib/client-config.ts). So each is checked as an allow-list, never as "not obviously bad":
- *  - https only; plain http only for localhost, 127.0.0.1 and [::1], and not in production;
- *  - no wildcard, no credentials in the URL, no fragment, no backslash;
- *  - an app's own scheme (`com.cycleuni.app:/sso`) only when it is listed for this client in CLIENT_APP_SCHEMES, or already stored
- *    on it (so other entries can still be edited);
- *  - audiences have the shape of the provider's own identifiers.
- */
-const GOOGLE_AUDIENCE = /^[A-Za-z0-9._-]{1,150}\.apps\.googleusercontent\.com$/;
-const APPLE_AUDIENCE = /^[A-Za-z0-9][A-Za-z0-9.-]{2,198}$/;
-const SCHEME = /^[a-z][a-z0-9+.-]*:$/;
-
-function redirectUriOk(env: Env, clientId: string, u: string, stored: readonly string[]): boolean {
-  const x = parsed(u);
-  if (!x) return false;
-  if (x.protocol === 'https:' || x.protocol === 'http:') return webUrlOk(env, x);
-  if (!SCHEME.test(x.protocol) || NOT_APP_SCHEMES.has(x.protocol)) return false;
-  return stored.includes(u) || clientAppSchemes(env, clientId).includes(x.protocol);
-}
-
-const NOT_APP_SCHEMES = new Set([
-  'ws:',
-  'wss:',
-  'javascript:',
-  'data:',
-  'file:',
-  'blob:',
-  'about:',
-  'vbscript:',
-  'ftp:',
-  'chrome:',
-  'view-source:',
-]);
-
-export const clientPatch = z
-  .object({
-    redirectUris: z.array(z.string().max(500)).max(20),
-    googleAudiences: z.array(z.string().min(1).max(200)).max(10),
-    appleAudiences: z.array(z.string().min(1).max(200)).max(10),
-    isActive: z.boolean(),
-  })
-  .partial()
-  .strict(); // `allowedOrigins` is read-only here: refused, not dropped in silence
-
-/** The fields only a platform administrator may change: they decide which identity-provider apps the platform trusts. */
-const PLATFORM_ONLY = ['googleAudiences', 'appleAudiences'] as const;
-
-type ClientRow = typeof clients.$inferSelect;
-const toClient = (env: Env, r: ClientRow) => ({
-  id: r.id,
-  name: r.name,
-  redirectUris: JSON.parse(r.redirectUris) as string[],
-  /** Read-only: `CLIENT_ORIGINS`. */
-  allowedOrigins: clientOrigins(env, r.id),
-  googleAudiences: JSON.parse(r.googleAudiences) as string[],
-  appleAudiences: JSON.parse(r.appleAudiences) as string[],
-  consentDocument: r.consentDocument,
-  isActive: r.isActive === 1,
-});
-
+/** The registered products and what the deploy configuration (lib/client-config.ts) lets each do. Read-only: there is no route to change it. */
 export async function listClients(env: Env) {
-  return (await createDb(env.UNIAUTH_DB).select().from(clients).orderBy(clients.id)).map((r) => toClient(env, r));
-}
-
-export async function patchClient(
-  env: Env,
-  adminId: string,
-  id: string,
-  patch: z.infer<typeof clientPatch>,
-  actor: { platformAdmin: boolean },
-) {
-  const db = createDb(env.UNIAUTH_DB);
-  const row = await db.select().from(clients).where(eq(clients.id, id)).then(firstRow);
-  if (!row) throw new AppError('common.errNotFound');
-  const before = {
-    redirectUris: JSON.parse(row.redirectUris) as string[],
-    googleAudiences: JSON.parse(row.googleAudiences) as string[],
-    appleAudiences: JSON.parse(row.appleAudiences) as string[],
-    isActive: row.isActive === 1,
-  };
-  const after = { ...before, ...patch };
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  // Only what changes is checked: an entry that was stored before these rules stays editable around.
-  const added = (field: 'redirectUris' | 'googleAudiences' | 'appleAudiences') => after[field].filter((v) => !before[field].includes(v));
-  const invalid: Record<string, string> = {};
-  if (added('redirectUris').some((u) => !redirectUriOk(env, id, u, before.redirectUris))) invalid.redirectUris = 'invalid';
-  if (added('googleAudiences').some((u) => !GOOGLE_AUDIENCE.test(u))) invalid.googleAudiences = 'invalid';
-  if (added('appleAudiences').some((u) => !APPLE_AUDIENCE.test(u))) invalid.appleAudiences = 'invalid';
-  if (Object.keys(invalid).length > 0) throw new AppError('common.errValidation', invalid);
-  const changed = (Object.keys(after) as (keyof typeof after)[]).filter((k) => !same(before[k], after[k]));
-  if (!actor.platformAdmin && changed.some((k) => (PLATFORM_ONLY as readonly string[]).includes(k)))
-    throw new AppError('common.errForbidden');
-  const next = {
-    redirectUris: JSON.stringify(after.redirectUris),
-    googleAudiences: JSON.stringify(after.googleAudiences),
-    appleAudiences: JSON.stringify(after.appleAudiences),
-    isActive: after.isActive ? 1 : 0,
-  };
-  const updated = await db.update(clients).set(next).where(eq(clients.id, id)).returning().then(firstRow);
-  // The values themselves, before and after (none of them is a secret): "who put which address or audience where" must be answerable later.
-  const changes = Object.fromEntries(changed.map((k) => [k, { before: before[k], after: after[k] }]));
-  await audit(env, {
-    actorId: adminId,
-    actorKind: 'admin',
-    action: 'admin.client_updated',
-    targetId: id,
-    detail: { fields: changed, changes },
+  const rows = await createDb(env.UNIAUTH_DB)
+    .select({ id: clients.id, name: clients.name, consentDocument: clients.consentDocument })
+    .from(clients)
+    .orderBy(clients.id);
+  return rows.map((r) => {
+    const { google, apple } = clientAudiences(env, r.id);
+    return {
+      ...r,
+      redirectUris: clientRedirectUris(env, r.id),
+      allowedOrigins: clientOrigins(env, r.id),
+      googleAudiences: google,
+      appleAudiences: apple,
+      isActive: clientActive(env, r.id),
+    };
   });
-  if (!updated) throw new AppError('common.errNotFound');
-  await edgePurge(env, PURGE_WEBAUTHN);
-  return toClient(env, updated);
 }
 
 // ── audit and settings ──

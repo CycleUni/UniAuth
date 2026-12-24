@@ -16,11 +16,19 @@ export const books = () => new UniBooksClient(ctx, env);
 export const cou = () => new UniCouClient(ctx, env);
 /** The same bindings with `ENVIRONMENT` set to production: rules that apply only there (dormant staff powers, passkey enforcement). */
 export const production = () => ({ ...env, ENVIRONMENT: 'production' as const }) as typeof env;
-/** What `CLIENT_ORIGINS` holds for a client, for the rest of the file (or until set again). */
-export function setOrigins(clientId: string, origins: string[]): void {
-  const e = env as { CLIENT_ORIGINS?: string };
-  const others = (e.CLIENT_ORIGINS ?? '').split(';').filter((p) => p && !p.startsWith(`${clientId}=`));
-  e.CLIENT_ORIGINS = [...others, `${clientId}=${origins.join(',')}`].join(';');
+type ClientVar = 'CLIENT_ORIGINS' | 'CLIENT_REDIRECT_URIS' | 'CLIENT_GOOGLE_AUDIENCES' | 'CLIENT_APPLE_AUDIENCES';
+/** What one of the per-product settings holds for a client, for the rest of the file (or until set again). */
+export function setClient(name: ClientVar, clientId: string, entries: string[]): void {
+  const e = env as Partial<Record<ClientVar, string>>;
+  const others = (e[name] ?? '').split(';').filter((p) => p && !p.startsWith(`${clientId}=`));
+  e[name] = [...others, `${clientId}=${entries.join(',')}`].join(';');
+}
+export const setOrigins = (clientId: string, origins: string[]) => {
+  setClient('CLIENT_ORIGINS', clientId, origins);
+};
+/** `CLIENTS_OFF` for the rest of the file (or until set again). */
+export function setOff(...ids: string[]): void {
+  (env as { CLIENTS_OFF?: string }).CLIENTS_OFF = ids.join(',');
 }
 export const booksIn = (e: typeof env) => new UniBooksClient(ctx, e);
 export const couIn = (e: typeof env) => new UniCouClient(ctx, e);
@@ -123,12 +131,9 @@ export async function seedUser(opts: {
   return id;
 }
 
-export async function registerRedirect(clientId = 'unibooks', uri = REDIRECT): Promise<void> {
-  await d1
-    .prepare('UPDATE clients SET redirect_uris = ? WHERE id = ?')
-    .bind(JSON.stringify([uri]), clientId)
-    .run();
-}
+export const registerRedirect = (clientId = 'unibooks', uri = REDIRECT) => {
+  setClient('CLIENT_REDIRECT_URIS', clientId, [uri]);
+};
 
 export const post = (path: string, body: unknown, cookie?: string, headers: Record<string, string> = {}) =>
   app.request(
@@ -239,11 +244,11 @@ export async function stubIdp(): Promise<Idp> {
 export const GOOGLE_ISS = 'https://accounts.google.com';
 export const APPLE_ISS = 'https://appleid.apple.com';
 
-export async function setAudiences(google = ['gid.apps.googleusercontent.com'], apple = ['com.cycleuni.app']): Promise<void> {
-  await d1
-    .prepare("UPDATE clients SET google_audiences = ?, apple_audiences = ? WHERE id IN ('unibooks','unicou')")
-    .bind(JSON.stringify(google), JSON.stringify(apple))
-    .run();
+export function setAudiences(google = ['gid.apps.googleusercontent.com'], apple = ['com.cycleuni.app']): void {
+  for (const id of ['unibooks', 'unicou']) {
+    setClient('CLIENT_GOOGLE_AUDIENCES', id, google);
+    setClient('CLIENT_APPLE_AUDIENCES', id, apple);
+  }
 }
 
 /** The `extra.rebindToken` of a 409 mismatch result. */

@@ -208,7 +208,7 @@ describe('password reset', () => {
 
   it('sets the new password, confirms the address, ends every session and invalidates the link', async () => {
     const id = await seedUser({ email: 'reset@example.com', password: 'old-password-1' });
-    await registerRedirect();
+    registerRedirect();
     const cookie = await login('reset@example.com', 'old-password-1');
     await forgot('reset@example.com');
     const params = linkParams(mail[0]);

@@ -2,10 +2,10 @@
  * WebAuthn Related Origin Requests: GET https://cycleuni.com/.well-known/webauthn lists the origins that may use passkeys
  * with RP ID cycleuni.com. Built from the `CLIENT_ORIGINS` (wrangler.jsonc) of every active product.
  */
-import { asc, eq } from 'drizzle-orm';
+import { asc } from 'drizzle-orm';
 import { clients, createDb } from '../db';
 import type { Env } from '../env';
-import { clientOrigins } from '../lib/client-config';
+import { clientActive, clientOrigins } from '../lib/client-config';
 
 /** Browsers read at most this many distinct registrable-domain labels (unibooks.app -> "unibooks"); extras are ignored by them. */
 export const MAX_LABELS = 5;
@@ -25,14 +25,10 @@ export function registrableLabel(host: string): string {
 }
 
 export async function relatedOrigins(env: Env): Promise<string[]> {
-  const results = await createDb(env.UNIAUTH_DB)
-    .select({ id: clients.id })
-    .from(clients)
-    .where(eq(clients.isActive, 1))
-    .orderBy(asc(clients.id));
+  const results = await createDb(env.UNIAUTH_DB).select({ id: clients.id }).from(clients).orderBy(asc(clients.id));
   const labels = new Set<string>();
   const out = new Set<string>();
-  for (const row of results) {
+  for (const row of results.filter((r) => clientActive(env, r.id))) {
     for (const raw of clientOrigins(env, row.id)) {
       let url: URL;
       try {

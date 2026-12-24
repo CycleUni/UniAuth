@@ -140,7 +140,7 @@ describe('a password alone never carries staff powers in production', () => {
 describe('authorize(require=passkey)', () => {
   const session = (userId: string, amr: string[]) => ({ userId, sidHash: 'h', authTime: Date.now(), amr }) as unknown as AuthSession;
   it('refuses a session without a passkey step with errSecondFactorRequired, accepts one with it', async () => {
-    await registerRedirect();
+    registerRedirect();
     const u = await person();
     const cur = data(await books().getStanding({ userId: u })).terms.current;
     await books().acceptConsents({

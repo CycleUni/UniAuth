@@ -8,7 +8,7 @@
 
 - [ ] 指定一位**切換指揮**（唯一能喊停的人），一位 **Cloudflare 帳號管理員**，一位 **UniBooks 負責人**，一位 **UniCou 負責人**。寫在切換紀錄第一行。
 - [ ] Cloudflare：執行者能對 `cycleuni.com` zone 與同帳號部署 Worker、建立 Hyperdrive／KV／R2／Queues、`wrangler secret put`。驗證：`wrangler whoami` 顯示正確帳號；`wrangler hyperdrive list` 看得到（或能建立）`uniauth`；Neon 專案已建立（04 §2.1）。
-- [ ] 能操作 UniAuth 管理 API 的人持有 **`clients.write`**（`PATCH /admin/clients/:id` 需要它；`GET /admin/clients` 需要 `clients.read`），且**已註冊 passkey**（production 沒有 passkey 的 session 進不了 `/account/admin`，04 §5.2）。第一位平台管理員用 04 §5.2 的 SQL 設定。
+- [ ] 管理員**已註冊 passkey**或綁定 Google／Apple（production 沒有這些的 session 進不了 `/account/admin`，04 §5.2）。第一位平台管理員用 04 §5.2 的 SQL 設定。產品設定不在後台改，見 04 §5.1。
 - [ ] Mailjet：帳號與 API key 已有；`services@cycleuni.com` 已在 Mailjet 驗證為寄件者；`cycleuni.com` 的 SPF／DKIM／DMARC DNS 已由網域管理者設好（04 §3）。
 - [ ] Cloudflare Turnstile：**一個共用 widget**，hostname 含 `cycleuni.com`、`unibooks.app`、`unicou.app`（04 §5.3）；site key 與 secret 備好。
 - [ ] Google Cloud client ID（Web：UniAuth 託管頁、UniBooks、UniCou；UniCou iOS／Android）與 Apple Services ID／bundle ID 備好，且「已授權的 JavaScript 來源」含 `cycleuni.com`（04 §4）。
@@ -59,7 +59,7 @@
 - [ ] 部署（**未驗證**）：先照 [04](04-deployment.md) §2.1 建好 Neon 資料庫與 Hyperdrive（`--caching-disabled true`，id 填進 `wrangler.jsonc`），再 `cd api && DATABASE_URL='<Neon 直連字串>' npm run deploy`（先 migrate 再 deploy）。首次沒有舊資料所以沒有東西可備份；**之後每次有新 migration 前先做 §1**。預期：`schema_migrations` 列出 0001、0002。再部署兩個產品（UniAuth 要先存在；各產品的部署指令見各自文件）。
 - [ ] `SECRET_KEY` 輪替演練（**破壞性演練，只在 §8 公開關卡之前**；一次即可）：照 04 §8 在 production 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。演練完刪掉 `SECRET_KEY_PREVIOUS`，把結果寫進紀錄。
 - [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不登記進測試清單，公開前不清）；測試帳號**只靠 id 清單辨認**（M6，使用者 2026-12-12 決定，沒有信箱網域或樣式標記，04 §9.3）：每建一個（含社群登入的）就**立刻**把 `users.id` 寫進切換紀錄的「測試資料清單」。
-- [ ] 登記產品 client（先 `GET /account/api/admin/clients` 讀現況）：`PATCH /admin/clients/unibooks` 與 `unicou` 設 `googleAudiences`、`appleAudiences`、`isActive: true`。`redirectUris` 見 §5 步驟 4 的規則。為測試加的額外項目（localhost 等）記進測試資料清單，§8 要移除。
+- [ ] 登記產品（04 §5.1）：`api/wrangler.jsonc` 的 `CLIENT_REDIRECT_URIS`、`CLIENT_GOOGLE_AUDIENCES`、`CLIENT_APPLE_AUDIENCES` 有 `unibooks` 與 `unicou`，`CLIENTS_OFF` 空白。測試用的額外項目 §8 要移除。
 
 ## 3. 預發佈驗證（production，測試帳號）
 
@@ -158,13 +158,12 @@
 - Go：對帳全部吻合、`conflicts` 為空。Stop：筆數無法解釋 → 回滾匯入（§1 表）或 Time Travel，**不要切產品**。
 
 **步驟 4：登記 client（先讀再寫）**
-- [ ] `GET https://cycleuni.com/account/api/admin/clients`，把 `unibooks`、`unicou` 現有的 `redirectUris`、`googleAudiences`、`appleAudiences` 抄進紀錄。需要 `clients.write` 的人操作。
-- [ ] **`redirectUris` 是整個陣列取代**（UniCou 06 §13.3：沒送的欄位才保留原值）。送出時一定要包含**現有的全部項目**再加新的：
-  - `PATCH /admin/clients/unibooks`，`{"redirectUris":[…現有…, "https://<UniBooks 網站 origin>/api/v1/auth/uniauth/callback"]}`（路徑依 UniBooks `docs/uniauth-staff.md` 〈Passkey and the hosted page〉）
-  - `PATCH /admin/clients/unicou`，`{"redirectUris":[…現有…, "https://unicou.app/api/v1/auth/uniauth/callback"]}`
+- [ ] 在 `api/wrangler.jsonc` 的 `CLIENT_REDIRECT_URIS` 加上產品的 callback，**保留現有的全部項目**，走 PR 並部署：
+  - `unibooks`：`https://<UniBooks 網站 origin>/api/v1/auth/uniauth/callback`（路徑依 UniBooks `docs/uniauth-staff.md` 〈Passkey and the hosted page〉）
+  - `unicou`：`https://unicou.app/api/v1/auth/uniauth/callback`
   - 每條須 https（localhost／127.0.0.1 才可 http）、不含 `#`、一個 client 最多 20 條。只登記 production 的 callback；測試用的 localhost 項目公開前移除（§8）。
 - [ ] 同時設 `googleAudiences`、`appleAudiences`（04 §4、§5.1）；確認 `api/wrangler.jsonc` 的 `CLIENT_ORIGINS` 有產品的正式來源。
-- [ ] 再 `GET /admin/clients`，與抄錄對照：原有項目全在、新項目已加。`curl https://cycleuni.com/.well-known/webauthn` 現在含產品 origin。
+- [ ] 部署後在後台「產品」頁核對：原有項目全在、新項目已加。`curl https://cycleuni.com/.well-known/webauthn` 現在含產品 origin。
 - Go：GET 對照無遺漏。Stop：少了舊項目 → 立刻用抄錄的值 PATCH 回去。
 
 **步驟 5：部署產品（`AUTH_BACKEND=uniauth`、`UA_STANDING=legacy`）**
@@ -278,7 +277,7 @@
 - [ ] **1. 破壞性演練已完成且全部恢復。** 切換紀錄的「測試資料清單」逐項有「已恢復」：郵件重試與 DLQ（§3.4）、`event_outbox` 重送（§3.2）、`SECRET_KEY` 輪替（§2）、`wrangler rollback` 演練（若做了）。驗證：`wrangler secret list` 有 `SECRET_KEY`、`TURNSTILE_SECRET`、`MAILJET_API_KEY`、`MAILJET_SECRET_KEY`，**沒有** `SECRET_KEY_PREVIOUS`；三個 DLQ 的 consumer 綁定都在（§2）。Go：全部恢復。Stop：任一項沒恢復或沒記錄。
 - [ ] **2. 設定定案。** `ENVIRONMENT=production`、`RP_ID=cycleuni.com`（此後**不能改**，改了所有 passkey 失效）、`MAILJET_SANDBOX` 未設、`TURNSTILE_SITE_KEY` 是真 widget 且 `npm run build:production` 通過。`/.well-known/webauthn` 的 origins 只有正式產品網域。Go：全部符合。Stop：任何一項不是正式值。
 - [ ] **3. 備份與書籤（庫裡已有真人資料時才做）。** 清理之前做 §1 的匯出＋Time Travel 書籤，檔名與書籤抄進紀錄。Go：檔案存在、書籤有。Stop：做不出備份。沒有真人資料時略過（使用者 2026-12-12）。
-- [ ] **4. 測試資料已清理（04 §9.7）。** 對 production 執行（**只依測試帳號 id 清單，不依時間、不依信箱樣式**；庫裡已有真人資料時才先在 Neon 副本 branch 整套跑過）：測試帳號與其 `account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`、`merge_requests`、屬於測試帳號 id 的審計列（`actor_id`／`target_id`）、測試 R2 物件、測試 client 的 `redirectUris`／`allowedOrigins` 項目，以及產品端的測試使用者與資料。Go：`SELECT COUNT(*) FROM users WHERE id IN <T>` 為 0；`audit_events` 筆數只減少預期的測試列；`users`、`staff_roles`、`user_products` 的筆數等於預期（匯入的真人＋真實管理員）；`GET /admin/clients` 只剩正式項目；`student_id_requests WHERE image_key IS NOT NULL` 與 R2 物件逐一對得上（沒有孤兒）。Stop：有殘留或筆數無法解釋。
+- [ ] **4. 測試資料已清理（04 §9.7）。** 對 production 執行（**只依測試帳號 id 清單，不依時間、不依信箱樣式**；庫裡已有真人資料時才先在 Neon 副本 branch 整套跑過）：測試帳號與其 `account_sanctions`、`user_consents`、`user_products`、`user_identities`、`passkeys`、`auth_sessions`、`one_time_tokens`、`user_schools`、`school_verifications`、`student_id_requests`、`staff_roles`、`merge_requests`、屬於測試帳號 id 的審計列（`actor_id`／`target_id`）、測試 R2 物件、`CLIENT_REDIRECT_URIS`／`CLIENT_ORIGINS` 的測試項目，以及產品端的測試使用者與資料。Go：`SELECT COUNT(*) FROM users WHERE id IN <T>` 為 0；`audit_events` 筆數只減少預期的測試列；`users`、`staff_roles`、`user_products` 的筆數等於預期（匯入的真人＋真實管理員）；`GET /admin/clients` 只剩正式項目；`student_id_requests WHERE image_key IS NOT NULL` 與 R2 物件逐一對得上（沒有孤兒）。Stop：有殘留或筆數無法解釋。
 - [ ] **5. 佇列乾淨。** 三個 DLQ 深度為 0、`SELECT COUNT(*) FROM event_outbox` 為 0（cron 之後再看一次）。Go／Stop：同上。
 - [ ] **6. 資料匯入演練通過。** §4 在 Neon 副本 branch 上完成，筆數對帳每項有數字且差異可解釋、員工角色對帳無遺漏；副本與匯出檔已刪（04 §9.2）。Go：全部吻合。Stop：差異無法解釋。
 - [ ] **7. 警報與值班。** §6 的「Worker 錯誤率」「Queues 積壓」通知規則已設且有收件人（規則名稱記進紀錄），值班表已建（切換日與其後 7 天）。Go：規則名稱在紀錄中且試發過一次通知。Stop：沒有任何警報（目前 repo 沒有警報設定，§6）。

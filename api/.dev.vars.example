@@ -7,6 +7,10 @@ APPLE_CLIENT_IDS=
 APPLE_SERVICES_ID=
 # Origins the products may run passkeys from locally (replaces the production list of wrangler.jsonc)
 CLIENT_ORIGINS=
+# Where the products' sign-ins may return to locally, e.g. unibooks=http://localhost:4200/api/v1/auth/uniauth/callback (docs/04 §5.1)
+CLIENT_REDIRECT_URIS=
+CLIENT_GOOGLE_AUDIENCES=
+CLIENT_APPLE_AUDIENCES=
 
 # Secrets
 SECRET_KEY=change-me-to-a-random-string-of-at-least-32-chars

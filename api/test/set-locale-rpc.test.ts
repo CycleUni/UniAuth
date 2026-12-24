@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { books, cou, data, seedUser, versionOf } from './helpers';
+import { books, cou, data, seedUser, versionOf, setOff } from './helpers';
 import { d1 } from './pg';
 
 const row = async (id: string) =>
@@ -63,11 +63,11 @@ describe('setLocale over RPC', () => {
 
   it('is refused for a deactivated product', async () => {
     const id = await seedUser({ email: 'setloc4@example.com' });
-    await d1.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
+    setOff('unicou');
     try {
       expect(await cou().setLocale({ userId: id, locale: 'en' })).toMatchObject({ ok: false, code: 'common.errForbidden' });
     } finally {
-      await d1.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
+      setOff();
     }
     expect((await row(id)).locale).toBe('zh-TW');
   });

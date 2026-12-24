@@ -71,5 +71,4 @@ export async function edgePurge(env: Pick<Env, 'EDGE_CACHE'>, paths: readonly st
 /** The cache paths of /config, /sso/schools and /schools (every region the table knows, and none). */
 export const PURGE_CONFIG = ['config'] as const;
 export const PURGE_SSO = ['sso/schools'] as const;
-export const PURGE_WEBAUTHN = ['well-known/webauthn'] as const;
 export const schoolPaths = (regions: readonly string[]) => ['schools', ...regions.map((r) => `schools?region=${r}`)];

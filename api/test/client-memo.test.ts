@@ -1,7 +1,19 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { acceptAll, books, cou, login, pkce, post, registerRedirect, REDIRECT, seedUser, setOrigins, stubTurnstile } from './helpers';
+import {
+  acceptAll,
+  books,
+  cou,
+  login,
+  pkce,
+  post,
+  registerRedirect,
+  REDIRECT,
+  seedUser,
+  setOrigins,
+  stubTurnstile,
+  setOff,
+} from './helpers';
 import { setQueryProbe } from '../src/db';
-import { d1 } from './pg';
 
 /** How many times the `clients` table is read while `fn` runs: each RPC call must read its product's row once. */
 async function clientReads(fn: () => Promise<unknown>): Promise<number> {
@@ -21,7 +33,9 @@ async function clientReads(fn: () => Promise<unknown>): Promise<number> {
 }
 
 describe('the clients row is read once per RPC call', () => {
-  beforeAll(() => registerRedirect());
+  beforeAll(() => {
+    registerRedirect();
+  });
   beforeEach(stubTurnstile);
   afterEach(() => vi.restoreAllMocks());
 
@@ -66,9 +80,9 @@ describe('the clients row is read once per RPC call', () => {
   });
 
   it('a deactivated product is still refused, and a change applies to the very next call', async () => {
-    await d1.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
+    setOff('unicou');
     expect(await cou().getTerms()).toMatchObject({ ok: false, code: 'common.errForbidden' });
-    await d1.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
+    setOff();
     expect(await cou().getTerms()).toMatchObject({ ok: true });
   });
 });

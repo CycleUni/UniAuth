@@ -43,7 +43,7 @@ describe('staff sessions and step-up', () => {
   it('sensitive routes want a sign-in from the last 15 minutes; a step-up renews it; reads do not', async () => {
     const a = await staff();
     await age(a.id, 'auth_time', 20 * MINUTE);
-    const patch = () => call('PATCH', '/admin/clients/unibooks', { isActive: true }, a.cookie);
+    const patch = () => call('DELETE', `/admin/staff/${crypto.randomUUID()}`, undefined, a.cookie);
     expect(await code(await patch())).toBe('auth.errRecentSignInRequired');
     expect((await call('GET', '/admin/clients', undefined, a.cookie)).status).toBe(200);
     expect(await code(await call('POST', '/admin/staff', { userId: 'x', role: 'auditor' }, a.cookie))).toBe('auth.errRecentSignInRequired');
@@ -54,7 +54,7 @@ describe('staff sessions and step-up', () => {
     expect((await call('POST', '/admin/reauth', { type: 'password', password: 'wrong-password' }, a.cookie)).status).toBe(401);
     expect(await code(await patch())).toBe('auth.errRecentSignInRequired');
     expect((await call('POST', '/admin/reauth', { type: 'password', password: 'right-password' }, a.cookie)).status).toBe(204);
-    expect((await patch()).status).toBe(200);
+    expect(await code(await patch())).not.toBe('auth.errRecentSignInRequired');
     expect(
       (
         await d1

@@ -1,29 +1,20 @@
 import { eq } from 'drizzle-orm';
 import { clients, createDb, firstRow } from '../db';
 import type { Env } from '../env';
+import { clientActive } from '../lib/client-config';
 import type { ConsentDocument } from './consents';
 
 /** One `clients` row, read once per request or RPC call and handed down to whatever needs a column of it. */
 export interface ClientRow {
   id: string;
-  redirect_uris: string;
-  google_audiences: string;
-  apple_audiences: string;
   consent_document: ConsentDocument;
-  is_active: number;
 }
 
-/** The whole row (active or not); null when there is no such client. Never cached across calls: a deactivation applies at once. */
+/** The product, when it exists and is on (`CLIENTS_OFF`); else null. What it may do is in lib/client-config.ts, not in the row. */
 export async function readClient(env: Env, id: string): Promise<ClientRow | null> {
+  if (!clientActive(env, id)) return null;
   const row = await createDb(env.UNIAUTH_DB)
-    .select({
-      id: clients.id,
-      redirect_uris: clients.redirectUris,
-      google_audiences: clients.googleAudiences,
-      apple_audiences: clients.appleAudiences,
-      consent_document: clients.consentDocument,
-      is_active: clients.isActive,
-    })
+    .select({ id: clients.id, consent_document: clients.consentDocument })
     .from(clients)
     .where(eq(clients.id, id))
     .then(firstRow);

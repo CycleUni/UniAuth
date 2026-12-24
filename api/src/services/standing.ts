@@ -95,7 +95,6 @@ interface VerificationRow {
 }
 export interface ClientTerms {
   id: string;
-  is_active: number;
   consent_document: ConsentDocument;
 }
 
@@ -223,7 +222,7 @@ export function standingStatements(
       .where(eq(schoolVerifications.userId, userId))
       .orderBy(schoolVerifications.regionCode, schoolVerifications.id),
   ];
-  const clientColumns = { id: clients.id, is_active: clients.isActive, consent_document: clients.consentDocument };
+  const clientColumns = { id: clients.id, consent_document: clients.consentDocument };
   const clientAt = opts.clientId ? statements.push(db.select(clientColumns).from(clients).where(eq(clients.id, opts.clientId))) - 1 : -1;
   const clientsAt = opts.allClients
     ? statements.push(

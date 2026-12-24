@@ -60,7 +60,9 @@ describe('getAuthState (UniCou: how this person can confirm themselves)', () => 
 
 describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
   let idp: Idp;
-  beforeAll(() => setAudiences());
+  beforeAll(() => {
+    setAudiences();
+  });
   beforeEach(async () => {
     idp = await stubIdp();
   });

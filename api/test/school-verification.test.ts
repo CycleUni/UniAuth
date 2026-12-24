@@ -7,7 +7,20 @@ import type { AuthEventMessage } from '../src/services/events';
 import { cleanup } from '../src/services/invites';
 import { importSchools } from '../src/services/schools';
 import { MAX_IMAGE_BYTES } from '../src/lib/image';
-import { books, call, captureMail, cou, linkParams, login, seedUser, setAudiences, stubIdp, stubTurnstile, GOOGLE_ISS } from './helpers';
+import {
+  books,
+  call,
+  captureMail,
+  cou,
+  linkParams,
+  login,
+  seedUser,
+  setAudiences,
+  stubIdp,
+  stubTurnstile,
+  GOOGLE_ISS,
+  setOff,
+} from './helpers';
 import { d1 } from './pg';
 
 const NTU = {
@@ -281,7 +294,7 @@ describe('school e-mail verification', () => {
 
 describe('campus Google account', () => {
   async function minted(claims: Record<string, unknown>) {
-    await setAudiences();
+    setAudiences();
     stubTurnstile();
     const idp = await stubIdp();
     return idp.mint({ iss: GOOGLE_ISS, aud: 'gid.apps.googleusercontent.com', sub: `g-${++n}`, email_verified: true, ...claims });
@@ -700,7 +713,7 @@ describe('what products read', () => {
   it('a deactivated product is refused, and both products can read', async () => {
     const u = await person();
     expect(code(await cou().getSchoolStatus({ userId: u.id }))).toBe('ok');
-    await d1.prepare("UPDATE clients SET is_active = 0 WHERE id = 'unicou'").run();
+    setOff('unicou');
     try {
       for (const r of [
         await cou().getSchoolStatus({ userId: u.id }),
@@ -722,7 +735,7 @@ describe('what products read', () => {
         expect(code(r)).toBe('common.errForbidden');
       }
     } finally {
-      await d1.prepare("UPDATE clients SET is_active = 1 WHERE id = 'unicou'").run();
+      setOff();
     }
     expect(mails).toHaveLength(0);
   });

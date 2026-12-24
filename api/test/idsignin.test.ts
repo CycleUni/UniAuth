@@ -36,7 +36,9 @@ const ask = (credential: string, extra: Record<string, unknown> = {}) =>
 
 describe('signInWithIdToken', () => {
   let idp: Idp;
-  beforeAll(() => setAudiences());
+  beforeAll(() => {
+    setAudiences();
+  });
   beforeEach(async () => {
     idp = await stubIdp();
   });
@@ -314,11 +316,11 @@ describe('signInWithIdToken', () => {
   });
 
   it('is not configured for a product without audiences', async () => {
-    await setAudiences([], []);
+    setAudiences([], []);
     try {
       expect(await ask(await idp.mint(google('nc')))).toMatchObject({ code: 'auth.errProviderNotConfigured', status: 503 });
     } finally {
-      await setAudiences();
+      setAudiences();
     }
   });
 });

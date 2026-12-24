@@ -20,6 +20,7 @@ import { AppError } from '../lib/errors';
 import { FEDCM_COOKIE, FEDCM_PATH } from '../lib/sessionCookie';
 import { ipApiLimit } from '../middleware/limit';
 import { authorize } from '../services/authorize';
+import { clientRedirectUris } from '../lib/client-config';
 import { readClient } from '../services/clients';
 import { listProducts } from '../services/profile';
 import { readSession } from '../services/sessions';
@@ -117,7 +118,7 @@ export const fedcmRoutes = new Hono<AppEnv>()
     const origin = c.req.header('Origin') ?? '';
     // The page that asks must be the one the code is made for: its origin is the registered redirect URI's.
     const client = await readClient(c.env, clientId);
-    const origins = client?.is_active === 1 ? (JSON.parse(client.redirect_uris) as string[]).map(originOf) : [];
+    const origins = client ? clientRedirectUris(c.env, client.id).map(originOf) : [];
     if (!origin || !origins.includes(origin)) return refuse(c, 403, 'unauthorized_client');
     c.header('Access-Control-Allow-Origin', origin);
     c.header('Access-Control-Allow-Credentials', 'true');

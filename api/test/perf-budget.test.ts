@@ -100,7 +100,7 @@ describe('round-trip budget', () => {
   beforeAll(async () => {
     installSpies();
     stubTurnstile();
-    await registerRedirect();
+    registerRedirect();
     userId = await seedUser({ email: 'budget@example.com', password: PW });
     cookie = await login('budget@example.com', PW);
     await acceptAll(cookie, ['cycleuni', 'unibooks']);
