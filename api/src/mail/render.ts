@@ -11,21 +11,22 @@ export interface RenderedMail {
   html: string;
 }
 
-/** Plain-text lines; a `{ url }` line becomes a link in the HTML part, a `{ button }` a bulletproof button (a bare URL in the text). */
-type Line = string | { url: string } | { button: string; url: string; outline?: boolean };
+/** Plain-text lines; a `{ url }` line becomes a link in the HTML part, a `{ button }` a bulletproof button (a bare URL in the text),
+ *  a `{ detail }` a quiet panel for the value the mail is about (a passkey name, a masked address, a reason). */
+type Line = string | { url: string } | { button: string; url: string; outline?: boolean } | { detail: string };
 
 /* The hosted pages' design tokens (web/src/styles/tokens.css), inlined: mail clients take no external CSS.
-   Ink navy carries text and the primary button, tomato is a graphic accent only, corners are 4px, and depth is a
-   hairline, not a shadow. The dark values live in the <style> block in render() for clients that honor it. */
+   Ink navy carries text and the primary button, corners are 4px, and depth is a hairline, not a shadow. The dark
+   values live in the <style> block in render() for clients that honor it. */
 const BRAND = {
   ink: '#1c2140',
   ink2: '#454b66',
   muted: '#5a6078',
   paper: '#f5f6f8',
   surface: '#ffffff',
+  sunken: '#eceef3',
   line: '#dfe2ea',
   lineStrong: '#868ca3',
-  signal: '#e5533c',
   onInk: '#f5f1e8',
 };
 
@@ -41,6 +42,16 @@ const FONTS: Record<MailLang, string> = {
 export function oneLine(value: string | null | undefined): string {
   return (value ?? '').split(/\s+/).filter(Boolean).join(' ');
 }
+
+/** The card's title: the subject without its "CycleUni — " / "CycleUni：" prefix (the wordmark above already says it). */
+export function headline(subject: string): string {
+  const rest = subject.replace(/^CycleUni\s*(?:—|-|：|:)\s*/, '');
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
+/** The wordmark as PNG (mail clients such as Gmail and Outlook show no SVG), drawn on each theme's paper color so it stays readable
+ *  on its own ground. Files: web/public/account/brand/mail/. */
+const LOGO = { path: '/account/brand/mail/cycleuni-wordmark', width: 120, height: 32 };
 
 export type MailEnv = Pick<Env, 'SITE_ORIGIN' | 'ABOUT_CYCLEUNI'> & { MAIL_SUPPORT?: string | undefined };
 
@@ -111,14 +122,21 @@ function footer({ lang, to, env, origin }: Pick<Frame, 'lang' | 'to' | 'env' | '
 }
 
 function render(f: Frame): RenderedMail {
-  const { lang, lines } = f;
-  const text = lines.map((l) => (typeof l === 'string' ? l : l.url)).join('\n');
+  const { lang, lines, origin } = f;
+  const text = lines.map((l) => (typeof l === 'string' ? l : 'detail' in l ? l.detail : l.url)).join('\n');
   const body = lines
     .map((l) => {
       if (typeof l === 'string') {
         return l
           ? `<p class="ink" style="margin:0 0 6px;color:${BRAND.ink}">${escapeHtml(l)}</p>`
           : '<div style="height:10px;line-height:10px;font-size:1px">&nbsp;</div>';
+      }
+      if ('detail' in l) {
+        return (
+          `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 6px"><tr>` +
+          `<td class="sunken" bgcolor="${BRAND.sunken}" style="background-color:${BRAND.sunken};border-radius:4px;padding:10px 14px;color:${BRAND.ink};font-weight:600;word-break:break-word">` +
+          `${escapeHtml(l.detail)}</td></tr></table>`
+        );
       }
       if ('button' in l) {
         const fallback =
@@ -132,29 +150,28 @@ function render(f: Frame): RenderedMail {
     .join('');
   const subject = oneLine(f.subject);
   const hide = 'display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all';
-  // Tables, not flex/grid, and no image: it must look right in clients without modern CSS or with images blocked. Every cell
-  // carries its own colors so a dark-mode client that inverts the page keeps the text readable. The frame mirrors the hosted
-  // pages: paper ground, a white card with a hairline edge and 4px corners, a white header row over a hairline, and the
-  // footer below the card. The header carries the brand mark as inline SVG (the open C arc and tomato dot from
-  // vendor/cycleuni-logo/cycleuni-icon-transparent-light.svg) beside a text wordmark set in the logo's own type:
-  // Plus Jakarta Sans, "Cycle" ExtraBold 800 and "Uni" Medium 500 (vendor/cycleuni-logo/README.md). The complete
-  // lockup SVG is outlined paths, but email offers no reliable way to detect SVG support: hiding a text fallback
-  // in CSS would leave Gmail (which strips SVG yet honors CSS) with an empty header, and showing it would duplicate
-  // the wordmark in Apple Mail. So the mark is SVG and the wordmark is text in the logo font, which renders the
-  // same in every client; clients that strip SVG (Gmail, Outlook) lose only the decorative, aria-hidden mark and
-  // keep the complete wordmark, with no broken image and no leftover gap. The <style> block only adds the
-  // dark tokens and narrow-screen padding for clients that honor it; inline styles stay the light default.
+  const logo = (theme: 'light' | 'dark', style: string) =>
+    `<img class="logo-${theme}" src="${escapeHtml(`${origin}${LOGO.path}-${theme}.png`)}" width="${LOGO.width}" height="${LOGO.height}" alt="CycleUni" ` +
+    `style="${style}height:${LOGO.height}px;border:0;outline:none;text-decoration:none;font-size:20px;font-weight:800;line-height:${LOGO.height}px;color:${BRAND.ink}">`;
+  // The dark wordmark stays hidden unless the dark rules apply; Outlook for Windows never sees it.
+  const mark =
+    logo('light', `display:block;width:${LOGO.width}px;`) +
+    `<!--[if !mso]><!-->${logo('dark', 'display:none;width:0;max-height:0;overflow:hidden;mso-hide:all;')}<!--<![endif]-->`;
+  // Tables, not flex/grid: it must look right in clients without modern CSS. With images blocked, the wordmark's alt text stands in.
+  // Every cell carries its own colors so a dark-mode client that inverts the page keeps the text readable. The frame mirrors the
+  // hosted pages: paper ground, the wordmark, a white card with a hairline edge and 4px corners, and the footer below the card.
+  // The <style> block only adds the dark tokens and narrow-screen padding for clients that honor it; inline styles stay the light default.
   const dark =
     '<style>@media (prefers-color-scheme:dark){' +
-    '.paper{background-color:#0f1226!important}.card,.head,.body-cell{background-color:#171a33!important}' +
-    '.card{border-color:#2a2f4d!important}.head{border-bottom-color:#2a2f4d!important}' +
-    '.ink,.lnk,.brand{color:#f5f1e8!important}.muted{color:#9ea3ba!important}.foot-lnk{color:#c5c8d6!important}' +
-    // Dark mark: the arc takes the dark icon's stroke (cycleuni-icon-transparent-dark.svg); the tomato dot is unchanged.
-    '.logo-arc{stroke:#f5f1e8!important}' +
+    '.paper{background-color:#0f1226!important}.card,.body-cell{background-color:#171a33!important}' +
+    '.card{border-color:#2a2f4d!important}.sunken{background-color:#1f2340!important;color:#f5f1e8!important}' +
+    '.ink,.lnk{color:#f5f1e8!important}.muted{color:#9ea3ba!important}.foot-lnk{color:#c5c8d6!important}' +
+    '.logo-light{display:none!important}' +
+    `.logo-dark{display:block!important;width:${LOGO.width}px!important;max-height:none!important;overflow:visible!important;color:#f5f1e8!important}` +
     'td.btn1,a.btn1{background-color:#f5f1e8!important;color:#1c2140!important;border-color:#f5f1e8!important}' +
     'td.btn2,a.btn2{background-color:#171a33!important;color:#f5f1e8!important;border-color:#6f7596!important}' +
     '}' +
-    '@media only screen and (max-width:600px){.body-cell{padding:16px!important}.head{padding:14px 16px!important}.foot{padding:16px 4px 0!important}}' +
+    '@media only screen and (max-width:600px){.body-cell{padding:16px!important}.foot{padding:16px 4px 0!important}}' +
     '</style>';
   const html =
     `<!DOCTYPE html><html lang="${lang}" xmlns="http://www.w3.org/1999/xhtml"><head><meta charset="UTF-8">` +
@@ -163,20 +180,12 @@ function render(f: Frame): RenderedMail {
     `<body class="paper" bgcolor="${BRAND.paper}" style="margin:0;padding:0;background-color:${BRAND.paper};color:${BRAND.ink};font-family:${FONTS[lang]};font-size:14px;line-height:1.6">` +
     `<div style="${hide}">${escapeHtml(f.preheader)}</div>` +
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${BRAND.paper}" style="background-color:${BRAND.paper}"><tr><td class="paper" align="center" bgcolor="${BRAND.paper}" style="padding:32px 16px;background-color:${BRAND.paper}">` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${BRAND.paper}" style="max-width:560px;background-color:${BRAND.paper}">` +
+    `<tr><td class="paper" bgcolor="${BRAND.paper}" style="background-color:${BRAND.paper};padding:0 0 20px">${mark}</td></tr></table>` +
     `<table class="card" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${BRAND.surface}" style="max-width:560px;background-color:${BRAND.surface};border:1px solid ${BRAND.line};border-radius:4px">` +
-    `<tr><td class="head" bgcolor="${BRAND.surface}" style="background-color:${BRAND.surface};border-bottom:1px solid ${BRAND.line};padding:16px 24px">` +
-    // Inline brand mark, geometry verbatim from vendor/cycleuni-logo/cycleuni-icon-transparent-light.svg, with the
-    // viewBox cropped to the ink (as the served web files are) so 32px is the visible height, matching --logo-h on
-    // the hosted pages. Decorative only: the text wordmark beside it is the readable brand name, set in the logo
-    // font (Plus Jakarta Sans; "Cycle" 800, "Uni" 500) and complete where a client strips the SVG. No @font-face:
-    // most mail clients ignore it, so the stack names the logo font first and falls back to system faces, where the
-    // 800/500 weight split still carries the wordmark's shape.
-    '<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="25 25 70 70" width="32" height="32" role="presentation" aria-hidden="true" focusable="false" style="vertical-align:middle;margin-right:8px">' +
-    `<path class="logo-arc" d="M76.01 39.51 A26 26 0 1 0 76.01 80.49" fill="none" stroke="${BRAND.ink}" stroke-width="14" stroke-linecap="round"/>` +
-    `<circle cx="86" cy="60" r="7" fill="${BRAND.signal}"/></svg>` +
-    `<span class="brand" style="color:${BRAND.ink};font-family:'Plus Jakarta Sans',ui-sans-serif,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:22px;vertical-align:middle">` +
-    '<span style="font-weight:800">Cycle</span><span style="font-weight:500">Uni</span></span></td></tr>' +
-    `<tr><td class="body-cell" bgcolor="${BRAND.surface}" style="background-color:${BRAND.surface};padding:24px;color:${BRAND.ink}">${body}</td></tr>` +
+    `<tr><td class="body-cell" bgcolor="${BRAND.surface}" style="background-color:${BRAND.surface};padding:24px;color:${BRAND.ink}">` +
+    `<h1 class="ink" style="margin:0 0 12px;font-size:20px;line-height:1.3;font-weight:700;color:${BRAND.ink}">${escapeHtml(headline(subject))}</h1>` +
+    `${body}</td></tr>` +
     '</table>' +
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${BRAND.paper}" style="max-width:560px;background-color:${BRAND.paper}">` +
     `<tr><td class="paper foot" bgcolor="${BRAND.paper}" style="background-color:${BRAND.paper};padding:24px 4px 0">${footer(f)}</td></tr></table>` +
@@ -213,7 +222,7 @@ export function buildMail(msg: MailMessage, env: MailEnv): RenderedMail | null {
       const reason = oneLine(msg.reason);
       return frame(fill(`schoolNotice.${msg.kind}.subject`), `schoolNotice.${msg.kind}.preheader`, [
         fill(`schoolNotice.${msg.kind}.intro`),
-        ...(reason ? [t(lang, 'schoolNotice.reason').replace('{reason}', reason)] : []),
+        ...(reason ? [{ detail: t(lang, 'schoolNotice.reason').replace('{reason}', reason) }] : []),
         '',
         fill(`schoolNotice.${msg.kind}.next`),
       ]);
@@ -236,7 +245,7 @@ export function buildMail(msg: MailMessage, env: MailEnv): RenderedMail | null {
       if (!msg.to) return null;
       return frame(t(lang, 'passkeyAdded.subject'), 'passkeyAdded.preheader', [
         t(lang, 'passkeyAdded.intro'),
-        oneLine(msg.passkeyName),
+        { detail: oneLine(msg.passkeyName) },
         '',
         t(lang, 'passkeyAdded.notYou'),
         { button: t(lang, 'notice.resetButton'), url: `${origin}/account/forgot-password`, outline: true },
@@ -254,7 +263,7 @@ export function buildMail(msg: MailMessage, env: MailEnv): RenderedMail | null {
             : '';
       return frame(t(lang, `notice.${msg.kind}.subject`), `notice.${msg.kind}.preheader`, [
         t(lang, `notice.${msg.kind}.intro`),
-        ...(detail ? [detail] : []),
+        ...(detail ? [{ detail }] : []),
         '',
         t(lang, 'notice.notYou'),
         { button: t(lang, 'notice.resetButton'), url: `${origin}/account/forgot-password`, outline: true },

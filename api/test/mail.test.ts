@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildMail } from '../src/mail/render';
+import { buildMail, headline } from '../src/mail/render';
 import { handleMailQueue, MailjetRejected, MailNotConfigured, processMailMessage } from '../src/mail/queue';
 import type { MailMessage } from '../src/mail/types';
 import { d1 } from './pg';
@@ -173,7 +173,8 @@ describe('mail layout', () => {
       { type: 'passkey_added', to: '"><img src=x>@example.com', name: '', lang: 'en', passkeyName: '<b>key</b>' },
       { ...site, MAIL_SUPPORT: '<i>us</i>' },
     );
-    expect(m?.html).not.toContain('<img');
+    expect(m?.html).not.toContain('<img src=x');
+    expect(m?.html.match(/<img /g)).toHaveLength(2); // only the two wordmarks
     expect(m?.html).not.toContain('<b>key');
     expect(m?.html).not.toContain('<i>us');
     expect(m?.html).toContain('&lt;b&gt;key&lt;/b&gt;');
@@ -184,29 +185,48 @@ describe('mail layout', () => {
     expect(m).toContain('display:none');
     expect(m).toContain('Confirm your email address to finish creating your account.');
     expect(m).toContain('content="light dark"');
-    // The hosted pages' design language: paper ground, white hairline card, brand mark beside the ink wordmark.
+    // The hosted pages' design language: paper ground, white hairline card.
     expect(m).toContain('bgcolor="#f5f6f8"');
     expect(m).toContain('border:1px solid #dfe2ea;border-radius:4px');
-    // Inline SVG mark, geometry verbatim from vendor/cycleuni-logo/cycleuni-icon-transparent-light.svg: the open C arc
-    // and the tomato dot, viewBox cropped to the ink so 32px is the visible height (--logo-h on the hosted pages).
-    // Decorative (aria-hidden); the text wordmark is the readable brand name and stays complete in clients that
-    // strip inline SVG. It is set in the logo's own type (vendor/cycleuni-logo/README.md): Plus Jakarta Sans first
-    // in the stack, "Cycle" ExtraBold 800 and "Uni" Medium 500, as in the outlined lockup.
-    expect(m).toContain('<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="25 25 70 70" width="32" height="32"');
-    expect(m).toContain('role="presentation" aria-hidden="true"');
-    expect(m).toContain(
-      '<path class="logo-arc" d="M76.01 39.51 A26 26 0 1 0 76.01 80.49" fill="none" stroke="#1c2140" stroke-width="14" stroke-linecap="round"/>',
-    );
-    expect(m).toContain('<circle cx="86" cy="60" r="7" fill="#e5533c"/></svg>');
-    expect(m).toContain("font-family:'Plus Jakarta Sans',ui-sans-serif");
-    expect(m).toContain('<span style="font-weight:800">Cycle</span><span style="font-weight:500">Uni</span></span></td></tr>');
-    expect(m).not.toContain('font-weight:700;letter-spacing:-0.01em'); // the old uniform-weight wordmark is gone
-    expect(m).toContain('.logo-arc{stroke:#f5f1e8!important}'); // dark mark arc, from the dark icon
     expect(m).toContain('@media (prefers-color-scheme:dark)');
     expect(m).toContain('.paper{background-color:#0f1226!important}');
     expect(m).not.toContain('#1E5C46');
     expect(m).not.toContain('border-radius:14px');
     expect(m.match(/<td /g)?.length).toBe(m.match(/<td [^>]*bgcolor=/g)?.length);
+  });
+
+  it('shows the wordmark as an image from the site, light and dark, with the brand name as alt text and no SVG', () => {
+    const m = html(link);
+    expect(m).toContain('src="https://cycleuni.com/account/brand/mail/cycleuni-wordmark-light.png" width="120" height="32" alt="CycleUni"');
+    expect(m).toContain(
+      '<!--[if !mso]><!--><img class="logo-dark" src="https://cycleuni.com/account/brand/mail/cycleuni-wordmark-dark.png"',
+    );
+    expect(m).toContain('.logo-light{display:none!important}');
+    expect(m).not.toContain('<svg');
+  });
+
+  it('titles the card with the subject without the brand prefix, in every language', () => {
+    expect(headline('CycleUni — confirm your email address')).toBe('Confirm your email address');
+    expect(headline('CycleUni：重設密碼')).toBe('重設密碼');
+    expect(html(link)).toContain('>Confirm your email address</h1>');
+    expect(html({ ...link, lang: 'zh-TW' })).toContain('>請驗證你的 Email</h1>');
+    expect(html({ ...link, lang: 'zh-HK' })).toContain('>請驗證你的電郵地址</h1>');
+  });
+
+  it('puts the value a notice is about in its own panel, and keeps it a plain line in the text part', () => {
+    const to = { to: 'a@example.com', name: '', lang: 'en' } as const;
+    const panel = (m: MailMessage) => {
+      const mail = buildMail(m, site);
+      const value = /class="sunken"[^>]*>([^<]*)<\/td>/.exec(mail?.html ?? '')?.[1];
+      expect(mail?.text.split('\n')).toContain(value);
+      return value;
+    };
+    expect(panel({ ...to, type: 'passkey_added', passkeyName: 'iPhone 16' })).toBe('iPhone 16');
+    expect(panel({ ...to, type: 'school_notice', kind: 'studentIdRejected', schoolName: 'NTU', reason: 'Blurry' })).toBe('Reason: Blurry');
+    expect(panel({ ...to, type: 'security_notice', kind: 'identityLinked', detail: 'TW-ONU', detailKey: 'schoolSignIn' })).toBe(
+      'School sign-in (TW-ONU)',
+    );
+    expect(html({ ...to, type: 'security_notice', kind: 'passwordChanged' })).not.toContain('class="sunken"');
   });
 });
 
