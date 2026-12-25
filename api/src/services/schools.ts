@@ -3,7 +3,7 @@
  * email domains in `school_domains` (one domain, one school), and a counter in platform_settings that moves on every change so
  * products can cache and ask "what changed since N".
  */
-import { and, asc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { cities, createDb, firstRow, platformSettings, regions, runBatch, schoolDomains, schools, type Statement } from '../db';
 import type { Env } from '../env';
@@ -58,7 +58,7 @@ const COLUMNS = {
   version: schools.version,
 };
 
-const toRecord = (r: SchoolRow): SchoolRecord => ({
+export const toRecord = (r: SchoolRow): SchoolRecord => ({
   id: r.id,
   regionCode: r.region_code,
   code: r.code,
@@ -73,28 +73,35 @@ const toRecord = (r: SchoolRow): SchoolRecord => ({
   version: r.version,
 });
 
-export async function schoolsVersion(env: Env): Promise<number> {
-  const row = await createDb(env.UNIAUTH_DB)
+const versionStatement = (env: Env) =>
+  createDb(env.UNIAUTH_DB)
     .select({ value: platformSettings.value })
     .from(platformSettings)
-    .where(eq(platformSettings.key, 'schools.version'))
-    .then(firstRow);
+    .where(eq(platformSettings.key, 'schools.version'));
+
+export async function schoolsVersion(env: Env): Promise<number> {
+  const row = await versionStatement(env).then(firstRow);
   return Number(row?.value ?? '0');
 }
 
 /** `since`: only schools changed after that version (a product refreshing its cache). Inactive ones are included so it can drop them. */
 export async function listSchools(env: Env, opts: { regionCode?: string | undefined; since?: number | undefined }) {
-  const results = await createDb(env.UNIAUTH_DB)
-    .select(COLUMNS)
-    .from(schools)
-    .where(
-      and(
-        opts.regionCode ? eq(schools.regionCode, opts.regionCode) : undefined,
-        opts.since !== undefined ? gt(schools.version, opts.since) : eq(schools.isActive, 1),
-      ),
-    )
-    .orderBy(schools.regionCode, schools.code);
-  return { version: await schoolsVersion(env), schools: results.map(toRecord) };
+  const db = createDb(env.UNIAUTH_DB);
+  // One statement: the version belongs to exactly these rows.
+  const [results, [version]] = await runBatch(db, [
+    db
+      .select(COLUMNS)
+      .from(schools)
+      .where(
+        and(
+          opts.regionCode ? eq(schools.regionCode, opts.regionCode) : undefined,
+          opts.since !== undefined ? gt(schools.version, opts.since) : eq(schools.isActive, 1),
+        ),
+      )
+      .orderBy(schools.regionCode, schools.code),
+    versionStatement(env),
+  ]);
+  return { version: Number(version?.value ?? '0'), schools: results.map(toRecord) };
 }
 
 /** What anyone may see of a school: names only (no mailbox domains, no sign-in provider). Translations are cut down to `name`. */
@@ -121,55 +128,56 @@ export async function listPublicSchools(env: Env, regionCode?: string) {
   return { version, schools: schools.map(toPublicSchool) };
 }
 
+/** Schools matching `where`, for a batch; `schoolIn` makes the record of its first row. */
+export const schoolsStatement = (env: Env, where: SQL) => createDb(env.UNIAUTH_DB).select(COLUMNS).from(schools).where(where);
+export const schoolIn = ([row]: SchoolRow[]): SchoolRecord | null => (row ? toRecord(row) : null);
+
 export async function getSchool(env: Env, id: string): Promise<SchoolRecord | null> {
-  const row = await createDb(env.UNIAUTH_DB).select(COLUMNS).from(schools).where(eq(schools.id, id)).then(firstRow);
-  return row ? toRecord(row) : null;
+  return schoolIn(await schoolsStatement(env, eq(schools.id, id)));
 }
 
 /** The school whose mailbox domain this address is on, or null. `foo@cs.ntu.edu.tw` matches `ntu.edu.tw`: parent domains are tried. */
 export async function matchSchoolByEmail(env: Env, email: string): Promise<SchoolRecord | null> {
-  const domain = normalizeEmail(email).split('@')[1];
-  if (!domain) return null;
-  const labels = domain.split('.');
-  const db = createDb(env.UNIAUTH_DB);
-  for (let i = 0; i < labels.length - 1; i++) {
-    const candidate = labels.slice(i).join('.');
-    const hit = await db
-      .select(COLUMNS)
-      .from(schoolDomains)
-      .innerJoin(schools, eq(schools.id, schoolDomains.schoolId))
-      .where(and(eq(schoolDomains.domain, candidate), eq(schools.isActive, 1)))
-      .then(firstRow);
-    if (hit) return toRecord(hit);
-  }
-  return null;
+  return schoolIn(await schoolByEmailStatement(env, email));
 }
 
-export async function listRegions(env: Env) {
-  const results = await createDb(env.UNIAUTH_DB)
+/** `matchSchoolByEmail` for a batch: the nearest domain wins (each candidate is the end of the one before it, so the longest). */
+export function schoolByEmailStatement(env: Env, email: string) {
+  const labels = (normalizeEmail(email).split('@')[1] ?? '').split('.');
+  const candidates = labels.slice(0, -1).map((_, i) => labels.slice(i).join('.'));
+  return createDb(env.UNIAUTH_DB)
+    .select(COLUMNS)
+    .from(schoolDomains)
+    .innerJoin(schools, eq(schools.id, schoolDomains.schoolId))
+    .where(and(inArray(schoolDomains.domain, candidates), eq(schools.isActive, 1)))
+    .orderBy(desc(sql`length(${schoolDomains.domain})`))
+    .limit(1);
+}
+
+const toPlace = (r: { code: string; name: string; translations: string }) => ({
+  code: r.code,
+  name: r.name,
+  translations: JSON.parse(r.translations) as Record<string, Record<string, string>>,
+});
+
+const regionsStatement = (env: Env) =>
+  createDb(env.UNIAUTH_DB)
     .select({ code: regions.code, name: regions.name, translations: regions.translations })
     .from(regions)
     .where(eq(regions.isActive, 1))
     .orderBy(asc(regions.sortOrder), asc(regions.code));
-  return results.map((r) => ({
-    code: r.code,
-    name: r.name,
-    translations: JSON.parse(r.translations) as Record<string, Record<string, string>>,
-  }));
-}
 
-export async function listCities(env: Env, regionCode: string) {
-  const results = await createDb(env.UNIAUTH_DB)
-    .select({ code: cities.code, name: cities.name, translations: cities.translations })
+export const listRegions = async (env: Env) => (await regionsStatement(env)).map(toPlace);
+
+/** The cities of one region, or of every region. */
+const citiesStatement = (env: Env, regionCode?: string) =>
+  createDb(env.UNIAUTH_DB)
+    .select({ region_code: cities.regionCode, code: cities.code, name: cities.name, translations: cities.translations })
     .from(cities)
-    .where(eq(cities.regionCode, regionCode))
+    .where(regionCode === undefined ? undefined : eq(cities.regionCode, regionCode))
     .orderBy(asc(cities.sortOrder), asc(cities.code));
-  return results.map((r) => ({
-    code: r.code,
-    name: r.name,
-    translations: JSON.parse(r.translations) as Record<string, Record<string, string>>,
-  }));
-}
+
+export const listCities = async (env: Env, regionCode: string) => (await citiesStatement(env, regionCode)).map(toPlace);
 
 /**
  * The languages a region's school names are translated into. `name` itself is the English one, so English is not listed. In code and not in
@@ -179,10 +187,12 @@ const REGION_LANGUAGES: Readonly<Record<string, readonly string[]>> = { TW: ['zh
 
 /** The regions with their cities and languages, for the staff console's school pages. */
 export async function listAdminRegions(env: Env) {
-  const out = [];
-  for (const r of await listRegions(env))
-    out.push({ ...r, languages: REGION_LANGUAGES[r.code] ?? [], cities: await listCities(env, r.code) });
-  return out;
+  const [regionRows, cityRows] = await runBatch(createDb(env.UNIAUTH_DB), [regionsStatement(env), citiesStatement(env)]);
+  return regionRows.map((r) => ({
+    ...toPlace(r),
+    languages: REGION_LANGUAGES[r.code] ?? [],
+    cities: cityRows.filter((city) => city.region_code === r.code).map(toPlace),
+  }));
 }
 
 // ── a published school list ──

@@ -15,6 +15,7 @@ import { acceptConsent, DOCUMENTS } from '../services/consents';
 import {
   deleteAccount,
   getMe,
+  getOverview,
   linkProvider,
   listConsents,
   listProducts,
@@ -63,13 +64,11 @@ export const meRoutes = new Hono<AppEnv>()
   .get('/me/overview', async (c) => {
     const session = c.get('session');
     announceSession(c, getCookie(c, COOKIE_NAME) ?? '');
-    // One after another on purpose: the same reads awaited together left this request pending in production (one connection per request).
-    const me = await getMe(c.env, session.userId);
+    // Two reads, one after the other (awaited together they stay pending through Hyperdrive): the account's own, then the school part,
+    // whose failure must not take the page down.
+    const account = await getOverview(c.env, session);
     const school = await getSchoolView(c.env, session.userId).catch(() => null);
-    const passkeys = await listPasskeys(c.env, session.userId);
-    const sessions = await listSessions(c.env, session);
-    const products = await listProducts(c.env, session.userId);
-    return c.json({ me, school, passkeys, sessions, products });
+    return c.json({ ...account, school });
   })
   .get('/me/identities', async (c) => c.json({ identities: (await getMe(c.env, c.get('session').userId)).identities }))
   .post('/me/identities/:provider', async (c) => {

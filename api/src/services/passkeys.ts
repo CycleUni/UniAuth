@@ -149,22 +149,22 @@ const ownPasskeys = (env: Env, userId: string): Promise<PasskeyRow[]> =>
 const transportsOf = (r: PasskeyRow) => (r.transports ? (JSON.parse(r.transports) as AuthenticatorTransportFuture[]) : undefined);
 type AuthenticatorTransportFuture = NonNullable<RegistrationResponseJSON['response']['transports']>[number];
 
+export const passkeysStatement = (env: Env, userId: string) =>
+  createDb(env.UNIAUTH_DB).select(PK).from(passkeys).where(eq(passkeys.userId, userId)).orderBy(asc(passkeys.createdAt));
+
+export const toPasskey = (env: Env, r: PasskeyRow) => ({
+  id: r.id,
+  name: r.name,
+  deviceType: r.device_type,
+  backedUp: r.backed_up === 1,
+  createdAt: r.created_at,
+  lastUsedAt: r.last_used_at,
+  aaguid: r.aaguid,
+  ...providerOf(env, r.aaguid),
+});
+
 export async function listPasskeys(env: Env, userId: string) {
-  const results = await createDb(env.UNIAUTH_DB)
-    .select(PK)
-    .from(passkeys)
-    .where(eq(passkeys.userId, userId))
-    .orderBy(asc(passkeys.createdAt));
-  return results.map((r) => ({
-    id: r.id,
-    name: r.name,
-    deviceType: r.device_type,
-    backedUp: r.backed_up === 1,
-    createdAt: r.created_at,
-    lastUsedAt: r.last_used_at,
-    aaguid: r.aaguid,
-    ...providerOf(env, r.aaguid),
-  }));
+  return (await passkeysStatement(env, userId)).map((r) => toPasskey(env, r));
 }
 
 // ── registration (signed in, recent) ──

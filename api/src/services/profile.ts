@@ -8,6 +8,7 @@ import {
   clients,
   createDb,
   firstRow,
+  isUnique,
   oneTimeTokens,
   passkeys,
   platformSettings,
@@ -30,20 +31,20 @@ import { normalizeEmail } from '../lib/validate';
 import { resolveMailLang, type LangHint } from '../mail/locales';
 import { MAIL_LANGS } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
-import { audit } from './audit';
+import { audit, auditStatement } from './audit';
 import { notifyIdentityLinked } from './notices';
 import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure } from './limits';
-import { loginWithPasskey, passkeyDraft, type Caller } from './passkeys';
+import { loginWithPasskey, passkeyDraft, passkeysStatement, toPasskey, type Caller } from './passkeys';
 import { refuseIfRestricted } from './sanctions';
 import type { AuthSession } from './sessions';
 import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from './school-review';
 import { isProduct } from './standing';
 import { endPasswordSessionsStatement, holdsStaffRole, needsSecondStep, productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { findById, findLiveByEmail, invalidateAllSessions, refreshFromProvider, requireLiveUser, toAuthUser, type UserRow } from './users';
+import { findById, findByIdStatement, findLiveByEmail, refreshFromProvider, requireLiveUser, toAuthUser, type UserRow } from './users';
 
 /** How fresh a sign-in must be for the sensitive operations marked ✔ in the design table. */
 export const RECENT_WINDOW = 10 * MINUTE;
@@ -93,24 +94,26 @@ export interface Identity {
   lastUsedAt: number | null;
 }
 
-async function identitiesOf(env: Env, userId: string): Promise<Identity[]> {
-  const i = userIdentities;
-  const results = await createDb(env.UNIAUTH_DB)
-    .select({ provider: i.provider, email: i.email, school_id: i.schoolId, created_at: i.createdAt, last_used_at: i.lastUsedAt })
-    .from(i)
-    .where(eq(i.userId, userId))
-    .orderBy(asc(i.createdAt));
-  return results.map((r) => ({
-    provider: r.provider,
-    email: r.email,
-    schoolId: r.school_id,
-    createdAt: r.created_at,
-    lastUsedAt: r.last_used_at,
-  }));
-}
+const identitiesStatement = (env: Env, userId: string) =>
+  createDb(env.UNIAUTH_DB)
+    .select({
+      provider: userIdentities.provider,
+      email: userIdentities.email,
+      schoolId: userIdentities.schoolId,
+      createdAt: userIdentities.createdAt,
+      lastUsedAt: userIdentities.lastUsedAt,
+    })
+    .from(userIdentities)
+    .where(eq(userIdentities.userId, userId))
+    .orderBy(asc(userIdentities.createdAt));
+
+const identitiesOf = async (env: Env, userId: string): Promise<Identity[]> => await identitiesStatement(env, userId);
+
+const passkeyCountStatement = (env: Env, userId: string) =>
+  createDb(env.UNIAUTH_DB).select({ n: count() }).from(passkeys).where(eq(passkeys.userId, userId));
 
 async function passkeyCount(env: Env, userId: string): Promise<number> {
-  const [row] = await createDb(env.UNIAUTH_DB).select({ n: count() }).from(passkeys).where(eq(passkeys.userId, userId));
+  const [row] = await passkeyCountStatement(env, userId);
   return row?.n ?? 0;
 }
 
@@ -120,17 +123,38 @@ async function methodCount(env: Env, user: UserRow): Promise<number> {
 }
 
 /** `picture`: the stored picture even while `showAvatar` is off (`avatarUrl` is null then), so its owner sees what the switch is about. */
-export async function getMe(
-  env: Env,
-  userId: string,
-): Promise<AuthUser & { picture: string | null; showAvatar: boolean; identities: Identity[]; passkeys: number }> {
-  const user = await requireLiveUser(env, userId);
+type Me = AuthUser & { picture: string | null; showAvatar: boolean; identities: Identity[]; passkeys: number };
+
+/** `GET /me` from rows read together; refuses the same accounts as `requireLiveUser`. */
+function toMe(user: UserRow | undefined, identities: Identity[], passkeys: number): Me {
+  if (!user || user.deleted_at !== null) throw new AppError('auth.errSessionExpired');
+  if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
+  return { ...toAuthUser(user), picture: user.avatar_url, showAvatar: user.show_avatar === 1, identities, passkeys };
+}
+
+export async function getMe(env: Env, userId: string): Promise<Me> {
+  const [[user], identities, [passkeys]] = await runBatch(createDb(env.UNIAUTH_DB), [
+    findByIdStatement(env, userId),
+    identitiesStatement(env, userId),
+    passkeyCountStatement(env, userId),
+  ]);
+  return toMe(user, identities, passkeys?.n ?? 0);
+}
+
+/** The account page's lists in one statement (`GET /me/overview`); the school part is read apart by the route. */
+export async function getOverview(env: Env, session: AuthSession) {
+  const [[user], identities, passkeyRows, sessionRows, productRows] = await runBatch(createDb(env.UNIAUTH_DB), [
+    findByIdStatement(env, session.userId),
+    identitiesStatement(env, session.userId),
+    passkeysStatement(env, session.userId),
+    sessionsStatement(env, session.userId),
+    productsStatement(env, session.userId),
+  ]);
   return {
-    ...toAuthUser(user),
-    picture: user.avatar_url,
-    showAvatar: user.show_avatar === 1,
-    identities: await identitiesOf(env, userId),
-    passkeys: await passkeyCount(env, userId),
+    me: toMe(user, identities, passkeyRows.length),
+    passkeys: passkeyRows.map((r) => toPasskey(env, r)),
+    sessions: toSessions(sessionRows, session),
+    products: productRows,
   };
 }
 
@@ -324,19 +348,36 @@ export async function unlinkProvider(env: Env, session: AuthSession, provider: s
   return identitiesOf(env, user.id);
 }
 
-/** End every other browser (and make products refuse their next refresh); this browser stays signed in. */
-async function revokeOthers(env: Env, userId: string, keepSidHash: string): Promise<void> {
+/**
+ * Change how the account signs in and, in the same batch, end its browsers (and make products refuse their next refresh) and write the
+ * audit row: a new password never exists beside the sessions it should have ended. `keepSidHash`: this browser stays signed in.
+ */
+async function changeAndRevoke(
+  env: Env,
+  userId: string,
+  change: Partial<typeof users.$inferInsert>,
+  action: string,
+  keepSidHash?: string,
+): Promise<void> {
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
+  const audited = await auditStatement(env, { actorId: userId, actorKind: 'user', action });
   await runBatch(db, [
     db
       .update(users)
-      .set({ tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
+      .set({ ...change, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: at })
       .where(eq(users.id, userId)),
     db
       .update(authSessions)
       .set({ revokedAt: at })
-      .where(and(eq(authSessions.userId, userId), ne(authSessions.sidHash, keepSidHash), isNull(authSessions.revokedAt))),
+      .where(
+        and(
+          eq(authSessions.userId, userId),
+          keepSidHash === undefined ? undefined : ne(authSessions.sidHash, keepSidHash),
+          isNull(authSessions.revokedAt),
+        ),
+      ),
+    audited.statement,
   ]);
 }
 
@@ -352,16 +393,13 @@ export async function setPassword(
   if (user.password_hash) {
     await verifyOwnPassword(env, user, input.currentPassword);
   }
-  await createDb(env.UNIAUTH_DB)
-    .update(users)
-    .set({ passwordHash: await hashPassword(input.password), updatedAt: now() })
-    .where(eq(users.id, user.id));
-  await revokeOthers(env, user.id, session.sidHash);
-  await audit(env, {
-    actorId: user.id,
-    actorKind: 'user',
-    action: user.password_hash ? 'account.password_changed' : 'account.password_set',
-  });
+  await changeAndRevoke(
+    env,
+    user.id,
+    { passwordHash: await hashPassword(input.password) },
+    user.password_hash ? 'account.password_changed' : 'account.password_set',
+    session.sidHash,
+  );
   if (user.password_hash) await notify(env, user, 'passwordChanged', undefined, hint);
 }
 
@@ -400,9 +438,7 @@ export async function removePassword(env: Env, session: AuthSession, currentPass
   if (!user.password_hash) throw new AppError('auth.errPasswordNotSet');
   await verifyOwnPassword(env, user, currentPassword);
   if ((await methodCount(env, user)) <= 1) throw new AppError('auth.errLastSignInMethod');
-  await createDb(env.UNIAUTH_DB).update(users).set({ passwordHash: null, updatedAt: now() }).where(eq(users.id, user.id));
-  await revokeOthers(env, user.id, session.sidHash);
-  await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.password_removed' });
+  await changeAndRevoke(env, user.id, { passwordHash: null }, 'account.password_removed', session.sidHash);
 }
 
 /** Password proof for the signed-in person: the same failure counter as sign-in, so this is no way around the lockout. */
@@ -603,20 +639,20 @@ export async function confirmEmailChange(env: Env, input: { id: string; token: s
   if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
   if (await findLiveByEmail(env, email)) throw new AppError('users.errEmailTaken');
   try {
-    await createDb(env.UNIAUTH_DB).update(users).set({ email, emailVerifiedAt: now(), updatedAt: now() }).where(eq(users.id, user.id));
-  } catch {
-    throw new AppError('users.errEmailTaken');
+    // The sign-in identifier changed: everyone signs in again.
+    await changeAndRevoke(env, user.id, { email, emailVerifiedAt: now() }, 'account.email_changed');
+  } catch (e) {
+    if (isUnique(e)) throw new AppError('users.errEmailTaken');
+    throw e;
   }
-  await invalidateAllSessions(env, user.id); // the sign-in identifier changed: everyone signs in again
-  await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.email_changed' });
   await notify(env, user, 'emailChanged', mask(email), hint); // `user` still holds the old address
 }
 
 // ── devices, products, consents ──
 
-export async function listSessions(env: Env, session: AuthSession) {
+function sessionsStatement(env: Env, userId: string) {
   const a = authSessions;
-  const results = await createDb(env.UNIAUTH_DB)
+  return createDb(env.UNIAUTH_DB)
     .select({
       sid_hash: a.sidHash,
       user_agent: a.userAgent,
@@ -626,16 +662,20 @@ export async function listSessions(env: Env, session: AuthSession) {
       last_seen_at: a.lastSeenAt,
     })
     .from(a)
-    .where(and(eq(a.userId, session.userId), isNull(a.revokedAt), gt(a.expiresAt, now())))
+    .where(and(eq(a.userId, userId), isNull(a.revokedAt), gt(a.expiresAt, now())))
     .orderBy(desc(a.lastSeenAt));
-  return results.map((r) => ({
+}
+
+const toSessions = (rows: Awaited<ReturnType<typeof sessionsStatement>>, session: AuthSession) =>
+  rows.map((r) => ({
     id: r.sid_hash.slice(0, 24),
     current: r.sid_hash === session.sidHash,
     label: r.device_label ?? r.user_agent,
     signedInAt: r.auth_time,
     lastSeenAt: r.last_seen_at,
   }));
-}
+
+export const listSessions = async (env: Env, session: AuthSession) => toSessions(await sessionsStatement(env, session.userId), session);
 
 export async function revokeSessionById(env: Env, session: AuthSession, id: string): Promise<void> {
   const db = createDb(env.UNIAUTH_DB);
@@ -655,16 +695,17 @@ export async function revokeSessionById(env: Env, session: AuthSession, id: stri
   ]);
 }
 
-export async function listProducts(env: Env, userId: string) {
+function productsStatement(env: Env, userId: string) {
   const p = userProducts;
-  const results = await createDb(env.UNIAUTH_DB)
-    .select({ client_id: p.clientId, name: clients.name, first_seen_at: p.firstSeenAt, last_seen_at: p.lastSeenAt })
+  return createDb(env.UNIAUTH_DB)
+    .select({ clientId: p.clientId, name: clients.name, firstSeenAt: p.firstSeenAt, lastSeenAt: p.lastSeenAt })
     .from(p)
     .innerJoin(clients, eq(clients.id, p.clientId))
     .where(eq(p.userId, userId))
     .orderBy(asc(p.firstSeenAt));
-  return results.map((r) => ({ clientId: r.client_id, name: r.name, firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at }));
 }
+
+export const listProducts = async (env: Env, userId: string) => await productsStatement(env, userId);
 
 export async function listConsents(env: Env, userId: string) {
   const c = userConsents;

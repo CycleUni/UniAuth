@@ -1,6 +1,6 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { createDb, firstRow, platformSettings, users } from '../db';
+import { createDb, platformSettings, runBatch, users } from '../db';
 import type { Env } from '../env';
 import { hashPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -12,7 +12,7 @@ import type { MailLang, MailMessage } from '../mail/types';
 import { audit } from './audit';
 import { clearFailures, ipLimit, keyLimit, mailBreaker, mailCap, mailIpCap, mayNotifyExists, preChallengeLimit } from './limits';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, invalidateAllSessions } from './users';
+import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, invalidateAllSessions, userColumns } from './users';
 
 /** Password policy: length only (no composition rules), within what PBKDF2 and the DB comfortably take. */
 export const passwordSchema = z.string().min(8).max(128);
@@ -43,17 +43,15 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   const email = normalizeEmail(input.email);
   await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
-  if (
-    (
-      await createDb(env.UNIAUTH_DB)
-        .select({ value: platformSettings.value })
-        .from(platformSettings)
-        .where(eq(platformSettings.key, 'signup.paused'))
-        .then(firstRow)
-    )?.value === '1'
-  ) {
-    throw new AppError('common.errUnavailable');
-  }
+  const db = createDb(env.UNIAUTH_DB);
+  const [[paused], [account]] = await runBatch(db, [
+    db.select({ value: platformSettings.value }).from(platformSettings).where(eq(platformSettings.key, 'signup.paused')),
+    db
+      .select(userColumns)
+      .from(users)
+      .where(and(eq(users.email, email), isNull(users.deletedAt))), // as `findLiveByEmail`
+  ]);
+  if (paused?.value === '1') throw new AppError('common.errUnavailable');
   await ipLimit(env, input.ip);
   await mailIpCap(env, input.ip);
   await keyLimit(env, `register:${email}`);
@@ -63,7 +61,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   const hint = { locale: input.locale, acceptLanguage: input.acceptLanguage };
   const displayName = nameColumns(input).displayName ?? input.displayName;
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
-  const existing = await findLiveByEmail(env, email);
+  const existing = account ?? null;
 
   // A confirmed account's stored locale is its owner's choice and wins over the requester's language. A new account stores
   // the language the request asked for, and an unclaimed one (a roster invite, an unconfirmed sign-up) has only a provisional
@@ -77,6 +75,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     return;
   }
   let user = existing;
+  let made = false;
   if (!user) {
     try {
       user = await createUser(env, {
@@ -88,6 +87,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
         emailVerified: false,
         locale: lang,
       });
+      made = true;
     } catch (e) {
       // Two submits at once: the other one created the row; carry on with it (the answer is the same either way).
       user = await findLiveByEmail(env, email);
@@ -96,7 +96,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   }
   // The password and name chosen by whoever holds the mailbox win: they travel in the link and are applied when the link is followed,
   // so a stranger who registered the address first (and could already sign in) loses their password and sessions.
-  await voidTokens(env, 'verify_email', user.id);
+  if (!made) await voidTokens(env, 'verify_email', user.id); // an account made a moment ago has no earlier link
   const { id, token } = await issueToken(env, 'verify_email', user.id, {
     passwordHash,
     displayName,

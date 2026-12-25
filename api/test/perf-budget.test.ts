@@ -196,7 +196,7 @@ const BUDGET = {
   authorize: c(4, 4, 0),
   exchangeCode: c(13, 2, 1),
   checkSession: c(2, 1, 1),
-  me: c(4, 4, 0),
+  me: c(2, 1, 1),
   adminMe: c(3, 2, 1),
   getStaffScopes: c(2, 1, 1),
   getStanding: c(1, 0, 1),

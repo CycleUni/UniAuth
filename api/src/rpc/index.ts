@@ -33,7 +33,7 @@ import {
 } from '../services/passkeys';
 import { ipLimit, keyLimit } from '../services/limits';
 import { ackMerge } from '../services/merge';
-import { createInvite, extendInvites } from '../services/invites';
+import { createInvite, createInvites, extendInvites } from '../services/invites';
 import { listSsoSchools } from '../services/sso';
 import {
   cancelStudentIdVerification,
@@ -64,7 +64,7 @@ import {
   setLocaleForProduct,
 } from '../services/profile';
 import { ensureProduct, isVisible, toAuthUser, visibleIdByUsername, visibleProfiles } from '../services/users';
-import type { AuthUser, ClientId, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
+import type { AuthUser, ClientId, InviteResult, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
 
 const passwordInput = z.object({
   email: z.string().min(3).max(254),
@@ -154,6 +154,11 @@ const inviteInput = z.object({
   expiresAt: z.number().int().positive().optional(),
   // The invite source's language (the course's or the inviter's), when the product knows it.
   locale: z.string().max(16).optional(),
+});
+const invitesInput = z.object({
+  invites: z.array(inviteInput.pick({ email: true, displayName: true })).max(200),
+  expiresAt: inviteInput.shape.expiresAt,
+  locale: inviteInput.shape.locale,
 });
 const extendInvitesInput = z.object({ userIds: z.array(userIdField).max(500), expiresAt: z.number().int() });
 const consentsInput = z.object({
@@ -634,6 +639,11 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
         clientId: this.clientId,
       });
     });
+  }
+
+  /** `createInvite` for up to 200 people in one call: one answer per entry, in the order given (an address named twice: the same one). */
+  createInvites(input: unknown): Promise<Result<InviteResult[]>> {
+    return this.run(async () => createInvites(this.env, { ...parse(invitesInput, input), clientId: this.clientId }));
   }
 
   /**

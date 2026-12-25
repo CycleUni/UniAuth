@@ -245,25 +245,37 @@ export async function listStaff(env: Env, q: { user?: string | undefined; role?:
   const where: SQL[] = [isNull(users.deletedAt)];
   if (q.user) where.push(eq(users.id, q.user));
   if (q.role) where.push(eq(staffRoles.role, q.role));
-  const rows = (
-    await db
-      .select({
-        id: staffRoles.id,
-        user_id: staffRoles.userId,
-        role: staffRoles.role,
-        scope_type: staffRoles.scopeType,
-        scope_value: staffRoles.scopeValue,
-        granted_by: staffRoles.grantedBy,
-        created_at: staffRoles.createdAt,
-        email: users.email,
-        display_name: users.displayName,
-      })
-      .from(staffRoles)
-      .innerJoin(users, eq(users.id, staffRoles.userId))
-      .where(and(...where))
-      .orderBy(desc(staffRoles.createdAt), asc(staffRoles.id))
-      .limit(500)
-  ).map((r) => ({
+  const granted = db
+    .select({
+      id: staffRoles.id,
+      user_id: staffRoles.userId,
+      role: staffRoles.role,
+      scope_type: staffRoles.scopeType,
+      scope_value: staffRoles.scopeValue,
+      granted_by: staffRoles.grantedBy,
+      created_at: staffRoles.createdAt,
+      email: users.email,
+      display_name: users.displayName,
+    })
+    .from(staffRoles)
+    .innerJoin(users, eq(users.id, staffRoles.userId))
+    .where(and(...where))
+    .orderBy(desc(staffRoles.createdAt), asc(staffRoles.id))
+    .limit(500);
+  const platform = db
+    .select({ id: users.id, email: users.email, display_name: users.displayName })
+    .from(users)
+    .where(
+      and(
+        sql`${users.isPlatformAdmin} = 1`,
+        sql`${users.isActive} = 1`,
+        isNull(users.deletedAt),
+        q.user ? eq(users.id, q.user) : undefined,
+      ),
+    );
+  // A list of one role other than platform_admin has no administrators in it.
+  const [grantedRows, platformRows] = q.role && q.role !== 'platform_admin' ? [await granted, []] : await runBatch(db, [granted, platform]);
+  const rows = grantedRows.map((r) => ({
     id: r.id,
     role: r.role,
     scopeType: r.scope_type,
@@ -272,20 +284,7 @@ export async function listStaff(env: Env, q: { user?: string | undefined; role?:
     createdAt: r.created_at,
     user: { id: r.user_id, email: r.email, displayName: r.display_name },
   }));
-  if (q.role && q.role !== 'platform_admin') return rows;
-  const admins = (
-    await db
-      .select({ id: users.id, email: users.email, display_name: users.displayName })
-      .from(users)
-      .where(
-        and(
-          sql`${users.isPlatformAdmin} = 1`,
-          sql`${users.isActive} = 1`,
-          isNull(users.deletedAt),
-          q.user ? eq(users.id, q.user) : undefined,
-        ),
-      )
-  ).map((u) => ({
+  const admins = platformRows.map((u) => ({
     id: platformAdminId(u.id),
     role: 'platform_admin',
     scopeType: 'global' as const,

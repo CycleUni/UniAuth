@@ -125,3 +125,14 @@ export interface SetLocaleResult {
   locale: 'zh-TW' | 'zh-HK' | 'en';
   profileVersion: number;
 }
+
+/** `createInvite`, and each entry of `createInvites` (docs/02 §3.4). */
+export interface InviteResult {
+  userId: string;
+  /** A pending account was made for the address by this call. */
+  created: boolean;
+  /** The address already belongs to a real account, which was left alone. */
+  activated: boolean;
+  /** The date stored for a pending invite; null for a real account. */
+  expiresAt: number | null;
+}
