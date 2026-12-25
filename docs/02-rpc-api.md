@@ -137,6 +137,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `getTerms()` → `{documents:[{document, version}]}` | 這個產品需要同意的文件（`cycleuni` 加上該產品自己的）與目前版本，先給使用者看再呼叫 `acceptConsents` |
 | `acceptConsents({userId, documents:[{document, version}]})` → `{missing}` | 使用者在產品自己的畫面同意條款（1～3 筆）。只能同意 `cycleuni` 與本產品的文件，否則 `common.errForbidden`；版本必須是目前版本，否則 409 `common.errConflict`（`fields.version='outdated'`）；使用者不存在 `common.errNotFound`。回傳仍缺的文件 |
 | `createInvite({email, displayName?, expiresAt?})` → `{userId, created, activated, expiresAt}` | UniCou 名冊／TA 邀請：建立或延長待啟用帳號。`expiresAt`（毫秒）是到期日，沒給是 14 天，最多 180 天，不在未來 → `common.errValidation`；已有的較晚日期不會被縮短，回傳實際存下的日期。地址已有正式帳號時不動它（`created=false, activated=true, expiresAt=null`），只記下產品使用關係。邀請者不是參數，產品身分取自 binding |
+| `createInvites({invites:[{email, displayName?}], expiresAt?, locale?})` → `[{userId, created, activated, expiresAt}]` | 一次邀請整份名冊，最多 200 人（超過 → `common.errValidation`）。依輸入順序逐筆回傳，每筆規則與 `createInvite` 相同；同一地址重複出現時回傳同一個結果，名稱以第一筆為準。`expiresAt`、`locale` 套用到全部。整批在同一個交易內完成 |
 | `extendInvites({userIds, expiresAt})` → `{invites:[{userId, expiresAt}], activated}` | 延長本產品的待啟用帳號（最多 500 個 id；同樣最多 180 天、不縮短），`invites` 是實際存下的日期，`activated` 是期間已認領的帳號。別的產品的、已刪除的或不存在的 id 兩邊都不列。`expiresAt` 不在未來時不延長任何帳號，產品清理過期邀請前用這個方式先問誰已認領 |
 | `ackMerge({requestId, ok, reason?})` → `{status}` | 產品回報已搬完 `account.merged` 事件對應的資料（`ok=true`）或做不到（`ok=false`，附原因）。冪等；只有請求中列出的產品可回報，否則 `common.errNotFound`（§5）|
 
