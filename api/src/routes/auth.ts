@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
 import type { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { clearSessionCookie, setSessionCookie } from '../lib/sessionCookie';
@@ -9,7 +8,7 @@ import { pickMailLang } from '../mail/locales';
 import { audiencesOf, proofBody } from '../lib/providers';
 import { parse } from '../lib/validate';
 import { passwordSchema, register, requestPasswordReset, resetPassword, verifyEmail } from '../services/accounts';
-import { ipApiLimit } from '../middleware/limit';
+import { ipApiLimit, smallBody } from '../middleware/limit';
 import { requireSession } from '../middleware/session';
 import { confirmEmailChange } from '../services/profile';
 import {
@@ -103,17 +102,8 @@ async function startSession(
   return c.json({ user: toAuthUser(user) });
 }
 
-/** Every /auth body is a few hundred bytes (the largest, a WebAuthn response or an ID token, a few KB): anything bigger is refused unread. */
-export const AUTH_BODY_LIMIT = 16 * 1024;
-
 export const authRoutes = new Hono<AppEnv>()
-  .use(
-    '/auth/*',
-    bodyLimit({
-      maxSize: AUTH_BODY_LIMIT,
-      onError: (c) => c.json({ error: { code: 'common.errValidation', fields: { _: 'too_big' } } }, 413),
-    }),
-  )
+  .use('/auth/*', smallBody)
   .post('/auth/login', async (c) => {
     const body = parse(loginBody, await c.req.json());
     const pending: Statement[] = [];

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { announceSession } from '../lib/sessionCookie';
 import { parse } from '../lib/validate';
-import { ipApiLimit, userLimit } from '../middleware/limit';
+import { ipApiLimit, smallBody, userLimit } from '../middleware/limit';
 import { requireSession, requireSessionWith } from '../middleware/session';
 import { authorize, authorizeColumns, cancelAuthorize, type AuthorizeRead } from '../services/authorize';
 import { DOCUMENTS, acceptConsent } from '../services/consents';
@@ -39,7 +39,8 @@ const forClient = async (c: Context<AppEnv>) => {
 };
 
 export const authorizeRoutes = new Hono<AppEnv>()
-  .use('/authorize', requireSessionWith(forClient), userLimit)
+  // The body is read before the session is known, so its size is bounded first.
+  .use('/authorize', smallBody, requireSessionWith(forClient), userLimit)
   .use('/consents', requireSession, userLimit)
   .post('/authorize', async (c) => {
     const b = parse(authorizeBody, await c.req.json());

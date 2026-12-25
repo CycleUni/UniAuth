@@ -103,7 +103,8 @@ describe('account centre', () => {
     const m = await cost(() =>
       register(env, { email: 'perf-new@example.com', password: PW, displayName: 'N', turnstileToken: 'ok', ip: '192.0.2.9' }),
     );
-    expect(m).toEqual({ sent: 4, trips: 4 });
+    // The setting, then (after the limits and the hash) the account, the account made, its audit row and what the link needs.
+    expect(m).toEqual({ sent: 5, trips: 5 });
   });
 });
 

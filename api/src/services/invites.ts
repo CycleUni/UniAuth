@@ -46,6 +46,8 @@ export const INVITE_MAX = 180 * DAY;
 
 /** A pending account: made by an invite, never claimed (no sign-in, no confirmed address, no password). */
 const PENDING = and(isNull(users.activatedAt), isNull(users.emailVerifiedAt), isNull(users.passwordHash)) as SQL;
+/** The same for the subselect's `u` in `createInvites`. */
+const PENDING_U = sql`u.activated_at IS NULL AND u.email_verified_at IS NULL AND u.password_hash IS NULL`;
 
 /** `ids` as one bound JSON array (a roster can be long; one parameter keeps the statement small). */
 const inJson = (column: SQL | AnyColumn, ids: string) => sql`${column} IN (SELECT jsonb_array_elements_text(${ids}::jsonb))`;
@@ -117,7 +119,8 @@ export async function createInvite(env: Env, input: InvitedPerson & InviteTerms)
 /**
  * `createInvite` for a whole roster, in one transaction: one answer per entry, in the order given, an address named twice getting the
  * same one (the first name counts). Rows are written and locked in one order (address, then id), so two teachers importing the
- * same class at once wait for each other instead of deadlocking.
+ * same class at once wait for each other instead of deadlocking. Real accounts are not locked: a sign-in holds its `user_products` row
+ * and then wants the account, the other way round.
  */
 export async function createInvites(env: Env, input: InviteTerms & { invites: InvitedPerson[] }): Promise<InviteResult[]> {
   const at = now();
@@ -149,7 +152,7 @@ export async function createInvites(env: Env, input: InviteTerms & { invites: In
       .where(
         and(
           sql`${users.id} IN (SELECT u.id FROM users u WHERE ${inJson(sql`u.email`, emails)} AND u.deleted_at IS NULL
-              AND NOT ${inJson(sql`u.id`, freshIds)} ORDER BY u.id FOR UPDATE)`,
+              AND NOT ${inJson(sql`u.id`, freshIds)} AND ${PENDING_U} ORDER BY u.id FOR NO KEY UPDATE)`,
           PENDING,
         ),
       )

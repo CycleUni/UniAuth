@@ -480,7 +480,9 @@ async function applyEmailVerification(
   });
   let row: VerificationRow | undefined;
   try {
-    [[row]] = await runBatch(db, [
+    // `user_schools` first, as `declareSchool` locks them: the insert below also locks `users` (its trigger moves the standing version).
+    [, [row]] = await runBatch(db, [
+      declareStatement(env, userId, school.regionCode, school.id, at),
       db
         .insert(schoolVerifications)
         .values({
@@ -516,7 +518,6 @@ async function applyEmailVerification(
           },
         })
         .returning(VERIFICATION_COLUMNS),
-      declareStatement(env, userId, school.regionCode, school.id, at),
       stampPrompted(env, userId, at),
       audited.statement,
       ...verifiedIntent.statements,

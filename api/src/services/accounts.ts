@@ -1,6 +1,6 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { createDb, platformSettings, runBatch, users } from '../db';
+import { createDb, firstRow, platformSettings, users } from '../db';
 import type { Env } from '../env';
 import { hashPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -12,7 +12,7 @@ import type { MailLang, MailMessage } from '../mail/types';
 import { audit } from './audit';
 import { clearFailures, ipLimit, keyLimit, mailBreaker, mailCap, mailIpCap, mayNotifyExists, preChallengeLimit } from './limits';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, invalidateAllSessions, userColumns } from './users';
+import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, invalidateAllSessions } from './users';
 
 /** Password policy: length only (no composition rules), within what PBKDF2 and the DB comfortably take. */
 export const passwordSchema = z.string().min(8).max(128);
@@ -44,13 +44,11 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   const db = createDb(env.UNIAUTH_DB);
-  const [[paused], [account]] = await runBatch(db, [
-    db.select({ value: platformSettings.value }).from(platformSettings).where(eq(platformSettings.key, 'signup.paused')),
-    db
-      .select(userColumns)
-      .from(users)
-      .where(and(eq(users.email, email), isNull(users.deletedAt))), // as `findLiveByEmail`
-  ]);
+  const paused = await db
+    .select({ value: platformSettings.value })
+    .from(platformSettings)
+    .where(eq(platformSettings.key, 'signup.paused'))
+    .then(firstRow);
   if (paused?.value === '1') throw new AppError('common.errUnavailable');
   await ipLimit(env, input.ip);
   await mailIpCap(env, input.ip);
@@ -61,7 +59,9 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   const hint = { locale: input.locale, acceptLanguage: input.acceptLanguage };
   const displayName = nameColumns(input).displayName ?? input.displayName;
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
-  const existing = account ?? null;
+  // Read after the limits and the hash, not with the setting above: the owner may confirm the address meanwhile, and a confirmed
+  // account must never be mailed a link that carries somebody else's password.
+  const existing = await findLiveByEmail(env, email);
 
   // A confirmed account's stored locale is its owner's choice and wins over the requester's language. A new account stores
   // the language the request asked for, and an unclaimed one (a roster invite, an unconfirmed sign-up) has only a provisional

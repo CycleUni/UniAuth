@@ -146,8 +146,8 @@ export interface ExchangeResult {
 
 /**
  * What a product needs once a person is signed in to it: remember the visit (and whether it is the first) in one statement with
- * `writes` (the sign-in's own, the audit row), and list the terms still to accept. `known`: a standing this call read itself; neither the
- * visit nor those writes change one.
+ * `writes` (the sign-in's own, the audit row), and list the terms still to accept. `known`: a standing this call read itself, used
+ * for a returning person; neither the visit nor those writes change one.
  */
 export async function recordProductVisit(
   env: Env,
@@ -159,9 +159,12 @@ export async function recordProductVisit(
     [touchProductStatement(env, v.userId, v.clientId, v.at), ...v.writes],
     sql`SELECT first_seen_at FROM w0`,
   )) as { first_seen_at: number }[];
-  const raw = known ?? (await readStandingRaw(env, v.userId));
+  const isNewToProduct = touched[0]?.first_seen_at === v.at;
+  // First visit: a change made since `known` was read did not tell this product, which was not on the person's list yet. Read again now
+  // that it is; any later change sends its event.
+  const raw = known && !isNewToProduct ? known : await readStandingRaw(env, v.userId);
   return {
-    isNewToProduct: touched[0]?.first_seen_at === v.at,
+    isNewToProduct,
     consentsRequired: missingTerms(raw, v.consentDocument),
     standing: standingFor(raw, v.clientId, v.consentDocument),
   };
