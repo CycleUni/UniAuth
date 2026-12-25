@@ -90,8 +90,7 @@
 | --- | --- | --- |
 | UniAuth 託管頁 | Web | `GOOGLE_CLIENT_IDS` |
 | UniBooks 網站 | Web（可沿用現有 `168919003162-…`） | `unibooks` 的 `googleAudiences` |
-| UniCou 網站 | Web | `unicou` 的 `googleAudiences` |
-| UniCou iOS、Android App | iOS、Android（需 bundle ID 與簽章指紋） | `unicou` 的 `googleAudiences` |
+| UniCou 網站與 App | 不需要：都到 CycleUni 的登入頁登入 | 不登記 |
 
 - 一個產品的清單可以放多個 ID（上限 10 個）；不同產品也可以共用同一個 Web ID，不需要每個產品分開。
 - 每個 Web ID 要在「已授權的 JavaScript 來源」加上實際使用它的網域（`cycleuni.com`、`unibooks.app`、`unicou.app`，本機測試再加 `http://localhost:8787`）。
