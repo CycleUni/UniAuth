@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { hashPassword } from '../src/lib/crypto';
+import { declareSchool, startSchoolEmailVerification, unbindSchoolVerification } from '../src/services/school-verification';
 import { claimUnverifiedAccount } from '../src/services/users';
 import {
   acceptAll,
@@ -92,6 +93,46 @@ describe('a roster import', () => {
     });
   }, 10_000);
 });
+
+/** Another connection takes `first`, `run` starts and waits for it, then the other takes `second`: a deadlock if `run` holds that. */
+async function crossing<T>(first: string, second: string, run: () => Promise<T>): Promise<T> {
+  let going: Promise<T> | undefined;
+  await inTransaction(async (tx) => {
+    await tx.unsafe(first);
+    going = run();
+    going.catch(() => undefined);
+    await expect
+      .poll(async () => (await d1.prepare('SELECT count(*) AS n FROM pg_locks WHERE NOT granted').first<{ n: number }>())?.n)
+      .toBeGreaterThan(0);
+    await tx.unsafe(second);
+  });
+  if (!going) throw new Error('it never started');
+  return going;
+}
+
+it('writes of one person’s school data lock in one order: they wait for each other instead of deadlocking', async () => {
+  await d1.batch([
+    d1.prepare(
+      `INSERT INTO schools (id, region_code, code, name, email_domain, created_at, updated_at)
+       VALUES ('TW-RACE', 'TW', 'RACE', 'Race U', 'race.edu.tw', 1, 1)`,
+    ),
+    d1.prepare("INSERT INTO school_domains (domain, school_id) VALUES ('race.edu.tw', 'TW-RACE')"),
+  ]);
+  const eduEmail = 'both@race.edu.tw';
+  const userId = await seedUser({ email: eduEmail });
+  const prove = () => startSchoolEmailVerification(env, 'unicou', { userId, eduEmail });
+  await prove();
+  const verification = `UPDATE school_verifications SET updated_at = 2 WHERE user_id = '${userId}'`;
+  const account = `UPDATE users SET standing_version = standing_version + 1 WHERE id = '${userId}'`;
+  const declared = `UPDATE user_schools SET school_id = school_id WHERE user_id = '${userId}'`;
+  // Unbinding: the verification, then (its trigger) the account.
+  expect(await crossing(verification, account, prove)).toMatchObject({ status: 'verified' });
+  // Proving an address: the account, then the declared school.
+  const declare = (schoolId: string | null) => () => declareSchool(env, 'unicou', { userId, regionCode: 'TW', schoolId });
+  expect(await crossing(account, declared, declare('TW-RACE'))).toMatchObject({ declared: { schoolId: 'TW-RACE' } });
+  await unbindSchoolVerification(env, 'unicou', { userId, regionCode: 'TW' });
+  expect(await crossing(account, declared, declare(null))).toMatchObject({ declared: null });
+}, 30_000);
 
 it('POST /authorize refuses a large body without reading it, before it looks at the session', async () => {
   let chunks = 0;

@@ -261,11 +261,18 @@ const liveVerificationStatement = (env: Env, userId: string, regionCode: string)
     .from(sv)
     .where(and(eq(sv.userId, userId), eq(sv.regionCode, regionCode), liveAt(now())));
 
+/**
+ * The person's `users` row, locked before their school rows. A trigger on those rows updates it (the standing version), so everything
+ * that writes school data for one person locks `school_verifications`, `users`, `user_schools` in this order: two at once wait
+ * instead of deadlocking.
+ */
+const lockedUser = (userId: string) => sql`SELECT id FROM users WHERE id = ${userId} FOR NO KEY UPDATE`;
+
 /** Declare `schoolId` in the region: insert, or replace the school declared there before. */
 const declareStatement = (env: Env, userId: string, regionCode: string, schoolId: string, at: number) =>
   createDb(env.UNIAUTH_DB)
     .insert(userSchools)
-    .values({ userId, regionCode, schoolId, createdAt: at, updatedAt: at })
+    .values({ userId: sql`(${lockedUser(userId)})`, regionCode, schoolId, createdAt: at, updatedAt: at })
     .onConflictDoUpdate({
       target: [userSchools.userId, userSchools.regionCode],
       set: { schoolId: sql`excluded.school_id`, updatedAt: sql`excluded.updated_at` },
@@ -406,7 +413,7 @@ export async function declareSchool(
     const draft = { type: 'school.declared', userId: input.userId, regionCode, schoolId: null } as const;
     const intent = before !== null ? eventIntent(env, draft) : null;
     const [, stamped] = await runBatch(db, [
-      db.delete(userSchools).where(and(eq(userSchools.userId, input.userId), eq(userSchools.regionCode, regionCode))),
+      db.delete(userSchools).where(and(sql`${userSchools.userId} = (${lockedUser(input.userId)})`, eq(userSchools.regionCode, regionCode))),
       stampPrompted(env, input.userId, at),
       (await audited(null)).statement,
       ...(intent?.statements ?? []),
@@ -419,7 +426,6 @@ export async function declareSchool(
   if (live && live.school_id !== school.id) throw new AppError('school.errLockedByVerification');
   const draft = { type: 'school.declared', userId: input.userId, regionCode, schoolId: school.id } as const;
   const intent = before !== school.id ? eventIntent(env, draft) : null;
-  // `user_schools` before `users`, as `applyEmailVerification` locks them: the two at once wait instead of deadlocking.
   const [, stamped] = await runBatch(db, [
     declareStatement(env, input.userId, regionCode, school.id, at),
     stampPrompted(env, input.userId, at),
@@ -480,9 +486,7 @@ async function applyEmailVerification(
   });
   let row: VerificationRow | undefined;
   try {
-    // `user_schools` first, as `declareSchool` locks them: the insert below also locks `users` (its trigger moves the standing version).
-    [, [row]] = await runBatch(db, [
-      declareStatement(env, userId, school.regionCode, school.id, at),
+    [[row]] = await runBatch(db, [
       db
         .insert(schoolVerifications)
         .values({
@@ -518,6 +522,7 @@ async function applyEmailVerification(
           },
         })
         .returning(VERIFICATION_COLUMNS),
+      declareStatement(env, userId, school.regionCode, school.id, at),
       stampPrompted(env, userId, at),
       audited.statement,
       ...verifiedIntent.statements,
