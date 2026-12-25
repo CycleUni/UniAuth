@@ -35,6 +35,7 @@ const PENDING_EVENTS = {
 // Types UniAuth exports that a product has not copied yet, per product, with the reason. Same rules as PENDING_EVENTS: a notice, and a
 // stale entry (the product has the copy now, or UniAuth dropped the type) is reported as drift.
 const PENDING_TYPES = {
+  UniBooks: { InviteResult: 'UniBooks invites nobody: people sign up themselves' },
   UniCou: {
     ConsentDocument: 'UniCou uses checkSession and reads only standing.version on events',
     Scope: 'UniCou uses checkSession and reads only standing.version on events',
