@@ -129,7 +129,8 @@ describe('the values committed in wrangler.jsonc', () => {
     // The address all of UniCou shares, the one its phone and desktop apps come back to, and the ones of versions before it: the app, its admin console and its MCP server.
     for (const path of ['/auth/callback', '/api/v1/auth/sso/callback', '/login', '/admin/login/', '/mcp/callback'])
       expect(clientRedirectUris(prod, 'unicou')).toContain(`https://unicou.app${path}`);
-    expect(clientAudiences(prod, 'unicou').google).not.toEqual([]);
+    // Google only on CycleUni's own page: no Google app of UniCou's counts.
+    expect(clientAudiences(prod, 'unicou').google).toEqual([]);
     expect(clientAudiences(prod, 'unicou').apple).not.toEqual([]);
   });
 });

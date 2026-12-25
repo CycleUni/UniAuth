@@ -15,6 +15,23 @@ import * as schema from './schema';
 /** BIGINT (OID 20) and NUMERIC (1700) come back as JS numbers, like D1's integers did: every value here is far below 2^53. */
 export const asNumber = { to: 20, from: [20, 1700], serialize: (x: number) => String(x), parse: (x: string) => Number(x) };
 
+/** Postgres' own name for "not typed yet" (OID 705). */
+const UNKNOWN = 705;
+/**
+ * Values with their type written down as "unknown". Postgres then works out each parameter from its context, exactly as when no type
+ * is given (and answers the same errors), but postgres.js no longer asks for the types first: without this every statement with a
+ * parameter took TWO round trips (Parse and Describe, wait, then Bind and Execute), and a transaction one more per statement
+ * (test/db-flights.test.ts). Asking first is also what Hyperdrive's transaction pooling handles badly: it pins the connection while it
+ * waits. Every plain value travels as text, as it did before; anything else (an array, bytes) is left for postgres.js to describe.
+ */
+function typed(client: { typed: postgres.Sql['typed'] }, params: readonly unknown[]): never[] {
+  return params.map((v) => {
+    if (v === null) return client.typed(null, UNKNOWN);
+    const plain = typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint' || typeof v === 'boolean';
+    return plain ? client.typed(String(v), UNKNOWN) : v;
+  }) as never[];
+}
+
 /**
  * Tests only: told about every statement sent (BEGIN and COMMIT too) and every `runBatch` with how many statements it sends, to count
  * statements and round trips (test/perf-budget.test.ts).
@@ -47,6 +64,10 @@ function connect(hd: Hyperdrive) {
         }
       : {}),
   });
+  // Every query goes through `unsafe`: drizzle's, runBatch's and rawStatement's.
+  const unsafe = client.unsafe.bind(client);
+  client.unsafe = ((query: string, params: unknown[] = [], options?: postgres.UnsafeQueryOptions) =>
+    unsafe(query, typed(client, params), options)) as typeof client.unsafe;
   return drizzle({ client, schema });
 }
 
