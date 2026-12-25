@@ -315,7 +315,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 ## 12. 無障礙檢查表（WCAG 2.2 AA）
 
-- [x] 內文對比 ≥ 4.5:1，UI 元件與焦點環 ≥ 3:1（淺／深兩套都驗，數字在 §3）。
+- [x] 內文對比 ≥ 4.5:1，UI 元件與焦點環 ≥ 3:1（淺／深兩套都驗，數字在 §3；token 的組合由 `web/test/styles.test.ts` 檢查）。
 - [x] 番茄紅不當文字；狀態不單靠顏色（圓點形狀＋文字）。
 - [ ] 互動元件邊界用 `--line-strong`（≥ 3:1），裝飾線才用 `--line`。
 - [ ] 全部可聚焦元件有可見焦點；不被貼頂訊息或頁首遮住（`scroll-padding-top`）。
