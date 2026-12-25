@@ -157,7 +157,7 @@ describe('several events of one approval', () => {
     const events = captureEvents();
     vi.spyOn(env.UNIAUTH_EVENTS_UNIBOOKS, 'send').mockImplementation((m) => {
       if (m.type === 'school.declared') return Promise.reject(new Error('queue down'));
-      events.books.push(m as never);
+      events.books.push(m);
       return Promise.resolve(undefined as never);
     });
     await approveStudentIdRequest(env, 'admin', 'pb-refused', null);

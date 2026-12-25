@@ -405,9 +405,9 @@ export async function declareSchool(
     if (live) throw new AppError('school.errLockedByVerification');
     const draft = { type: 'school.declared', userId: input.userId, regionCode, schoolId: null } as const;
     const intent = before !== null ? eventIntent(env, draft) : null;
-    const [stamped] = await runBatch(db, [
-      stampPrompted(env, input.userId, at),
+    const [, stamped] = await runBatch(db, [
       db.delete(userSchools).where(and(eq(userSchools.userId, input.userId), eq(userSchools.regionCode, regionCode))),
+      stampPrompted(env, input.userId, at),
       (await audited(null)).statement,
       ...(intent?.statements ?? []),
     ]);
@@ -419,9 +419,10 @@ export async function declareSchool(
   if (live && live.school_id !== school.id) throw new AppError('school.errLockedByVerification');
   const draft = { type: 'school.declared', userId: input.userId, regionCode, schoolId: school.id } as const;
   const intent = before !== school.id ? eventIntent(env, draft) : null;
-  const [stamped] = await runBatch(db, [
-    stampPrompted(env, input.userId, at),
+  // `user_schools` before `users`, as `applyEmailVerification` locks them: the two at once wait instead of deadlocking.
+  const [, stamped] = await runBatch(db, [
     declareStatement(env, input.userId, regionCode, school.id, at),
+    stampPrompted(env, input.userId, at),
     (await audited(school.id)).statement,
     ...(intent?.statements ?? []),
   ]);

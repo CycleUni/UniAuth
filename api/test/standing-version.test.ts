@@ -209,10 +209,10 @@ describe('write-site inventory', () => {
     expect(found).toEqual({
       'services/accounts.ts': 2,
       'services/consents.ts': 1,
-      'services/invites.ts': 9, // the stale-account cleanup deletes the user's sanctions with the user: no standing to mirror; invite dates are not standing
+      'services/invites.ts': 11, // + createInvites' insert and renewal (as createInvite: a new account has nothing to mirror, invite dates and locale are not standing); the stale-account cleanup deletes the user's sanctions with the user: no standing to mirror; invite dates are not standing
       'services/merge.ts': 12, // + the sanction carry-over (insert on the survivor, switch it off); the final standing_version bump covers both
       'services/passkeys.ts': 6,
-      'services/profile.ts': 15, // +1 unlinkProvider clears the avatar that came from Google (avatar_url is profile data, not standing) // +1 setLocale: the locale is profile data, not standing (no standing_version bump) // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
+      'services/profile.ts': 12, // password set / removed and address change share changeAndRevoke's one UPDATE (token_version and profile data, not standing) // +1 unlinkProvider clears the avatar that came from Google (avatar_url is profile data, not standing) // +1 setLocale: the locale is profile data, not standing (no standing_version bump) // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
       'services/sanctions.ts': 9, // the two lift paths share reopenStatement(); + reviewSanction's reviewed_at (a review is not a standing change: the trigger watches lifted_at / expires_at only)
       'services/school-review.ts': 8,
       'services/school-verification.ts': 5, // declareSchool and the e-mail verification share one user_schools upsert
