@@ -59,7 +59,7 @@
 - [ ] 部署（**未驗證**）：先照 [04](04-deployment.md) §2.1 建好 Neon 資料庫與 Hyperdrive（`--caching-disabled true`，id 填進 `wrangler.jsonc`），再 `cd api && DATABASE_URL='<Neon 直連字串>' npm run deploy`（先 migrate 再 deploy）。首次沒有舊資料所以沒有東西可備份；**之後每次有新 migration 前先做 §1**。預期：`schema_migrations` 列出 0001、0002。再部署兩個產品（UniAuth 要先存在；各產品的部署指令見各自文件）。
 - [ ] `SECRET_KEY` 輪替演練（**破壞性演練，只在 §8 公開關卡之前**；一次即可）：照 04 §8 在 production 走完，確認 §8 步驟 5 的 `COUNT(*)` 為 0（沒有 SSO 設定就沒資料可驗，標註「空跑」）。演練完刪掉 `SECRET_KEY_PREVIOUS`，把結果寫進紀錄。
 - [ ] 第一位平台管理員與測試帳號：照 04 §5.2 設定你**自己的真實帳號**為平台管理員（不登記進測試清單，公開前不清）；測試帳號**只靠 id 清單辨認**（M6，使用者 2026-12-12 決定，沒有信箱網域或樣式標記，04 §9.3）：每建一個（含社群登入的）就**立刻**把 `users.id` 寫進切換紀錄的「測試資料清單」。
-- [ ] 登記產品（04 §5.1）：`api/wrangler.jsonc` 的 `CLIENT_REDIRECT_URIS`、`CLIENT_GOOGLE_AUDIENCES`、`CLIENT_APPLE_AUDIENCES` 有 `unibooks` 與 `unicou`，`CLIENTS_OFF` 空白。測試用的額外項目 §8 要移除。
+- [ ] 登記產品（04 §5.1）：`api/wrangler.jsonc` 的 `CLIENT_REDIRECT_URIS`、`CLIENT_GOOGLE_AUDIENCES`、`CLIENT_APPLE_AUDIENCES` 有 `unibooks` 與 `unicou`（`CLIENT_GOOGLE_AUDIENCES` 不含 `unicou`，04 §4），`CLIENTS_OFF` 空白。測試用的額外項目 §8 要移除。
 
 ## 3. 預發佈驗證（production，測試帳號）
 
