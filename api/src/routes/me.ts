@@ -7,7 +7,7 @@ import { AppError } from '../lib/errors';
 import { dropLink, heldLink } from '../lib/linkCookie';
 import { parse } from '../lib/validate';
 import { userLimit } from '../middleware/limit';
-import { requireSession } from '../middleware/session';
+import { requireSession, requireSessionWith } from '../middleware/session';
 import { getSchoolView } from '../services/school-verification';
 import { getMergeRequest, requestMerge } from '../services/merge';
 import { passwordSchema } from '../services/accounts';
@@ -20,6 +20,7 @@ import {
   listConsents,
   listProducts,
   listSessions,
+  meColumns,
   profilePatch,
   reauthenticate,
   removePassword,
@@ -27,8 +28,10 @@ import {
   revokeSessionById,
   setPassword,
   setUsername,
+  toMe,
   unlinkProvider,
   updateProfile,
+  type MeRow,
 } from '../services/profile';
 import {
   asRegistration,
@@ -45,12 +48,18 @@ import { COOKIE_NAME } from '../services/sessions';
 
 const credential = z.object({ credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() });
 export const meRoutes = new Hono<AppEnv>()
+  // Before the '/me/*' middleware: it brings its own, whose session read answers the whole request.
+  .get(
+    '/me',
+    requireSessionWith(() => meColumns),
+    userLimit,
+    (c) => {
+      announceSession(c, getCookie(c, COOKIE_NAME) ?? '');
+      return c.json(toMe(c.get('carried') as MeRow));
+    },
+  )
   // One registration: '/me/*' also matches '/me' itself, so a second one for '/me' ran the session read and the limiter twice.
   .use('/me/*', requireSession, userLimit)
-  .get('/me', async (c) => {
-    announceSession(c, getCookie(c, COOKIE_NAME) ?? '');
-    return c.json(await getMe(c.env, c.get('session').userId));
-  })
   .patch('/me', async (c) => c.json({ user: await updateProfile(c.env, c.get('session').userId, parse(profilePatch, await c.req.json())) }))
   .put('/me/username', async (c) => {
     const { username } = parse(z.object({ username: z.string().max(40).nullable() }), await c.req.json());

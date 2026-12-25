@@ -64,7 +64,7 @@ describe('account centre', () => {
     const cookie = await login('perf-me@example.com', PW);
     await d1.prepare("INSERT INTO user_schools VALUES (?, 'TW', 'TW-PFA', 1, 1)").bind(id).run();
     await request('perf-me-request', id, 'M1');
-    expect(await cost(() => ok(call('GET', '/me', undefined, cookie)))).toEqual({ sent: 2, trips: 2 });
+    expect(await cost(() => ok(call('GET', '/me', undefined, cookie)))).toEqual({ sent: 1, trips: 1 });
     // The session, the account's five lists together, the school part (its own statement: a failure there hides only that part).
     expect(await cost(() => ok(call('GET', '/me/overview', undefined, cookie)))).toEqual({ sent: 3, trips: 3 });
   });
@@ -103,7 +103,7 @@ describe('account centre', () => {
     const m = await cost(() =>
       register(env, { email: 'perf-new@example.com', password: PW, displayName: 'N', turnstileToken: 'ok', ip: '192.0.2.9' }),
     );
-    expect(m).toEqual({ sent: 5, trips: 5 });
+    expect(m).toEqual({ sent: 4, trips: 4 });
   });
 });
 

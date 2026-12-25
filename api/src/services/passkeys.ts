@@ -29,7 +29,7 @@ import { refuseIfRestricted } from './sanctions';
 import { endPasswordSessionsStatement, holdsStaffRole } from './staff';
 import { eventIntent, publishEvent } from './events';
 import type { AuthSession, SchoolClaims } from './sessions';
-import { findById, requireLiveUser, type UserRow } from './users';
+import { findById, requireLiveUser, userColumns, type UserRow } from './users';
 
 import { z } from 'zod';
 
@@ -348,11 +348,18 @@ async function checkAssertion(
   expectedChallenge: string,
   expectedOrigin: string,
   userId?: string,
+  pending?: Statement[],
 ): Promise<{ user: UserRow }> {
-  const row = await createDb(env.UNIAUTH_DB).select(PK).from(passkeys).where(eq(passkeys.id, response.id)).then(firstRow);
-  if (!row || (userId !== undefined && row.user_id !== userId)) throw new AppError('auth.errPasskeyFailed');
-  const user = await findById(env, row.user_id);
-  if (!user || user.deleted_at !== null) throw new AppError('auth.errPasskeyFailed');
+  const db = createDb(env.UNIAUTH_DB);
+  const found = await db
+    .select({ row: PK, user: userColumns })
+    .from(passkeys)
+    .innerJoin(users, eq(users.id, passkeys.userId))
+    .where(eq(passkeys.id, response.id))
+    .then(firstRow);
+  if (!found || (userId !== undefined && found.row.user_id !== userId)) throw new AppError('auth.errPasskeyFailed');
+  const { row, user } = found;
+  if (user.deleted_at !== null) throw new AppError('auth.errPasskeyFailed');
   let info;
   try {
     const v = await webauthn.verifyAuthenticationResponse({
@@ -373,27 +380,30 @@ async function checkAssertion(
   } catch {
     throw new AppError('auth.errPasskeyFailed');
   }
-  await createDb(env.UNIAUTH_DB)
+  const used = db
     .update(passkeys)
     .set({ counter: info.newCounter, backedUp: info.credentialBackedUp ? 1 : 0, lastUsedAt: now() })
     .where(eq(passkeys.id, row.id));
+  // With the caller's sign-in writes when there will be some; an account that may be refused below keeps its counter up to date first.
+  if (pending && user.is_active === 1) pending.push(used);
+  else await used;
   await refuseIfRestricted(env, user);
   return { user };
 }
 
 /**
  * A passkey on its own signs in (it is already two factors: possession and the user verification). With [userId], only that
- * account's passkeys count (a product's `reauthProof`).
+ * account's passkeys count (a product's `reauthProof`). `pending`: collect the passkey's own write there, for the caller's statement.
  */
 export async function loginWithPasskey(
   env: Env,
-  input: { challengeId: string; response: AuthenticationResponseJSON },
+  input: { challengeId: string; response: AuthenticationResponseJSON; pending?: Statement[] },
   caller: Caller = {},
   userId?: string,
 ): Promise<UserRow> {
   const expectedOrigin = resolveOrigin(env, caller); // before the challenge is spent
   const c = await takeChallenge(env, input.challengeId, 'auth');
-  return (await checkAssertion(env, input.response, c.challenge, expectedOrigin, userId)).user;
+  return (await checkAssertion(env, input.response, c.challenge, expectedOrigin, userId, input.pending)).user;
 }
 
 /** After a first factor for an account with `passkey_required`: the options limited to the account's own passkeys. */
@@ -427,9 +437,9 @@ export async function resumeSecondFactor(env: Env, id: string) {
 
 export async function completeSecondFactor(
   env: Env,
-  input: { challengeId: string; response: AuthenticationResponseJSON },
+  input: { challengeId: string; response: AuthenticationResponseJSON; pending?: Statement[] },
 ): Promise<{ user: UserRow; first: Amr; school?: SchoolClaims | undefined }> {
   const c = await takeChallenge(env, input.challengeId, 'mfa'); // one try per challenge: a wrong answer means signing in again
-  const { user } = await checkAssertion(env, input.response, c.challenge, env.SITE_ORIGIN, c.userId);
+  const { user } = await checkAssertion(env, input.response, c.challenge, env.SITE_ORIGIN, c.userId, input.pending);
   return { user, first: c.first, school: c.school };
 }

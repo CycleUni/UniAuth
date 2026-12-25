@@ -10,6 +10,7 @@ import {
   firstRow,
   isUnique,
   oneTimeTokens,
+  outer,
   passkeys,
   platformSettings,
   runBatch,
@@ -44,7 +45,17 @@ import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from '
 import { isProduct } from './standing';
 import { endPasswordSessionsStatement, holdsStaffRole, needsSecondStep, productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { findById, findByIdStatement, findLiveByEmail, refreshFromProvider, requireLiveUser, toAuthUser, type UserRow } from './users';
+import {
+  findById,
+  findByIdStatement,
+  findLiveByEmail,
+  refreshFromProvider,
+  requireLive,
+  requireLiveUser,
+  toAuthUser,
+  userColumns,
+  type UserRow,
+} from './users';
 
 /** How fresh a sign-in must be for the sensitive operations marked ✔ in the design table. */
 export const RECENT_WINDOW = 10 * MINUTE;
@@ -109,11 +120,8 @@ const identitiesStatement = (env: Env, userId: string) =>
 
 const identitiesOf = async (env: Env, userId: string): Promise<Identity[]> => await identitiesStatement(env, userId);
 
-const passkeyCountStatement = (env: Env, userId: string) =>
-  createDb(env.UNIAUTH_DB).select({ n: count() }).from(passkeys).where(eq(passkeys.userId, userId));
-
 async function passkeyCount(env: Env, userId: string): Promise<number> {
-  const [row] = await passkeyCountStatement(env, userId);
+  const [row] = await createDb(env.UNIAUTH_DB).select({ n: count() }).from(passkeys).where(eq(passkeys.userId, userId));
   return row?.n ?? 0;
 }
 
@@ -122,24 +130,28 @@ async function methodCount(env: Env, user: UserRow): Promise<number> {
   return (await identitiesOf(env, user.id)).length + (user.password_hash ? 1 : 0) + (await passkeyCount(env, user.id));
 }
 
+/** All of `GET /me` as columns of the person's `users` row: the route reads them with its session. Read the row with `toMe`. */
+export const meColumns = {
+  ...userColumns,
+  identities: sql<string>`(SELECT COALESCE(json_agg(json_build_object('provider', i.provider, 'email', i.email, 'schoolId', i.school_id,
+    'createdAt', i.created_at, 'lastUsedAt', i.last_used_at) ORDER BY i.created_at), '[]')::text
+    FROM user_identities i WHERE i.user_id = ${outer(users.id)})`,
+  passkeys: sql<number>`(SELECT COUNT(*) FROM passkeys pk WHERE pk.user_id = ${outer(users.id)})::int`,
+};
+export type MeRow = UserRow & { identities: string; passkeys: number };
+
 /** `picture`: the stored picture even while `showAvatar` is off (`avatarUrl` is null then), so its owner sees what the switch is about. */
 type Me = AuthUser & { picture: string | null; showAvatar: boolean; identities: Identity[]; passkeys: number };
 
-/** `GET /me` from rows read together; refuses the same accounts as `requireLiveUser`. */
-function toMe(user: UserRow | undefined, identities: Identity[], passkeys: number): Me {
-  if (!user || user.deleted_at !== null) throw new AppError('auth.errSessionExpired');
-  if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
-  return { ...toAuthUser(user), picture: user.avatar_url, showAvatar: user.show_avatar === 1, identities, passkeys };
-}
+const meView = (user: UserRow, identities: Identity[], passkeys: number): Me => ({
+  ...toAuthUser(user),
+  picture: user.avatar_url,
+  showAvatar: user.show_avatar === 1,
+  identities,
+  passkeys,
+});
 
-export async function getMe(env: Env, userId: string): Promise<Me> {
-  const [[user], identities, [passkeys]] = await runBatch(createDb(env.UNIAUTH_DB), [
-    findByIdStatement(env, userId),
-    identitiesStatement(env, userId),
-    passkeyCountStatement(env, userId),
-  ]);
-  return toMe(user, identities, passkeys?.n ?? 0);
-}
+export const toMe = (row: MeRow): Me => meView(row, JSON.parse(row.identities) as Identity[], row.passkeys);
 
 /** The account page's lists in one statement (`GET /me/overview`); the school part is read apart by the route. */
 export async function getOverview(env: Env, session: AuthSession) {
@@ -151,11 +163,15 @@ export async function getOverview(env: Env, session: AuthSession) {
     productsStatement(env, session.userId),
   ]);
   return {
-    me: toMe(user, identities, passkeyRows.length),
+    me: meView(requireLive(user), identities, passkeyRows.length),
     passkeys: passkeyRows.map((r) => toPasskey(env, r)),
     sessions: toSessions(sessionRows, session),
     products: productRows,
   };
+}
+
+export async function getMe(env: Env, userId: string) {
+  return toMe(requireLive(await createDb(env.UNIAUTH_DB).select(meColumns).from(users).where(eq(users.id, userId)).then(firstRow)));
 }
 
 export async function updateProfile(env: Env, userId: string, patch: z.infer<typeof profilePatch>): Promise<AuthUser> {

@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { authSessions, createDb, firstRow, oneTimeTokens, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
+import { authSessions, createDb, firstRow, oneTimeTokens, outer, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { shownAvatar } from '../lib/avatar';
 import { AppError } from '../lib/errors';
@@ -48,6 +48,13 @@ export const userColumns = {
   deleted_at: users.deletedAt,
 };
 
+/** An account and the ids of the products it uses, oldest first (a JSON array), as columns of its `users` row. */
+export const accountColumns = {
+  ...userColumns,
+  products: sql<string>`(SELECT COALESCE(json_agg(p.client_id ORDER BY p.first_seen_at), '[]')::text FROM user_products p WHERE p.user_id = ${outer(users.id)})`,
+};
+export type AccountRow = UserRow & { products: string };
+
 export function toAuthUser(u: UserRow): AuthUser {
   return {
     id: u.id,
@@ -88,7 +95,10 @@ export async function findById(env: Env, id: string): Promise<UserRow | null> {
 }
 
 export async function requireLiveUser(env: Env, id: string): Promise<UserRow> {
-  const user = await findById(env, id);
+  return requireLive(await findById(env, id));
+}
+
+export function requireLive<T extends UserRow>(user: T | null | undefined): T {
   if (!user || user.deleted_at !== null) throw new AppError('auth.errSessionExpired');
   if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
   return user;
@@ -134,7 +144,7 @@ export async function createUser(
   const id = uuidv7();
   const at = Date.now();
   const names = nameColumns(u);
-  await createDb(env.UNIAUTH_DB)
+  const [row] = await createDb(env.UNIAUTH_DB)
     .insert(users)
     .values({
       id,
@@ -147,8 +157,9 @@ export async function createUser(
       locale: u.locale,
       createdAt: at,
       updatedAt: at,
-    });
-  return (await findById(env, id)) as UserRow;
+    })
+    .returning(userColumns);
+  return row as UserRow;
 }
 
 /**
@@ -271,31 +282,30 @@ export async function visibleProfiles(
   env: Env,
   ids: readonly string[],
 ): Promise<{ id: string; display_name: string; username: string | null; avatar_url: string | null; show_avatar: number }[]> {
-  const db = createDb(env.UNIAUTH_DB);
-  const rows = [];
-  for (const part of chunk([...new Set(ids)]))
-    rows.push(
-      ...(await db
-        .select({
-          id: users.id,
-          display_name: users.displayName,
-          username: users.username,
-          avatar_url: users.avatarUrl,
-          show_avatar: users.showAvatar,
-        })
-        .from(users)
-        .where(and(inArray(users.id, part), visible))),
-    );
-  return rows;
+  return (await runBatch(createDb(env.UNIAUTH_DB), visibleProfileStatements(env, ids))).flat();
 }
 
-export async function isVisible(env: Env, id: string): Promise<boolean> {
-  const row = await createDb(env.UNIAUTH_DB)
+export function visibleProfileStatements(env: Env, ids: readonly string[]) {
+  return chunk([...new Set(ids)]).map((part) =>
+    createDb(env.UNIAUTH_DB)
+      .select({
+        id: users.id,
+        display_name: users.displayName,
+        username: users.username,
+        avatar_url: users.avatarUrl,
+        show_avatar: users.showAvatar,
+      })
+      .from(users)
+      .where(and(inArray(users.id, part), visible)),
+  );
+}
+
+/** One row when the account is live and active, none otherwise. */
+export function visibleStatement(env: Env, id: string) {
+  return createDb(env.UNIAUTH_DB)
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.id, id), visible))
-    .then(firstRow);
-  return row !== undefined;
+    .where(and(eq(users.id, id), visible));
 }
 
 /** The account a (normalized) username belongs to, if it is live and active. */
