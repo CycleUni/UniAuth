@@ -88,7 +88,10 @@ export async function findById(env: Env, id: string): Promise<UserRow | null> {
 }
 
 export async function requireLiveUser(env: Env, id: string): Promise<UserRow> {
-  const user = await findById(env, id);
+  return requireLive(await findById(env, id));
+}
+
+export function requireLive<T extends UserRow>(user: T | null | undefined): T {
   if (!user || user.deleted_at !== null) throw new AppError('auth.errSessionExpired');
   if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
   return user;
@@ -271,31 +274,30 @@ export async function visibleProfiles(
   env: Env,
   ids: readonly string[],
 ): Promise<{ id: string; display_name: string; username: string | null; avatar_url: string | null; show_avatar: number }[]> {
-  const db = createDb(env.UNIAUTH_DB);
-  const rows = [];
-  for (const part of chunk([...new Set(ids)]))
-    rows.push(
-      ...(await db
-        .select({
-          id: users.id,
-          display_name: users.displayName,
-          username: users.username,
-          avatar_url: users.avatarUrl,
-          show_avatar: users.showAvatar,
-        })
-        .from(users)
-        .where(and(inArray(users.id, part), visible))),
-    );
-  return rows;
+  return (await runBatch(createDb(env.UNIAUTH_DB), visibleProfileStatements(env, ids))).flat();
 }
 
-export async function isVisible(env: Env, id: string): Promise<boolean> {
-  const row = await createDb(env.UNIAUTH_DB)
+export function visibleProfileStatements(env: Env, ids: readonly string[]) {
+  return chunk([...new Set(ids)]).map((part) =>
+    createDb(env.UNIAUTH_DB)
+      .select({
+        id: users.id,
+        display_name: users.displayName,
+        username: users.username,
+        avatar_url: users.avatarUrl,
+        show_avatar: users.showAvatar,
+      })
+      .from(users)
+      .where(and(inArray(users.id, part), visible)),
+  );
+}
+
+/** One row when the account is live and active, none otherwise. */
+export function visibleStatement(env: Env, id: string) {
+  return createDb(env.UNIAUTH_DB)
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.id, id), visible))
-    .then(firstRow);
-  return row !== undefined;
+    .where(and(eq(users.id, id), visible));
 }
 
 /** The account a (normalized) username belongs to, if it is live and active. */

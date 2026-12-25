@@ -9,22 +9,23 @@
  * The browser itself makes these requests, cross-site, so they sit outside sameOriginGuard. What protects them is
  * `Sec-Fetch-Dest: webidentity`, a header no page can set, and for the code the product's origin, registered redirect URI and PKCE.
  */
+import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import { z } from 'zod';
+import { outer, users } from '../db';
 import type { AppEnv, Env } from '../env';
 import { shownAvatar } from '../lib/avatar';
 import { AppError } from '../lib/errors';
 import { FEDCM_COOKIE, FEDCM_PATH } from '../lib/sessionCookie';
 import { ipApiLimit } from '../middleware/limit';
-import { authorize } from '../services/authorize';
-import { clientRedirectUris } from '../lib/client-config';
+import { authorize, authorizeColumns, type AuthorizeRead } from '../services/authorize';
+import { clientActive, clientRedirectUris } from '../lib/client-config';
 import { readClient } from '../services/clients';
-import { listProducts } from '../services/profile';
-import { readSession } from '../services/sessions';
-import { findById } from '../services/users';
+import { readSessionWith } from '../services/sessions';
+import { userColumns, type UserRow } from '../services/users';
 
 const CONFIG_PATH = `${FEDCM_PATH}/config.json`;
 const LOGIN_PATH = `/account/login?return=${encodeURIComponent('/account/fedcm')}`;
@@ -90,13 +91,15 @@ export const fedcmRoutes = new Hono<AppEnv>()
     return c.json({ privacy_policy_url: `${base}privacy`, terms_of_service_url: `${base}terms` });
   })
   .get('/fedcm/accounts', browserOnly, async (c) => {
-    const session = await readSession(c.env, getCookie(c, FEDCM_COOKIE));
-    const user = session && (await findById(c.env, session.userId));
-    if (!user) {
+    const read = await readSessionWith<UserRow & { used: string }>(c.env, getCookie(c, FEDCM_COOKIE), {
+      ...userColumns,
+      used: sql`(SELECT COALESCE(json_agg(p.client_id ORDER BY p.first_seen_at), '[]')::text FROM user_products p WHERE p.user_id = ${outer(users.id)})`,
+    });
+    if (!read) {
       c.header('Set-Login', 'logged-out');
       return c.json({ accounts: [] }, 401);
     }
-    const used = await listProducts(c.env, user.id);
+    const user = read.carried;
     return c.json({
       accounts: [
         {
@@ -106,7 +109,7 @@ export const fedcmRoutes = new Hono<AppEnv>()
           ...(user.given_name ? { given_name: user.given_name } : {}),
           ...(shownAvatar(user) ? { picture: shownAvatar(user) } : {}),
           login_hints: [user.id, user.email],
-          approved_clients: used.map((p) => p.clientId),
+          approved_clients: JSON.parse(user.used) as string[],
         },
       ],
     });
@@ -117,25 +120,31 @@ export const fedcmRoutes = new Hono<AppEnv>()
     const asked = params.safeParse(jsonOf(form.params));
     const origin = c.req.header('Origin') ?? '';
     // The page that asks must be the one the code is made for: its origin is the registered redirect URI's.
-    const client = await readClient(c.env, clientId);
-    const origins = client ? clientRedirectUris(c.env, client.id).map(originOf) : [];
+    const origins = clientActive(c.env, clientId) ? clientRedirectUris(c.env, clientId).map(originOf) : [];
     if (!origin || !origins.includes(origin)) return refuse(c, 403, 'unauthorized_client');
+    // The product's row and what `authorize` asks come with the session; without one the row alone tells 403 from 401.
+    const read = await readSessionWith<AuthorizeRead>(c.env, getCookie(c, FEDCM_COOKIE), authorizeColumns(c.env, clientId));
+    if (read ? !read.carried.document : !(await readClient(c.env, clientId))) return refuse(c, 403, 'unauthorized_client');
     c.header('Access-Control-Allow-Origin', origin);
     c.header('Access-Control-Allow-Credentials', 'true');
     c.header('Vary', 'Origin');
     if (!asked.success || originOf(asked.data.redirect_uri) !== origin) return refuse(c, 400, 'invalid_request');
 
-    const session = await readSession(c.env, getCookie(c, FEDCM_COOKIE));
-    if (!session || session.userId !== form.account_id) return refuse(c, 401, 'access_denied');
+    if (!read || read.session.userId !== form.account_id) return refuse(c, 401, 'access_denied');
     const p = asked.data;
     try {
-      const { redirect } = await authorize(c.env, session, {
-        clientId,
-        redirectUri: p.redirect_uri,
-        state: 'fedcm',
-        codeChallenge: p.code_challenge,
-        nonce: p.nonce,
-      });
+      const { redirect } = await authorize(
+        c.env,
+        read.session,
+        {
+          clientId,
+          redirectUri: p.redirect_uri,
+          state: 'fedcm',
+          codeChallenge: p.code_challenge,
+          nonce: p.nonce,
+        },
+        read.carried,
+      );
       return c.json({ token: new URL(redirect).searchParams.get('code') });
     } catch (e) {
       if (!(e instanceof AppError)) throw e;

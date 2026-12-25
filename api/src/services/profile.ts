@@ -9,6 +9,7 @@ import {
   createDb,
   firstRow,
   oneTimeTokens,
+  outer,
   passkeys,
   platformSettings,
   runBatch,
@@ -43,7 +44,17 @@ import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from '
 import { isProduct } from './standing';
 import { endPasswordSessionsStatement, holdsStaffRole, needsSecondStep, productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { findById, findLiveByEmail, invalidateAllSessions, refreshFromProvider, requireLiveUser, toAuthUser, type UserRow } from './users';
+import {
+  findById,
+  findLiveByEmail,
+  invalidateAllSessions,
+  refreshFromProvider,
+  requireLive,
+  requireLiveUser,
+  toAuthUser,
+  userColumns,
+  type UserRow,
+} from './users';
 
 /** How fresh a sign-in must be for the sensitive operations marked ✔ in the design table. */
 export const RECENT_WINDOW = 10 * MINUTE;
@@ -119,19 +130,29 @@ async function methodCount(env: Env, user: UserRow): Promise<number> {
   return (await identitiesOf(env, user.id)).length + (user.password_hash ? 1 : 0) + (await passkeyCount(env, user.id));
 }
 
+/** All of `GET /me` as columns of the person's `users` row: the route reads them with its session. Read the row with `toMe`. */
+export const meColumns = {
+  ...userColumns,
+  identities: sql<string>`(SELECT COALESCE(json_agg(json_build_object('provider', i.provider, 'email', i.email, 'schoolId', i.school_id,
+    'createdAt', i.created_at, 'lastUsedAt', i.last_used_at) ORDER BY i.created_at), '[]')::text
+    FROM user_identities i WHERE i.user_id = ${outer(users.id)})`,
+  passkeys: sql<number>`(SELECT COUNT(*) FROM passkeys pk WHERE pk.user_id = ${outer(users.id)})::int`,
+};
+export type MeRow = UserRow & { identities: string; passkeys: number };
+
 /** `picture`: the stored picture even while `showAvatar` is off (`avatarUrl` is null then), so its owner sees what the switch is about. */
-export async function getMe(
-  env: Env,
-  userId: string,
-): Promise<AuthUser & { picture: string | null; showAvatar: boolean; identities: Identity[]; passkeys: number }> {
-  const user = await requireLiveUser(env, userId);
+export function toMe(row: MeRow): AuthUser & { picture: string | null; showAvatar: boolean; identities: Identity[]; passkeys: number } {
   return {
-    ...toAuthUser(user),
-    picture: user.avatar_url,
-    showAvatar: user.show_avatar === 1,
-    identities: await identitiesOf(env, userId),
-    passkeys: await passkeyCount(env, userId),
+    ...toAuthUser(row),
+    picture: row.avatar_url,
+    showAvatar: row.show_avatar === 1,
+    identities: JSON.parse(row.identities) as Identity[],
+    passkeys: row.passkeys,
   };
+}
+
+export async function getMe(env: Env, userId: string) {
+  return toMe(requireLive(await createDb(env.UNIAUTH_DB).select(meColumns).from(users).where(eq(users.id, userId)).then(firstRow)));
 }
 
 export async function updateProfile(env: Env, userId: string, patch: z.infer<typeof profilePatch>): Promise<AuthUser> {
