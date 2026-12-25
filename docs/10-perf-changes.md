@@ -83,7 +83,7 @@ Hyperdrive 按語句計費，`BEGIN`、`COMMIT` 也各算一句，所以這一�
 
 - audit `waitUntil`：依指示等設計。
 - `clients` 跨呼叫（isolate）快取：政策題，見上。
-- `getSchoolStatuses`、`getUserDetail` 的合併：留給後續（在 docs/09 §6）。
+- `changePasswordForProduct`、`unbindSchoolVerification` 仍分步寫入：很少呼叫。
 - `wrangler.jsonc`（`minify`）、`web/`、`admin/`：其他 agent。
 
 ## 驗證
