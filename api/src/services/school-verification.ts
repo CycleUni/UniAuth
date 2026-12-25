@@ -262,9 +262,9 @@ const liveVerificationStatement = (env: Env, userId: string, regionCode: string)
     .where(and(eq(sv.userId, userId), eq(sv.regionCode, regionCode), liveAt(now())));
 
 /**
- * The person's `users` row, locked before their school rows. A trigger on those rows updates it (the standing version), so everything
- * that writes school data for one person locks `school_verifications`, `users`, `user_schools` in this order: two at once wait
- * instead of deadlocking.
+ * The person's `users` row, locked before their declared school. A trigger on the school rows updates it (the standing version), so
+ * declaring, proving, unbinding and reviewing lock `school_verifications`, `users`, `user_schools` in this order: two at once wait
+ * instead of deadlocking. (A merge and the invitation cleanup start at `user_schools`.)
  */
 const lockedUser = (userId: string) => sql`SELECT id FROM users WHERE id = ${userId} FOR NO KEY UPDATE`;
 

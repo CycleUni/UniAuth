@@ -72,7 +72,7 @@ Hyperdrive 按語句計費，`BEGIN`、`COMMIT` 也各算一句，所以這一�
 - **一句多寫**（`lib/oneWrite.ts`）：登入的各項寫入（`last_login_at`、audit、session、passkey 計數、產品使用紀錄）放在同一句的 CTE，全有或全無。各部分不能寫同一列，也讀不到彼此的寫入。
 - **搭 session 的讀取**（`readSessionWith`、`requireSessionWith`）：路由自己要的欄位跟 session 同一句讀出，5 分鐘一次的 `last_seen_at` 更新也在這一句。
 - **搭 `clients` 的讀取**（`readWithClient`）：產品的守門列與方法的第一次讀取同一句。仍是**每次呼叫都讀**，不跨呼叫快取。
-- **索引**（migration `0011_partial_indexes.sql`）：見 [01](01-schema.md)。
+- **索引**（migration `0011_audit_partial_indexes.sql`、`0012_users_unconfirmed.sql`，一張表一個檔，避免與登入互相死結；等鎖超過 5 秒就失敗，重跑即可）：見 [01](01-schema.md)。
 
 **行為變更：**
 - 變更密碼、移除密碼、變更 Email 與撤銷其他 session、audit 是同一個交易：audit 寫不進去就整個不生效（以前密碼已改、稽核遺失）。

@@ -108,7 +108,7 @@ CREATE TABLE account_sanctions (
 - **`standing_version`**：版本由 **15 個 `trg_standing_*` 觸發器**遞增（`AFTER UPDATE OF … WHEN` 只在受監看欄位真的改變時觸發；INSERT／DELETE 於 `staff_roles`、`user_schools`、`school_verifications`、`user_consents`、`account_sanctions`、員工的 `passkeys`）。`edu_email`、`student_number`、`expiry_reminded_for`、`last_login_at`、密碼、profile 等**不在**監看欄位內。版本在同一個 statement／batch 內提交，因此任何寫入點（含 SQL 手動修正）都自動帶版本。
 - **觸發器是 plpgsql 觸發函式**（`standing_bump_self`、`standing_bump_owner`、`standing_bump_passkey_owner`，都在 `0001_init.sql`）：`ALTER TABLE` 不會丟掉它們，但 `DROP TABLE`／`DROP COLUMN`（被 `UPDATE OF` 或 `WHEN` 引用的欄位）會；`test/standing-version.test.ts` 檢查 11 個 `trg_standing_*` 都在。
 - **`users.locale`** 的 CHECK 含 `zh-HK`（Postgres 可直接 `ALTER … DROP/ADD CONSTRAINT`，不需要 D1 時代的換欄位手法）。
-- `audit_events` 沒有整張表的 `action` 索引（寫入放大、沒有查詢使用），只有 `auth.login_failed` 的部分索引 `ix_audit_login_failed`，給每日清理用；`ix_audit_target` 只收 `target_id` 非 NULL 的列。`users` 的 `ix_users_unconfirmed` 只收從未確認的自行註冊（migration `0011_partial_indexes.sql`）。查詢要用到部分索引，條件的值必須寫成 SQL 常值，不能是參數。
+- `audit_events` 沒有整張表的 `action` 索引（寫入放大、沒有查詢使用），只有 `auth.login_failed` 的部分索引 `ix_audit_login_failed`，給每日清理用；`ix_audit_target` 只收 `target_id` 非 NULL 的列。`users` 的 `ix_users_unconfirmed` 只收從未確認的自行註冊（migration `0011_audit_partial_indexes.sql`）。查詢要用到部分索引，條件的值必須寫成 SQL 常值，不能是參數。
 
 ### 2.2 `user_identities`
 
