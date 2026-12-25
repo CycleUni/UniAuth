@@ -44,6 +44,9 @@ export const users = pgTable(
   },
   (t) => [
     index('ix_users_created').on(t.createdAt, t.id),
+    index('ix_users_unconfirmed')
+      .on(t.createdAt)
+      .where(sql`activated_at IS NULL AND invite_expires_at IS NULL AND email_verified_at IS NULL AND deleted_at IS NULL`),
     index('ix_users_invite_expiry')
       .on(t.inviteExpiresAt)
       .where(sql`activated_at IS NULL`),
@@ -240,7 +243,16 @@ export const auditEvents = pgTable(
     ipHash: text('ip_hash'),
     detailJson: text('detail_json'),
   },
-  (t) => [index('ix_audit_at').on(t.at), index('ix_audit_target').on(t.targetId, t.at), index('ix_audit_actor').on(t.actorId, t.at)],
+  (t) => [
+    index('ix_audit_at').on(t.at),
+    index('ix_audit_target')
+      .on(t.targetId, t.at)
+      .where(sql`target_id IS NOT NULL`),
+    index('ix_audit_actor').on(t.actorId, t.at),
+    index('ix_audit_login_failed')
+      .on(t.at)
+      .where(sql`action = 'auth.login_failed'`),
+  ],
 );
 
 export const mailSent = pgTable(

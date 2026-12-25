@@ -1,7 +1,16 @@
 import type { MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import type { AppEnv } from '../env';
 import { AppError } from '../lib/errors';
 import { ipKey } from '../services/limits';
+
+/** Every /auth body is a few hundred bytes (the largest, a WebAuthn response or an ID token, a few KB): anything bigger is refused unread. */
+export const AUTH_BODY_LIMIT = 16 * 1024;
+
+export const smallBody = bodyLimit({
+  maxSize: AUTH_BODY_LIMIT,
+  onError: (c) => c.json({ error: { code: 'common.errValidation', fields: { _: 'too_big' } } }, 413),
+});
 
 /**
  * Per signed-in user, after requireSession: reads 60 a minute, changes 30 (the account center never needs more by hand).

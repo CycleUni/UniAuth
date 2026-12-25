@@ -26,6 +26,7 @@ import {
   isUnique,
   outer,
   runBatch,
+  schools,
   schoolVerifications,
   type Statement,
   studentIdRequests,
@@ -38,11 +39,18 @@ import { AppError } from '../lib/errors';
 import { DAY, now } from '../lib/time';
 import { resolveMailLang } from '../mail/locales';
 import { audit } from './audit';
-import { eventIntent, piiOutboxStatements, publishEvent, publishPiiCleared } from './events';
-import { getSchool } from './schools';
-import { deleteRequestImage, REQUEST_COLUMNS, schoolDisplayName, verificationExpiry, type RequestRow } from './school-verification';
+import { eventIntent, piiOutboxStatements, publishEvent, publishEvents, publishPiiCleared } from './events';
+import { getSchool, schoolsStatement } from './schools';
+import {
+  declaredSchoolStatement,
+  deleteRequestImage,
+  REQUEST_COLUMNS,
+  schoolDisplayName,
+  verificationExpiry,
+  type RequestRow,
+} from './school-verification';
 import { regionAllowed } from './staff';
-import { findById } from './users';
+import { findById, findByIdStatement } from './users';
 
 const clamp = (n: number | undefined, def: number, max: number) => Math.min(Math.max(Math.trunc(n ?? def) || def, 1), max);
 
@@ -95,7 +103,7 @@ export async function listStudentIdRequests(env: Env, input: ListRequestsInput, 
   scopeFilter(regions, r.regionCode, input.region, where);
   if (input.school) where.push(eq(r.schoolId, input.school));
   if (input.before !== undefined) where.push(lt(r.createdAt, input.before));
-  const results = await db
+  const list = db
     .select({
       id: r.id,
       region_code: r.regionCode,
@@ -117,10 +125,11 @@ export async function listStudentIdRequests(env: Env, input: ListRequestsInput, 
     .where(and(...where))
     .orderBy(desc(r.createdAt), desc(r.id))
     .limit(clamp(input.limit, 50, 100));
-  const [pending] = await db
+  const waiting = db
     .select({ n: count() })
     .from(r)
     .where(and(eq(r.status, 'pending'), inRegions(r.regionCode, regions)));
+  const [results, [pending]] = await runBatch(db, [list, waiting]);
   return {
     pendingCount: pending?.n ?? 0,
     requests: results.map((r) => ({
@@ -155,11 +164,8 @@ export async function getStudentIdRequest(env: Env, id: string, regions: Regions
   const r = await loadRequest(env, id, regions);
   const db = createDb(env.UNIAUTH_DB);
   const q = studentIdRequests;
-  // One after another: reads awaited together outside a transaction stay pending through Hyperdrive.
-  const user = await findById(env, r.user_id);
-  const declared = await declaredSchool(env, r.user_id, r.region_code);
   // Only the reviewer's own regions: the same person's requests elsewhere are not theirs to see.
-  const previous = await db
+  const previousRequests = db
     .select({
       id: q.id,
       status: q.status,
@@ -173,7 +179,7 @@ export async function getStudentIdRequest(env: Env, id: string, regions: Regions
     .where(and(eq(q.userId, r.user_id), ne(q.id, r.id), inRegions(q.regionCode, regions)))
     .orderBy(desc(q.createdAt));
   // Other accounts that filed the same number at the same school (re-use of one card).
-  const others = await db
+  const sameNumber = db
     .select({
       id: q.id,
       status: q.status,
@@ -186,12 +192,18 @@ export async function getStudentIdRequest(env: Env, id: string, regions: Regions
     .innerJoin(users, eq(users.id, q.userId))
     .where(and(eq(q.schoolId, r.school_id), eq(q.studentNumber, r.student_number), ne(q.userId, r.user_id)))
     .orderBy(desc(q.createdAt));
-  const school = await getSchool(env, r.school_id);
+  const [[user], [declared], previous, others, school] = await runBatch(db, [
+    findByIdStatement(env, r.user_id),
+    declaredSchoolStatement(env, r.user_id, r.region_code),
+    previousRequests,
+    sameNumber,
+    schoolsStatement(env, eq(schools.id, r.school_id)),
+  ]);
   return {
     id: r.id,
     regionCode: r.region_code,
     schoolId: r.school_id,
-    schoolName: school?.name ?? r.school_id,
+    schoolName: school[0]?.name ?? r.school_id,
     studentNumber: r.student_number,
     status: r.status,
     rejectReason: r.reject_reason,
@@ -221,13 +233,6 @@ export async function readStudentIdImage(env: Env, adminId: string, id: string, 
   await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.student_id_image_viewed', targetId: id });
   return obj;
 }
-
-const declaredSchool = async (env: Env, userId: string, regionCode: string) =>
-  await createDb(env.UNIAUTH_DB)
-    .select({ school_id: userSchools.schoolId })
-    .from(userSchools)
-    .where(and(eq(userSchools.userId, userId), eq(userSchools.regionCode, regionCode)))
-    .then(firstRow);
 
 async function userMailTarget(env: Env, userId: string) {
   const user = await findById(env, userId);
@@ -278,7 +283,7 @@ export async function approveStudentIdRequest(env: Env, adminId: string, id: str
     .where(and(eq(q.schoolId, r.school_id), eq(q.studentNumber, r.student_number), eq(q.status, 'approved'), ne(q.userId, r.user_id)))
     .then(firstRow);
   if (other) throw new AppError('school.errStudentNumberTaken');
-  const declaredBefore = await declaredSchool(env, r.user_id, r.region_code);
+  const [declaredBefore] = await declaredSchoolStatement(env, r.user_id, r.region_code);
   const at = now();
   const expires = verificationExpiry(at);
   // The approved row, once this batch has marked it: the writes below copy from it, and do nothing if it was decided meanwhile.
@@ -385,9 +390,11 @@ export async function approveStudentIdRequest(env: Env, adminId: string, id: str
     targetId: id,
     detail: { userId: r.user_id, regionCode: r.region_code, schoolId: r.school_id },
   });
-  await publishEvent(env, verifiedDraft, { intent: verifiedIntent });
-  if (declaredIntent) await publishEvent(env, declaredDraft, { intent: declaredIntent });
-  await publishEvent(env, decidedDraft, { intent: decidedIntent });
+  await publishEvents(env, [
+    { draft: verifiedDraft, intent: verifiedIntent },
+    ...(declaredIntent ? [{ draft: declaredDraft, intent: declaredIntent }] : []),
+    { draft: decidedDraft, intent: decidedIntent },
+  ]);
   await sendSchoolNotice(env, r.user_id, r.school_id, 'studentIdApproved', { expiresAt: expires });
 }
 
@@ -722,16 +729,16 @@ const CURSOR_KEY = 'school:orphan-cursor';
 async function sweepOrphans(env: Env, at: number): Promise<number> {
   const cursor = (await env.UNIAUTH_KV.get(CURSOR_KEY)) ?? undefined;
   const page = await env.UNIAUTH_STUDENT_IDS.list({ prefix: 'student-ids/', limit: ORPHAN_PAGE, ...(cursor ? { cursor } : {}) });
-  const doomed: string[] = [];
-  for (const o of page.objects) {
-    if (at - o.uploaded.getTime() < ORPHAN_MIN_AGE) continue;
-    const row = await createDb(env.UNIAUTH_DB)
-      .select({ x: sql`1` })
-      .from(studentIdRequests)
-      .where(eq(studentIdRequests.imageKey, o.key))
-      .then(firstRow);
-    if (!row) doomed.push(o.key);
-  }
+  const old = page.objects.filter((o) => at - o.uploaded.getTime() >= ORPHAN_MIN_AGE).map((o) => o.key);
+  const rows =
+    old.length === 0
+      ? []
+      : await createDb(env.UNIAUTH_DB)
+          .select({ key: studentIdRequests.imageKey })
+          .from(studentIdRequests)
+          .where(inArray(studentIdRequests.imageKey, old));
+  const kept = new Set(rows.map((r) => r.key));
+  const doomed = old.filter((key) => !kept.has(key));
   if (doomed.length > 0) await env.UNIAUTH_STUDENT_IDS.delete(doomed);
   if (page.truncated) await env.UNIAUTH_KV.put(CURSOR_KEY, page.cursor);
   else await env.UNIAUTH_KV.delete(CURSOR_KEY);

@@ -95,9 +95,8 @@ async function loadEnabled(env: Env, schoolId: string): Promise<{ config: SsoCon
   return { config: toConfig(row), secret: row.clientSecretSealed ? await unseal(env, row.clientSecretSealed) : null };
 }
 
-/** Schools whose sign-in is on: the sign-in page's buttons. */
-export async function listSsoSchools(env: Env) {
-  const results = await createDb(env.UNIAUTH_DB)
+export function ssoSchoolsStatement(env: Env) {
+  return createDb(env.UNIAUTH_DB)
     .select({
       id: schools.id,
       name: schools.name,
@@ -109,7 +108,11 @@ export async function listSsoSchools(env: Env) {
     .innerJoin(schools, eq(schools.id, schoolSso.schoolId))
     .where(and(eq(schoolSso.enabled, 1), eq(schools.isActive, 1)))
     .orderBy(schools.regionCode, schools.code);
-  return results.map((r) => ({
+}
+
+/** Schools whose sign-in is on: the sign-in page's buttons. */
+export async function listSsoSchools(env: Env) {
+  return (await ssoSchoolsStatement(env)).map((r) => ({
     id: r.id,
     name: r.name,
     regionCode: r.region_code,

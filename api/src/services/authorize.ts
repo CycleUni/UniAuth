@@ -1,17 +1,19 @@
-import { createDb, runBatch, type Statement } from '../db';
+import { eq, sql } from 'drizzle-orm';
+import { clients, createDb, firstRow, outer, type Statement, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { oneWrite } from '../lib/oneWrite';
 import { CHALLENGE_RE, VERIFIER_RE, s256 } from '../lib/pkce';
 import { MINUTE, SECOND, now } from '../lib/time';
 import type { AuthContext, AuthUser, ClientId, Standing } from '../rpc/types';
-import { audit, auditStatement, type AuditInput } from './audit';
-import { clientRedirectUris } from '../lib/client-config';
-import { readClient, type ClientRow } from './clients';
-import { missingConsents, missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
+import { audit, auditStatement } from './audit';
+import { clientActive, clientRedirectUris } from '../lib/client-config';
+import { readClient, readWithClient } from './clients';
+import { missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
 import { refuseIfRestricted } from './sanctions';
-import { standingFor, standingStatements } from './standing';
-import { findById, toAuthUser, touchProductStatement } from './users';
+import { missingTerms, readStandingRaw, standingFor, standingStatements, type StandingRaw } from './standing';
+import { findByIdStatement, toAuthUser, touchProductStatement } from './users';
 import type { AuthSession, SchoolClaims } from './sessions';
 
 export const CODE_TTL = 60 * SECOND;
@@ -27,13 +29,6 @@ interface CodeGrant {
   amr: AuthContext['amr'];
   school?: SchoolClaims;
   nonce?: string;
-}
-
-/** `known` is the row the caller already read in this call (the RPC `run()` guard): no second read. */
-async function loadClient(env: Env, id: string, known?: ClientRow): Promise<ClientRow> {
-  const client = known ?? (await readClient(env, id));
-  if (!client) throw new AppError('auth.errInvalidRedirect');
-  return client;
 }
 
 const codeStub = async (env: Env, code: string) => env.UNIAUTH_CODE_STORE.get(env.UNIAUTH_CODE_STORE.idFromName(await sha256Hex(code)));
@@ -55,13 +50,41 @@ export interface AuthorizeInput {
   require?: 'passkey' | undefined;
 }
 
+/** What `authorize` asks the database, as columns of the person's `users` row: the route reads them with its session. */
+export function authorizeColumns(env: Env, clientId: string) {
+  const document = sql`(SELECT ${clients.consentDocument} FROM ${clients} WHERE ${clients.id} = ${clientId})`;
+  return {
+    /** The product's own terms; null: there is no such product. */
+    document: sql<ConsentDocument | null>`${document}`,
+    /** `missingConsentsStatement`'s `accepted`, in its order. */
+    accepted: sql<string>`(SELECT json_agg(t.accepted ORDER BY t.ord)::text FROM ${missingConsentsStatement(env, outer(users.id), document)} AS t(ord, accepted))`,
+  };
+}
+export interface AuthorizeRead {
+  document: ConsentDocument | null;
+  accepted: string;
+}
+
 /**
  * Issue a one-time authorization code for a signed-in browser (docs/02-rpc-api.md §4.1). The redirect URI must equal a
  * registered one exactly. Terms are accepted before the code is issued, so a product that holds a code knows consent is done.
+ * `known`: `authorizeColumns` for this client, read with the session.
  */
-export async function authorize(env: Env, session: AuthSession, input: AuthorizeInput): Promise<{ redirect: string }> {
-  const client = await loadClient(env, input.clientId);
-  if (!clientRedirectUris(env, client.id).includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
+export async function authorize(
+  env: Env,
+  session: AuthSession,
+  input: AuthorizeInput,
+  known?: AuthorizeRead,
+): Promise<{ redirect: string }> {
+  const read =
+    known ??
+    (await createDb(env.UNIAUTH_DB)
+      .select(authorizeColumns(env, input.clientId))
+      .from(users)
+      .where(eq(users.id, session.userId))
+      .then(firstRow));
+  if (!read?.document || !clientActive(env, input.clientId)) throw new AppError('auth.errInvalidRedirect');
+  if (!clientRedirectUris(env, input.clientId).includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
   if (!CHALLENGE_RE.test(input.codeChallenge)) throw new AppError('common.errValidation', { code_challenge: 'invalid' });
 
   // No `requireLiveUser` here: the session read behind `session` already joined users on is_active = 1 AND deleted_at IS NULL.
@@ -69,13 +92,16 @@ export async function authorize(env: Env, session: AuthSession, input: Authorize
   const limit = Math.min(...windows.filter((w): w is number => w !== undefined), Infinity);
   if (now() - session.authTime > limit) throw new AppError('auth.errRecentSignInRequired');
   if (input.require === 'passkey' && !session.amr.includes('passkey')) throw new AppError('auth.errSecondFactorRequired');
-  const missing = await missingConsents(env, session.userId, client.consent_document);
+  const missing = missingFromRows(
+    (JSON.parse(read.accepted) as number[]).map((accepted) => ({ accepted })),
+    read.document,
+  );
   if (missing.length > 0) throw new AppError('auth.errConsentRequired', undefined, { documents: missing });
 
   const code = randomToken();
   const grant: CodeGrant = {
     userId: session.userId,
-    clientId: client.id,
+    clientId: input.clientId,
     redirectUri: input.redirectUri,
     challenge: input.codeChallenge,
     authTime: session.authTime,
@@ -88,7 +114,7 @@ export async function authorize(env: Env, session: AuthSession, input: Authorize
   const url = new URL(input.redirectUri);
   url.searchParams.set('code', code);
   url.searchParams.set('state', input.state);
-  await audit(env, { actorId: session.userId, actorKind: 'user', clientId: client.id, action: 'auth.code_issued' });
+  await audit(env, { actorId: session.userId, actorKind: 'user', clientId: input.clientId, action: 'auth.code_issued' });
   return { redirect: url.toString() };
 }
 
@@ -101,8 +127,8 @@ export async function cancelAuthorize(
   env: Env,
   input: { clientId: string; redirectUri: string; state: string },
 ): Promise<{ redirect: string }> {
-  const client = await loadClient(env, input.clientId);
-  if (!clientRedirectUris(env, client.id).includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
+  const client = await readClient(env, input.clientId);
+  if (!client || !clientRedirectUris(env, client.id).includes(input.redirectUri)) throw new AppError('auth.errInvalidRedirect');
   const url = new URL(input.redirectUri);
   url.searchParams.set('error', 'access_denied');
   url.searchParams.set('state', input.state);
@@ -119,24 +145,28 @@ export interface ExchangeResult {
 }
 
 /**
- * What a product needs once a person is signed in to it: remember the visit (and whether it is the first), write the audit row
- * if there is one, and list the terms still to accept. One batch, one round trip; the reads run after the writes in the batch.
+ * What a product needs once a person is signed in to it: remember the visit (and whether it is the first) in one statement with
+ * `writes` (the sign-in's own, the audit row), and list the terms still to accept. `known`: a standing this call read itself, used
+ * for a returning person; neither the visit nor those writes change one.
  */
 export async function recordProductVisit(
   env: Env,
-  v: { userId: string; clientId: ClientId; consentDocument: ConsentDocument; at: number; audit?: AuditInput },
+  v: { userId: string; clientId: ClientId; consentDocument: ConsentDocument; at: number; writes: Statement[] },
+  known?: StandingRaw,
 ): Promise<{ isNewToProduct: boolean; consentsRequired: ConsentDocument[]; standing: Standing }> {
-  const statements: Statement[] = [touchProductStatement(env, v.userId, v.clientId, v.at)];
-  if (v.audit) statements.push((await auditStatement(env, v.audit)).statement);
-  statements.push(missingConsentsStatement(env, v.userId, v.consentDocument));
-  const read = standingStatements(env, v.userId, v.at);
-  const results = await runBatch(createDb(env.UNIAUTH_DB), [...statements, ...read.statements]);
-  const touched = (results[0] as { first_seen_at: number }[] | undefined)?.[0]?.first_seen_at;
-  const terms = (results[statements.length - 1] ?? []) as { accepted: number }[];
+  const touched = (await oneWrite(
+    createDb(env.UNIAUTH_DB),
+    [touchProductStatement(env, v.userId, v.clientId, v.at), ...v.writes],
+    sql`SELECT first_seen_at FROM w0`,
+  )) as { first_seen_at: number }[];
+  const isNewToProduct = touched[0]?.first_seen_at === v.at;
+  // First visit: a change made since `known` was read did not tell this product, which was not on the person's list yet. Read again now
+  // that it is; any later change sends its event.
+  const raw = known && !isNewToProduct ? known : await readStandingRaw(env, v.userId);
   return {
-    isNewToProduct: touched === v.at,
-    consentsRequired: missingFromRows(terms, v.consentDocument),
-    standing: standingFor(read.parse(results.slice(statements.length)), v.clientId, v.consentDocument),
+    isNewToProduct,
+    consentsRequired: missingTerms(raw, v.consentDocument),
+    standing: standingFor(raw, v.clientId, v.consentDocument),
   };
 }
 
@@ -145,7 +175,6 @@ export async function exchangeCode(
   env: Env,
   clientId: ClientId,
   input: { code: string; codeVerifier: string; redirectUri: string },
-  known?: ClientRow,
 ): Promise<ExchangeResult> {
   if (!VERIFIER_RE.test(input.codeVerifier)) throw new AppError('auth.errInvalidCode');
   const raw = await (await codeStub(env, input.code)).take();
@@ -155,18 +184,27 @@ export async function exchangeCode(
     throw new AppError('auth.errInvalidCode');
   }
 
-  const row = await findById(env, grant.userId);
+  // The product's own row, the account and its standing: one statement.
+  const at = now();
+  const read = standingStatements(env, grant.userId, at);
+  const { client, rows } = await readWithClient(env, clientId, [findByIdStatement(env, grant.userId), ...read.statements]);
+  const row = rows[0][0];
   if (!row || row.deleted_at !== null) throw new AppError('auth.errInvalidCode');
+  const active = row.is_active === 1;
   await refuseIfRestricted(env, row);
 
-  const client = await loadClient(env, clientId, known);
-  const { isNewToProduct, consentsRequired, standing } = await recordProductVisit(env, {
-    userId: row.id,
-    clientId,
-    consentDocument: client.consent_document,
-    at: now(),
-    audit: { actorId: row.id, actorKind: 'client', clientId, action: 'auth.code_exchanged' },
-  });
+  const visit = await recordProductVisit(
+    env,
+    {
+      userId: row.id,
+      clientId,
+      consentDocument: client.consent_document,
+      at,
+      writes: [(await auditStatement(env, { actorId: row.id, actorKind: 'client', clientId, action: 'auth.code_exchanged' })).statement],
+    },
+    // Not active and still here: an ended suspension was just settled, so what was read is no longer the standing.
+    active ? read.parse(rows.slice(1)) : undefined,
+  );
   return {
     user: toAuthUser(row),
     ctx: {
@@ -182,8 +220,6 @@ export async function exchangeCode(
         : {}),
       ...(grant.nonce ? { nonce: grant.nonce } : {}),
     },
-    isNewToProduct,
-    consentsRequired,
-    standing,
+    ...visit,
   };
 }

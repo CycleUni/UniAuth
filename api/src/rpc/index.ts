@@ -5,7 +5,7 @@
  *
  * Business errors come back as values (`Result`), never as exceptions. Methods are thin wrappers over src/services/*.
  */
-import { withDb } from '../db';
+import { withDb, type Statement } from '../db';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
 import type { Env } from '../env';
@@ -15,8 +15,8 @@ import { now } from '../lib/time';
 import { normalizeEmail, parse } from '../lib/validate';
 import { exchangeCode, recordProductVisit, type ExchangeResult } from '../services/authorize';
 import { clientActive, clientAudiences } from '../lib/client-config';
-import { readClient, type ClientRow } from '../services/clients';
-import { acceptConsent, currentVersion, DOCUMENTS, missingConsents, type ConsentDocument } from '../services/consents';
+import { readClient, readWithClient, type ClientRow } from '../services/clients';
+import { acceptConsents, DOCUMENTS, termsStatement, versionIn, type ConsentDocument } from '../services/consents';
 import { passwordSignIn, recordSignIn } from '../services/signin';
 import {
   asAuthentication,
@@ -33,8 +33,8 @@ import {
 } from '../services/passkeys';
 import { ipLimit, keyLimit } from '../services/limits';
 import { ackMerge } from '../services/merge';
-import { createInvite, extendInvites } from '../services/invites';
-import { listSsoSchools } from '../services/sso';
+import { createInvite, createInvites, extendInvites } from '../services/invites';
+import { ssoSchoolsStatement } from '../services/sso';
 import {
   cancelStudentIdVerification,
   confirmSchoolEmail,
@@ -47,7 +47,7 @@ import {
   verifySchoolEmailWithGoogle,
 } from '../services/school-verification';
 import { checkProductStaff, productStaff } from '../services/staff';
-import { readStanding, readStandingRaw, standingResultFor } from '../services/standing';
+import { missingTerms, readStanding, readStandingRaw, standingFor, standingResultFor } from '../services/standing';
 import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
 import { pickMailLang } from '../mail/locales';
 import { MAIL_LANGS } from '../mail/types';
@@ -63,8 +63,8 @@ import {
   setInitialUsernameForProduct,
   setLocaleForProduct,
 } from '../services/profile';
-import { ensureProduct, isVisible, toAuthUser, visibleIdByUsername, visibleProfiles } from '../services/users';
-import type { AuthUser, ClientId, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
+import { ensureProduct, toAuthUser, visibleIdByUsername, visibleProfileStatements, visibleStatement } from '../services/users';
+import type { AuthUser, ClientId, InviteResult, SessionCheck, SetLocaleResult, Standing, StandingResult } from './types';
 
 const passwordInput = z.object({
   email: z.string().min(3).max(254),
@@ -155,6 +155,11 @@ const inviteInput = z.object({
   // The invite source's language (the course's or the inviter's), when the product knows it.
   locale: z.string().max(16).optional(),
 });
+const invitesInput = z.object({
+  invites: z.array(inviteInput.pick({ email: true, displayName: true })).max(200),
+  expiresAt: inviteInput.shape.expiresAt,
+  locale: inviteInput.shape.locale,
+});
 const extendInvitesInput = z.object({ userIds: z.array(userIdField).max(500), expiresAt: z.number().int() });
 const consentsInput = z.object({
   userId: z.string().min(1).max(64),
@@ -226,8 +231,15 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   signInWithPassword(input: unknown): Promise<Result<ExchangeResult>> {
     return this.run(async () => {
       const i = parse(passwordInput, input);
-      const row = await passwordSignIn(this.env, { ...i, ip: i.clientIp, clientId: this.clientId, email: normalizeEmail(i.email) });
-      return this.productResult(row, 'pwd');
+      const pending: Statement[] = [];
+      const row = await passwordSignIn(this.env, {
+        ...i,
+        ip: i.clientIp,
+        clientId: this.clientId,
+        email: normalizeEmail(i.email),
+        pending,
+      });
+      return this.productResult(row, 'pwd', pending);
     });
   }
 
@@ -249,13 +261,14 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.run(async () => {
       const i = parse(passkeySignInInput, input);
       await ipLimit(this.env, i.clientIp);
+      const pending: Statement[] = [];
       const user = await loginWithPasskey(
         this.env,
-        { challengeId: i.challengeId, response: asAuthentication(i.response) },
+        { challengeId: i.challengeId, response: asAuthentication(i.response), pending },
         { clientId: this.clientId, origin: i.origin },
       );
-      await recordSignIn(this.env, user, ['passkey'], { ip: i.clientIp });
-      return this.productResult(user, 'passkey');
+      await recordSignIn(this.env, user, ['passkey'], { ip: i.clientIp, pending });
+      return this.productResult(user, 'passkey', pending);
     });
   }
 
@@ -393,20 +406,20 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Every role and permission scope of `userId` for THIS product (never another product's), read live. Cache per `staff.changed` / a short TTL. */
   getStaffScopes(input: unknown) {
-    return this.run(async () => productStaff(this.env, this.clientId, parse(idInput, input).userId));
+    return this.guarded(async () => productStaff(this.env, this.clientId, parse(idInput, input).userId));
   }
 
   /** `permission` must be one of this product's (`unibooks.admin`, `unibooks.staff`, ...). With `regionCode` / `schoolId`: allowed there? */
   checkStaff(input: unknown) {
-    return this.run(async () => checkProductStaff(this.env, this.clientId, parse(checkStaffInput, input)));
+    return this.guarded(async () => checkProductStaff(this.env, this.clientId, parse(checkStaffInput, input)));
   }
 
-  /** Every call runs for an active product only (a deactivated client is refused at once), and turns AppError into a Result. */
   /** Every RPC method runs here: one database client for the call (src/db/index.ts), errors turned into a Result. */
   private call<T>(fn: () => Promise<T>): Promise<Result<T>> {
     return withDb(this.ctx, () => toResult(fn));
   }
 
+  /** Every call runs for an active product only (a deactivated client is refused at once), and turns AppError into a Result. */
   private run<T>(fn: (client: ClientRow) => Promise<T>): Promise<Result<T>> {
     return this.call(async () => {
       // The one read of this product's row in this call: `fn` gets it, so its terms document costs nothing more.
@@ -416,10 +429,28 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     });
   }
 
-  /** What a product needs after any successful sign-in: the profile, the evidence, whether it is a first visit, and missing terms. */
-  private async productResult(row: UserRow, amr: Amr): Promise<ExchangeResult> {
+  /**
+   * `run` for a method whose first read carries the product's row (`readWithClient`, which refuses when there is none): the guard then
+   * costs no statement of its own. Only for methods that change nothing before that read (`exchangeCode` spends its code first: a product
+   * without a row, which no deployment has, loses that code).
+   */
+  private guarded<T>(fn: () => Promise<T>): Promise<Result<T>> {
+    return this.call(() => {
+      if (!clientActive(this.env, this.clientId)) throw new AppError('common.errForbidden');
+      return fn();
+    });
+  }
+
+  /** What a product needs after any successful sign-in: the profile, the evidence, whether it is a first visit, and missing terms. `writes`: the sign-in's own. */
+  private async productResult(row: UserRow, amr: Amr, writes: Statement[]): Promise<ExchangeResult> {
     const at = now();
-    const visit = await recordProductVisit(this.env, { userId: row.id, clientId: this.clientId, consentDocument: this.clientId, at });
+    const visit = await recordProductVisit(this.env, {
+      userId: row.id,
+      clientId: this.clientId,
+      consentDocument: this.clientId,
+      at,
+      writes,
+    });
     return { user: toAuthUser(row), ctx: { authTime: at, amr: [amr] }, ...visit };
   }
 
@@ -432,8 +463,9 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * this product's own audiences. A 409 mismatch carries `extra.rebindToken` for `rebind`.
    */
   signInWithIdToken(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run(async () => {
+    return this.guarded(async () => {
       const i = parse(idTokenInput, input);
+      const pending: Statement[] = [];
       const audiences = this.audiences()[i.provider];
       const { user } = await idTokenSignIn(this.env, {
         provider: i.provider,
@@ -445,9 +477,10 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
         audiences,
         ip: i.clientIp,
         clientId: this.clientId,
+        pending,
         ...(i.locale ? { locale: pickMailLang(i.locale) } : {}),
       });
-      return this.productResult(user, i.provider);
+      return this.productResult(user, i.provider, pending);
     });
   }
 
@@ -455,14 +488,16 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   rebind(input: unknown): Promise<Result<ExchangeResult>> {
     return this.run(async () => {
       const i = parse(rebindInput, input);
+      const pending: Statement[] = [];
       const user = await rebind(this.env, {
         rebindToken: i.rebindToken,
         proof: i.proof,
         audiences: this.audiences(),
         ip: i.clientIp,
         clientId: this.clientId,
+        pending,
       });
-      return this.productResult(user, i.proof.type === 'password' ? 'pwd' : i.proof.type);
+      return this.productResult(user, i.proof.type === 'password' ? 'pwd' : i.proof.type, pending);
     });
   }
 
@@ -523,7 +558,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Web and native SSO: redeem the one-time code the browser brought back from /account/authorize. */
   exchangeCode(input: unknown): Promise<Result<ExchangeResult>> {
-    return this.run((client) => exchangeCode(this.env, this.clientId, parse(exchangeInput, input), client));
+    return this.guarded(async () => exchangeCode(this.env, this.clientId, parse(exchangeInput, input)));
   }
 
   /**
@@ -549,16 +584,16 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Call at refresh-token rotation: ban/locked/deleted status, token version, outdated terms, fresh profile mirror. (Superseded by `getStanding`.) */
   checkSession(input: unknown): Promise<Result<SessionCheck>> {
-    return this.run(async () => checkSession(this.env, parse(idInput, input).userId, this.clientId, this.clientId));
+    return this.guarded(async () => checkSession(this.env, parse(idInput, input).userId, this.clientId, this.clientId));
   }
 
   /** Public display data of other people (no e-mail). Unknown, deleted and locked accounts are simply absent. */
   getProfiles(input: unknown): Promise<Result<Record<string, PublicProfile>>> {
-    return this.run(async () => {
+    return this.guarded(async () => {
       const { userIds } = parse(profilesInput, input);
       const out: Record<string, PublicProfile> = {};
-      if (userIds.length === 0) return out;
-      for (const r of await visibleProfiles(this.env, userIds)) {
+      const { rows } = await readWithClient(this.env, this.clientId, visibleProfileStatements(this.env, userIds));
+      for (const r of rows.flat()) {
         out[r.id] = { displayName: r.display_name, username: r.username, avatarUrl: shownAvatar(r) };
       }
       return out;
@@ -567,15 +602,9 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** The documents this product needs accepted, with their current versions (what to show before calling acceptConsents). */
   getTerms(): Promise<Result<{ documents: { document: ConsentDocument; version: string }[] }>> {
-    return this.run(async (client) => {
-      const documents = this.requiredDocuments(client);
-      return {
-        documents: await (async () => {
-          const out = [];
-          for (const document of documents) out.push({ document, version: await currentVersion(this.env, document) });
-          return out;
-        })(),
-      };
+    return this.guarded(async () => {
+      const { client, rows } = await readWithClient(this.env, this.clientId, [termsStatement(this.env)]);
+      return { documents: this.requiredDocuments(client).map((document) => ({ document, version: versionIn(rows[0], document) })) };
     });
   }
 
@@ -585,13 +614,20 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
    * Answers what is still missing.
    */
   acceptConsents(input: unknown): Promise<Result<{ missing: ConsentDocument[]; standing: Standing }>> {
-    return this.run(async (client) => {
+    return this.guarded(async () => {
       const i = parse(consentsInput, input);
+      const { client, rows } = await readWithClient(this.env, this.clientId, [
+        visibleStatement(this.env, i.userId),
+        termsStatement(this.env),
+      ]);
+      const [visible, terms] = rows;
       const allowed = this.requiredDocuments(client);
       if (i.documents.some((d) => !allowed.includes(d.document))) throw new AppError('common.errForbidden');
-      if (!(await isVisible(this.env, i.userId))) throw new AppError('common.errNotFound');
-      for (const d of i.documents) await acceptConsent(this.env, i.userId, d.document, d.version);
-      return this.withStanding(client, i.userId, { missing: await missingConsents(this.env, i.userId, allowed[1]) });
+      if (visible.length === 0) throw new AppError('common.errNotFound');
+      await acceptConsents(this.env, i.userId, i.documents, terms);
+      // After the insert: it moved the standing's version on.
+      const raw = await readStandingRaw(this.env, i.userId);
+      return { missing: missingTerms(raw, allowed[1]), standing: standingFor(raw, this.clientId, allowed[1]) };
     });
   }
 
@@ -636,6 +672,11 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     });
   }
 
+  /** `createInvite` for up to 200 people in one call: one answer per entry, in the order given (an address named twice: the same one). */
+  createInvites(input: unknown): Promise<Result<InviteResult[]>> {
+    return this.run(async () => createInvites(this.env, { ...parse(invitesInput, input), clientId: this.clientId }));
+  }
+
   /**
    * Extend up to 500 of this product's pending invites (never shortened, capped at 180 days) and learn which ids were
    * claimed meanwhile. A date not in the future extends nothing, so a product can ask who has activated before it deletes.
@@ -672,7 +713,10 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
 
   /** Schools whose school sign-in is on: the products' "sign in with your school" buttons. */
   listSsoSchools() {
-    return this.run(async () => (await listSsoSchools(this.env)).map((s) => ({ id: s.id, buttonLabel: s.buttonLabel })));
+    return this.guarded(async () => {
+      const { rows } = await readWithClient(this.env, this.clientId, [ssoSchoolsStatement(this.env)]);
+      return rows[0].map((s) => ({ id: s.id, buttonLabel: s.button_label }));
+    });
   }
 
   /** A product reports that it moved its data for an `account.merged` event (or could not). Idempotent. */

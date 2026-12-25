@@ -12,6 +12,7 @@ import {
   oneTimeTokens,
   regions,
   runBatch,
+  schools,
   schoolVerifications,
   studentIdRequests,
   userIdentities,
@@ -27,14 +28,24 @@ import { DAY, HOUR, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { resolveMailLang } from '../mail/locales';
 import type { MailLang } from '../mail/types';
-import { audit } from './audit';
-import { eventIntent, publishEvent, type SchoolMethod } from './events';
+import { audit, auditStatement } from './audit';
+import { eventIntent, publishEvent, publishEvents, type SchoolMethod } from './events';
 import { nonceExemptOf } from '../lib/providers';
 import { verifyCredential } from './idsignin';
 import { keyLimit, mailCap, windowCap } from './limits';
-import { getSchool, matchSchoolByEmail, toPublicSchool, type PublicSchool, type SchoolRecord } from './schools';
+import {
+  getSchool,
+  matchSchoolByEmail,
+  schoolByEmailStatement,
+  schoolIn,
+  schoolsStatement,
+  toPublicSchool,
+  toRecord,
+  type PublicSchool,
+  type SchoolRecord,
+} from './schools';
 import { consumeToken, issueToken, voidTokens } from './tokens';
-import { findById, type UserRow } from './users';
+import { findById, userColumns, type UserRow } from './users';
 import { chunk } from '../lib/validate';
 import { sha256Hex } from '../lib/crypto';
 
@@ -182,26 +193,26 @@ export const toRequest = (r: RequestRow): StudentIdRequestView => ({
 // ── small helpers ──
 
 /** The person must exist, be live and active. */
-async function requireUser(env: Env, userId: string): Promise<UserRow> {
-  const user = await findById(env, userId);
+const requireUser = async (env: Env, userId: string): Promise<UserRow> => activeUser(await findById(env, userId));
+
+function activeUser<T extends UserRow>(user: T | null | undefined): T {
   if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
   if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
   return user;
 }
 
-async function requireRegion(env: Env, code: string): Promise<string> {
-  const region = code.trim().toUpperCase();
-  const row = await createDb(env.UNIAUTH_DB)
-    .select({ is_active: regions.isActive })
+const regionStatement = (env: Env, code: string) =>
+  createDb(env.UNIAUTH_DB)
+    .select({ code: regions.code, is_active: regions.isActive })
     .from(regions)
-    .where(eq(regions.code, region))
-    .then(firstRow);
-  if (!row || row.is_active !== 1) throw new AppError('common.errValidation', { regionCode: 'unknown_region' });
-  return region;
+    .where(eq(regions.code, code.trim().toUpperCase()));
+
+function activeRegion([row]: { code: string; is_active: number }[]): string {
+  if (row?.is_active !== 1) throw new AppError('common.errValidation', { regionCode: 'unknown_region' });
+  return row.code;
 }
 
-async function requireActiveSchool(env: Env, id: string, regionCode?: string): Promise<SchoolRecord> {
-  const school = await getSchool(env, id);
+function activeSchool(school: SchoolRecord | null, regionCode?: string): SchoolRecord {
   if (!school || !school.isActive || (regionCode !== undefined && school.regionCode !== regionCode)) {
     throw new AppError('school.errUnknownSchool');
   }
@@ -216,43 +227,52 @@ export function schoolDisplayName(school: Pick<SchoolRecord, 'name' | 'translati
 
 /** Another account holds `email`: as its (live) sign-in address, or on any verification row, active or not. */
 export async function emailTaken(env: Env, email: string, exceptUserId: string): Promise<boolean> {
-  const row = await createDb(env.UNIAUTH_DB)
+  return isTaken(await emailTakenStatement(env, email, exceptUserId));
+}
+
+const isTaken = ([row]: { hit: number }[]): boolean => row?.hit === 1;
+
+const emailTakenStatement = (env: Env, email: string, exceptUserId: string) =>
+  createDb(env.UNIAUTH_DB)
     .select({
       hit: sql<number>`(EXISTS (SELECT 1 FROM ${users} WHERE ${users.email} = ${email} AND ${users.id} != ${exceptUserId} AND ${users.deletedAt} IS NULL)
           OR EXISTS (SELECT 1 FROM ${sv} WHERE ${sv.eduEmail} = ${email} AND ${sv.userId} != ${exceptUserId}))::int`,
     })
-    .from(sql`(SELECT 1)`)
-    .then(firstRow);
-  return row?.hit === 1;
-}
+    .from(sql`(SELECT 1)`);
 
+/** The person has been asked for a school: the first time is kept, and a later one writes nothing (no row comes back). */
 const stampPrompted = (env: Env, userId: string, at: number) =>
   createDb(env.UNIAUTH_DB)
     .update(users)
-    .set({ schoolPromptedAt: sql`COALESCE(${users.schoolPromptedAt}, ${at})` })
-    .where(eq(users.id, userId));
+    .set({ schoolPromptedAt: at })
+    .where(and(eq(users.id, userId), isNull(users.schoolPromptedAt)))
+    .returning({ prompted_at: users.schoolPromptedAt });
 
 /** The school the user declared in a region. */
-const declaredAt = async (env: Env, userId: string, regionCode: string) =>
-  await createDb(env.UNIAUTH_DB)
+export const declaredSchoolStatement = (env: Env, userId: string, regionCode: string) =>
+  createDb(env.UNIAUTH_DB)
     .select({ school_id: userSchools.schoolId })
     .from(userSchools)
-    .where(and(eq(userSchools.userId, userId), eq(userSchools.regionCode, regionCode)))
-    .then(firstRow);
+    .where(and(eq(userSchools.userId, userId), eq(userSchools.regionCode, regionCode)));
 
-async function liveVerificationOf(env: Env, userId: string, regionCode: string): Promise<VerificationRow | undefined> {
-  return await createDb(env.UNIAUTH_DB)
+const liveVerificationStatement = (env: Env, userId: string, regionCode: string) =>
+  createDb(env.UNIAUTH_DB)
     .select(VERIFICATION_COLUMNS)
     .from(sv)
-    .where(and(eq(sv.userId, userId), eq(sv.regionCode, regionCode), liveAt(now())))
-    .then(firstRow);
-}
+    .where(and(eq(sv.userId, userId), eq(sv.regionCode, regionCode), liveAt(now())));
+
+/**
+ * The person's `users` row, locked before their declared school. A trigger on the school rows updates it (the standing version), so
+ * declaring, proving, unbinding and reviewing lock `school_verifications`, `users`, `user_schools` in this order: two at once wait
+ * instead of deadlocking. (A merge and the invitation cleanup start at `user_schools`.)
+ */
+const lockedUser = (userId: string) => sql`SELECT id FROM users WHERE id = ${userId} FOR NO KEY UPDATE`;
 
 /** Declare `schoolId` in the region: insert, or replace the school declared there before. */
 const declareStatement = (env: Env, userId: string, regionCode: string, schoolId: string, at: number) =>
   createDb(env.UNIAUTH_DB)
     .insert(userSchools)
-    .values({ userId, regionCode, schoolId, createdAt: at, updatedAt: at })
+    .values({ userId: sql`(${lockedUser(userId)})`, regionCode, schoolId, createdAt: at, updatedAt: at })
     .onConflictDoUpdate({
       target: [userSchools.userId, userSchools.regionCode],
       set: { schoolId: sql`excluded.school_id`, updatedAt: sql`excluded.updated_at` },
@@ -261,15 +281,18 @@ const declareStatement = (env: Env, userId: string, regionCode: string, schoolId
 // ── reading ──
 
 export async function getSchoolStatus(env: Env, userId: string, regionCode?: string): Promise<SchoolStatus> {
+  return toStatus(userId, await runBatch(createDb(env.UNIAUTH_DB), statusStatements(env, userId, regionCode)));
+}
+
+/** The account row (existence and `school_prompted_at` in a single read) and the three lists. */
+function statusStatements(env: Env, userId: string, regionCode?: string) {
   const region = regionCode?.trim().toUpperCase();
   const of = (t: typeof userSchools | typeof schoolVerifications | typeof studentIdRequests) =>
     region ? and(eq(t.userId, userId), eq(t.regionCode, region)) : eq(t.userId, userId);
-  const at = now();
   const db = createDb(env.UNIAUTH_DB);
   const us = userSchools;
   const sir = studentIdRequests;
-  // One batch (one round trip): the account row (existence and `school_prompted_at` in a single read) and the three lists.
-  const [account, declaredRows, verificationRows, requestRows] = await runBatch(db, [
+  return [
     db.select({ deleted_at: users.deletedAt, school_prompted_at: users.schoolPromptedAt }).from(users).where(eq(users.id, userId)),
     db
       .select({ region_code: us.regionCode, school_id: us.schoolId, updated_at: us.updatedAt })
@@ -278,7 +301,13 @@ export async function getSchoolStatus(env: Env, userId: string, regionCode?: str
       .orderBy(us.regionCode),
     db.select(VERIFICATION_COLUMNS).from(sv).where(of(sv)).orderBy(sv.regionCode),
     db.select(REQUEST_COLUMNS).from(sir).where(of(sir)).orderBy(desc(sir.createdAt), desc(sir.id)),
-  ]);
+  ] as const;
+}
+
+type RowsOf<T extends readonly unknown[]> = { -readonly [K in keyof T]: Awaited<T[K]> };
+type StatusRows = RowsOf<ReturnType<typeof statusStatements>>;
+function toStatus(userId: string, [account, declaredRows, verificationRows, requestRows]: StatusRows): SchoolStatus {
+  const at = now();
   const prompted = account[0];
   if (!prompted || prompted.deleted_at !== null) throw new AppError('common.errNotFound');
   const newest = new Map<string, RequestRow>();
@@ -294,18 +323,19 @@ export async function getSchoolStatus(env: Env, userId: string, regionCode?: str
 
 /** `GET /me/school`: the person's own status plus the names of every school it mentions, so a page needs no second call. */
 export async function getSchoolView(env: Env, userId: string) {
-  const status = await getSchoolStatus(env, userId);
-  const ids = new Set([
-    ...status.declared.map((d) => d.schoolId),
-    ...status.verifications.map((v) => v.schoolId),
-    ...status.studentIdRequests.map((r) => r.schoolId),
+  const mentioned = sql`${schools.id} IN (SELECT school_id FROM user_schools WHERE user_id = ${userId}
+      UNION SELECT school_id FROM school_verifications WHERE user_id = ${userId}
+      UNION SELECT school_id FROM student_id_requests WHERE user_id = ${userId})`;
+  const [account, declared, verifications, requests, named] = await runBatch(createDb(env.UNIAUTH_DB), [
+    ...statusStatements(env, userId),
+    schoolsStatement(env, mentioned),
   ]);
-  const schools: Record<string, PublicSchool> = {};
-  for (const id of ids) {
-    const s = await getSchool(env, id);
-    if (s) schools[id] = toPublicSchool(s);
-  }
-  return { ...status, schools };
+  const status = toStatus(userId, [account, declared, verifications, requests]);
+  // An older request, not shown, may name a school the page does not need.
+  const shown = new Set([...status.declared, ...status.verifications, ...status.studentIdRequests].map((x) => x.schoolId));
+  const names: Record<string, PublicSchool> = {};
+  for (const row of named) if (shown.has(row.id)) names[row.id] = toPublicSchool(toRecord(row));
+  return { ...status, schools: names };
 }
 
 export interface SchoolBrief {
@@ -347,60 +377,63 @@ export async function declareSchool(
   clientId: string,
   input: { userId: string; regionCode: string; schoolId: string | null; skip?: boolean | undefined },
 ): Promise<{ declared: { regionCode: string; schoolId: string } | null; promptedAt: number | null }> {
-  await requireUser(env, input.userId);
-  const regionCode = await requireRegion(env, input.regionCode);
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
-  const prompted = async () =>
-    (await db.select({ t: users.schoolPromptedAt }).from(users).where(eq(users.id, input.userId)).then(firstRow))?.t ?? null;
-  const current = () => declaredAt(env, input.userId, regionCode);
+  const asked = input.regionCode.trim().toUpperCase();
+  // Read together; what is wrong is said in this order: the account, the region, then what the declaration itself breaks.
+  const [[account], regionRows, [live], [current], schoolRows] = await runBatch(db, [
+    db
+      .select({ ...userColumns, school_prompted_at: users.schoolPromptedAt })
+      .from(users)
+      .where(eq(users.id, input.userId)),
+    regionStatement(env, asked),
+    liveVerificationStatement(env, input.userId, asked),
+    declaredSchoolStatement(env, input.userId, asked),
+    schoolsStatement(env, eq(schools.id, input.schoolId ?? '')),
+  ]);
+  const user = activeUser(account);
+  const regionCode = activeRegion(regionRows);
+  /** The stored time: just stamped, or the one read above, or (both empty: another request stamped it in between) read again. */
+  const prompted = async ([stamped]: { prompted_at: number | null }[]) =>
+    stamped?.prompted_at ??
+    user.school_prompted_at ??
+    (await db.select({ t: users.schoolPromptedAt }).from(users).where(eq(users.id, user.id)).then(firstRow))?.t ??
+    null;
 
   if (input.skip === true) {
-    await stampPrompted(env, input.userId, at);
-    const cur = await current();
-    return { declared: cur ? { regionCode, schoolId: cur.school_id } : null, promptedAt: await prompted() };
+    const stamped = await stampPrompted(env, user.id, at);
+    return { declared: current ? { regionCode, schoolId: current.school_id } : null, promptedAt: await prompted(stamped) };
   }
 
-  const live = await liveVerificationOf(env, input.userId, regionCode);
-  const before = (await current())?.school_id ?? null;
+  const before = current?.school_id ?? null;
+  const audited = (schoolId: string | null) =>
+    auditStatement(env, { actorId: user.id, actorKind: 'client', clientId, action: 'school.declared', detail: { regionCode, schoolId } });
   if (input.schoolId === null) {
     if (live) throw new AppError('school.errLockedByVerification');
     const draft = { type: 'school.declared', userId: input.userId, regionCode, schoolId: null } as const;
     const intent = before !== null ? eventIntent(env, draft) : null;
-    await runBatch(db, [
-      db.delete(userSchools).where(and(eq(userSchools.userId, input.userId), eq(userSchools.regionCode, regionCode))),
+    const [, stamped] = await runBatch(db, [
+      db.delete(userSchools).where(and(sql`${userSchools.userId} = (${lockedUser(input.userId)})`, eq(userSchools.regionCode, regionCode))),
       stampPrompted(env, input.userId, at),
+      (await audited(null)).statement,
       ...(intent?.statements ?? []),
     ]);
     if (intent) await publishEvent(env, draft, { intent });
-    await audit(env, {
-      actorId: input.userId,
-      actorKind: 'client',
-      clientId,
-      action: 'school.declared',
-      detail: { regionCode, schoolId: null },
-    });
-    return { declared: null, promptedAt: await prompted() };
+    return { declared: null, promptedAt: await prompted(stamped) };
   }
 
-  const school = await requireActiveSchool(env, input.schoolId, regionCode);
+  const school = activeSchool(schoolIn(schoolRows), regionCode);
   if (live && live.school_id !== school.id) throw new AppError('school.errLockedByVerification');
   const draft = { type: 'school.declared', userId: input.userId, regionCode, schoolId: school.id } as const;
   const intent = before !== school.id ? eventIntent(env, draft) : null;
-  await runBatch(db, [
+  const [, stamped] = await runBatch(db, [
     declareStatement(env, input.userId, regionCode, school.id, at),
     stampPrompted(env, input.userId, at),
+    (await audited(school.id)).statement,
     ...(intent?.statements ?? []),
   ]);
   if (intent) await publishEvent(env, draft, { intent });
-  await audit(env, {
-    actorId: input.userId,
-    actorKind: 'client',
-    clientId,
-    action: 'school.declared',
-    detail: { regionCode, schoolId: school.id },
-  });
-  return { declared: { regionCode, schoolId: school.id }, promptedAt: await prompted() };
+  return { declared: { regionCode, schoolId: school.id }, promptedAt: await prompted(stamped) };
 }
 
 // ── e-mail verification ──
@@ -420,14 +453,15 @@ async function applyEmailVerification(
 ): Promise<VerificationView> {
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
-  const before = await declaredAt(env, userId, school.regionCode);
   // The `school.verified` event is written by the batch below, so its times are worked out first: a renewal of the same address keeps
   // the first `verified_at` (read here; the snapshot a product gets with the event is the truth should the two ever differ).
-  const existing = await db
-    .select({ verified_at: sv.verifiedAt, edu_email: sv.eduEmail, is_active: sv.isActive })
-    .from(sv)
-    .where(and(eq(sv.userId, userId), eq(sv.regionCode, school.regionCode)))
-    .then(firstRow);
+  const [[before], [existing]] = await runBatch(db, [
+    declaredSchoolStatement(env, userId, school.regionCode),
+    db
+      .select({ verified_at: sv.verifiedAt, edu_email: sv.eduEmail, is_active: sv.isActive })
+      .from(sv)
+      .where(and(eq(sv.userId, userId), eq(sv.regionCode, school.regionCode))),
+  ]);
   const renewal = existing?.is_active === 1 && existing.edu_email === email;
   const verifiedDraft = {
     type: 'school.verified',
@@ -443,8 +477,16 @@ async function applyEmailVerification(
   const declaredIntent = before?.school_id !== school.id ? eventIntent(env, declaredDraft) : null;
   // In ON CONFLICT DO UPDATE the table name is the existing row, `excluded` the new one (Postgres wants the existing row named).
   const same = sql.raw('school_verifications.is_active = 1 AND school_verifications.edu_email = excluded.edu_email');
+  const audited = await auditStatement(env, {
+    actorId: userId,
+    actorKind: clientId ? 'client' : 'user',
+    ...(clientId ? { clientId } : {}),
+    action: 'school.verified',
+    detail: { regionCode: school.regionCode, schoolId: school.id, method },
+  });
+  let row: VerificationRow | undefined;
   try {
-    await runBatch(db, [
+    [[row]] = await runBatch(db, [
       db
         .insert(schoolVerifications)
         .values({
@@ -478,9 +520,11 @@ async function applyEmailVerification(
             revokedReason: null,
             updatedAt: sql`excluded.updated_at`,
           },
-        }),
+        })
+        .returning(VERIFICATION_COLUMNS),
       declareStatement(env, userId, school.regionCode, school.id, at),
       stampPrompted(env, userId, at),
+      audited.statement,
       ...verifiedIntent.statements,
       ...(declaredIntent?.statements ?? []),
     ]);
@@ -488,21 +532,11 @@ async function applyEmailVerification(
     if (isUnique(e)) throw new AppError('school.errEmailTaken');
     throw e;
   }
-  const row = await db
-    .select(VERIFICATION_COLUMNS)
-    .from(sv)
-    .where(and(eq(sv.userId, userId), eq(sv.regionCode, school.regionCode)))
-    .then(firstRow);
   if (!row) throw new Error('verification row missing after write');
-  await audit(env, {
-    actorId: userId,
-    actorKind: clientId ? 'client' : 'user',
-    ...(clientId ? { clientId } : {}),
-    action: 'school.verified',
-    detail: { regionCode: school.regionCode, schoolId: school.id, method },
-  });
-  await publishEvent(env, verifiedDraft, { intent: verifiedIntent });
-  if (declaredIntent) await publishEvent(env, declaredDraft, { intent: declaredIntent });
+  await publishEvents(env, [
+    { draft: verifiedDraft, intent: verifiedIntent },
+    ...(declaredIntent ? [{ draft: declaredDraft, intent: declaredIntent }] : []),
+  ]);
   return toVerification(row);
 }
 
@@ -529,7 +563,7 @@ export async function startSchoolEmailVerification(env: Env, clientId: string, i
     email = normalizeEmail(input.eduEmail);
   } else {
     if (!input.regionCode) throw new AppError('common.errValidation', { regionCode: 'required' });
-    renewRegion = await requireRegion(env, input.regionCode);
+    renewRegion = activeRegion(await regionStatement(env, input.regionCode));
     const bound = await createDb(env.UNIAUTH_DB)
       .select({ edu_email: sv.eduEmail })
       .from(sv)
@@ -539,9 +573,13 @@ export async function startSchoolEmailVerification(env: Env, clientId: string, i
     email = bound.edu_email;
   }
   await keyLimit(env, `schoolmail:${user.id}`);
-  const school = await matchSchoolByEmail(env, email);
+  const [matched, taken] = await runBatch(createDb(env.UNIAUTH_DB), [
+    schoolByEmailStatement(env, email),
+    emailTakenStatement(env, email, user.id),
+  ]);
+  const school = schoolIn(matched);
   if (!school || (renewRegion !== undefined && school.regionCode !== renewRegion)) throw new AppError('school.errNotSupported');
-  if (await emailTaken(env, email, user.id)) throw new AppError('school.errEmailTaken');
+  if (isTaken(taken)) throw new AppError('school.errEmailTaken');
 
   if (email === user.email && user.email_verified_at !== null) {
     const verification = await applyEmailVerification(env, clientId, user.id, school, email, 'email');
@@ -728,10 +766,10 @@ export interface SubmitInput {
  */
 export async function submitStudentIdVerification(env: Env, clientId: string, input: SubmitInput): Promise<StudentIdRequestView> {
   const user = await requireUser(env, input.userId);
-  const school = await requireActiveSchool(env, input.schoolId);
+  const school = activeSchool(await getSchool(env, input.schoolId));
   const studentNumber = normalizeStudentNumber(input.studentNumber);
   if (!studentNumber) throw new AppError('school.errInvalidStudentNumber');
-  if (await liveVerificationOf(env, user.id, school.regionCode)) throw new AppError('school.errAlreadyVerified');
+  if ((await liveVerificationStatement(env, user.id, school.regionCode)).length > 0) throw new AppError('school.errAlreadyVerified');
   const db = createDb(env.UNIAUTH_DB);
   const sir = studentIdRequests;
   const pending = await db

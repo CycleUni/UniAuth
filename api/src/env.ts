@@ -101,7 +101,7 @@ export interface Env {
 
 export interface AppEnv {
   Bindings: Env;
-  Variables: { session: AuthSession; staff: { grants: Grant[]; perms: Map<Permission, Scope> }; scope: Scope };
+  Variables: { session: AuthSession; carried: unknown; staff: { grants: Grant[]; perms: Map<Permission, Scope> }; scope: Scope };
 }
 
 // Make `env` from 'cloudflare:workers' (used by tests and any module-level access) carry the same bindings.

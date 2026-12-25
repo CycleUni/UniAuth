@@ -1,5 +1,5 @@
 /** Pre-created accounts for a product's roster (UniCou §6.7): no password, unverified, claimed by whoever proves the mailbox. */
-import { and, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import {
   accountSanctions,
   auditEvents,
@@ -12,6 +12,7 @@ import {
   oneTimeTokens,
   outer,
   passkeys,
+  rawStatement,
   runBatch,
   schoolVerifications,
   staffRoles,
@@ -28,7 +29,8 @@ import { uuidv7 } from '../lib/ids';
 import { DAY, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { pickMailLang } from '../mail/locales';
-import { findLiveByEmail, touchProduct } from './users';
+import type { InviteResult } from '../rpc/types';
+import { findLiveByEmail, touchProductStatement } from './users';
 
 /**
  * A pending invite's locale is provisional, never the recipient's choice: the product passes the language it knows from the
@@ -44,9 +46,11 @@ export const INVITE_MAX = 180 * DAY;
 
 /** A pending account: made by an invite, never claimed (no sign-in, no confirmed address, no password). */
 const PENDING = and(isNull(users.activatedAt), isNull(users.emailVerifiedAt), isNull(users.passwordHash)) as SQL;
+/** The same for the subselect's `u` in `createInvites`. */
+const PENDING_U = sql`u.activated_at IS NULL AND u.email_verified_at IS NULL AND u.password_hash IS NULL`;
 
 /** `ids` as one bound JSON array (a roster can be long; one parameter keeps the statement small). */
-const inJson = (column: SQL | typeof users.id, ids: string) => sql`${column} IN (SELECT jsonb_array_elements_text(${ids}::jsonb))`;
+const inJson = (column: SQL | AnyColumn, ids: string) => sql`${column} IN (SELECT jsonb_array_elements_text(${ids}::jsonb))`;
 
 /** An invite is never shortened: the later of the stored date and `target`. */
 const extended = (target: number) => sql`GREATEST(COALESCE(${users.inviteExpiresAt}, 0), ${target})`;
@@ -54,50 +58,138 @@ const extended = (target: number) => sql`GREATEST(COALESCE(${users.inviteExpires
 /** The date a product asked for, capped at INVITE_MAX from now; 14 days when it asked for none. */
 const inviteTarget = (at: number, expiresAt: number | undefined) => Math.min(expiresAt ?? at + INVITE_TTL, at + INVITE_MAX);
 
-export async function createInvite(
-  env: Env,
-  input: {
-    email: string;
-    displayName?: string | undefined;
-    expiresAt?: number | undefined;
-    /** The invite source's language (course or inviter), when the product knows it; provisional until the account is claimed. */
-    locale?: string | undefined;
-    clientId: string;
-  },
-): Promise<{ userId: string; created: boolean; activated: boolean; expiresAt: number | null }> {
+interface InvitedPerson {
+  email: string;
+  displayName?: string | undefined;
+}
+interface InviteTerms {
+  expiresAt?: number | undefined;
+  /** The invite source's language (course or inviter), when the product knows it; provisional until the account is claimed. */
+  locale?: string | undefined;
+  clientId: string;
+}
+
+const invitedName = (email: string, displayName: string | undefined) => (displayName?.trim() || email.split('@')[0] || 'User').slice(0, 50);
+
+/** What a repeated invite changes on an account that is still pending: the date, and the newer source language. */
+const renewal = (target: number, at: number, locale: string | undefined) => ({
+  inviteExpiresAt: extended(target),
+  updatedAt: at,
+  ...(locale ? { locale: pickMailLang(locale) } : {}),
+});
+
+export async function createInvite(env: Env, input: InvitedPerson & InviteTerms): Promise<InviteResult> {
   const email = normalizeEmail(input.email);
   const at = now();
   if (input.expiresAt !== undefined && input.expiresAt <= at) throw new AppError('common.errValidation', { expiresAt: 'past' });
   const target = inviteTarget(at, input.expiresAt);
+  const db = createDb(env.UNIAUTH_DB);
+  // The product's mark goes in the same statement as the account's write (`users.id` is checked when the statement ends).
+  const touched = (userId: string) => db.$with('touched').as(touchProductStatement(env, userId, input.clientId, at));
   const existing = await findLiveByEmail(env, email);
   if (existing) {
     // A pending invite is extended, never shortened; a real account is left alone (the product just learns it exists).
     // A real (non-pending) account matches nothing.
-    const row = await createDb(env.UNIAUTH_DB)
+    const row = await db
+      .with(touched(existing.id))
       .update(users)
-      // A still-pending invite takes the newer source language; a claimed account matches nothing here and keeps its own.
-      .set({ inviteExpiresAt: extended(target), updatedAt: at, ...(input.locale ? { locale: pickMailLang(input.locale) } : {}) })
+      .set(renewal(target, at, input.locale))
       .where(and(eq(users.id, existing.id), PENDING))
       .returning({ invite_expires_at: users.inviteExpiresAt })
       .then(firstRow);
-    await touchProduct(env, existing.id, input.clientId, at);
     return { userId: existing.id, created: false, activated: row === undefined, expiresAt: row?.invite_expires_at ?? null };
   }
   const id = uuidv7();
-  await createDb(env.UNIAUTH_DB)
+  await db
+    .with(touched(id))
     .insert(users)
     .values({
       id,
       email,
-      displayName: (input.displayName?.trim() || email.split('@')[0] || 'User').slice(0, 50),
+      displayName: invitedName(email, input.displayName),
       // The invite source's language when known; otherwise the column default as a placeholder until the account is claimed.
       ...(input.locale ? { locale: pickMailLang(input.locale) } : {}),
       inviteExpiresAt: target,
       createdAt: at,
       updatedAt: at,
     });
-  await touchProduct(env, id, input.clientId, at);
   return { userId: id, created: true, activated: false, expiresAt: target };
+}
+
+/**
+ * `createInvite` for a whole roster, in one transaction: one answer per entry, in the order given, an address named twice getting the
+ * same one (the first name counts). Rows are written and locked in one order (address, then id), so two teachers importing the
+ * same class at once wait for each other instead of deadlocking. Real accounts are not locked: a sign-in holds its `user_products` row
+ * and then wants the account, the other way round.
+ */
+export async function createInvites(env: Env, input: InviteTerms & { invites: InvitedPerson[] }): Promise<InviteResult[]> {
+  const at = now();
+  if (input.expiresAt !== undefined && input.expiresAt <= at) throw new AppError('common.errValidation', { expiresAt: 'past' });
+  const target = inviteTarget(at, input.expiresAt);
+  const people = new Map<string, { id: string; email: string; name: string }>();
+  for (const p of input.invites) {
+    const email = normalizeEmail(p.email);
+    if (!people.has(email)) people.set(email, { id: uuidv7(), email, name: invitedName(email, p.displayName) });
+  }
+  if (people.size === 0) return [];
+  const fresh = JSON.stringify([...people.values()]);
+  const emails = JSON.stringify([...people.keys()]);
+  const freshIds = JSON.stringify([...people.values()].map((p) => p.id));
+  const locale = input.locale ? pickMailLang(input.locale) : undefined;
+  const db = createDb(env.UNIAUTH_DB);
+  const [, renewed, live] = await runBatch(db, [
+    // An address with a live account (also one another request is creating right now: this waits for it) is left to the next statement.
+    rawStatement(
+      db,
+      sql`INSERT INTO users (id, email, display_name, invite_expires_at, created_at, updated_at${locale ? sql`, locale` : sql``})
+          SELECT r.id, r.email, r.name, ${target}::bigint, ${at}::bigint, ${at}::bigint${locale ? sql`, ${locale}::text` : sql``}
+          FROM jsonb_to_recordset(${fresh}::jsonb) AS r(id text, email text, name text)
+          ORDER BY r.email ON CONFLICT (email) WHERE deleted_at IS NULL DO NOTHING`,
+    ),
+    db
+      .update(users)
+      .set(renewal(target, at, input.locale))
+      .where(
+        and(
+          sql`${users.id} IN (SELECT u.id FROM users u WHERE ${inJson(sql`u.email`, emails)} AND u.deleted_at IS NULL
+              AND NOT ${inJson(sql`u.id`, freshIds)} AND ${PENDING_U} ORDER BY u.id FOR NO KEY UPDATE)`,
+          PENDING,
+        ),
+      )
+      .returning({ id: users.id, invite_expires_at: users.inviteExpiresAt }),
+    rawStatement(
+      db,
+      sql`WITH live AS (SELECT id, email FROM users WHERE ${inJson(sql`email`, emails)} AND deleted_at IS NULL),
+            touched AS (INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at)
+              SELECT id, ${input.clientId}::text, ${at}::bigint, ${at}::bigint FROM live ORDER BY id
+              ON CONFLICT (user_id, client_id) DO UPDATE SET last_seen_at = excluded.last_seen_at)
+          SELECT id, email FROM live`,
+    ),
+  ]);
+  const dates = new Map(renewed.map((r) => [r.id, r.invite_expires_at]));
+  const answers = new Map<string, InviteResult>();
+  for (const { id, email } of live as { id: string; email: string }[]) {
+    const created = people.get(email)?.id === id;
+    // Not made here and not renewed: a real account, left alone.
+    answers.set(email, {
+      userId: id,
+      created,
+      activated: !created && !dates.has(id),
+      expiresAt: created ? target : (dates.get(id) ?? null),
+    });
+  }
+  const out: InviteResult[] = [];
+  for (const p of input.invites) {
+    const email = normalizeEmail(p.email);
+    let answer = answers.get(email);
+    if (!answer) {
+      // Its account was deleted between the statements above.
+      answer = await createInvite(env, { ...p, expiresAt: input.expiresAt, locale: input.locale, clientId: input.clientId });
+      answers.set(email, answer);
+    }
+    out.push(answer);
+  }
+  return out;
 }
 
 /**
@@ -193,7 +285,8 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
     db.delete(auditEvents).where(lt(auditEvents.at, at - AUDIT_RETENTION)),
     db.delete(mailSent).where(lt(mailSent.sentAt, at - 7 * DAY)),
     db.delete(mergeRequests).where(and(ne(mergeRequests.status, 'pending'), lt(mergeRequests.updatedAt, at - 30 * DAY))),
-    db.delete(auditEvents).where(and(eq(auditEvents.action, 'auth.login_failed'), lt(auditEvents.at, at - LOGIN_FAILED_RETENTION))),
+    // The action as a literal, not a parameter: Postgres uses the partial index `ix_audit_login_failed` only when it can see it.
+    db.delete(auditEvents).where(and(sql`${auditEvents.action} = 'auth.login_failed'`, lt(auditEvents.at, at - LOGIN_FAILED_RETENTION))),
   ]);
   return { invites: writtenRows(results[10]) };
 }

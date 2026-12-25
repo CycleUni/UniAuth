@@ -22,7 +22,7 @@ import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import { audit } from './audit';
-import { currentVersion, DOCUMENTS } from './consents';
+import { DOCUMENTS } from './consents';
 import { edgePurge, PURGE_CONFIG } from '../lib/edgeCache';
 import { eventIntent, publishEvent } from './events';
 
@@ -308,30 +308,38 @@ export const termsInput = z.object({
 export async function listTerms(env: Env) {
   const db = createDb(env.UNIAUTH_DB);
   const liveUser = and(eq(users.isActive, 1), isNull(users.deletedAt));
-  const [active] = await db.select({ n: count() }).from(users).where(liveUser);
-  const out = [];
-  for (const document of DOCUMENTS) {
-    const current = await currentVersion(env, document);
-    const [accepted] = await db
-      .select({ n: count() })
+  const s = platformSettings;
+  const t = termsVersions;
+  const [[active], settings, accepted, history] = await runBatch(db, [
+    db.select({ n: count() }).from(users).where(liveUser),
+    db
+      .select({ key: s.key, value: s.value })
+      .from(s)
+      .where(
+        inArray(
+          s.key,
+          DOCUMENTS.map((d) => `terms.${d}`),
+        ),
+      ),
+    db
+      .select({ document: userConsents.document, n: count() })
       .from(userConsents)
       .innerJoin(users, eq(users.id, userConsents.userId))
-      .where(and(eq(userConsents.document, document), eq(userConsents.version, current), liveUser));
-    const t = termsVersions;
-    const results = await db
-      .select({ version: t.version, note: t.note, published_by: t.publishedBy, published_at: t.publishedAt })
+      .innerJoin(s, and(sql`${s.key} = 'terms.' || ${userConsents.document}`, eq(s.value, userConsents.version)))
+      .where(liveUser)
+      .groupBy(userConsents.document),
+    db
+      .select({ document: t.document, version: t.version, note: t.note, publishedBy: t.publishedBy, publishedAt: t.publishedAt })
       .from(t)
-      .where(eq(t.document, document))
-      .orderBy(desc(t.publishedAt), desc(t.version));
-    out.push({
-      document,
-      current,
-      accepted: accepted?.n ?? 0,
-      activeUsers: active?.n ?? 0,
-      history: results.map((r) => ({ version: r.version, note: r.note, publishedBy: r.published_by, publishedAt: r.published_at })),
-    });
-  }
-  return out;
+      .orderBy(desc(t.publishedAt), desc(t.version)),
+  ]);
+  return DOCUMENTS.map((document) => ({
+    document,
+    current: settings.find((r) => r.key === `terms.${document}`)?.value ?? '0', // as `currentVersion`
+    accepted: accepted.find((r) => r.document === document)?.n ?? 0,
+    activeUsers: active?.n ?? 0,
+    history: history.filter((r) => r.document === document).map(({ document: _, ...r }) => r),
+  }));
 }
 
 /** Publishing makes the version current: everyone is asked again at their next sign-in, and the products are told. */
