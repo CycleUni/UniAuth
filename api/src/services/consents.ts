@@ -86,6 +86,5 @@ export async function acceptConsents(
 
 /** Accepting a version that is not the current one fails (the documents changed while they were open). */
 export async function acceptConsent(env: Env, userId: string, document: ConsentDocument, version: string): Promise<void> {
-  if (version !== (await currentVersion(env, document))) throw new AppError('common.errConflict', { version: 'outdated' });
-  await createDb(env.UNIAUTH_DB).insert(userConsents).values({ userId, document, version, acceptedAt: now() }).onConflictDoNothing();
+  await acceptConsents(env, userId, [{ document, version }], await termsStatement(env));
 }

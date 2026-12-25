@@ -40,7 +40,7 @@ async function person() {
   const id = await seedUser({ email, password: PW });
   return { id, email, cookie: await login(email, PW) };
 }
-const count = async (sql: string, ...bind: unknown[]) =>
+const count = async (sql: string, ...bind: string[]) =>
   (
     await d1
       .prepare(sql)
@@ -115,7 +115,7 @@ describe('a refused product', () => {
     // @ts-expect-error no such client
     override readonly clientId = 'nobody';
   }
-  const calls = (rpc: UniBooksClient, userId: string) => ({
+  const calls = (rpc: Omit<UniBooksClient, 'clientId'>, userId: string) => ({
     checkSession: () => rpc.checkSession({ userId }),
     getStaffScopes: () => rpc.getStaffScopes({ userId }),
     checkStaff: () => rpc.checkStaff({ userId, permission: 'unibooks.admin' }),
@@ -268,6 +268,16 @@ describe('exchangeCode', () => {
     const { standing } = data(await books().exchangeCode(code));
     const now = data(await books().getStanding({ userId: p.id }));
     expect(standing).toMatchObject({ status: 'ok', version: now.version, tokenVersion: now.tokenVersion });
+  });
+
+  it('redeems a code once, also when it is sent twice at the same moment', async () => {
+    const p = await person();
+    await acceptAll(p.cookie, ['cycleuni', 'unibooks']);
+    const code = await issue(p.cookie);
+    const both = await Promise.all([books().exchangeCode(code), books().exchangeCode(code)]);
+    expect(both.map((r) => (r.ok ? 'ok' : r.code)).sort()).toEqual(['auth.errInvalidCode', 'ok']);
+    expect(await books().exchangeCode(code)).toMatchObject({ ok: false, code: 'auth.errInvalidCode' });
+    expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE actor_id = ? AND action = 'auth.code_exchanged'", p.id)).toBe(1);
   });
 
   it('refuses a person switched off since the code was issued, and marks no visit', async () => {

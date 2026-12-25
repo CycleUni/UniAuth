@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { authSessions, createDb, firstRow, oneTimeTokens, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
+import { authSessions, createDb, firstRow, oneTimeTokens, outer, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { shownAvatar } from '../lib/avatar';
 import { AppError } from '../lib/errors';
@@ -47,6 +47,13 @@ export const userColumns = {
   updated_at: users.updatedAt,
   deleted_at: users.deletedAt,
 };
+
+/** An account and the ids of the products it uses, oldest first (a JSON array), as columns of its `users` row. */
+export const accountColumns = {
+  ...userColumns,
+  products: sql<string>`(SELECT COALESCE(json_agg(p.client_id ORDER BY p.first_seen_at), '[]')::text FROM user_products p WHERE p.user_id = ${outer(users.id)})`,
+};
+export type AccountRow = UserRow & { products: string };
 
 export function toAuthUser(u: UserRow): AuthUser {
   return {

@@ -9,13 +9,11 @@
  * The browser itself makes these requests, cross-site, so they sit outside sameOriginGuard. What protects them is
  * `Sec-Fetch-Dest: webidentity`, a header no page can set, and for the code the product's origin, registered redirect URI and PKCE.
  */
-import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { outer, users } from '../db';
 import type { AppEnv, Env } from '../env';
 import { shownAvatar } from '../lib/avatar';
 import { AppError } from '../lib/errors';
@@ -25,7 +23,7 @@ import { authorize, authorizeColumns, type AuthorizeRead } from '../services/aut
 import { clientActive, clientRedirectUris } from '../lib/client-config';
 import { readClient } from '../services/clients';
 import { readSessionWith } from '../services/sessions';
-import { userColumns, type UserRow } from '../services/users';
+import { accountColumns, type AccountRow } from '../services/users';
 
 const CONFIG_PATH = `${FEDCM_PATH}/config.json`;
 const LOGIN_PATH = `/account/login?return=${encodeURIComponent('/account/fedcm')}`;
@@ -91,15 +89,12 @@ export const fedcmRoutes = new Hono<AppEnv>()
     return c.json({ privacy_policy_url: `${base}privacy`, terms_of_service_url: `${base}terms` });
   })
   .get('/fedcm/accounts', browserOnly, async (c) => {
-    const read = await readSessionWith<UserRow & { used: string }>(c.env, getCookie(c, FEDCM_COOKIE), {
-      ...userColumns,
-      used: sql`(SELECT COALESCE(json_agg(p.client_id ORDER BY p.first_seen_at), '[]')::text FROM user_products p WHERE p.user_id = ${outer(users.id)})`,
-    });
+    const read = await readSessionWith(c.env, getCookie(c, FEDCM_COOKIE), accountColumns);
     if (!read) {
       c.header('Set-Login', 'logged-out');
       return c.json({ accounts: [] }, 401);
     }
-    const user = read.carried;
+    const user = read.carried as AccountRow;
     return c.json({
       accounts: [
         {
@@ -109,7 +104,7 @@ export const fedcmRoutes = new Hono<AppEnv>()
           ...(user.given_name ? { given_name: user.given_name } : {}),
           ...(shownAvatar(user) ? { picture: shownAvatar(user) } : {}),
           login_hints: [user.id, user.email],
-          approved_clients: JSON.parse(user.used) as string[],
+          approved_clients: JSON.parse(user.products) as string[],
         },
       ],
     });
@@ -123,8 +118,9 @@ export const fedcmRoutes = new Hono<AppEnv>()
     const origins = clientActive(c.env, clientId) ? clientRedirectUris(c.env, clientId).map(originOf) : [];
     if (!origin || !origins.includes(origin)) return refuse(c, 403, 'unauthorized_client');
     // The product's row and what `authorize` asks come with the session; without one the row alone tells 403 from 401.
-    const read = await readSessionWith<AuthorizeRead>(c.env, getCookie(c, FEDCM_COOKIE), authorizeColumns(c.env, clientId));
-    if (read ? !read.carried.document : !(await readClient(c.env, clientId))) return refuse(c, 403, 'unauthorized_client');
+    const read = await readSessionWith(c.env, getCookie(c, FEDCM_COOKIE), authorizeColumns(c.env, clientId));
+    const known = read?.carried as AuthorizeRead | undefined;
+    if (known ? !known.document : !(await readClient(c.env, clientId))) return refuse(c, 403, 'unauthorized_client');
     c.header('Access-Control-Allow-Origin', origin);
     c.header('Access-Control-Allow-Credentials', 'true');
     c.header('Vary', 'Origin');
@@ -143,7 +139,7 @@ export const fedcmRoutes = new Hono<AppEnv>()
           codeChallenge: p.code_challenge,
           nonce: p.nonce,
         },
-        read.carried,
+        known,
       );
       return c.json({ token: new URL(redirect).searchParams.get('code') });
     } catch (e) {

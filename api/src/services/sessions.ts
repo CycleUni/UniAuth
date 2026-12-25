@@ -80,11 +80,11 @@ export async function readSession(env: Env, sid: string | undefined): Promise<Au
  * the signed-in person cost nothing more. The row's `last_seen_at` is moved on by that statement too when it is due; what is read is
  * the value from before.
  */
-export async function readSessionWith<T>(
+export async function readSessionWith(
   env: Env,
   sid: string | undefined,
   columns: Record<string, PgColumn | SQL>,
-): Promise<{ session: AuthSession; carried: T } | null> {
+): Promise<{ session: AuthSession; carried: unknown } | null> {
   if (!sid) return null;
   const at = now();
   const sidHash = await sha256Hex(sid);
@@ -141,7 +141,7 @@ export async function readSessionWith<T>(
       amr: JSON.parse(r.amr) as Amr[],
       ...(r.school_id ? { school: { schoolId: r.school_id, affiliation: r.affiliation ?? undefined } } : {}),
     },
-    carried: row.carried as T,
+    carried: row.carried,
   };
 }
 

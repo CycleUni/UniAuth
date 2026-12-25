@@ -31,7 +31,7 @@ export async function readWithClient<const T extends readonly Statement[]>(
   selects: T,
 ): Promise<{ client: ClientRow; rows: { -readonly [K in keyof T]: Awaited<T[K]> } }> {
   if (!clientActive(env, id)) throw new AppError('common.errForbidden');
-  const [own, ...rows] = (await runBatch(createDb(env.UNIAUTH_DB), [clientStatement(env, id), ...selects] as Statement[])) as unknown[];
+  const [own, ...rows] = await runBatch<readonly Statement[]>(createDb(env.UNIAUTH_DB), [clientStatement(env, id), ...selects]);
   const client = (own as ClientRow[])[0];
   if (!client) throw new AppError('common.errForbidden');
   return { client, rows: rows as { -readonly [K in keyof T]: Awaited<T[K]> } };
