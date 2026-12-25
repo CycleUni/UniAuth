@@ -58,12 +58,12 @@ Hyperdrive 按語句計費，`BEGIN`、`COMMIT` 也各算一句，所以這一�
 | `POST /auth/login`（密碼），測試／正式環境 | 6／8 | **2／2** |
 | Google、passkey 登入（網頁，既有帳號） | 8 | **2** |
 | `POST /authorize` | 4 | **2** |
-| RPC `exchangeCode` | 13 | **2** |
+| RPC `exchangeCode` | 13 | **2**（第一次使用該產品 3） |
 | RPC `signInWithPassword`（正式環境） | 17 | **4** |
 | RPC `checkSession`、`getStaffScopes`、`getProfiles`、`listSsoSchools` | 2 | **1** |
 | RPC `getTerms`／`acceptConsents`（兩份） | 3／8 | **1／3** |
 | `GET /me`／`GET /me/overview` | 4／8–11 | **1／3** |
-| 註冊新地址 | 7 | **4** |
+| 註冊新地址 | 7 | **5** |
 | 變更密碼 | 8 | **7**（3 趟） |
 | 邀請 100 人 | 400（100 次 RPC） | **6**（`createInvites`，1 次 RPC） |
 | 宣告學校 | 16 | **11** |
