@@ -60,7 +60,7 @@
     // is where its phone and desktop apps come back (UniCou's server finishes that sign-in): keep it. The last three are what older
     // versions still use; remove them once those are gone.
     "CLIENT_REDIRECT_URIS": "unicou=https://unicou.app/auth/callback,https://unicou.app/api/v1/auth/sso/callback,https://unicou.app/login,https://unicou.app/admin/login/,https://unicou.app/mcp/callback",
-    "CLIENT_GOOGLE_AUDIENCES": "unicou=357464662760-0hmus4jd5htv2f0q84kjr2i4ra6hsofh.apps.googleusercontent.com",
+    "CLIENT_GOOGLE_AUDIENCES": "",
     "CLIENT_APPLE_AUDIENCES": "unicou=com.cycleuni.unicou,com.cycleuni.auth",
     // Products switched off, comma separated: nobody can sign in to them. Emergency stop: "unicou", then deploy.
     "CLIENTS_OFF": "",
