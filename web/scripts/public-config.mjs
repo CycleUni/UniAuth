@@ -38,7 +38,8 @@ export function assertProductionConfig(cfg) {
   }
 }
 
-export function loadPublicConfig(env = process.env, file = new URL('../../api/wrangler.jsonc', import.meta.url)) {
+// UNIAUTH_WRANGLER_CONFIG: the staging build (root `npm run build:staging`) reads the staging Worker's vars instead.
+export function loadPublicConfig(env = process.env, file = new URL(`../../api/${env.UNIAUTH_WRANGLER_CONFIG || 'wrangler.jsonc'}`, import.meta.url)) {
   let vars;
   try {
     vars = parseJsonc(readFileSync(file, 'utf8')).vars ?? {};

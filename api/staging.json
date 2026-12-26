@@ -1,0 +1,20 @@
+{
+  "account_id": "b74f839e7706a8d8e249168846802c14",
+  "hyperdrive_id": "76c1c99321414bbca507ea9aac9cba19",
+  "kv_id": "567d81bc62664973bb44e87086fd548e",
+  "database_host": "ep-billowing-recipe-bib9vv1a.c-5.ap-southeast-1.aws.neon.tech",
+  "host": "staging.cycleuni.com",
+  "vars": {
+    "ENVIRONMENT": "development",
+    "SITE_ORIGIN": "https://staging.cycleuni.com",
+    "RP_ID": "staging.cycleuni.com",
+    "CLIENT_ORIGINS": "unicou=https://staging.unicou.app",
+    "CLIENT_REDIRECT_URIS": "unicou=https://staging.unicou.app/auth/callback,https://staging.unicou.app/api/v1/auth/sso/callback,https://staging.unicou.app/mcp/callback",
+    "CLIENT_APPLE_AUDIENCES": "",
+    "CLIENTS_OFF": "unibooks",
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    "GOOGLE_CLIENT_IDS": "950493845064-tb41arn67p7gnmb6vvkph8k254sf8fht.apps.googleusercontent.com",
+    "APPLE_CLIENT_IDS": "",
+    "APPLE_SERVICES_ID": "com.cycleuni.auth.staging"
+  }
+}
