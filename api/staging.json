@@ -1,8 +1,8 @@
 {
-  "account_id": "",
-  "hyperdrive_id": "",
-  "kv_id": "",
-  "database_host": "",
+  "account_id": "b74f839e7706a8d8e249168846802c14",
+  "hyperdrive_id": "76c1c99321414bbca507ea9aac9cba19",
+  "kv_id": "567d81bc62664973bb44e87086fd548e",
+  "database_host": "ep-billowing-recipe-bib9vv1a.c-5.ap-southeast-1.aws.neon.tech",
   "host": "staging.cycleuni.com",
   "vars": {
     "ENVIRONMENT": "development",
