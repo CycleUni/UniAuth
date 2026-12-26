@@ -1,17 +1,18 @@
-import { eq } from 'drizzle-orm';
-import { createDb, runBatch, type Statement, users } from '../db';
+import { and, eq, isNull } from 'drizzle-orm';
+import { createDb, firstRow, type Statement, users } from '../db';
 import type { Env } from '../env';
 import { dummyVerify, hashPassword, needsRehash, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
+import { oneWrite } from '../lib/oneWrite';
 import { now } from '../lib/time';
 import { verifyTurnstile } from '../lib/turnstile';
 import { normalizeEmail } from '../lib/validate';
 import type { Amr } from '../rpc/types';
 import { audit, auditStatement } from './audit';
 import { refuseIfRestricted } from './sanctions';
-import { needsSecondStep } from './staff';
+import { needsSecondStep, staffFacts, type StaffFacts } from './staff';
 import { assertNotLockedOut, auditFailureBudget, clearFailures, ipLimit, keyLimit, preChallengeLimit, recordFailure } from './limits';
-import { findLiveByEmail, type UserRow } from './users';
+import { userColumns, type UserRow } from './users';
 
 export interface PasswordLoginInput {
   email: string;
@@ -20,26 +21,28 @@ export interface PasswordLoginInput {
   ip?: string | undefined;
   clientId?: string | undefined;
   deferSecondFactor?: boolean | undefined;
-  /** Hosted page: collect the sign-in writes here instead of running them, so the caller can batch them with the session insert. */
+  /** Collect the sign-in writes here instead of running them: the caller sends them with its own (the session, the product's mark). */
   pending?: Statement[] | undefined;
 }
 
-/** Run the sign-in writes as one batch (one round trip), or hand them to the caller's batch. A failing audit insert fails the sign-in. */
+/** Run the sign-in writes as one statement, or hand them to the caller's. A failing audit insert fails the sign-in. */
 async function writeSignIn(env: Env, statements: Statement[], pending: Statement[] | undefined): Promise<void> {
   if (pending) pending.push(...statements);
-  else await runBatch(createDb(env.UNIAUTH_DB), statements);
+  else await oneWrite(createDb(env.UNIAUTH_DB), statements);
 }
 
 /** The shared checks and bookkeeping of every successful sign-in, whatever the method. */
 export async function completeSignIn(
   env: Env,
-  user: UserRow,
+  user: UserRow & { staff?: StaffFacts },
   method: Amr,
   meta: {
     ip?: string | undefined;
     clientId?: string | undefined;
     deferSecondFactor?: boolean | undefined;
     pending?: Statement[] | undefined;
+    /** Written with the sign-in, by the same statement: never `users`, which it writes itself. */
+    also?: Statement[] | undefined;
   },
 ): Promise<void> {
   await refuseIfRestricted(env, user);
@@ -63,6 +66,7 @@ export async function completeSignIn(
           detail: { method },
         })
       ).statement,
+      ...(meta.also ?? []),
     ],
     meta.pending,
   );
@@ -97,8 +101,9 @@ export async function recordSignIn(
  * Password sign-in (docs/02-rpc-api.md §3.1). The same answer, and about the same time, for a wrong password, an unknown
  * address and an account without a password: no account enumeration. A locked account is only revealed after the right password.
  * Order: challenge first (only requests that solved it count against any limit), then limits, then the password.
+ * The row carries its staff facts, so that `needsSecondStep` asks the database nothing more in this request.
  */
-export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promise<UserRow> {
+export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promise<UserRow & { staff: StaffFacts }> {
   const email = normalizeEmail(input.email);
 
   await preChallengeLimit(env, input.ip);
@@ -107,7 +112,11 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
   await keyLimit(env, `login:${email}`);
   const failures = await assertNotLockedOut(env, email);
 
-  const user = await findLiveByEmail(env, email);
+  const user = await createDb(env.UNIAUTH_DB)
+    .select({ ...userColumns, staff: staffFacts })
+    .from(users)
+    .where(and(eq(users.email, email), isNull(users.deletedAt)))
+    .then(firstRow);
   const matches = user?.password_hash
     ? await verifyPassword(input.password, user.password_hash)
     : (await dummyVerify(input.password), false);

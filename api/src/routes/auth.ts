@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
 import type { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { clearSessionCookie, setSessionCookie } from '../lib/sessionCookie';
@@ -9,7 +8,7 @@ import { pickMailLang } from '../mail/locales';
 import { audiencesOf, proofBody } from '../lib/providers';
 import { parse } from '../lib/validate';
 import { passwordSchema, register, requestPasswordReset, resetPassword, verifyEmail } from '../services/accounts';
-import { ipApiLimit } from '../middleware/limit';
+import { ipApiLimit, smallBody } from '../middleware/limit';
 import { requireSession } from '../middleware/session';
 import { confirmEmailChange } from '../services/profile';
 import {
@@ -28,7 +27,7 @@ import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/use
 import type { Amr } from '../rpc/types';
 import { ipLimit } from '../services/limits';
 import { confirmSchoolEmail } from '../services/school-verification';
-import { needsSecondStep } from '../services/staff';
+import { needsSecondStep, type StaffFacts } from '../services/staff';
 import { getSchool, toPublicSchool } from '../services/schools';
 import { publishEvent } from '../services/events';
 import { takePendingCookie } from './secondStep';
@@ -80,12 +79,19 @@ const ipOf = (c: Ctx) => c.req.header('CF-Connecting-IP');
 const localeOf = (c: Ctx) => pickMailLang(c.req.header('Accept-Language')?.split(',')[0]);
 
 /** Sign in to UniAuth itself: the browser gets a UniAuth session cookie; products only ever see the result through /authorize. */
-async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], pending: Statement[] = [], school?: SchoolClaims) {
+async function startSession(
+  c: Ctx,
+  user: UserRow & { staff?: StaffFacts },
+  amr: Amr,
+  extra: Amr[] = [],
+  pending: Statement[] = [],
+  school?: SchoolClaims,
+) {
   // A first factor that a passkey must follow (needsSecondStep) is not signed in by its first factor: the page gets a challenge to answer instead.
   if (!extra.includes('passkey') && (await needsSecondStep(c.env, user, amr))) {
     return c.json({ secondFactor: await beginSecondFactor(c.env, user, amr) });
   }
-  // The sign-in's own writes (last login, audit) and the session row go in one batch: one round trip, all or nothing.
+  // The sign-in's own writes (last login, audit) and the session row go in one statement: all or nothing.
   const { sid, statement } = await sessionStatement(c.env, user.id, [amr, ...extra], {
     ip: ipOf(c),
     userAgent: c.req.header('User-Agent'),
@@ -96,17 +102,8 @@ async function startSession(c: Ctx, user: UserRow, amr: Amr, extra: Amr[] = [], 
   return c.json({ user: toAuthUser(user) });
 }
 
-/** Every /auth body is a few hundred bytes (the largest, a WebAuthn response or an ID token, a few KB): anything bigger is refused unread. */
-export const AUTH_BODY_LIMIT = 16 * 1024;
-
 export const authRoutes = new Hono<AppEnv>()
-  .use(
-    '/auth/*',
-    bodyLimit({
-      maxSize: AUTH_BODY_LIMIT,
-      onError: (c) => c.json({ error: { code: 'common.errValidation', fields: { _: 'too_big' } } }, 413),
-    }),
-  )
+  .use('/auth/*', smallBody)
   .post('/auth/login', async (c) => {
     const body = parse(loginBody, await c.req.json());
     const pending: Statement[] = [];
@@ -213,8 +210,8 @@ export const authRoutes = new Hono<AppEnv>()
   .post('/auth/passkey/verify', async (c) => {
     await ipLimit(c.env, ipOf(c));
     const body = parse(passkeyBody, await c.req.json());
-    const user = await loginWithPasskey(c.env, { challengeId: body.challenge_id, response: asAuthentication(body.response) });
     const pending: Statement[] = [];
+    const user = await loginWithPasskey(c.env, { challengeId: body.challenge_id, response: asAuthentication(body.response), pending });
     await recordSignIn(c.env, user, ['passkey'], { ip: ipOf(c), pending });
     return startSession(c, user, 'passkey', ['passkey'], pending);
   })
@@ -226,11 +223,12 @@ export const authRoutes = new Hono<AppEnv>()
   .post('/auth/second-factor/verify', async (c) => {
     await ipLimit(c.env, ipOf(c));
     const body = parse(passkeyBody, await c.req.json());
+    const pending: Statement[] = [];
     const { user, first, school } = await completeSecondFactor(c.env, {
       challengeId: body.challenge_id,
       response: asAuthentication(body.response),
+      pending,
     });
-    const pending: Statement[] = [];
     await recordSignIn(c.env, user, [first, 'passkey'], { ip: ipOf(c), pending });
     return startSession(c, user, first, ['passkey'], pending, school);
   })

@@ -7,7 +7,7 @@ import { AppError } from '../lib/errors';
 import { dropLink, heldLink } from '../lib/linkCookie';
 import { parse } from '../lib/validate';
 import { userLimit } from '../middleware/limit';
-import { requireSession } from '../middleware/session';
+import { requireSession, requireSessionWith } from '../middleware/session';
 import { getSchoolView } from '../services/school-verification';
 import { getMergeRequest, requestMerge } from '../services/merge';
 import { passwordSchema } from '../services/accounts';
@@ -15,10 +15,12 @@ import { acceptConsent, DOCUMENTS } from '../services/consents';
 import {
   deleteAccount,
   getMe,
+  getOverview,
   linkProvider,
   listConsents,
   listProducts,
   listSessions,
+  meColumns,
   profilePatch,
   reauthenticate,
   removePassword,
@@ -26,8 +28,10 @@ import {
   revokeSessionById,
   setPassword,
   setUsername,
+  toMe,
   unlinkProvider,
   updateProfile,
+  type MeRow,
 } from '../services/profile';
 import {
   asRegistration,
@@ -44,12 +48,18 @@ import { COOKIE_NAME } from '../services/sessions';
 
 const credential = z.object({ credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() });
 export const meRoutes = new Hono<AppEnv>()
+  // Before the '/me/*' middleware: it brings its own, whose session read answers the whole request.
+  .get(
+    '/me',
+    requireSessionWith(() => meColumns),
+    userLimit,
+    (c) => {
+      announceSession(c, getCookie(c, COOKIE_NAME) ?? '');
+      return c.json(toMe(c.get('carried') as MeRow));
+    },
+  )
   // One registration: '/me/*' also matches '/me' itself, so a second one for '/me' ran the session read and the limiter twice.
   .use('/me/*', requireSession, userLimit)
-  .get('/me', async (c) => {
-    announceSession(c, getCookie(c, COOKIE_NAME) ?? '');
-    return c.json(await getMe(c.env, c.get('session').userId));
-  })
   .patch('/me', async (c) => c.json({ user: await updateProfile(c.env, c.get('session').userId, parse(profilePatch, await c.req.json())) }))
   .put('/me/username', async (c) => {
     const { username } = parse(z.object({ username: z.string().max(40).nullable() }), await c.req.json());
@@ -63,13 +73,11 @@ export const meRoutes = new Hono<AppEnv>()
   .get('/me/overview', async (c) => {
     const session = c.get('session');
     announceSession(c, getCookie(c, COOKIE_NAME) ?? '');
-    // One after another on purpose: the same reads awaited together left this request pending in production (one connection per request).
-    const me = await getMe(c.env, session.userId);
+    // Two reads, one after the other (awaited together they stay pending through Hyperdrive): the account's own, then the school part,
+    // whose failure must not take the page down.
+    const account = await getOverview(c.env, session);
     const school = await getSchoolView(c.env, session.userId).catch(() => null);
-    const passkeys = await listPasskeys(c.env, session.userId);
-    const sessions = await listSessions(c.env, session);
-    const products = await listProducts(c.env, session.userId);
-    return c.json({ me, school, passkeys, sessions, products });
+    return c.json({ ...account, school });
   })
   .get('/me/identities', async (c) => c.json({ identities: (await getMe(c.env, c.get('session').userId)).identities }))
   .post('/me/identities/:provider', async (c) => {

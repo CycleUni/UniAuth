@@ -379,6 +379,10 @@ export function standingFor(raw: StandingRaw, product: Product, document: Consen
   };
 }
 
+/** The documents a product needs that the person has not accepted at their current version, in required order (as `missingConsents`). */
+export const missingTerms = (raw: StandingRaw, document: ConsentDocument): ConsentDocument[] =>
+  (['cycleuni', document] satisfies ConsentDocument[]).filter((d) => raw.terms.find((t) => t.document === d)?.accepted !== 1);
+
 /** `getStanding`'s answer: the snapshot plus the profile when the account is fine. */
 export function standingResultFor(raw: StandingRaw, product: Product, document: ConsentDocument): StandingResult {
   const s = standingFor(raw, product, document);

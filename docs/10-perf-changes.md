@@ -45,12 +45,45 @@
 
 **驗證（本機 vitest Workers／Postgres 16，見 [11](11-standing-sync.md) §14）：** 觸發器（plpgsql）含 `UPDATE OF … WHEN`、同表更新皆可用且不遞迴；batch 內後面的語句看得到前面的寫入、失敗整批回滾；Queue 單則 128 KB 上限在本機**無法驗證**（本機佇列接受 200 KB），以 `test/events-standing.test.ts` 量測最大合理 payload（遠小於上限）作替代。
 
+## Postgres 上的第二輪（2026-12-26）
+
+Hyperdrive 按語句計費，`BEGIN`、`COMMIT` 也各算一句，所以這一輪同時數**語句**和**往返**。上面兩張表是當時的數字；現在的上限以 `perf-budget.test.ts` 與 `perf-account.test.ts` 為準。
+
+**連線層**（`db/index.ts`）：
+- `runBatch` 只有讀取時合成一句 `SELECT`，只有一句時直接送出，都不開交易；有寫入才是 `BEGIN`＋n＋`COMMIT`。
+- 帶參數的語句原本要先問 Postgres 參數型別（多一趟）。現在參數以型別 `unknown` 直接送出，型別仍由 Postgres 從語句推出，結果與錯誤碼不變：每句、每個交易都是**一趟**（原本 2 趟與 9 趟）。`test/db-flights.test.ts` 在資料庫前放一個代理，數實際的來回次數。
+
+| 路徑 | 之前語句 | 之後語句 |
+| --- | --- | --- |
+| `POST /auth/login`（密碼），測試／正式環境 | 6／8 | **2／2** |
+| Google、passkey 登入（網頁，既有帳號） | 8 | **2** |
+| `POST /authorize` | 4 | **2** |
+| RPC `exchangeCode` | 13 | **2**（第一次使用該產品 3） |
+| RPC `signInWithPassword`（正式環境） | 17 | **4** |
+| RPC `checkSession`、`getStaffScopes`、`getProfiles`、`listSsoSchools` | 2 | **1** |
+| RPC `getTerms`／`acceptConsents`（兩份） | 3／8 | **1／3** |
+| `GET /me`／`GET /me/overview` | 4／8–11 | **1／3** |
+| 註冊新地址 | 7 | **5** |
+| 變更密碼 | 8 | **7**（3 趟） |
+| 邀請 100 人 | 400（100 次 RPC） | **6**（`createInvites`，1 次 RPC） |
+| 宣告學校 | 16 | **11** |
+| `/admin/terms`／`/admin/student-id-requests/{id}` | 12／8 | **3／4** |
+
+- **一句多寫**（`lib/oneWrite.ts`）：登入的各項寫入（`last_login_at`、audit、session、passkey 計數、產品使用紀錄）放在同一句的 CTE，全有或全無。各部分不能寫同一列，也讀不到彼此的寫入。
+- **搭 session 的讀取**（`readSessionWith`、`requireSessionWith`）：路由自己要的欄位跟 session 同一句讀出，5 分鐘一次的 `last_seen_at` 更新也在這一句。
+- **搭 `clients` 的讀取**（`readWithClient`）：產品的守門列與方法的第一次讀取同一句。仍是**每次呼叫都讀**，不跨呼叫快取。
+- **索引**（migration `0011_audit_partial_indexes.sql`、`0012_users_unconfirmed.sql`，一張表一個檔，避免與登入互相死結；等鎖超過 5 秒就失敗，重跑即可）：見 [01](01-schema.md)。
+
+**行為變更：**
+- 變更密碼、移除密碼、變更 Email 與撤銷其他 session、audit 是同一個交易：audit 寫不進去就整個不生效（以前密碼已改、稽核遺失）。
+- 確認新 Email 時，只有地址重複才回 `users.errEmailTaken`；其他資料庫錯誤是 500。
+- 審核通過的多則事件只讀一次快照；中途當掉時可能重送其中幾則（同一個 `eventId`），不會遺失。
+
 ## 沒做（等設計或不在範圍）
 
 - audit `waitUntil`：依指示等設計。
 - `clients` 跨呼叫（isolate）快取：政策題，見上。
-- `/authorize` 的 `clients` 讀取與 `readSession` 無法再併（條款查詢需要 `consent_document`）；`last_seen_at` 的 5 分鐘更新仍是獨立寫入。
-- `getSchoolStatuses`、`getSchoolView` 的 N+1、`/admin/terms` 13 次、`getUserDetail` 10 次、註冊流程的 batch：留給後續（都在 docs/09 §6）。
+- `changePasswordForProduct`、`unbindSchoolVerification` 仍分步寫入：很少呼叫。
 - `wrangler.jsonc`（`minify`）、`web/`、`admin/`：其他 agent。
 
 ## 驗證

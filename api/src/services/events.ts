@@ -15,7 +15,7 @@
  * join (or an event decided after it) gets the same row from `publishEvent` itself, written before anything can fail.
  */
 import { armOutboxRetry } from '../durable-objects/OutboxRetry';
-import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { createDb, eventOutbox, rawStatement, runBatch, userProducts, type Statement } from '../db';
 import type { Env } from '../env';
 import { uuidv7 } from '../lib/ids';
@@ -268,18 +268,6 @@ async function publish(
   if (legacy && STANDING_ONLY.has(event.type)) return [];
   const at = intent?.at ?? now();
   const eventId = intent?.id ?? uuidv7(at);
-  const sent: Product[] = [];
-  const failed: { product: Product; message: AuthEventMessage }[] = [];
-  const send = async (product: Product, message: AuthEventMessage) => {
-    try {
-      await env[QUEUES[product]].send(message);
-      sent.push(product);
-    } catch (e) {
-      console.error(`event ${event.type} to ${product} failed`, e instanceof Error ? e.message : 'unknown');
-      failed.push({ product, message });
-    }
-  };
-
   let recipients: Product[];
   let raw: StandingRaw | null = null;
   if (!hasUser(event) && event.type !== 'account.signed_out') {
@@ -291,24 +279,80 @@ async function publish(
     raw = await readStandingRaw(env, event.userId, { allClients: true, recipients: true });
     recipients = [...(opts.recipients ?? recipientsOf(event, raw, []))];
   }
-  for (const product of recipients) await send(product, messageFor(legacy, event, product, raw, eventId, at));
-
-  // Kept for a retry (a few minutes later, then backing off; the daily cron as the last resort). If even that fails there is
-  // nothing more to try here; the products still reconcile at refresh.
-  if (sent.length > 0) await removeRows(env, eventId, sent).catch(() => undefined);
-  if (failed.length > 0) {
-    await markFailed(env, eventId, failed).catch(() => undefined);
-    await armOutboxRetry(env);
-  }
-  return sent;
+  const outcome = await sendTo(env, event, recipients, raw, eventId, at);
+  await settle(env, [outcome]);
+  return outcome.sent;
 }
 
-/** The queue took the message: its rows are done. */
-async function removeRows(env: Env, id: string, products: Product[]): Promise<void> {
+/**
+ * `publishEvent` for several events about ONE person whose outbox rows the caller's batch wrote: one standing read for all of them, and
+ * one delete of the rows whose messages the queues took. A row still goes only after its message was taken, so a crash
+ * anywhere in between sends again (consumers deduplicate by `eventId`) and never loses one. Never throws.
+ */
+export async function publishEvents(
+  env: Env,
+  events: readonly { draft: WithStanding; intent: Pick<EventIntent, 'id' | 'at'> }[],
+): Promise<void> {
+  const due = events.filter((e) => env.UA_STANDING !== 'legacy' || !STANDING_ONLY.has(e.draft.type));
+  const [first] = due;
+  if (!first) return;
+  try {
+    const raw = await readStandingRaw(env, first.draft.userId, { allClients: true, recipients: true });
+    const outcomes: Outcome[] = [];
+    for (const { draft, intent } of due) outcomes.push(await sendTo(env, draft, recipientsOf(draft, raw, []), raw, intent.id, intent.at));
+    await settle(env, outcomes);
+  } catch (e) {
+    console.error('events not published', e instanceof Error ? e.message : 'unknown');
+    for (const { intent } of due) await markFailed(env, intent.id, undefined).catch(() => undefined);
+    await armOutboxRetry(env);
+  }
+}
+
+/** What the queues did with one event. */
+interface Outcome {
+  eventId: string;
+  sent: Product[];
+  failed: { product: Product; message: AuthEventMessage }[];
+}
+
+async function sendTo(
+  env: Env,
+  event: PublishedDraft,
+  recipients: readonly Product[],
+  raw: StandingRaw | null,
+  eventId: string,
+  at: number,
+): Promise<Outcome> {
+  const out: Outcome = { eventId, sent: [], failed: [] };
+  for (const product of recipients) {
+    const message = messageFor(env.UA_STANDING === 'legacy', event, product, raw, eventId, at);
+    try {
+      await env[QUEUES[product]].send(message);
+      out.sent.push(product);
+    } catch (e) {
+      console.error(`event ${event.type} to ${product} failed`, e instanceof Error ? e.message : 'unknown');
+      out.failed.push({ product, message });
+    }
+  }
+  return out;
+}
+
+/**
+ * The rows of the messages the queues took are done. The others are kept for a retry (a few minutes later, then backing off; the daily
+ * cron as the last resort). If even that fails there is nothing more to try here; the products still reconcile at refresh.
+ */
+async function settle(env: Env, outcomes: readonly Outcome[]): Promise<void> {
   const o = eventOutbox;
-  await createDb(env.UNIAUTH_DB)
-    .delete(o)
-    .where(and(eq(o.id, id), inArray(o.product, products)));
+  const done = outcomes.filter((x) => x.sent.length > 0);
+  if (done.length > 0) {
+    await createDb(env.UNIAUTH_DB)
+      .delete(o)
+      .where(or(...done.map((x) => and(eq(o.id, x.eventId), inArray(o.product, x.sent)))))
+      .catch(() => undefined);
+  }
+  const refused = outcomes.filter((x) => x.failed.length > 0);
+  for (const x of refused) await markFailed(env, x.eventId, x.failed).catch(() => undefined);
+  if (refused.length > 0) await armOutboxRetry(env);
 }
 
 /**

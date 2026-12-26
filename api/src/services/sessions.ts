@@ -1,9 +1,12 @@
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, exists, gt, gte, isNull, lt, sql, type SQL } from 'drizzle-orm';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 import { authSessions, createDb, firstRow, runBatch, type Statement, userProducts, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
+import { oneWrite } from '../lib/oneWrite';
 import { DAY, now } from '../lib/time';
 import type { Amr, SessionCheck } from '../rpc/types';
+import { readWithClient } from './clients';
 import { missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
 import { ensureProduct, findByIdStatement, toAuthUser, type UserRow } from './users';
 import { ipHash } from './audit';
@@ -65,43 +68,80 @@ export async function createSession(env: Env, userId: string, amr: Amr[], meta: 
   return sid;
 }
 
+/** The idle window is days: touching the row at most every 5 minutes keeps a read from costing a write. */
+const TOUCH_AFTER = 5 * 60_000;
+
 export async function readSession(env: Env, sid: string | undefined): Promise<AuthSession | null> {
+  return (await readSessionWith(env, sid, {}))?.session ?? null;
+}
+
+/**
+ * The session, and `columns` (columns of `users`, or subqueries that name `users.id`) read by the same statement: a route's own reads for
+ * the signed-in person cost nothing more. The row's `last_seen_at` is moved on by that statement too when it is due; what is read is
+ * the value from before.
+ */
+export async function readSessionWith(
+  env: Env,
+  sid: string | undefined,
+  columns: Record<string, PgColumn | SQL>,
+): Promise<{ session: AuthSession; carried: unknown } | null> {
   if (!sid) return null;
   const at = now();
+  const sidHash = await sha256Hex(sid);
   const db = createDb(env.UNIAUTH_DB);
   const s = authSessions;
-  const row = await db
-    .select({
-      user_id: s.userId,
-      auth_time: s.authTime,
-      created_at: s.createdAt,
-      amr: s.amr,
-      last_seen_at: s.lastSeenAt,
-      school_id: s.schoolId,
-      affiliation: s.affiliation,
-    })
-    .from(s)
-    .innerJoin(users, eq(users.id, s.userId))
-    .where(
-      and(eq(s.sidHash, await sha256Hex(sid)), isNull(s.revokedAt), gt(s.expiresAt, at), eq(users.isActive, 1), isNull(users.deletedAt)),
-    )
-    .then(firstRow);
-  if (!row || at - row.last_seen_at > SESSION_IDLE) return null;
-  // The idle window is days: touching the row at most every 5 minutes keeps a read from costing a write.
-  if (at - row.last_seen_at > 5 * 60_000) {
-    await db
+  const open = and(eq(s.sidHash, sidHash), isNull(s.revokedAt), gt(s.expiresAt, at));
+  const live = and(eq(users.id, s.userId), eq(users.isActive, 1), isNull(users.deletedAt));
+  const touch = db.$with('touch').as(
+    db
       .update(s)
       .set({ lastSeenAt: at })
-      .where(eq(s.sidHash, await sha256Hex(sid)));
-  }
+      .where(
+        and(
+          open,
+          lt(s.lastSeenAt, at - TOUCH_AFTER),
+          gte(s.lastSeenAt, at - SESSION_IDLE),
+          exists(
+            db
+              .select({ x: sql`1` })
+              .from(users)
+              .where(live),
+          ),
+        ),
+      )
+      .returning({ sid_hash: s.sidHash }),
+  );
+  const row = await db
+    .with(touch)
+    .select({
+      session: {
+        user_id: s.userId,
+        auth_time: s.authTime,
+        created_at: s.createdAt,
+        amr: s.amr,
+        last_seen_at: s.lastSeenAt,
+        school_id: s.schoolId,
+        affiliation: s.affiliation,
+      },
+      carried: columns,
+    })
+    .from(s)
+    .innerJoin(users, live)
+    .where(open)
+    .then(firstRow);
+  if (!row || at - row.session.last_seen_at > SESSION_IDLE) return null;
+  const r = row.session;
   return {
-    userId: row.user_id,
-    sidHash: await sha256Hex(sid),
-    authTime: row.auth_time,
-    createdAt: row.created_at,
-    lastSeenAt: row.last_seen_at,
-    amr: JSON.parse(row.amr) as Amr[],
-    ...(row.school_id ? { school: { schoolId: row.school_id, affiliation: row.affiliation ?? undefined } } : {}),
+    session: {
+      userId: r.user_id,
+      sidHash,
+      authTime: r.auth_time,
+      createdAt: r.created_at,
+      lastSeenAt: r.last_seen_at,
+      amr: JSON.parse(r.amr) as Amr[],
+      ...(r.school_id ? { school: { schoolId: r.school_id, affiliation: r.affiliation ?? undefined } } : {}),
+    },
+    carried: row.carried,
   };
 }
 
@@ -123,39 +163,37 @@ function deletionOf(user: UserRow): Pick<SessionCheck, 'deletion'> {
 }
 
 /** Products call this when they rotate a refresh token (docs/02-rpc-api.md §3.2). */
-export async function checkSession(env: Env, userId: string, clientDocument: ConsentDocument, clientId?: string): Promise<SessionCheck> {
-  const db = createDb(env.UNIAUTH_DB);
-  // The account row, terms check, and (when clientId is passed) product-marker check in one round trip.
-  const baseStatements: Statement[] = [findByIdStatement(env, userId), missingConsentsStatement(env, userId, clientDocument)];
-  if (clientId) {
-    baseStatements.push(
-      db
-        .select({ x: sql<number>`1` })
-        .from(userProducts)
-        .where(and(eq(userProducts.userId, userId), eq(userProducts.clientId, clientId)))
-        .limit(1),
-    );
-  }
-  const results = await runBatch(db, baseStatements);
-  const account = results[0] as UserRow[];
+export async function checkSession(env: Env, userId: string, clientDocument: ConsentDocument, clientId: string): Promise<SessionCheck> {
+  // The product's own row, the account row, the terms check and the product mark: one statement.
+  const {
+    rows: [account, terms, mark],
+  } = await readWithClient(env, clientId, [
+    findByIdStatement(env, userId),
+    missingConsentsStatement(env, userId, clientDocument),
+    createDb(env.UNIAUTH_DB)
+      .select({ x: sql<number>`1` })
+      .from(userProducts)
+      .where(and(eq(userProducts.userId, userId), eq(userProducts.clientId, clientId)))
+      .limit(1),
+  ]);
   const user: UserRow | null = account[0] ?? null;
   if (!user) return { status: 'not_found', tokenVersion: 0, consentsOutdated: false };
   if (user.deleted_at !== null) {
     return { status: 'deleted', tokenVersion: user.token_version, consentsOutdated: false, ...deletionOf(user) };
   }
   if (user.is_active !== 1) return { status: 'locked', tokenVersion: user.token_version, consentsOutdated: false };
-  const missing = missingFromRows(results[1] as Parameters<typeof missingFromRows>[0], clientDocument);
+  const missing = missingFromRows(terms, clientDocument);
   // The calling product holds a live session for this person: make sure it is marked as knowing them, or
   // account.deleted/locked events would never reach it (orphan mirror). Only writes when the row is absent,
   // so steady-state refreshes pay zero extra writes and zero extra round trips.
-  const hasMarker = clientId ? ((results[2] as unknown[] | undefined)?.length ?? 0) > 0 : true;
-  if (clientId && !hasMarker) await ensureProduct(env, userId, clientId, now()).catch(() => undefined);
+  if (mark.length === 0) await ensureProduct(env, userId, clientId, now()).catch(() => undefined);
   return { status: 'ok', tokenVersion: user.token_version, consentsOutdated: missing.length > 0, user: toAuthUser(user) };
 }
 
 export type { Statement } from '../db';
 
-/** One D1 batch for a sign-in: the caller's pending writes, then the session insert. */
+/** One statement for a sign-in: the caller's pending writes and the session insert, all or nothing. */
 export async function commitSession(env: Env, statements: readonly Statement[]): Promise<void> {
-  await runBatch(createDb(env.UNIAUTH_DB), statements);
+  const db = createDb(env.UNIAUTH_DB);
+  await runBatch(db, [oneWrite(db, statements)]);
 }

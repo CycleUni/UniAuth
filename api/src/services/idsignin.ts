@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { createDb, firstRow, runBatch, type Statement, userIdentities } from '../db';
+import { createDb, firstRow, runBatch, type Statement, userIdentities, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -9,11 +9,12 @@ import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import type { MailLang } from '../mail/types';
 import { audit } from './audit';
+import { readWithClient } from './clients';
 import { assertNotLockedOut, clearFailures, ipLimit, keyLimit, recordFailure } from './limits';
 import { completeSignIn } from './signin';
 import { refuseStaffAutoLink } from './staff';
 import { notifyIdentityLinked } from './notices';
-import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
+import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, refreshFromProvider, userColumns, type UserRow } from './users';
 
 export type Provider = 'google' | 'apple';
 
@@ -92,6 +93,17 @@ function profileFrom(input: IdSignInInput, v: Verified) {
   };
 }
 
+/** The account a provider's subject is linked to; for a product's call, read together with the product's own row (its guard). */
+async function linkedUser(env: Env, provider: Provider, sub: string, clientId: string | undefined): Promise<UserRow | undefined> {
+  const db = createDb(env.UNIAUTH_DB);
+  const statement = db
+    .select(userColumns)
+    .from(userIdentities)
+    .innerJoin(users, eq(users.id, userIdentities.userId))
+    .where(and(eq(userIdentities.provider, provider), eq(userIdentities.subject, sub)));
+  return clientId ? (await readWithClient(env, clientId, [statement])).rows[0][0] : (await statement)[0];
+}
+
 async function identityOwner(env: Env, provider: Provider, sub: string): Promise<string | null> {
   const row = await createDb(env.UNIAUTH_DB)
     .select({ user_id: userIdentities.userId })
@@ -153,23 +165,24 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
   const v = await verifyCredential(input.provider, input.credential, input.nonce, input.audiences, nonceExemptOf(env));
   const profile = profileFrom(input, v);
 
-  const ownerId = await identityOwner(env, input.provider, v.sub);
-  if (ownerId) {
-    const user = await findById(env, ownerId);
-    if (!user || user.deleted_at !== null) throw new AppError('auth.errIdTokenInvalid');
+  const owner = await linkedUser(env, input.provider, v.sub, input.clientId);
+  if (owner) {
+    if (owner.deleted_at !== null) throw new AppError('auth.errIdTokenInvalid');
     // A binding on an account whose address was never confirmed was planted by whoever registered it; it opens nothing.
-    if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
-    const refreshed = await refreshFromProvider(env, user, profile);
+    if (owner.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
+    const refreshed = await refreshFromProvider(env, owner, profile);
     await completeSignIn(env, refreshed, input.provider, {
       ip: input.ip,
       clientId: input.clientId,
       deferSecondFactor: input.deferSecondFactor,
       pending: input.pending,
+      also: [
+        createDb(env.UNIAUTH_DB)
+          .update(userIdentities)
+          .set({ lastUsedAt: now() })
+          .where(and(eq(userIdentities.provider, input.provider), eq(userIdentities.subject, v.sub))),
+      ],
     });
-    await createDb(env.UNIAUTH_DB)
-      .update(userIdentities)
-      .set({ lastUsedAt: now() })
-      .where(and(eq(userIdentities.provider, input.provider), eq(userIdentities.subject, v.sub)));
     return { user: refreshed, created: false };
   }
 

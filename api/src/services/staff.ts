@@ -13,6 +13,7 @@ import { uuidv7 } from '../lib/ids';
 import { now } from '../lib/time';
 import type { Amr } from '../rpc/types';
 import { audit } from './audit';
+import { readWithClient } from './clients';
 import { eventIntent, publishEvent } from './events';
 
 export type ScopeType = 'global' | 'region' | 'school';
@@ -116,11 +117,10 @@ export interface Scope {
 
 export const platformAdminId = (userId: string) => `platform_admin:${userId}`;
 
-/** A live account's grants plus whether the person has a sign-in method besides a password (a product's roles are dormant without one). Not live: no grants. */
-async function loadGrantsWithMethod(env: Env, userId: string): Promise<{ grants: Grant[]; strong: boolean }> {
-  // One round trip for both reads. The role rows are simply ignored when the account is not live.
+/** A live account and its role rows, for one statement. The role rows are simply ignored when the account is not live. */
+function grantStatements(env: Env, userId: string) {
   const db = createDb(env.UNIAUTH_DB);
-  const [userRows, results] = await runBatch(db, [
+  return [
     db
       .select({
         is_platform_admin: users.isPlatformAdmin,
@@ -139,7 +139,12 @@ async function loadGrantsWithMethod(env: Env, userId: string): Promise<{ grants:
       .from(staffRoles)
       .where(eq(staffRoles.userId, userId))
       .orderBy(asc(staffRoles.createdAt), asc(staffRoles.id)),
-  ]);
+  ] as const;
+}
+type Rows<T> = { [K in keyof T]: Awaited<T[K]> };
+
+/** A live account's grants plus whether the person has a sign-in method besides a password (a product's roles are dormant without one). Not live: no grants. */
+function grantsFrom(userId: string, [userRows, results]: Rows<ReturnType<typeof grantStatements>>): { grants: Grant[]; strong: boolean } {
   const user = userRows[0];
   if (!user) return { grants: [], strong: false };
   const grants: Grant[] = results
@@ -154,7 +159,7 @@ async function loadGrantsWithMethod(env: Env, userId: string): Promise<{ grants:
 
 /** A live account's grants. An inactive, locked or deleted account has none. */
 export async function loadGrants(env: Env, userId: string): Promise<Grant[]> {
-  return (await loadGrantsWithMethod(env, userId)).grants;
+  return grantsFrom(userId, await runBatch(createDb(env.UNIAUTH_DB), grantStatements(env, userId))).grants;
 }
 
 /** permission → scope, unioned over every grant whose role carries it. */
@@ -210,7 +215,8 @@ export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]
  * holds roles here but can only sign in by password has none of the power (`dormant`, docs/07 §7.1): roles and permissions come back empty.
  */
 export async function productStaff(env: Env, product: Product, userId: string) {
-  const { grants: all, strong } = await loadGrantsWithMethod(env, userId);
+  // The product's own row rides in the same statement (the guard of its RPC call).
+  const { grants: all, strong } = grantsFrom(userId, (await readWithClient(env, product, grantStatements(env, userId))).rows);
   const grants = all.filter((g) => roleDef(g.role)?.product === product);
   const dormant = grants.length > 0 && staffSignInEnforced(env) && !strong;
   return {
@@ -245,25 +251,37 @@ export async function listStaff(env: Env, q: { user?: string | undefined; role?:
   const where: SQL[] = [isNull(users.deletedAt)];
   if (q.user) where.push(eq(users.id, q.user));
   if (q.role) where.push(eq(staffRoles.role, q.role));
-  const rows = (
-    await db
-      .select({
-        id: staffRoles.id,
-        user_id: staffRoles.userId,
-        role: staffRoles.role,
-        scope_type: staffRoles.scopeType,
-        scope_value: staffRoles.scopeValue,
-        granted_by: staffRoles.grantedBy,
-        created_at: staffRoles.createdAt,
-        email: users.email,
-        display_name: users.displayName,
-      })
-      .from(staffRoles)
-      .innerJoin(users, eq(users.id, staffRoles.userId))
-      .where(and(...where))
-      .orderBy(desc(staffRoles.createdAt), asc(staffRoles.id))
-      .limit(500)
-  ).map((r) => ({
+  const granted = db
+    .select({
+      id: staffRoles.id,
+      user_id: staffRoles.userId,
+      role: staffRoles.role,
+      scope_type: staffRoles.scopeType,
+      scope_value: staffRoles.scopeValue,
+      granted_by: staffRoles.grantedBy,
+      created_at: staffRoles.createdAt,
+      email: users.email,
+      display_name: users.displayName,
+    })
+    .from(staffRoles)
+    .innerJoin(users, eq(users.id, staffRoles.userId))
+    .where(and(...where))
+    .orderBy(desc(staffRoles.createdAt), asc(staffRoles.id))
+    .limit(500);
+  const platform = db
+    .select({ id: users.id, email: users.email, display_name: users.displayName })
+    .from(users)
+    .where(
+      and(
+        sql`${users.isPlatformAdmin} = 1`,
+        sql`${users.isActive} = 1`,
+        isNull(users.deletedAt),
+        q.user ? eq(users.id, q.user) : undefined,
+      ),
+    );
+  // A list of one role other than platform_admin has no administrators in it.
+  const [grantedRows, platformRows] = q.role && q.role !== 'platform_admin' ? [await granted, []] : await runBatch(db, [granted, platform]);
+  const rows = grantedRows.map((r) => ({
     id: r.id,
     role: r.role,
     scopeType: r.scope_type,
@@ -272,20 +290,7 @@ export async function listStaff(env: Env, q: { user?: string | undefined; role?:
     createdAt: r.created_at,
     user: { id: r.user_id, email: r.email, displayName: r.display_name },
   }));
-  if (q.role && q.role !== 'platform_admin') return rows;
-  const admins = (
-    await db
-      .select({ id: users.id, email: users.email, display_name: users.displayName })
-      .from(users)
-      .where(
-        and(
-          sql`${users.isPlatformAdmin} = 1`,
-          sql`${users.isActive} = 1`,
-          isNull(users.deletedAt),
-          q.user ? eq(users.id, q.user) : undefined,
-        ),
-      )
-  ).map((u) => ({
+  const admins = platformRows.map((u) => ({
     id: platformAdminId(u.id),
     role: 'platform_admin',
     scopeType: 'global' as const,
@@ -321,32 +326,36 @@ const strongMethods = (userId: SQL | string): SQL =>
   sql`((SELECT COUNT(*) FROM passkeys pk WHERE pk.user_id = ${userId}) + (SELECT COUNT(*) FROM user_identities ui WHERE ui.user_id = ${userId}))`;
 export const hasStrongMethod = (userId: SQL | string): SQL<number> => sql<number>`(${strongMethods(userId)} > 0)::int`;
 
+/** What `staffPassword` decides on, as columns of a read of `users`: the password sign-in reads them with the account. */
+export const staffFacts = {
+  is_staff: sql<number>`(${users.isPlatformAdmin} = 1 OR EXISTS (SELECT 1 FROM staff_roles r WHERE r.user_id = ${outer(users.id)}))::int`,
+  has_passkey: sql<number>`(EXISTS (SELECT 1 FROM passkeys pk WHERE pk.user_id = ${outer(users.id)}))::int`,
+  has_strong_method: hasStrongMethod(outer(users.id)),
+};
+export type StaffFacts = Record<keyof typeof staffFacts, number>;
+
 /**
  * What a right password gets a person (production; elsewhere always 'enough'). Not staff, or staff whose only method it is (dormant):
  * enough. Staff with a passkey: the passkey must follow. Staff with only Google / Apple / a school: refused, they sign in with that.
  */
-async function staffPassword(env: Env, userId: string): Promise<'enough' | 'second_step' | 'refused'> {
+async function staffPassword(env: Env, user: { id: string; staff?: StaffFacts }): Promise<'enough' | 'second_step' | 'refused'> {
   if (!staffSignInEnforced(env)) return 'enough';
-  const row = await createDb(env.UNIAUTH_DB)
-    .select({
-      staff: sql<number>`(${users.isPlatformAdmin} = 1 OR EXISTS (SELECT 1 FROM staff_roles r WHERE r.user_id = ${outer(users.id)}))::int`,
-      passkey: sql<number>`(EXISTS (SELECT 1 FROM passkeys pk WHERE pk.user_id = ${outer(users.id)}))::int`,
-      strong: hasStrongMethod(outer(users.id)),
-    })
-    .from(users)
-    .where(eq(users.id, userId))
-    .then(firstRow);
-  if (row?.staff !== 1 || row.strong !== 1) return 'enough';
-  return row.passkey === 1 ? 'second_step' : 'refused';
+  const facts = user.staff ?? (await createDb(env.UNIAUTH_DB).select(staffFacts).from(users).where(eq(users.id, user.id)).then(firstRow));
+  if (facts?.is_staff !== 1 || facts.has_strong_method !== 1) return 'enough';
+  return facts.has_passkey === 1 ? 'second_step' : 'refused';
 }
 
 /**
  * Whether a passkey must follow this first factor: the account's two-step verification is on, or it is staff and only the password was
  * given. A linked Google or Apple account is enough on its own: those have their own second step. An address that merely matches is not
- * (services/idsignin.ts refuses to link it to an account with two-step verification).
+ * (services/idsignin.ts refuses to link it to an account with two-step verification). `user.staff`: the facts this request already read.
  */
-export async function needsSecondStep(env: Env, user: { id: string; passkey_required: number }, method: Amr): Promise<boolean> {
-  const rule = method === 'pwd' ? await staffPassword(env, user.id) : 'enough';
+export async function needsSecondStep(
+  env: Env,
+  user: { id: string; passkey_required: number; staff?: StaffFacts },
+  method: Amr,
+): Promise<boolean> {
+  const rule = method === 'pwd' ? await staffPassword(env, user) : 'enough';
   if (rule === 'refused') throw new AppError('auth.errStaffPasswordSignIn');
   return rule === 'second_step' || (user.passkey_required === 1 && method !== 'google' && method !== 'apple');
 }
