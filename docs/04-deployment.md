@@ -206,7 +206,7 @@ cd ../../UniBooks/server
 
 ## 9. 預發佈（尚未公開）：直接在 production 驗證
 
-> **更新（使用者 2026-12-26）：** 現在有一套 UniCou 與 UniAuth 共用的 staging，所有分支共用、不隨分支增加（Worker `uniauth-staging`，`staging.cycleuni.com`）；做法見 UniCou 的 `docs/staging.md`。以下是在那之前的決定，production 的 `wrangler.jsonc` 仍然沒有 `env` 區塊。
+> **更新（2026-12-27）：** UniCou 與 UniAuth 共用一套 staging 的設定已備妥，**雲端資源尚未建立**。所有分支共用、不隨分支增加（Worker `uniauth-staging`，`staging.cycleuni.com`）；做法見 UniCou 的 `docs/staging.md`。以下是在那之前的決定，production 的 `wrangler.jsonc` 仍然沒有 `env` 區塊。
 >
 > **決定（使用者）：沒有 staging 環境。** 產品公開之前，部署與驗證都直接在 production 的網址與資源上進行，用測試帳號。三個 `wrangler.jsonc` 都**沒有** `env` 區塊（UniCou 的 launch 測試檢查這一點），`wrangler deploy` 不需要 `--env`。
 >
