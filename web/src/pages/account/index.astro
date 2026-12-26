@@ -64,15 +64,16 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 
         <!-- Only for an account that has a picture (Google gives one; Apple and schools do not). -->
         <div class="group" id="picture-setting" data-acts hidden>
-          <div class="setting">
-            <div class="avatar" id="picture" aria-hidden="true"></div>
-            <div class="setting-text">
-              <label for="show-avatar" id="show-avatar-label" data-t="showAvatar">{zh.showAvatar}</label>
-              <p class="muted" id="show-avatar-text" data-t="showAvatarText">{zh.showAvatarText}</p>
-            </div>
-            <label class="switch"><input type="checkbox" role="switch" id="show-avatar" aria-labelledby="show-avatar-label" aria-describedby="show-avatar-text" /></label>
+          <div class="field">
+            <label for="avatar-visibility" data-t="avatarVisibility">{zh.avatarVisibility}</label>
+            <select id="avatar-visibility" aria-describedby="avatar-visibility-text">
+              <option value="self" data-t="avatarSelf">{zh.avatarSelf}</option>
+              <option value="friends" data-t="avatarFriends">{zh.avatarFriends}</option>
+              <option value="everyone" data-t="avatarEveryone">{zh.avatarEveryone}</option>
+            </select>
+            <p class="muted" id="avatar-visibility-text" data-t="avatarVisibilityText">{zh.avatarVisibilityText}</p>
           </div>
-          <p class="msg" id="show-avatar-state" role="status" data-state></p>
+          <p class="msg" id="avatar-visibility-state" role="status" data-state></p>
         </div>
 
         <form id="username-form" class="group" data-acts novalidate>

@@ -74,7 +74,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 | email 驗證 | 無明確欄位 | `email_verified_at` | **UniAuth** | UniBooks 以註冊信／Google 驗證，匯入時補值 |
 | 密碼 | `password_hash` | `password_hash`、`password_params` | **UniAuth** | UniBooks 為 `pbkdf2_sha256$100000$salt$hash`；UniCou 的格式需另行比對再決定統一格式 |
 | 顯示名稱 | `name`、`first_name`、`last_name` | `display_name`（1–50）| **UniAuth** | 來源是 `family_name／given_name`；`display_name` 由兩者組成（規則見 [01](01-schema.md) §2.1），兩者都空時才用其他名稱 |
-| 頭像 | `avatar_url`、`show_avatar` | 無 | **UniAuth** `avatar_url`；`show_avatar` 留產品 | |
+| 頭像 | `avatar_url`、`show_avatar` | 無 | **UniAuth** `avatar_url` 與誰看得到（`show_avatar`：本人／好友／所有人）；UniBooks 自己的 `show_avatar` 仍是產品偏好 | |
 | 語系 | `site_language`、`email_language` | `locale`（zh-TW／en）| **UniAuth** `locale`；產品可覆寫 | |
 | 登入方式 | `google_id` | `user_identities` | **UniAuth** `user_identities` | UniBooks 的 `google_id` 轉成 identity 列 |
 | Passkey | `passkeys`、`passkey_2fa` | `user_passkeys`、`session_second_factors` | **UniAuth** | 合併兩張表欄位（`device_type`、`backed_up`、`aaguid`）|

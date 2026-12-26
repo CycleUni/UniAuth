@@ -7,7 +7,11 @@ export interface AuthUser {
   displayName: string;
   givenName: string | null;
   familyName: string | null;
+  /** For anyone to see; null unless the person shows it to everyone. */
   avatarUrl: string | null;
+  /** The picture itself, only for those `avatarVisibility` names (the person always): a product that shows it to others checks that first. */
+  picture: string | null;
+  avatarVisibility: 'self' | 'friends' | 'everyone';
   locale: 'zh-TW' | 'zh-HK' | 'en';
   /** Bumped by password change / sign out everywhere; a product that sees a new value revokes its session family. */
   tokenVersion: number;

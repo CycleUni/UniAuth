@@ -17,6 +17,7 @@ import {
 } from './helpers';
 import { app } from '../src/app';
 import { shownAvatar } from '../src/lib/avatar';
+import { updateProfile } from '../src/services/profile';
 import { authUserOf, readStandingRaw } from '../src/services/standing';
 import { visibleProfiles } from '../src/services/users';
 import { API } from './helpers';
@@ -417,37 +418,68 @@ describe('linking sign-in methods', () => {
     }
   });
 
-  it('switching the picture off hides it from everyone but keeps it for its owner to switch on again', async () => {
+  it('the picture is for its owner, their friends or everyone; only the last is given out without saying whom it is for', async () => {
     const a = await account();
     const picture = 'https://lh3.googleusercontent.com/a/me';
     const minted = await idp.mint({ ...claims('show-a'), picture });
     expect((await send('POST', '/me/identities/google', { credential: minted }, a.cookie)).status).toBe(200);
+    const set = async (patch: object) => (await call('PATCH', '/me', patch, a.cookie)).status;
     const seen = async () => {
       const me = await (
         await call('GET', '/me', undefined, a.cookie)
-      ).json<{ avatarUrl: string | null; picture: string | null; showAvatar: boolean; profileVersion: number }>();
+      ).json<{ avatarUrl: string | null; picture: string | null; avatarVisibility: string; showAvatar: boolean; profileVersion: number }>();
       const [other] = await visibleProfiles(env, [a.id]);
       const { user } = await readStandingRaw(env, a.id);
       if (!other || !user) throw new Error('the account is missing');
-      return { me, given: [me.avatarUrl, shownAvatar(other), authUserOf(user).avatarUrl] };
+      const given = authUserOf(user);
+      expect(given).toMatchObject({ picture: me.picture, avatarVisibility: me.avatarVisibility });
+      return { me, open: [me.avatarUrl, shownAvatar(other), given.avatarUrl] };
     };
     const before = await seen();
-    expect(before.given).toEqual([picture, picture, picture]);
-    expect(before.me).toMatchObject({ picture, showAvatar: true });
+    expect(before.open).toEqual([picture, picture, picture]);
+    expect(before.me).toMatchObject({ picture, avatarVisibility: 'everyone', showAvatar: true });
 
-    expect((await call('PATCH', '/me', { showAvatar: 'no' }, a.cookie)).status).toBe(400);
-    expect((await call('PATCH', '/me', { showAvatar: false }, a.cookie)).status).toBe(200);
-    const off = await seen();
-    expect(off.given).toEqual([null, null, null]);
-    expect(off.me).toMatchObject({ picture, showAvatar: false });
-    expect(off.me.profileVersion).toBeGreaterThan(before.me.profileVersion); // what makes the products' copies follow
+    expect(await set({ avatarVisibility: 'nobody' })).toBe(400);
+    let version = before.me.profileVersion;
+    for (const avatarVisibility of ['friends', 'self'] as const) {
+      expect(await set({ avatarVisibility })).toBe(200);
+      const now = await seen();
+      expect(now.open).toEqual([null, null, null]);
+      expect(now.me).toMatchObject({ picture, avatarVisibility, showAvatar: false });
+      expect(now.me.profileVersion).toBeGreaterThan(version); // what makes the products' copies follow
+      version = now.me.profileVersion;
+    }
 
-    // A new picture from Google does not switch it on.
+    // A new picture from Google does not change who sees it.
     const again = await idp.mint({ ...claims('show-a'), picture: `${picture}2` });
     expect((await send('POST', '/me/identities/google', { credential: again }, a.cookie)).status).toBe(200);
-    expect((await seen()).me).toMatchObject({ avatarUrl: null, picture: `${picture}2`, showAvatar: false });
-    expect((await call('PATCH', '/me', { showAvatar: true }, a.cookie)).status).toBe(200);
-    expect((await seen()).given).toEqual([`${picture}2`, `${picture}2`, `${picture}2`]);
+    expect((await seen()).me).toMatchObject({ avatarUrl: null, picture: `${picture}2`, avatarVisibility: 'self' });
+
+    // An account page still open from when this was a switch.
+    expect(await set({ showAvatar: 'no' })).toBe(400);
+    expect(await set({ showAvatar: true })).toBe(200);
+    expect((await seen()).open).toEqual([`${picture}2`, `${picture}2`, `${picture}2`]);
+    expect(await set({ showAvatar: false })).toBe(200);
+    expect((await seen()).me.avatarVisibility).toBe('self');
+  });
+
+  it('a change of who sees the picture is told to the products that know the person; other edits and a repeat are not', async () => {
+    const a = await account();
+    await d1
+      .prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unicou', 1, 1)")
+      .bind(a.id)
+      .run();
+    const sent: unknown[] = [];
+    const queue = { send: (m: unknown) => Promise.resolve(void sent.push(m)) } as unknown as Queue;
+    const other = { send: () => Promise.reject(new Error('does not know the person')) } as unknown as Queue;
+    const told = { ...env, UNIAUTH_EVENTS_UNICOU: queue, UNIAUTH_EVENTS_UNIBOOKS: other };
+    await updateProfile(told, a.id, { givenName: 'New', avatarVisibility: 'everyone' });
+    expect(sent).toEqual([]);
+    await updateProfile(told, a.id, { avatarVisibility: 'friends' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: 'profile.changed', userId: a.id, v: 1 });
+    expect(sent[0]).not.toHaveProperty('standing');
+    expect((await d1.prepare('SELECT COUNT(*)::int AS n FROM event_outbox').first<{ n: number }>())?.n).toBe(0);
   });
 
   it('refuses to bind Google or a passkey to an account whose address was never confirmed (pre-registration takeover)', async () => {

@@ -34,6 +34,7 @@ import { MAIL_LANGS } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
 import { audit, auditStatement } from './audit';
 import { notifyIdentityLinked } from './notices';
+import { AVATAR_VISIBILITIES, avatarVisibility, STORED_VISIBILITY } from '../lib/avatar';
 import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
@@ -93,6 +94,8 @@ export const profilePatch = z
       .max(500)
       .refine((u) => u.startsWith('https://') && AVATAR_HOSTS.has(new URL(u).host), 'host')
       .nullable(),
+    avatarVisibility: z.enum(AVATAR_VISIBILITIES),
+    /** The on / off switch of before: an account page still open from then. */
     showAvatar: z.boolean(),
   })
   .partial();
@@ -140,13 +143,12 @@ export const meColumns = {
 };
 export type MeRow = UserRow & { identities: string; passkeys: number };
 
-/** `picture`: the stored picture even while `showAvatar` is off (`avatarUrl` is null then), so its owner sees what the switch is about. */
-type Me = AuthUser & { picture: string | null; showAvatar: boolean; identities: Identity[]; passkeys: number };
+/** `showAvatar`: for an account page still open from before `avatarVisibility`. */
+type Me = AuthUser & { showAvatar: boolean; identities: Identity[]; passkeys: number };
 
 const meView = (user: UserRow, identities: Identity[], passkeys: number): Me => ({
   ...toAuthUser(user),
-  picture: user.avatar_url,
-  showAvatar: user.show_avatar === 1,
+  showAvatar: avatarVisibility(user) === 'everyone',
   identities,
   passkeys,
 });
@@ -182,7 +184,8 @@ export async function updateProfile(env: Env, userId: string, patch: z.infer<typ
     const value = (patch as Record<string, string | null | undefined>)[key];
     if (value !== undefined) set[key] = value === '' ? null : value;
   }
-  if (patch.showAvatar !== undefined) set.showAvatar = patch.showAvatar ? 1 : 0;
+  const visibility = patch.avatarVisibility ?? (patch.showAvatar === undefined ? undefined : patch.showAvatar ? 'everyone' : 'self');
+  if (visibility !== undefined) set.showAvatar = STORED_VISIBILITY[visibility];
   // The shown name follows the parts, so one a client composed or remembered cannot win; it counts only when both parts end up empty.
   if ('displayName' in set || 'givenName' in set || 'familyName' in set) {
     const part = (key: 'givenName' | 'familyName', stored: string | null) => (key in set ? set[key] : stored);
@@ -190,10 +193,19 @@ export async function updateProfile(env: Env, userId: string, patch: z.infer<typ
     if (shown) set.displayName = shown;
   }
   if (Object.keys(set).length > 0) {
-    await createDb(env.UNIAUTH_DB)
+    const db = createDb(env.UNIAUTH_DB);
+    const update = db
       .update(users)
       .set({ ...(set as Partial<typeof users.$inferInsert>), updatedAt: now() })
       .where(eq(users.id, userId));
+    if (set.showAvatar === undefined || set.showAvatar === user.show_avatar) await update;
+    else {
+      // The products show the picture from their own copy: one that is no longer for everyone must not wait for the person's next visit.
+      const draft = { type: 'profile.changed', userId } as const;
+      const intent = eventIntent(env, draft);
+      await runBatch(db, [update, ...intent.statements]);
+      await publishEvent(env, draft, { intent });
+    }
   }
   return toAuthUser((await findById(env, userId)) as UserRow);
 }

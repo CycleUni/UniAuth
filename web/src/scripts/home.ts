@@ -17,6 +17,9 @@ import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
 
 const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
 
+/** The choice of who sees the picture that is being saved (null: none), so that the data loaded meanwhile does not put the old one back. */
+let wantedVisibility: string | null = null;
+
 interface Me {
   displayName: string;
   givenName?: string | null;
@@ -25,10 +28,9 @@ interface Me {
   username?: string | null;
   email: string;
   emailVerified: boolean;
-  avatarUrl?: string | null;
-  /** The stored picture, also while `showAvatar` is off (`avatarUrl` is null then). */
+  /** The person's own view of it, whoever else may see it. */
   picture: string | null;
-  showAvatar: boolean;
+  avatarVisibility: string;
   passkeyRequired: boolean;
   hasPassword: boolean;
   identities: { provider: string; schoolId?: string; email?: string | null }[];
@@ -494,10 +496,9 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
   $("#header-name").textContent = me.displayName;
   $("#header-name").title = me.email;
   $("#account-menu").hidden = false;
-  drawAvatar($("#avatar"), me.displayName, me.avatarUrl);
+  drawAvatar($("#avatar"), me.displayName, me.picture);
   $("#picture-setting").hidden = !me.picture;
-  drawAvatar($("#picture"), me.displayName, me.picture);
-  $<HTMLInputElement>("#show-avatar").checked = me.showAvatar;
+  $<HTMLSelectElement>("#avatar-visibility").value = wantedVisibility ?? me.avatarVisibility;
 
   // A way in can be removed while another remains; the only one says why it cannot.
   const removable = canRemoveMethod({ identities: me.identities, hasPassword: me.hasPassword, passkeys });
@@ -845,19 +846,33 @@ onSwitch(
     );
   },
 );
-onSwitch(
-  "#show-avatar",
-  () => me.showAvatar,
-  (input, showAvatar) =>
-    act(
-      input,
-      async () => {
-        await api("PATCH", "/me", { showAvatar });
-        me.showAvatar = input.checked = showAvatar;
-      },
-      () => (showAvatar ? t("showAvatarOn") : t("showAvatarOff")),
-    ),
-);
+// Applies at once like the switch, but keeps the choice on screen meanwhile: arrow keys step through a closed list, and one that jumped back
+// under them could not be stepped through. What was chosen while a change was being saved is saved next; a failure shows the true state.
+$("#avatar-visibility").addEventListener("change", async (ev) => {
+  const input = ev.currentTarget as HTMLSelectElement;
+  const saving = wantedVisibility !== null;
+  wantedVisibility = input.value;
+  if (saving) return;
+  input.setAttribute("aria-busy", "true");
+  try {
+    let made = true;
+    while (made && wantedVisibility !== me.avatarVisibility) {
+      const avatarVisibility = wantedVisibility;
+      made = await act(
+        input,
+        async () => {
+          await api("PATCH", "/me", { avatarVisibility });
+          me.avatarVisibility = avatarVisibility;
+        },
+        () => t("avatarVisibilitySaved"),
+      );
+    }
+  } finally {
+    wantedVisibility = null;
+    input.value = me.avatarVisibility;
+    input.removeAttribute("aria-busy");
+  }
+});
 $("#logout-all").addEventListener("click", async (ev) => {
   const pressed = ev.currentTarget as HTMLButtonElement;
   if (!(await sure(t("signOutAllTitle"), t("signOutAllText"), t("signOutAll")))) return;

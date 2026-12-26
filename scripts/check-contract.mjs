@@ -28,7 +28,10 @@ const SCHOOL_LITERALS = ['email', 'google', 'staff', 'student_id'];
 //   school.pii_cleared: sent only to UniBooks (it keeps campus address / student number copies, and lists the type); UniCou has no
 //   school mirror and is never sent it.
 const PENDING_EVENTS = {
-  UniBooks: { 'account.signed_out': 'added in 2026-12-19; UniBooks consumer sync pending' },
+  UniBooks: {
+    'account.signed_out': 'added in 2026-12-19; UniBooks consumer sync pending',
+    'profile.changed': 'UniBooks shows only `avatarUrl`; consumer sync pending',
+  },
   UniCou: { 'school.pii_cleared': 'never sent to UniCou: it holds no school data copy' },
 };
 
@@ -48,6 +51,11 @@ const PENDING_TYPES = {
 const PRODUCTS = [
   {
     name: 'UniBooks',
+    omitted: {
+      why: 'it has no friends and shows only `avatarUrl`, which is null unless the picture is for everyone',
+      keys: ['picture', 'avatarVisibility'],
+      literals: ['self', 'friends', 'everyone'],
+    },
     types: 'server/src/lib/uniauth.ts',
     events: { file: 'server/src/lib/uniauth.ts', from: /export type UniAuthEvent\s*=/, to: /export type UniAuthEventMessage/ },
   },

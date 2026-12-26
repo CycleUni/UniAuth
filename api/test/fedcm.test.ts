@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { acceptAll, cou, pkce, post, registerRedirect, seedUser, stubTurnstile } from './helpers';
+import { d1 } from './pg';
 
 const HOME = 'https://unicou.app';
 const BACK = `${HOME}/login`;
@@ -87,11 +88,13 @@ describe('FedCM identity provider', () => {
 
   it('names the signed-in account to the browser, and to nobody else', async () => {
     const { fedcm } = await signIn();
+    const picture = 'https://lh3.googleusercontent.com/a/me';
+    await d1.prepare('UPDATE users SET avatar_url = ?, show_avatar = 0 WHERE id = ?').bind(picture, id).run(); // for the person alone
     expect((await get('/account/api/fedcm/accounts', { Cookie: fedcm })).status).toBe(403);
     expect((await get('/account/api/fedcm/accounts', DEST)).status).toBe(401);
     const res = await get('/account/api/fedcm/accounts', { Cookie: fedcm, ...DEST });
     expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
-    expect(await res.json()).toMatchObject({ accounts: [{ id, email: EMAIL, approved_clients: [] }] });
+    expect(await res.json()).toMatchObject({ accounts: [{ id, email: EMAIL, picture, approved_clients: [] }] });
   });
 
   it('answers the chosen account with a code only the asking product can redeem', async () => {

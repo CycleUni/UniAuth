@@ -24,6 +24,7 @@ export const users = pgTable(
     givenName: text('given_name'),
     familyName: text('family_name'),
     avatarUrl: text('avatar_url'),
+    /** Who sees the picture: 0 = the person alone, 1 = everyone, 2 = friends (lib/avatar.ts names them). */
     showAvatar: integer('show_avatar').notNull().default(1),
     isActive: integer('is_active').notNull().default(1),
     lockReason: text('lock_reason'),
