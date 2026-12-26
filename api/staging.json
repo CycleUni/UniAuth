@@ -1,0 +1,20 @@
+{
+  "account_id": "",
+  "hyperdrive_id": "",
+  "kv_id": "",
+  "database_host": "",
+  "host": "staging.cycleuni.com",
+  "vars": {
+    "ENVIRONMENT": "development",
+    "SITE_ORIGIN": "https://staging.cycleuni.com",
+    "RP_ID": "staging.cycleuni.com",
+    "CLIENT_ORIGINS": "unicou=https://staging.unicou.app",
+    "CLIENT_REDIRECT_URIS": "unicou=https://staging.unicou.app/auth/callback,https://staging.unicou.app/api/v1/auth/sso/callback,https://staging.unicou.app/mcp/callback",
+    "CLIENT_APPLE_AUDIENCES": "",
+    "CLIENTS_OFF": "unibooks",
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    "GOOGLE_CLIENT_IDS": "",
+    "APPLE_CLIENT_IDS": "",
+    "APPLE_SERVICES_ID": ""
+  }
+}

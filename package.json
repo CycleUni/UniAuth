@@ -6,6 +6,7 @@
     "sync:brand": "node scripts/sync-brand.mjs",
     "build": "npm run sync:brand && npm --prefix web run build && npm run build:admin && npm run merge:admin && npm run verify:assets",
     "build:production": "node -e \"require('child_process').execSync('npm run build',{stdio:'inherit',env:{...process.env,UNIAUTH_PRODUCTION_BUILD:'1'}})\"",
+    "build:staging": "node -e \"require('child_process').execSync('npm run build',{stdio:'inherit',env:{...process.env,UNIAUTH_WRANGLER_CONFIG:'wrangler.staging.json'}});require('fs').writeFileSync('web/dist/staging-build.txt','staging')\"",
     "verify:assets": "node scripts/verify-assets.mjs",
     "build:admin": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('admin/package.json')){console.log('admin/: no project yet, skipped');process.exit(0)}cp.execSync('npm --prefix admin run build',{stdio:'inherit'})\"",
     "merge:admin": "node scripts/merge-admin.mjs",
