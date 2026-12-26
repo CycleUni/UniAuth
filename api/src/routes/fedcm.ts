@@ -15,7 +15,6 @@ import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AppEnv, Env } from '../env';
-import { shownAvatar } from '../lib/avatar';
 import { AppError } from '../lib/errors';
 import { FEDCM_COOKIE, FEDCM_PATH } from '../lib/sessionCookie';
 import { ipApiLimit } from '../middleware/limit';
@@ -102,7 +101,8 @@ export const fedcmRoutes = new Hono<AppEnv>()
           name: user.display_name,
           email: user.email,
           ...(user.given_name ? { given_name: user.given_name } : {}),
-          ...(shownAvatar(user) ? { picture: shownAvatar(user) } : {}),
+          // The browser's own account chooser: only the person sees it.
+          ...(user.avatar_url ? { picture: user.avatar_url } : {}),
           login_hints: [user.id, user.email],
           approved_clients: JSON.parse(user.products) as string[],
         },

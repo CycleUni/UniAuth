@@ -701,7 +701,8 @@ svg.passkey-icon {
   margin-bottom: var(--space-1);
   font-size: var(--text-base);
 }
-.setting-text p + p {
+.setting-text p + p,
+#avatar-visibility-text {
   margin-top: var(--space-1);
 }
 /* The label around it is the 44px target; the knob is on the right when on, so the state is not the fill alone */

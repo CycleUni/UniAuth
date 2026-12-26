@@ -101,7 +101,7 @@ All sign-in paths end the same way: UniAuth returns the authenticated user, the 
 - **Web SSO**: redirect the browser to `/account/authorize` with PKCE (S256). The authorization code is single-use, lives 60 seconds, and is bound to client, redirect URI, and PKCE challenge. Exchange it with `exchangeCode({ code, codeVerifier, redirectUri })`. Consent is checked before the code is issued; missing consent returns `auth.errConsentRequired` and the user completes consent on the hosted page. The product must bind `state` to the browser session and verify it on return.
 - **Registration and password reset** happen in UniAuth only: `register` and `requestPasswordReset` always return `{ status: 'pending' }` and send mail, whether or not the email already has an account. Do not build product-local registration.
 
-A successful sign-in returns the `AuthUser` (`id`, `email`, `emailVerified`, `username`, `displayName`, `avatarUrl`, `locale`, `tokenVersion`, `profileVersion`, `hasPassword`, `passkeyRequired`), an auth context (`authTime`, `amr` — the method used), whether this is the user's first visit to your product, any outstanding consent requirements, and the user's standing snapshot. Record `tokenVersion` and the check time on the refresh family; §3.4 depends on them.
+A successful sign-in returns the `AuthUser` (`id`, `email`, `emailVerified`, `username`, `displayName`, `avatarUrl`, `picture`, `avatarVisibility`, `locale`, `tokenVersion`, `profileVersion`, `hasPassword`, `passkeyRequired`), an auth context (`authTime`, `amr` — the method used), whether this is the user's first visit to your product, any outstanding consent requirements, and the user's standing snapshot. Record `tokenVersion` and the check time on the refresh family; §3.4 depends on them.
 
 Refuse sign-in locally if `emailVerified` is false, before writing anything. UniCou rejects with its own email-not-verified error at this point.
 
@@ -170,7 +170,7 @@ Immediate revocation: `account.locked` and `sanction.created` events should revo
 
 Each message is the event payload plus `{ eventId, at, v: 1 }`. Schema changes are additive and do not bump `v`; consumers must ignore unknown fields and unknown event types. Delivery is at-least-once and unordered, one queue per product. UniAuth writes events through a transactional outbox, so a committed state change eventually produces its event; events older than 7 days in the outbox are dropped (with a metric that should be alerted on), except `account.deleted` and `school.pii_cleared`, which never expire. Events are the fast path, not the only path: `getStanding` at refresh is the reconciliation backstop.
 
-Most user events carry the standing snapshot. Exceptions: `account.signed_out` and `school.pii_cleared` carry no snapshot, and the non-user events (`account.merged`, `school.changed`, `consent.changed`) carry none either.
+Most user events carry the standing snapshot. Exceptions: `account.signed_out`, `profile.changed` and `school.pii_cleared` carry no snapshot, and the non-user events (`account.merged`, `school.changed`, `consent.changed`) carry none either.
 
 Recipients: personal events go to products that know the user (the `user_products` marker, §6.2). `staff.changed` goes only to the named product. `school.changed` and `consent.changed` go to all products. `account.merged` goes to the union of both accounts' products. `school.pii_cleared` goes only to products holding a school-data copy (currently UniBooks only).
 
@@ -186,6 +186,7 @@ Recipients: personal events go to products that know the user (the `user_product
 | `sanction.lifted` | `userId, sanctionId` | yes | Apply snapshot; account may still be locked by another sanction |
 | `standing.changed` | `userId, reason: 'passkey' \| 'resync'` | yes | Apply snapshot |
 | `account.signed_out` | `userId, scope: 'all'` | no | Revoke all of the user's product sessions immediately (§5.4) |
+| `profile.changed` | `userId` | no | Who sees the avatar changed: read the person's `AuthUser` again (`checkSession` or `getStanding`) and update the mirror. Retry when UniAuth cannot be reached |
 | `staff.changed` | `userId, product` | yes | Apply snapshot (staff roles) |
 | `consent.changed` | `document, version, publishedAt` | no | Update current-terms state; order by `publishedAt`, ignore older |
 | `school.changed` | `version` | no | Refresh the school registry (`listSchools` with `since`) |
@@ -212,7 +213,7 @@ One state transition produces one event: unrestricted to restricted is `account.
 
 ### 6.1 Registration and profile changes
 
-Registration, email change, password change entry points, linked sign-in methods, username changes after the initial one, merge, and deletion live in the account center. The product links there instead of building its own screens. Two narrow write RPCs exist for in-product flows: `setLocale` and `setInitialUsername` (only while the account has no username). Display name and avatar are global; the product controls visibility (for example a `show_avatar` flag), not the values. Profile changes reach the mirror at refresh via `profileVersion`; there is no profile-change event.
+Registration, email change, password change entry points, linked sign-in methods, username changes after the initial one, merge, and deletion live in the account center. The product links there instead of building its own screens. Two narrow write RPCs exist for in-product flows: `setLocale` and `setInitialUsername` (only while the account has no username). Display name and avatar are global, and so is who sees the avatar: the person chooses `self`, `friends` or `everyone` in the account center (`avatarVisibility`). `avatarUrl` is set only for `everyone`, so a product that shows nothing else is always safe. A product that has friends mirrors `picture` and `avatarVisibility` instead and checks them for each viewer: the person always sees their own, accepted friends unless it is `self`, anybody else only with `everyone`. Profile changes reach the mirror at refresh via `profileVersion`; a change of `avatarVisibility` also sends `profile.changed`, because narrowing it must not wait for the person's next visit.
 
 Sensitive RPCs that take a `userId` (`changePassword`, school verification, passkey management, and similar) rely on the product's assertion that its session is fresh. The binding proves which product is calling, not which user is present. Check session age in the product before calling them; `reauthProof` exists to re-verify the user (password, Google/Apple, or passkey) when the session is too old. A short-lived presence ticket to strengthen this is proposed in `15-rpc-user-presence.md` but not implemented; do not design against it yet.
 

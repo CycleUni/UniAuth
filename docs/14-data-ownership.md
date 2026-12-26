@@ -1,14 +1,14 @@
 # 資料歸屬表：一個欄位該放 UniAuth、UniBooks 還是 UniCou
 
 > 用途：新增欄位或資料時，查這份表決定放哪裡，以及哪些東西**不得**離開 UniAuth。事實依據是 2026-12-12 讀程式的結果（括號內是位置），不是記憶。
-> 範圍：UniAuth `api/src`（migration 目錄 `api/src/db/migrations`，目前 `0001_init.sql`、`0002_seed_geo.sql`、`0003_outbox_claim.sql`、`0004_cleanup_indexes.sql`、`0005_display_name_from_parts.sql`、`0006_users_created_index.sql`、`0007_passkey_default_name.sql`、`0008_show_avatar.sql`、`0009_drop_allowed_origins.sql`、`0010_drop_client_settings.sql`、`0011_audit_partial_indexes.sql`、`0012_users_unconfirmed.sql`，D1 時期的 0001–0016 已合併進 `0001_init.sql`）、UniBooks `server/src`（至 `0015_ua_standing`）、UniCou `api/src`（至 `0003_ua_standing`）。UniBooks／UniCou 都在 `feat/uniauth-integration` 分支，**2026-12-18 讀本機檢出的 `wrangler.jsonc`：UniBooks（`feat/uniauth-integration`）是 `AUTH_BACKEND: "local"`、`UA_STANDING: "legacy"`；UniCou（`fix/design-review-p0`）是 `AUTH_BACKEND: "uniauth"`，沒有設 `UA_STANDING`（預設值未驗證）；UniAuth 自己的 `UA_STANDING` 是 `mirror`**（會隨分支與部署變動，以各 repo 現況為準）；本文的「產品端」描述的是 uniauth 模式的程式行為，不是已上線狀態。
+> 範圍：UniAuth `api/src`（migration 目錄 `api/src/db/migrations`，目前 `0001_init.sql`、`0002_seed_geo.sql`、`0003_outbox_claim.sql`、`0004_cleanup_indexes.sql`、`0005_display_name_from_parts.sql`、`0006_users_created_index.sql`、`0007_passkey_default_name.sql`、`0008_show_avatar.sql`、`0009_drop_allowed_origins.sql`、`0010_drop_client_settings.sql`、`0011_audit_partial_indexes.sql`、`0012_users_unconfirmed.sql`、`0013_avatar_visibility.sql`、`0014_avatar_visibility_validate.sql`，D1 時期的 0001–0016 已合併進 `0001_init.sql`）、UniBooks `server/src`（至 `0015_ua_standing`）、UniCou `api/src`（至 `0003_ua_standing`）。UniBooks／UniCou 都在 `feat/uniauth-integration` 分支，**2026-12-18 讀本機檢出的 `wrangler.jsonc`：UniBooks（`feat/uniauth-integration`）是 `AUTH_BACKEND: "local"`、`UA_STANDING: "legacy"`；UniCou（`fix/design-review-p0`）是 `AUTH_BACKEND: "uniauth"`，沒有設 `UA_STANDING`（預設值未驗證）；UniAuth 自己的 `UA_STANDING` 是 `mirror`**（會隨分支與部署變動，以各 repo 現況為準）；本文的「產品端」描述的是 uniauth 模式的程式行為，不是已上線狀態。
 > 相關：[01](01-schema.md)（schema）、[06](06-school-verification.md)、[07](07-admin-roles.md)、[08](08-account-boundary.md)（邊界討論）、[11](11-standing-sync.md)（快照與事件）、[13](13-privacy-text-gaps.md)（隱私文字缺口）。標「未驗證」者是我沒能從程式確認的。
 > **隱私缺口修正（2026-12-12，決定見 [08](08-account-boundary.md) P1–P4）：** 授權碼不再帶學號且 `auth_sessions.student_no` 不再寫入（0015 清舊值）；刪帳會刪除 `auth_sessions`、`user_consents`、`user_products`；90 天清除後發 `school.pii_cleared` 給 UniBooks。下表與 §3–§5 已照新行為改寫，已修正處標「（已修正）」。
 
 ## 1. 原則與決策清單
 
 1. **UniAuth＝你是誰、能不能登入、持有哪些身分與角色。** 帳號身分、憑證、帳號層級狀態、學校宣告與驗證、站務角色、平台層級處分。
-2. **產品＝你在產品裡做什麼。** 刊登、訂單、聊天、課程、點名、通知偏好、介面語言、誰看得到頭像（`show_avatar`）。
+2. **產品＝你在產品裡做什麼。** 刊登、訂單、聊天、課程、點名、通知偏好、介面語言。誰看得到頭像由 UniAuth 決定，產品照著做（UniBooks 自己的 `show_avatar` 尚未併入）。
 3. **每產品的限制留在產品；全平台的處分在 UniAuth。** 產品可有自己的停權（UniBooks `is_active=0`、UniCou `is_banned`；UniBooks 的 `is_banned` 已在 0016 刪除，匯入時轉成 UniAuth 的 `ban` 處分），平台處分是 `account_sanctions`，由快照傳給產品。
 4. **產品只拿到「做事需要的最小集合」。** 快照與事件不帶校園信箱、學號、內部備註、別的產品的角色；要敏感值只能由本人操作時呼叫 `getSchoolStatus`。
 5. **產品裡的 UniAuth 資料只是鏡像**（`ua_*` 欄位、學校鏡像表），永遠以 UniAuth 為準，產品不得自己決定寫入。

@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { authSessions, createDb, firstRow, oneTimeTokens, outer, passkeys, runBatch, userIdentities, userProducts, users } from '../db';
 import type { Env } from '../env';
-import { shownAvatar } from '../lib/avatar';
+import { avatarFields } from '../lib/avatar';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
 import { displayNameFrom, nameColumns } from '../lib/names';
@@ -64,7 +64,7 @@ export function toAuthUser(u: UserRow): AuthUser {
     displayName: u.display_name,
     givenName: u.given_name,
     familyName: u.family_name,
-    avatarUrl: shownAvatar(u),
+    ...avatarFields(u),
     locale: u.locale,
     tokenVersion: u.token_version,
     profileVersion: u.updated_at,

@@ -68,7 +68,9 @@ type Result<T> = Ok<T> | Err;
 interface AuthUser {                       // 產品本地快取（鏡像）的來源
   id: string; email: string; emailVerified: boolean;
   username: string | null; displayName: string; givenName: string|null; familyName: string|null;
-  avatarUrl: string | null; locale: 'zh-TW'|'zh-HK'|'en';
+  avatarUrl: string | null;                       // 任何人都能看的頭像；不是 everyone 時為 null
+  picture: string | null; avatarVisibility: 'self'|'friends'|'everyone';  // 頭像本身與誰看得到；本人一律可看，給別人看之前先判斷
+  locale: 'zh-TW'|'zh-HK'|'en';
   tokenVersion: number; profileVersion: number;   // profileVersion = users.updated_at，供產品判斷鏡像是否過期
   hasPassword: boolean; passkeyRequired: boolean;
 }
@@ -320,6 +322,7 @@ type AuthEvent =
  | { type: 'account.locked';  userId: string }                                   // 立即撤銷本地 session（不必等 refresh）
  | { type: 'school.changed';  version: number }                                  // 使 KV 學校快取失效
  | { type: 'consent.changed'; document: string; version: string }               // 條款改版
+ | { type: 'profile.changed'; userId: string }                                   // 誰看得到頭像變了：用 checkSession／getStanding 重讀這個人的 AuthUser（不帶快照，也不帶個資）
  | { type: 'staff.changed'; userId: string; product: 'unibooks' | 'unicou' }      // 該產品的員工角色變了：清掉 userId 的快取，再問 getStaffScopes（07-admin-roles.md §7）
  // 學校驗證（06-school-verification.md §8）。只是訊號：收到就重讀 getSchoolStatus，不要把事件當狀態差量
  | { type: 'school.verified'; userId; regionCode; schoolId; method: 'email'|'google'|'staff'|'student_id'; verifiedAt: number; expiresAt: number | null }
@@ -332,7 +335,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 ```
 
 - **`school.pii_cleared`**：只送給 `PII_MIRROR_PRODUCTS`（UniBooks）中、該使用者有 `user_products` 紀錄者；每人一則，用 `sendBatch`（每批 ≤ 100 則）；不經 `publishEvent`、不帶 `standing`；消費端冪等（清掉該人的 `edu_email`／`student_number`，再收一次無影響）；未知型別的舊消費端會略過。
-- **收件者**：`account.deleted`／`account.locked` 與四個 `school.*` 使用者事件只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品；`staff.changed` 只送給事件內 `product` 指定的那個產品（不看 `user_products`）。
+- **收件者**：`account.deleted`／`account.locked`、`profile.changed` 與四個 `school.*` 使用者事件只送給該使用者有 `user_products` 紀錄的產品；`account.merged` 送給兩個帳號用過的產品；`school.changed`、`consent.changed` 送給所有產品；`staff.changed` 只送給事件內 `product` 指定的那個產品（不看 `user_products`）。
 - **快照事件（`UA_STANDING=mirror`，預設）**：所有「關於某位使用者」的事件（`account.deleted`、`account.locked`、新的 `account.unlocked`、`sanction.created`、`sanction.lifted`、`standing.changed`、`staff.changed`、`school.verified`／`verification_revoked`／`declared`／`student_id_decided`）都帶 `standing: Standing`（該產品過濾後的快照，含 `version`）。消費端規則：**`standing.version` 大於本地才套用**（嚴格大於；相同＝重複，不做事），`tokenVersion` 另以 MAX 套用。事件型別由狀態轉換決定：未受限→受限＝`account.locked`；已受限再加＝`sanction.created`；仍受限但解除其中一筆＝`sanction.lifted`；最後一筆解除＝`account.unlocked`；員工 passkey 變動＝`standing.changed{reason:'passkey'}`；帳號合併後＝`standing.changed{reason:'resync'}`。**制裁到期不發事件**。`consent.changed` 多了 `publishedAt`（排序鍵）。內部備註、校園信箱、學號、`lock_reason` 不會出現在任何事件。`UA_STANDING=legacy`：舊形狀（無 `standing`）、不送新事件型別，供部署期間回退。
 - **去重與重送（交易式 outbox）**：每則帶 `eventId`，消費端必須**冪等**。改變狀態的那個 transaction（`runBatch`）同時為每個收件產品寫入一列 `event_outbox`（`attempts = 0`），列內只存事件草稿（type、userId 與該型別帶的少數 id），**不存快照**；commit 之後走快路徑：組快照、送 Queue、成功就刪列。快路徑沒跑完（Worker 在 commit 後死掉、讀快照失敗）或 Queue 拒收，列就留著，由單一的 `OutboxRetry` Durable Object alarm（1、5、30、120、360 分鐘退避，每輪最多 100 筆）與每日 cron 以**同一個 `eventId`** 重送，重送時才組快照（版本只會更新，鏡像不會倒退）。`attempts = 0` 的新列給快路徑 30 秒，之後 drain 才接手。drain 以一條 `UPDATE … WHERE (id, product) IN (SELECT … FOR UPDATE SKIP LOCKED)` 領列並設 5 分鐘租約，alarm 與 cron 同時跑也不會重複送。沒有 batch 可併的呼叫點由 `publishEvent` 先寫列再讀快照。超過 7 天未送出的列會被丟棄，但每列都先以 `console.error` 記一行 `{"metric":"uniauth.outbox.expired",…}`（應設告警）；`account.deleted` 與 `school.pii_cleared`（產品必須刪掉該人的資料）**永不丟棄**，只每輪記 `uniauth.outbox.stuck`。事件是快路徑而非唯一路徑：產品也在 refresh 時用 `checkSession` 對帳。
 - **學校事件的規則**：無序、可能重複；**驗證過期不發事件**（事件與 `getSchoolStatus` 都帶 `expiresAt`，產品自己判斷）；帳號合併提交後，UniAuth 對留下的帳號重發其所有有效驗證的 `school.verified` 與所有 `school.declared`（產品回 `ackMerge` 時學校資料還沒搬）。
@@ -399,7 +402,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 | 需最近登入 |
 | --- | --- | --- |
-| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `picture`、`showAvatar`、`identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl／showAvatar`（任一個）；`showAvatar: false` 時 `avatarUrl` 對所有產品都是 `null`，`picture` 仍是存著的照片。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
+| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `showAvatar`、`identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl／avatarVisibility`（任一個）；`avatarVisibility` 改變時發 `profile.changed`。`showAvatar`（布林，`true`＝`everyone`、`false`＝`self`）只為改版前就開著的帳號頁保留。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
 | `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在 | — |
 | `GET /me/identities` | 已連結的登入方式 | — |

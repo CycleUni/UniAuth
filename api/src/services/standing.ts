@@ -24,7 +24,7 @@ import {
   userSchools,
 } from '../db';
 import type { Env } from '../env';
-import { shownAvatar } from '../lib/avatar';
+import { avatarFields } from '../lib/avatar';
 import { staffSignInEnforced } from '../lib/environment';
 import { now } from '../lib/time';
 import type { AuthUser, ConsentDocument, Restriction, Scope, Standing, StandingResult, VerificationSnapshot } from '../rpc/types';
@@ -313,7 +313,7 @@ export function authUserOf(u: UserRow): AuthUser {
     displayName: u.display_name,
     givenName: u.given_name,
     familyName: u.family_name,
-    avatarUrl: shownAvatar(u),
+    ...avatarFields(u),
     locale: u.locale,
     tokenVersion: u.token_version,
     profileVersion: u.updated_at,
