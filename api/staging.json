@@ -13,8 +13,8 @@
     "CLIENT_APPLE_AUDIENCES": "",
     "CLIENTS_OFF": "unibooks",
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
-    "GOOGLE_CLIENT_IDS": "",
+    "GOOGLE_CLIENT_IDS": "950493845064-tb41arn67p7gnmb6vvkph8k254sf8fht.apps.googleusercontent.com",
     "APPLE_CLIENT_IDS": "",
-    "APPLE_SERVICES_ID": ""
+    "APPLE_SERVICES_ID": "com.cycleuni.auth.staging"
   }
 }
