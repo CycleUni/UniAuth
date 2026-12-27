@@ -247,19 +247,19 @@ function renderDetail(detail: Detail, sanctions: Sanction[] | undefined): void {
   };
   if (!deleted) {
     body.append(el("h3", t("sanctionsTitle")), sanctionsPanel(u, sanctions));
-    const actions = lockActions(u, sanctions);
-    if (actions) body.append(actions);
   }
   section(SECTION_KEY.identities, list(identities.map((i) => [i.provider, i.school_id, i.email].filter(Boolean).join(", "))));
   section(SECTION_KEY.products, list(products.map((p) => joinClauses(lang, [p.client_id, t("lastActive", { time: fmtTime(p.last_seen_at) })]))));
   section(SECTION_KEY.consents, list(consents.map((c) => joinClauses(lang, [`${c.document} ${c.version}`, fmtTime(c.accepted_at)]))));
   section(SECTION_KEY.audit, auditTable(audit.map((a) => ({ id: a.id, at: a.at, actorId: a.actor_id, actorKind: "", clientId: null, action: a.action, targetId: null, detail: a.detail_json ? JSON.parse(a.detail_json) : null }) satisfies AuditEvent)));
+  const actions = deleted ? undefined : lockActions(u, sanctions);
+  if (actions) body.append(actions);
 }
 
-/** Lock or unlock, right under what is in force. */
+/** Lock or unlock, in reach at the foot of the drawer: apart from the sanction form, whose button is red too. */
 function lockActions(u: Detail["user"], sanctions: Sanction[] | undefined): HTMLElement | undefined {
   if (!can(me, "users.lock") || u.id === me.user.id) return undefined;
-  const actions = el("div", undefined, "actions");
+  const actions = el("div", undefined, "actions dock");
   // The old shortcut lifts security locks only; with nothing but a ban or suspension in force it would only answer "conflict".
   const shortcutLifts = !sanctions || !sanctions.some((x) => x.inForce) || sanctions.some((x) => x.inForce && x.kind === "security_lock");
   if (u.is_active) actions.append(button(t("lock"), () => lock.open(t("lockConfirm", { user: String(u.email) })), "danger"));
