@@ -84,6 +84,9 @@ jobs:
             admin/package-lock.json
       - run: npm --prefix web ci
       - run: npm --prefix admin ci
+      # Build tools included: they are all these two projects depend on.
+      - run: npm --prefix web audit --audit-level=high
+      - run: npm --prefix admin audit --audit-level=high
       - run: npm --prefix web run typecheck
       - run: npm --prefix web test
       - run: npm --prefix admin run typecheck
