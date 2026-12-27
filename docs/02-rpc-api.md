@@ -393,7 +393,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /auth/rebind` | `{rebind_token, proof}`，同 RPC `rebind` |
 | `POST /auth/logout`、`POST /auth/logout-all` | 清 `ua_sid`；`logout-all`（需登入）另 `token_version +1` 並撤銷全部 session |
 | `POST /auth/password/forgot`、`POST /auth/password/reset` | forgot `{email, turnstile}` 一律 202 `{status:'pending'}`（防列舉）；reset `{id, token, password}` → 204，成功後 `token_version +1`、撤銷全部 `auth_sessions` |
-| `POST /auth/email/verify` | `{id, token}`，消耗 `verify_email` token → 204 |
+| `POST /auth/email/verify` | `{id, token, password, locale?}`，消耗 `verify_email` token → 204。密碼由**開啟連結的人**在頁面上設定；註冊時填的密碼不會生效（註冊的人可能不是信箱主人），只開啟連結不會確認任何事 |
 | `POST /auth/email/change` | `{id, token}`，確認改 Email（連結寄到新信箱）→ 204；完成後全部重新登入 |
 | `POST /authorize` | 需登入。確認授權並核發 code（§4.1）→ `{redirect}` |
 | `POST /consents` | 需登入。`{document, version}` 同意條款 → 204；版本不是目前版本回 409 |
@@ -404,7 +404,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | --- | --- | --- |
 | `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `showAvatar`、`identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl／avatarVisibility`（任一個）；`avatarVisibility` 改變時發 `profile.changed`。`showAvatar`（布林，`true`＝`everyone`、`false`＝`self`）只為改版前就開著的帳號頁保留。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
-| `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在 | — |
+| `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在。正式環境的站務人員不能用密碼（403 `auth.errSecondFactorRequired`，頁面改去登入頁）：後台的加強驗證讀同一個時間 | — |
 | `GET /me/identities` | 已連結的登入方式 | — |
 | `POST /me/identities/google｜apple` | `{credential, nonce?}` 連結；屬於另一帳號時回 409 `auth.errIdentityTaken`＋`mergeToken`（對方要 passkey 則 `auth.errPasskeyNeeded`）| ✔ |
 | `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）；解除 Google 時一併清掉來自 Google 的頭像 | ✔ |
@@ -475,7 +475,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | 寄信類（註冊、忘記密碼；RPC 與 HTTP 同） | **送 Turnstile 前**先過 `UNIAUTH_PRECHALLENGE_IP_LIMIT`（12000/分，不與登入額度共用）；每 IP（IPv6 /64）**每小時 `MAIL_IP_PER_HOUR`（預設 10）、每日 `MAIL_IP_PER_DAY`（預設 50）**封，不論寄給誰；每位址每小時 6 封，位址以 `canonicalMailbox` 計（去掉 `+tag`；Gmail 另去掉點、`googlemail.com` 視為 `gmail.com`；存的位址不變）；若設了 `MAIL_DAILY_CAP`（**預設關閉**；正整數才啟用，讀 `mail_sent`、KV 快取 60 秒），全平台 24 小時內已寄達該數量時，註冊與忘記密碼都回 503 `common.errUnavailable`；「已有帳號」通知每收件人 24 小時一封 | 三個數字是 wrangler vars（`api/wrangler.jsonc`）；校園共用 IP 一個班級同時註冊要留餘裕，調整前先看 `mailip` 被擋的比例 |
 | 登入失敗 | 不存在的位址：KV 失敗計數照舊（鎖定行為與存在的帳號不可區分），但 `auth.login_failed` 稽核列每 IP 每分鐘最多 10 筆；存在的帳號每次都記。`auth.login_failed` 保留 30 天（其他稽核仍 365 天）。`/auth/*` 請求本文上限 16 KB（413） | |
 | 密碼登入、註冊、忘記密碼 | per email **10/min**（各自獨立計數）| 另需 Turnstile（缺 token 即失敗）|
-| 密碼登入失敗 | **5 次／15 分鐘**鎖該 email 的密碼登入（KV 計數，競爭時可能多幾次）| 只有通過 Turnstile 的請求才會計入 |
+| 密碼登入失敗 | 同一來源（IP，IPv6 為 /64）**5 次／15 分鐘**鎖該來源對該 email 的密碼登入；所有來源合計 **50 次／15 分鐘**鎖該 email；已登入時確認密碼（`/me/reauth`、改密碼、`reauthProof`）自成一個來源，也計入合計（只看 email 的話，知道地址的人就能把本人鎖在門外）。KV 計數，競爭時可能多幾次 | 只有通過 Turnstile 的請求才會計入 |
 | 換綁（`rebind`）、申請改 Email（`POST /me/email`）| per user／帳號 **10/min** | |
 | `/me/*` | per user：讀 **60/min**、寫 **30/min** | |
 | `/admin/*` | per user **60/min**（讀寫合計）| |
@@ -549,7 +549,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 項目 | RPC | HTTP |
 | --- | --- | --- |
-| 密碼登入（Turnstile → IP 限流 → 每地址限流 → 失敗鎖定 5 次／15 分）| `signInWithPassword` | `POST /auth/login` |
+| 密碼登入（Turnstile → IP 限流 → 每地址限流 → 失敗鎖定 同一來源 5 次、合計 50 次／15 分）| `signInWithPassword` | `POST /auth/login` |
 | 註冊、Email 確認 | `register` | `POST /auth/register`、`/auth/email/verify` |
 | 忘記／重設密碼（重設後撤銷全部 session、token_version +1）；產品內改密碼 | `requestPasswordReset`、`changePassword` | `POST /auth/password/forgot`、`/reset` |
 | Google／Apple（簽章、iss、aud、exp、nonce）| `signInWithIdToken` | `POST /auth/google`、`/auth/apple` |

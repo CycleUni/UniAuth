@@ -11,7 +11,7 @@ import type { Amr } from '../rpc/types';
 import { audit, auditStatement } from './audit';
 import { refuseIfRestricted } from './sanctions';
 import { needsSecondStep, staffFacts, type StaffFacts } from './staff';
-import { assertNotLockedOut, auditFailureBudget, clearFailures, ipLimit, keyLimit, preChallengeLimit, recordFailure } from './limits';
+import { assertNotLockedOut, auditFailureBudget, clearFailures, ipLimit, loginLimit, preChallengeLimit, recordFailure } from './limits';
 import { userColumns, type UserRow } from './users';
 
 export interface PasswordLoginInput {
@@ -109,8 +109,8 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
   await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
   await ipLimit(env, input.ip);
-  await keyLimit(env, `login:${email}`);
-  const failures = await assertNotLockedOut(env, email);
+  await loginLimit(env, email, input.ip);
+  const failures = await assertNotLockedOut(env, email, input.ip);
 
   const user = await createDb(env.UNIAUTH_DB)
     .select({ ...userColumns, staff: staffFacts })
@@ -121,7 +121,7 @@ export async function passwordSignIn(env: Env, input: PasswordLoginInput): Promi
     ? await verifyPassword(input.password, user.password_hash)
     : (await dummyVerify(input.password), false);
   if (!user || !matches) {
-    await recordFailure(env, email);
+    await recordFailure(env, email, input.ip);
     // A failure against a real account is always recorded (it is what an owner or an investigator looks for). A failure against an
     // address with no account is only worth a row within a small per-address budget: otherwise guessing random addresses writes
     // one database row per guess.

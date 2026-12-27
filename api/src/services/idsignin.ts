@@ -284,11 +284,11 @@ export async function rebind(
   let proven: boolean;
   if (proof.type === 'password') {
     // Same failure counter as sign-in: this is a password check too, and rebind tokens are cheap to get.
-    const failures = await assertNotLockedOut(env, user.email);
+    const failures = await assertNotLockedOut(env, user.email, input.ip);
     proven = user.password_hash !== null && (await verifyPassword(proof.password, user.password_hash));
     if (proven) {
       if (failures > 0) await clearFailures(env, user.email);
-    } else await recordFailure(env, user.email);
+    } else await recordFailure(env, user.email, input.ip);
   } else {
     const v = await verifyCredential(proof.type, proof.credential, proof.nonce, input.audiences[proof.type], nonceExemptOf(env));
     proven = (await identityOwner(env, proof.type, v.sub)) === user.id && !(proof.type === grant.provider && v.sub === grant.sub);

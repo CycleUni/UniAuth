@@ -191,7 +191,7 @@ describe('language precedence on the senders', () => {
     });
     expect(mail.at(-1)).toMatchObject({ type: 'account_link', lang: 'en' });
     const link = linkParams(mail.at(-1));
-    const verified = await post('/auth/email/verify', { ...link, locale: 'en' });
+    const verified = await post('/auth/email/verify', { ...link, password: 'long-enough-pw', locale: 'en' });
     expect(verified.status).toBe(204);
     expect(await localeOf('invite-lang@example.com')).toBe('en');
     // Once claimed, an invite never overwrites the owner's preference.

@@ -18,7 +18,7 @@ describe('the failure counter is cleared only when there is one', () => {
   it('after wrong passwords, the next right one deletes the counter and the lockout budget is whole again', async () => {
     await seedUser({ email: 'slip@example.com', password: 'right-password' });
     for (let i = 0; i < 3; i++) expect((await attempt('slip@example.com', 'wrong-password')).status).toBe(401);
-    expect(await env.UNIAUTH_KV.get('fail:slip@example.com')).toBe('3');
+    expect(await env.UNIAUTH_KV.get('fail:slip@example.com', 'json')).toEqual({ total: 3, by: { unknown: 3 } });
 
     const del = vi.spyOn(env.UNIAUTH_KV, 'delete');
     expect((await attempt('slip@example.com', 'right-password')).status).toBe(200);

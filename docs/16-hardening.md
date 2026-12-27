@@ -40,6 +40,9 @@
 - **邊緣快取**：`GET /config`、`/schools`、`/sso/schools` 用 `caches.default` 快取 5 分鐘（`lib/edgeCache.ts`，做法同 UniCou）。發布條款、匯入學校、改校園 SSO 設定時會清除**當下資料中心**的快取，其他資料中心最多 5 分鐘後追上。`EDGE_CACHE=0` 可關閉（測試預設關閉）。
 - 前端：授權頁換語言不再重新載入（重新載入會再送一次 `/authorize`）；登入頁並行取得 `/config` 與 `/sso/schools` 並預留版面；後台表格第一欄是真正的按鈕（Enter／Space）；表單欄位有錯誤行、`aria-describedby`／`aria-invalid`，送出前先在本機驗證並聚焦第一個錯誤欄位。
 
+- **日誌不含個資**：查詢失敗的錯誤在 `db/index.ts` 拿掉參數值，`lib/describeError.ts` 再拿掉 Postgres 引用的資料列與值；`wrangler.jsonc` 關閉 invocation log（完整網址含信中連結的一次性 token）。
+- **學校登入的新帳號**：Email 不在該校網域、學校也沒有標示 `email_verified` 時不建立帳號（`auth.errSchoolSsoFailed`），避免有人用自己填的地址占走別人的 Email。
+
 ## 7. 共用 origin 的風險（只能靠部署架構降低）
 
 身分服務與官網都在 `cycleuni.com`（身分服務在 `/account/*` 與 `/account/api`）。這代表：

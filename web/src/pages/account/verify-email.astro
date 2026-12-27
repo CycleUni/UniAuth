@@ -1,14 +1,26 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import Card from "../../components/Card.astro";
+import Field from "../../components/Field.astro";
 import Msg from "../../components/Msg.astro";
 import { zhTW as zh } from "../../i18n/zh-TW";
 ---
 
 <Layout titleKey="confirmEmail">
   <Card tkey="confirmEmail">
-    <Msg role="status" loading />
-    <a class="button full next" href="/account/login" data-t="signIn">{zh.signIn}</a>
+    <form id="form" class="stack" method="post" novalidate>
+      <p class="muted" data-t="confirmEmailSetPassword">{zh.confirmEmailSetPassword}</p>
+      <Field id="password" tkey="newPassword" type="password" autocomplete="new-password" minlength={8} required />
+      <Field id="password-again" tkey="newPasswordAgain" type="password" autocomplete="new-password" match="password" required />
+      <button class="full" id="submit" data-t="confirmEmail">{zh.confirmEmail}</button>
+    </form>
+    <div id="done" class="result" role="status" hidden>
+      <p id="done-title" class="msg ok" tabindex="-1" data-t="emailConfirmed">{zh.emailConfirmed}</p>
+      <div class="actions">
+        <a class="button full" href="/account/login" data-t="signIn">{zh.signIn}</a>
+      </div>
+    </div>
+    <Msg />
   </Card>
   <script>
     import "../../scripts/verify-email";

@@ -60,7 +60,7 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
   const displayName = nameColumns(input).displayName ?? input.displayName;
   const passwordHash = await hashPassword(input.password); // always, so the three outcomes take the same time
   // Read after the limits and the hash, not with the setting above: the owner may confirm the address meanwhile, and a confirmed
-  // account must never be mailed a link that carries somebody else's password.
+  // account must never be mailed a sign-up link.
   const existing = await findLiveByEmail(env, email);
 
   // A confirmed account's stored locale is its owner's choice and wins over the requester's language. A new account stores
@@ -94,11 +94,10 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
       if (!user) throw e;
     }
   }
-  // The password and name chosen by whoever holds the mailbox win: they travel in the link and are applied when the link is followed,
-  // so a stranger who registered the address first (and could already sign in) loses their password and sessions.
+  // Only the name travels in the link. The password typed here does not: this request may come from a stranger who put in somebody
+  // else's address, so whoever follows the link chooses the password there (verifyEmail).
   if (!made) await voidTokens(env, 'verify_email', user.id); // an account made a moment ago has no earlier link
   const { id, token } = await issueToken(env, 'verify_email', user.id, {
-    passwordHash,
     displayName,
     ...(input.givenName ? { givenName: input.givenName } : {}),
     ...(input.familyName ? { familyName: input.familyName } : {}),
@@ -115,33 +114,37 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.register', ...(input.ip ? { ip: input.ip } : {}) });
 }
 
-export async function verifyEmail(env: Env, input: { id: string; token: string; locale?: string | undefined }): Promise<void> {
+/**
+ * Spend a confirmation link. The password is the one typed on the page behind it, never the one typed at sign-up: opening a link proves
+ * the mailbox, not that its owner is the person who registered it. Whatever that person had chosen is gone.
+ */
+export async function verifyEmail(
+  env: Env,
+  input: { id: string; token: string; password: string; locale?: string | undefined },
+): Promise<void> {
   const spent = await consumeToken(env, 'verify_email', input.id, input.token);
   if (!spent) throw new AppError('auth.errTokenInvalid');
   const user = await findById(env, spent.userId);
   if (!user || user.deleted_at !== null) throw new AppError('auth.errTokenInvalid');
-  const { passwordHash: chosen, displayName, givenName, familyName } = spent.payload;
+  const { displayName, givenName, familyName } = spent.payload;
+  const hash = await hashPassword(input.password);
   if (user.email_verified_at === null) {
     // First confirmation: the person who holds the mailbox takes the account over cleanly (see claimUnverifiedAccount), in
     // the language they are claiming it in when the page named one.
     await claimUnverifiedAccount(
       env,
       user.id,
-      { hash: chosen ?? user.password_hash },
+      { hash },
       input.locale ? pickMailLang(input.locale) : undefined,
       // Links mailed before the name travelled with them leave the profile as it is.
       displayName ? { displayName, fallbackName: displayName, givenName, familyName } : undefined,
     );
-    await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
-    return;
+  } else {
+    // Confirmed some other way meanwhile: the same as a password reset.
+    await createDb(env.UNIAUTH_DB).update(users).set({ passwordHash: hash, updatedAt: Date.now() }).where(eq(users.id, user.id));
+    await invalidateAllSessions(env, user.id);
   }
-  const replaced = chosen !== undefined && chosen !== user.password_hash;
-  const at = Date.now();
-  await createDb(env.UNIAUTH_DB)
-    .update(users)
-    .set({ ...(replaced ? { passwordHash: chosen } : {}), updatedAt: at })
-    .where(eq(users.id, user.id));
-  if (replaced) await invalidateAllSessions(env, user.id);
+  await clearFailures(env, user.email);
   await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
 }
 

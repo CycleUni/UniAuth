@@ -100,6 +100,7 @@ export const zhTW = {
   termsVersion: "版本 {version}",
   consentIntro: "繼續使用 {product} 前，請閱讀並同意以下條款。",
   confirmEmail: "確認 Email",
+  confirmEmailSetPassword: "請設定這個帳號的密碼，完成註冊。如果你沒有註冊 CycleUni，請直接關閉這個頁面。",
   resetPassword: "重設密碼",
   confirmNewEmail: "確認新 Email",
   authorizeTitle: "授權",

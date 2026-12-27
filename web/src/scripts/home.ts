@@ -142,10 +142,17 @@ async function withReauth(fn: () => Promise<unknown>): Promise<boolean> {
     dlg.showModal();
     const choice = await new Promise<string>((resolve) => dlg.addEventListener("close", () => resolve(dlg.returnValue), { once: true }));
     if (choice !== "ok") throw e;
-    await api("POST", "/me/reauth", {
-      type: "password",
-      password: $<HTMLInputElement>("#reauth-password").value,
-    });
+    try {
+      await api("POST", "/me/reauth", {
+        type: "password",
+        password: $<HTMLInputElement>("#reauth-password").value,
+      });
+    } catch (e) {
+      // A staff member's password is not enough here: the sign-in page asks for what is.
+      if (!(e instanceof ApiError) || e.code !== "auth.errSecondFactorRequired") throw e;
+      goto(`/account/login?reauth=1&return=${encodeURIComponent(reauthReturn())}`);
+      return false;
+    }
     await fn();
     return true;
   }

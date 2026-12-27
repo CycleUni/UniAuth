@@ -38,7 +38,7 @@ import { AVATAR_VISIBILITIES, avatarVisibility, STORED_VISIBILITY } from '../lib
 import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
-import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure } from './limits';
+import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure, SIGNED_IN } from './limits';
 import { loginWithPasskey, passkeyDraft, passkeysStatement, toPasskey, type Caller } from './passkeys';
 import { refuseIfRestricted } from './sanctions';
 import type { AuthSession } from './sessions';
@@ -469,18 +469,22 @@ export async function removePassword(env: Env, session: AuthSession, currentPass
   await changeAndRevoke(env, user.id, { passwordHash: null }, 'account.password_removed', session.sidHash);
 }
 
-/** Password proof for the signed-in person: the same failure counter as sign-in, so this is no way around the lockout. */
+/** Password proof for the signed-in person: its own place in the sign-in failure counter, so this is no way around the lockout. */
 async function verifyOwnPassword(env: Env, user: UserRow, password: string | undefined): Promise<void> {
-  const failures = await assertNotLockedOut(env, user.email);
+  const failures = await assertNotLockedOut(env, user.email, SIGNED_IN);
   const good = password !== undefined && user.password_hash !== null && (await verifyPassword(password, user.password_hash));
   if (!good) {
-    await recordFailure(env, user.email);
+    await recordFailure(env, user.email, SIGNED_IN);
     throw new AppError('auth.errInvalidCredentials');
   }
   if (failures > 0) await clearFailures(env, user.email);
 }
 
-/** Prove it is still them (password or the provider they signed up with) to make the session "recent" again. */
+/**
+ * Prove it is still them (password or the provider they signed up with) to make the session "recent" again. The staff console's
+ * step-up reads the same time (middleware/admin.ts requireRecentAuth), so in production a staff member's password does not renew it here
+ * either (see `stepUpStaff`): they sign in again instead.
+ */
 export async function reauthenticate(
   env: Env,
   session: AuthSession,
@@ -488,6 +492,8 @@ export async function reauthenticate(
   audiences: Record<Provider, readonly string[]>,
 ): Promise<void> {
   const user = await requireLiveUser(env, session.userId);
+  if (proof.type === 'password' && staffSignInEnforced(env) && (await holdsStaffRole(env, user.id)))
+    throw new AppError('auth.errSecondFactorRequired');
   await proveOwner(env, user, proof, audiences);
   await markRecent(env, session);
 }
