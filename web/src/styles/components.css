@@ -70,6 +70,10 @@ a.brand:hover {
   gap: var(--space-2);
   min-width: 0;
 }
+/* Never "Sign / out" on a narrow phone */
+.account-menu button {
+  white-space: nowrap;
+}
 .account-menu .who-name {
   max-width: 14rem;
   overflow: hidden;
@@ -102,6 +106,20 @@ a.brand:hover {
   /* The language's full name needs the room (a cut one reads the same for Taiwan and Hong Kong) */
   header.site .scope {
     display: none;
+  }
+  header.site:has(.account-menu:not([hidden])) :is(.column, .header-end) {
+    gap: var(--space-2);
+  }
+  .account-menu button {
+    padding-inline: var(--space-2);
+  }
+}
+@media (max-width: 365px) {
+  /* The mark alone, without the name beside it: sign-out and the language keep their full words */
+  header.site:has(.account-menu:not([hidden])) .logo img {
+    width: calc(var(--logo-h) * 1.15);
+    object-fit: cover;
+    object-position: left;
   }
 }
 .lang select {
