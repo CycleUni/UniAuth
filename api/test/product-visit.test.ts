@@ -13,37 +13,37 @@ async function code(cookie: string) {
   return { code: new URL((await res.json<{ redirect: string }>()).redirect).searchParams.get('code') ?? '', verifier };
 }
 
-describe('exchangeCode: visit, audit and terms in one batch', () => {
+describe('exchangeCode: visit and terms in one statement', () => {
   beforeEach(() => {
     stubTurnstile();
     registerRedirect();
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('marks the first visit once, audits every exchange, and still reports terms that changed', async () => {
+  it("marks the first visit once, adds nothing to the sign-in's audit row, and still reports terms that changed", async () => {
     const id = await seedUser({ email: 'visit@example.com', password: 'right-password' });
     const cookie = await login('visit@example.com', 'right-password');
     await acceptAll(cookie, ['cycleuni', 'unibooks']);
     const audits = () =>
       d1
-        .prepare("SELECT COUNT(*) AS n FROM audit_events WHERE actor_id = ? AND action = 'auth.code_exchanged'")
+        .prepare("SELECT action FROM audit_events WHERE actor_id = ? AND action LIKE 'auth.%'")
         .bind(id)
-        .first<{ n: number }>()
-        .then((r) => r?.n);
+        .all<{ action: string }>()
+        .then((r) => r.results.map((x) => x.action));
 
     const a = await code(cookie);
     expect(await books().exchangeCode({ code: a.code, codeVerifier: a.verifier, redirectUri: REDIRECT })).toMatchObject({
       ok: true,
       data: { isNewToProduct: true, consentsRequired: [] },
     });
-    expect(await audits()).toBe(1);
+    expect(await audits()).toEqual(['auth.login']);
 
     const b = await code(cookie);
     expect(await books().exchangeCode({ code: b.code, codeVerifier: b.verifier, redirectUri: REDIRECT })).toMatchObject({
       ok: true,
       data: { isNewToProduct: false },
     });
-    expect(await audits()).toBe(2);
+    expect(await audits()).toEqual(['auth.login']);
 
     // The terms change after the code was issued: the exchange says what is missing, it does not fail.
     const c = await code(cookie);

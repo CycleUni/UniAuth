@@ -30,6 +30,8 @@ export interface IdSignInInput {
   audiences: readonly string[];
   ip?: string | undefined;
   clientId?: string | undefined;
+  /** Hosted page only: the product the sign-in leads to, for the audit row alone (`clientId` is the calling product, and is checked). */
+  auditClientId?: string | undefined;
   locale?: MailLang;
   /** Hosted page only: where a passkey must follow (`needsSecondStep`), leave it to the page instead of refusing. */
   deferSecondFactor?: boolean | undefined;
@@ -173,7 +175,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     const refreshed = await refreshFromProvider(env, owner, profile);
     await completeSignIn(env, refreshed, input.provider, {
       ip: input.ip,
-      clientId: input.clientId,
+      clientId: input.clientId ?? input.auditClientId,
       deferSecondFactor: input.deferSecondFactor,
       pending: input.pending,
       also: [
@@ -223,7 +225,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
     );
     await completeSignIn(env, user, input.provider, {
       ip: input.ip,
-      clientId: input.clientId,
+      clientId: input.clientId ?? input.auditClientId,
       deferSecondFactor: input.deferSecondFactor,
       pending: input.pending,
     });
@@ -243,7 +245,7 @@ export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ u
   await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.register', detail: { provider: input.provider } });
   await completeSignIn(env, user, input.provider, {
     ip: input.ip,
-    clientId: input.clientId,
+    clientId: input.clientId ?? input.auditClientId,
     deferSecondFactor: input.deferSecondFactor,
     pending: input.pending,
   });

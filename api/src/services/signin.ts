@@ -77,7 +77,7 @@ export async function recordSignIn(
   env: Env,
   user: UserRow,
   amr: Amr[],
-  meta: { ip?: string | undefined; pending?: Statement[] | undefined },
+  meta: { ip?: string | undefined; clientId?: string | undefined; pending?: Statement[] | undefined },
 ): Promise<void> {
   await writeSignIn(
     env,
@@ -87,6 +87,7 @@ export async function recordSignIn(
         await auditStatement(env, {
           actorId: user.id,
           actorKind: 'user',
+          ...(meta.clientId ? { clientId: meta.clientId } : {}),
           action: 'auth.login',
           ...(meta.ip ? { ip: meta.ip } : {}),
           detail: { method: amr.join('+') },

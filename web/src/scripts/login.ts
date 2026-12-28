@@ -23,7 +23,7 @@ const engage = () => {
 
 /** Sign in with a passkey, whichever way it was picked. */
 const passkeySignIn = async ({ challengeId, response }: Assertion) => {
-  await api("POST", "/auth/passkey/verify", { challenge_id: challengeId, response });
+  await api("POST", "/auth/passkey/verify", { challenge_id: challengeId, response, client_id });
   await done();
 };
 const autofill = passkeyAutofill({
@@ -42,7 +42,9 @@ async function offerPasskeys(): Promise<void> {
 const msg = $("#msg");
 const qs = new URLSearchParams(location.search);
 const ret = encodeURIComponent(returnTarget());
-applyProduct(clientOfReturn(returnTarget()));
+/** The product this sign-in is for: sent with it, and recorded there. */
+const client_id = clientOfReturn(returnTarget());
+applyProduct(client_id);
 const product = productOfReturn(returnTarget());
 if (product) $("#context").classList.remove("hidden");
 document.documentElement.classList.remove("for-product"); // boot.js kept the line's room until here
@@ -51,7 +53,7 @@ drawContext();
 /** The message line, remembered so a language change writes it again. */
 let drawMsg: () => void = () => undefined;
 const say = (draw: () => void): void => (drawMsg = draw)();
-const failed = (e: unknown) => say(() => showError(msg, e, clientOfReturn(returnTarget())));
+const failed = (e: unknown) => say(() => showError(msg, e, client_id));
 /** Everything on the card but its title and message: what steps aside for a redirect notice or the second step. */
 const FORM_PARTS = ["#form", "#links", "#or", "#social", "#signup"];
 /**
@@ -184,14 +186,14 @@ function secondStep(sf: SecondFactor): void {
     title.tabIndex = -1;
   }
   for (const id of FORM_PARTS) $(id).classList.add("hidden");
-  $<HTMLAnchorElement>("#passkey-help").href = `mailto:${supportOf(clientOfReturn(returnTarget()))}`;
+  $<HTMLAnchorElement>("#passkey-help").href = `mailto:${supportOf(client_id)}`;
   $<HTMLAnchorElement>("#step-back").href = location.pathname + location.search;
   $("#second-step").hidden = false;
   say(() => show(msg, ""));
   const go = $<HTMLButtonElement>("#use-passkey");
   go.onclick = () =>
     run(async () => {
-      await answerSecondFactor(sf);
+      await answerSecondFactor(sf, client_id);
       await done();
     }, go);
   title?.focus();
@@ -220,6 +222,7 @@ $("#form").addEventListener("submit", (ev) => {
           email: $<HTMLInputElement>("#email").value,
           password: $<HTMLInputElement>("#password").value,
           turnstile: token(),
+          client_id,
         }),
       ),
     $<HTMLButtonElement>("#submit"),
@@ -254,7 +257,7 @@ async function offerGoogle(): Promise<void> {
   await googlePrompt(
     () => !engaged,
     (credential, nonce) =>
-      run(async () => signedIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce, locale: lang })), $<HTMLButtonElement>("#google")),
+      run(async () => signedIn(await api<SignInResult>("POST", "/auth/google", { credential, nonce, locale: lang, client_id })), $<HTMLButtonElement>("#google")),
   );
 }
 
@@ -275,7 +278,7 @@ $("#google").addEventListener("click", () => {
     const answer = await googleChooser();
     if (answer === "unavailable") return startRedirect("google");
     if (answer === "closed") return say(() => show(msg, t("signInCancelled")));
-    await signedIn(await api<SignInResult>("POST", "/auth/google", { credential: answer.credential, nonce: answer.nonce, locale: lang }));
+    await signedIn(await api<SignInResult>("POST", "/auth/google", { credential: answer.credential, nonce: answer.nonce, locale: lang, client_id }));
   }, $<HTMLButtonElement>("#google"));
 });
 

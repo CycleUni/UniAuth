@@ -313,7 +313,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 ### P1-3 `audit_events` 索引與冗餘 audit
 
 > **migration 編號改為 0013_audit_index（歷史名稱，已併入 `0001_init.sql`）**（`0011` 已留給 `standing_version`、`0012` 留給處分，見 [11](11-standing-sync.md) S12；舊文寫 `0011` 與 T13 的 `0012` 都撞號，以此處與 11 為準）。審計完整度已決定（決定表 Q7）。
-見 #10。位置：新 migration `0011`：`DROP INDEX ix_audit_action`（【EXPLAIN】無查詢使用；`queryAudit` 的 `action LIKE` 走 `ix_audit_at`）。合併 `auth.code_issued`／`auth.code_exchanged`／`auth.login`：SSO 一次寫 3 筆（每筆 1 列＋PK 自動索引＋4 個二級索引＝6 寫列，刪索引後 5）→ 若只留 `auth.login`（`detail.client` 帶產品）＝1 筆。→ **審計完整度屬政策題（Q7）**：隱私文件寫「audit 保留 365 天」，內容範圍沒有規定到這個細度，但管理員看「這個人何時授權給哪個產品」可能有價值。節省：每次 SSO 約 18→5～14 寫列。風險：索引刪除可逆；移除 audit 種類要使用者同意。優先 P1。
+見 #10。位置：新 migration `0011`：`DROP INDEX ix_audit_action`（【EXPLAIN】無查詢使用；`queryAudit` 的 `action LIKE` 走 `ix_audit_at`）。合併 `auth.code_issued`／`auth.code_exchanged`／`auth.login`：SSO 一次寫 3 筆（每筆 1 列＋PK 自動索引＋4 個二級索引＝6 寫列，刪索引後 5）→ 若只留 `auth.login`（`detail.client` 帶產品）＝1 筆。**（合併已於 2026-12-28 完成：只寫 `auth.login`，產品在 `client_id` 欄。）** → **審計完整度屬政策題（Q7）**：隱私文件寫「audit 保留 365 天」，內容範圍沒有規定到這個細度，但管理員看「這個人何時授權給哪個產品」可能有價值。節省：每次 SSO 約 18→5～14 寫列。風險：索引刪除可逆；移除 audit 種類要使用者同意。優先 P1。
 
 ### P1-4 `/me/overview` 單一請求與 `getSchoolView` N+1
 見 §3.5-E。位置：`routes/me.ts`、`profile.ts:93`、`school-verification.ts:227-243`、`web/src/scripts/home.ts:155-228`。`getSchoolView` 對每個學校 id 循序 `getSchool`（N+1）→ 一次 `WHERE id IN (...)`。優先 P1。
