@@ -199,6 +199,7 @@ async function askPasskey(): Promise<void> {
         await api("POST", "/auth/passkey/verify", {
           challenge_id: challengeId,
           response: await getAssertion(options),
+          client_id: body.client_id,
         });
         passkeyTried = true;
         $("#passkey-step").classList.add("hidden");

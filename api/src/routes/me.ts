@@ -11,15 +11,10 @@ import { requireSession, requireSessionWith } from '../middleware/session';
 import { getSchoolView } from '../services/school-verification';
 import { getMergeRequest, requestMerge } from '../services/merge';
 import { passwordSchema } from '../services/accounts';
-import { acceptConsent, DOCUMENTS } from '../services/consents';
 import {
   deleteAccount,
-  getMe,
   getOverview,
   linkProvider,
-  listConsents,
-  listProducts,
-  listSessions,
   meColumns,
   profilePatch,
   reauthenticate,
@@ -37,7 +32,6 @@ import {
   asRegistration,
   deletePasskey,
   registrationResponse,
-  listPasskeys,
   registrationOptions,
   renamePasskey,
   setPasskeyRequired,
@@ -79,7 +73,6 @@ export const meRoutes = new Hono<AppEnv>()
     const school = await getSchoolView(c.env, session.userId).catch(() => null);
     return c.json({ ...account, school });
   })
-  .get('/me/identities', async (c) => c.json({ identities: (await getMe(c.env, c.get('session').userId)).identities }))
   .post('/me/identities/:provider', async (c) => {
     const provider = parse(z.enum(['google', 'apple']), c.req.param('provider'));
     const body = parse(credential, await c.req.json());
@@ -122,7 +115,6 @@ export const meRoutes = new Hono<AppEnv>()
     });
     return c.json({ status: 'pending' }, 202);
   })
-  .get('/me/passkeys', async (c) => c.json({ passkeys: await listPasskeys(c.env, c.get('session').userId) }))
   .post('/me/passkeys/register/options', async (c) => c.json(await registrationOptions(c.env, c.get('session'))))
   .post('/me/passkeys/register/verify', async (c) => {
     const body = parse(
@@ -161,18 +153,8 @@ export const meRoutes = new Hono<AppEnv>()
     return c.json(res, res.status === 'done' ? 200 : 202);
   })
   .get('/me/merge/:id', async (c) => c.json(await getMergeRequest(c.env, c.get('session').userId, c.req.param('id'))))
-  .get('/me/sessions', async (c) => c.json({ sessions: await listSessions(c.env, c.get('session')) }))
   .delete('/me/sessions/:id', async (c) => {
     await revokeSessionById(c.env, c.get('session'), c.req.param('id'));
-    return c.body(null, 204);
-  })
-  // The signed-in person's school state with names: declared school per region, verification (method, dates, live), student-ID requests.
-  .get('/me/school', async (c) => c.json(await getSchoolView(c.env, c.get('session').userId)))
-  .get('/me/products', async (c) => c.json({ products: await listProducts(c.env, c.get('session').userId) }))
-  .get('/me/consents', async (c) => c.json({ consents: await listConsents(c.env, c.get('session').userId) }))
-  .post('/me/consents', async (c) => {
-    const body = parse(z.object({ document: z.enum(DOCUMENTS), version: z.string().min(1).max(32) }), await c.req.json());
-    await acceptConsent(c.env, c.get('session').userId, body.document, body.version);
     return c.body(null, 204);
   })
   .delete('/me', async (c) => {

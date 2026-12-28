@@ -48,7 +48,7 @@ import {
 } from '../services/school-verification';
 import { checkProductStaff, productStaff } from '../services/staff';
 import { missingTerms, readStanding, readStandingRaw, standingFor, standingResultFor } from '../services/standing';
-import { getSchool, listCities, listRegions, listSchools, matchSchoolByEmail } from '../services/schools';
+import { getSchool, listSchools, matchSchoolByEmail } from '../services/schools';
 import { pickMailLang } from '../mail/locales';
 import { MAIL_LANGS } from '../mail/types';
 import { passwordSchema, register, requestPasswordReset } from '../services/accounts';
@@ -722,14 +722,6 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   /** A product reports that it moved its data for an `account.merged` event (or could not). Idempotent. */
   ackMerge(input: unknown) {
     return this.run(async () => ackMerge(this.env, this.clientId, parse(ackInput, input)));
-  }
-
-  listRegions() {
-    return this.run(() => listRegions(this.env));
-  }
-
-  listCities(input: unknown) {
-    return this.run(() => listCities(this.env, parse(regionInput, input).regionCode));
   }
 
   resolveUsername(input: unknown): Promise<Result<{ userId: string } | null>> {

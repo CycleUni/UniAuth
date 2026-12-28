@@ -13,6 +13,7 @@ import {
   post,
   registerRedirect,
   seedUser,
+  signInProduct,
   stubIdp,
   stubTurnstile,
   acceptAll,
@@ -53,8 +54,12 @@ async function admin() {
 }
 
 /** Run start → provider → callback for one person; returns the callback response. */
-async function signInAt(idp: Idp, person: Record<string, unknown>, over: { binding?: boolean; state?: (s: string) => string } = {}) {
-  const start = await get(`/sso/start?school=${SCHOOL}&return_to=${encodeURIComponent('/account/me')}`);
+async function signInAt(
+  idp: Idp,
+  person: Record<string, unknown>,
+  over: { binding?: boolean; state?: (s: string) => string; returnTo?: string } = {},
+) {
+  const start = await get(`/sso/start?school=${SCHOOL}&return_to=${encodeURIComponent(over.returnTo ?? '/account/me')}`);
   expect(start.status).toBe(302);
   const loc = new URL(start.headers.get('location') ?? '');
   const nonce = loc.searchParams.get('nonce');
@@ -184,6 +189,16 @@ describe('school sign-in', () => {
     const me1 = await (await call('GET', '/me', undefined, cookieOf(first.cb, '__Secure-ua_sid'))).json<{ id: string }>();
     const second = await signInAt(idp, { sub: 'p-2', email: 'renamed@ssou.edu.tw', name: 'Again' });
     expect((await (await call('GET', '/me', undefined, cookieOf(second.cb, '__Secure-ua_sid'))).json<{ id: string }>()).id).toBe(me1.id);
+  });
+
+  it('records which product the sign-in was for', async () => {
+    const at = async (returnTo?: string) => {
+      const { cb } = await signInAt(idp, { sub: 'p-for', email: 'for@ssou.edu.tw', name: 'For' }, returnTo ? { returnTo } : {});
+      const { id } = await (await call('GET', '/me', undefined, cookieOf(cb, '__Secure-ua_sid'))).json<{ id: string }>();
+      return signInProduct(id);
+    };
+    expect(await at()).toBeNull();
+    expect(await at('/account/authorize?client_id=unicou&state=s')).toBe('unicou');
   });
 
   it('fills the family and given name of new accounts, and of older ones that lack them', async () => {

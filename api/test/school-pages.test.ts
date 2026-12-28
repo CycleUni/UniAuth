@@ -52,14 +52,14 @@ describe('GET /schools', () => {
   });
 });
 
-describe('GET /me/school', () => {
+describe('the school part of GET /me/overview', () => {
   it('needs a session; shows declared school, verification and student-ID request with names', async () => {
-    expect((await call('GET', '/me/school')).status).toBe(401);
+    expect((await call('GET', '/me/overview')).status).toBe(401);
     const email = 'pg-me@mail.pg-ntu.edu.tw';
     const id = await seedUser({ email, password: 'right-password' });
     await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
     const cookie = await login(email, 'right-password');
-    const empty = await (await call('GET', '/me/school', undefined, cookie)).json();
+    const { school: empty } = await (await call('GET', '/me/overview', undefined, cookie)).json<{ school: unknown }>();
     expect(empty).toMatchObject({ userId: id, declared: [], verifications: [], studentIdRequests: [], schools: {} });
 
     await books().declareSchool({ userId: id, regionCode: 'HK', schoolId: 'HK-PGHKU' });
@@ -74,13 +74,15 @@ describe('GET /me/school', () => {
       contentType: 'image/png',
       image: PNG,
     });
-    const view = await (
-      await call('GET', '/me/school', undefined, cookie)
+    const { school: view } = await (
+      await call('GET', '/me/overview', undefined, cookie)
     ).json<{
-      declared: { regionCode: string; schoolId: string }[];
-      verifications: { method: string; verifiedAt: number; expiresAt: number; active: boolean; live: boolean; schoolId: string }[];
-      studentIdRequests: { status: string; regionCode: string }[];
-      schools: Record<string, { name: string; translations: Record<string, { name: string }> }>;
+      school: {
+        declared: { regionCode: string; schoolId: string }[];
+        verifications: { method: string; verifiedAt: number; expiresAt: number; active: boolean; live: boolean; schoolId: string }[];
+        studentIdRequests: { status: string; regionCode: string }[];
+        schools: Record<string, { name: string; translations: Record<string, { name: string }> }>;
+      };
     }>();
     expect(view.declared.map((d) => d.schoolId).sort()).toEqual(['HK-PGHKU', 'TW-PGNTU']);
     expect(view.verifications).toMatchObject([{ method: 'email', schoolId: 'TW-PGNTU', active: true, live: true }]);
@@ -91,7 +93,8 @@ describe('GET /me/school', () => {
     expect(Object.keys(view.schools).sort()).toEqual(['HK-PGHKU', 'TW-PGNTU']);
     // someone else's session shows nothing of this
     const other = await seedUser({ email: 'pg-other@example.com', password: 'right-password' });
-    const otherView = await (await call('GET', '/me/school', undefined, await login('pg-other@example.com', 'right-password'))).json();
+    const otherCookie = await login('pg-other@example.com', 'right-password');
+    const { school: otherView } = await (await call('GET', '/me/overview', undefined, otherCookie)).json<{ school: unknown }>();
     expect(otherView).toMatchObject({ userId: other, declared: [], verifications: [] });
   });
 });

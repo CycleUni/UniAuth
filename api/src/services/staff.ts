@@ -184,11 +184,6 @@ export const regionsOf = (scope: Scope): string[] | null => (scope.global ? null
 export const regionAllowed = (regions: string[] | null, regionCode: string | null | undefined): boolean =>
   regions === null || (!!regionCode && regions.includes(regionCode));
 
-/** The scope of one permission now, or null when the person does not hold it. */
-export async function staffScope(env: Env, userId: string, permission: Permission): Promise<Scope | null> {
-  return scopesOf(await loadGrants(env, userId)).get(permission) ?? null;
-}
-
 const toGrantJson = (g: Grant) => ({ id: g.id, role: g.role, scopeType: g.scopeType, scopeValue: g.scopeValue });
 
 /** What the admin app needs to draw only what is allowed. */

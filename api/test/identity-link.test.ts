@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildMail } from '../src/mail/render';
 import { MAIL_LANGS } from '../src/mail/types';
-import { GOOGLE_ISS, books, captureMail, seedUser, setAudiences, stubIdp, type Idp } from './helpers';
+import { GOOGLE_ISS, books, captureMail, seedUser, setAudiences, stubIdp, type Idp, NONCE } from './helpers';
 import { d1 } from './pg';
 
 // Linking a provider to an account by e-mail match: the owner of the mailbox is told, and an account that asks for a passkey is never
@@ -25,13 +25,17 @@ describe('linking by e-mail', () => {
     const mail = captureMail();
     const id = await seedUser({ email: 'owner-link@example.com', password: 'right-password' });
     await d1.prepare("UPDATE users SET locale = 'zh-HK' WHERE id = ?").bind(id).run();
-    const res = await books().signInWithIdToken({ provider: 'google', credential: await token(idp, 'gl1', 'owner-link@example.com') });
+    const res = await books().signInWithIdToken({
+      provider: 'google',
+      credential: await token(idp, 'gl1', 'owner-link@example.com'),
+      nonce: NONCE,
+    });
     expect(res.ok).toBe(true);
     expect(mail).toMatchObject([
       { type: 'security_notice', kind: 'identityLinked', to: 'owner-link@example.com', lang: 'zh-HK', detail: 'Google' },
     ]);
     // A later sign-in with the linked identity is not a link: no second notice.
-    await books().signInWithIdToken({ provider: 'google', credential: await token(idp, 'gl1', 'owner-link@example.com') });
+    await books().signInWithIdToken({ provider: 'google', credential: await token(idp, 'gl1', 'owner-link@example.com'), nonce: NONCE });
     expect(mail).toHaveLength(1);
   });
 
@@ -39,7 +43,11 @@ describe('linking by e-mail', () => {
     const mail = captureMail();
     const id = await seedUser({ email: 'pk-link@example.com', password: 'right-password' });
     await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
-    const res = await books().signInWithIdToken({ provider: 'google', credential: await token(idp, 'gl2', 'pk-link@example.com') });
+    const res = await books().signInWithIdToken({
+      provider: 'google',
+      credential: await token(idp, 'gl2', 'pk-link@example.com'),
+      nonce: NONCE,
+    });
     expect(res).toMatchObject({ ok: false, code: 'auth.errSecondFactorRequired' });
     expect(await links(id)).toBe(0);
     expect(mail).toEqual([]);
@@ -50,7 +58,11 @@ describe('linking by e-mail', () => {
       )
       .bind(id)
       .run();
-    const linked = await books().signInWithIdToken({ provider: 'google', credential: await token(idp, 'gl2', 'pk-link@example.com') });
+    const linked = await books().signInWithIdToken({
+      provider: 'google',
+      credential: await token(idp, 'gl2', 'pk-link@example.com'),
+      nonce: NONCE,
+    });
     expect(linked).toMatchObject({ ok: true, data: { user: { id } } });
   });
 

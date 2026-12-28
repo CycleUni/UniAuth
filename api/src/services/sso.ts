@@ -22,6 +22,7 @@ import { audit } from './audit';
 import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
+import { productOfReturn } from './signin-product';
 import { refuseStaffAutoLink } from './staff';
 import type { SchoolClaims } from './sessions';
 import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
@@ -37,8 +38,6 @@ export const claimMap = z.object({
   /** The two name fields of the account; a school that sends neither leaves them empty. */
   given_name: z.string().min(1).max(60).default('given_name'),
   family_name: z.string().min(1).max(60).default('family_name'),
-  /** Accepted so a saved configuration still parses; UniAuth no longer reads the student number from the school (docs/14 §3). */
-  student_no: z.string().min(1).max(60).optional(),
   affiliation: z.string().min(1).max(60).optional(),
 });
 export type ClaimMap = z.infer<typeof claimMap>;
@@ -479,7 +478,7 @@ export async function finishSchoolSignIn(
   const tokens = await post(config.tokenEndpoint, body);
   const profile = profileOf(config, await readPerson(config, tokens, flow.nonce));
   const { user } = await resolveAccount(env, profile, flow.locale ?? input.locale);
-  await completeSignIn(env, user, 'sso', { ip: input.ip, deferSecondFactor: true });
+  await completeSignIn(env, user, 'sso', { ip: input.ip, clientId: productOfReturn(flow.returnTo), deferSecondFactor: true });
   return { user, returnTo: flow.returnTo, school: profile.school, needsSecondFactor: user.passkey_required === 1 };
 }
 

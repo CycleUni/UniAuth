@@ -195,7 +195,7 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 
 - **位置**：repo 根目錄 `admin/`（Astro，靜態輸出）。`astro.config` 要設 `base: '/account/admin'`；以 `site`／`trailingSlash` 對齊 web（`html_handling: drop-trailing-slash`）。
 - **API**：同源呼叫 `/account/api/admin/*`（既有路由不變，只是權限更細）。先 `GET /admin/me`，依 `permissions` 畫導覽；遇到 403 `auth.errSecondFactorRequired` 導向登入頁，用密碼以外的方式登入。
-- **資產配置**：一個 Worker 只有一個 assets 目錄（`../web/dist`），所以**建置時把 `admin/dist` 併進 `web/dist/account/admin`**。根目錄 `package.json`：`npm run build` ＝ 建 web → `build:admin`（沒有 `admin/package.json` 就略過）→ `merge:admin`（`admin/dist` → `web/dist/account/admin`，用 `fs.cpSync`；先刪舊的目標）。`npm run check` 也會在 `admin/` 存在時跑它的 `check`。Astro 每次建置會清 `web/dist`，所以**一定要在 web 之後併**（`build` 已排好順序）。
+- **資產配置**：一個 Worker 只有一個 assets 目錄（`../web/dist`），所以**建置時把 `admin/dist` 併進 `web/dist/account/admin`**。根目錄 `package.json`：`npm run build` ＝ 建 web → `build:admin`→ `merge:admin`（`admin/dist` → `web/dist/account/admin`，用 `fs.cpSync`；先刪舊的目標）。`npm run check` 也會在 `admin/` 存在時跑它的 `check`。Astro 每次建置會清 `web/dist`，所以**一定要在 web 之後併**（`build` 已排好順序）。
 - **標頭**：Workers assets 只讀 `dist/_headers`（根）。管理後台要自己的 CSP 時，在 `admin/public/_headers` 以**絕對路徑**寫（`/account/admin/*`），`merge:admin` 會把它**附加**到 `web/dist/_headers` 並從複製的目錄移除（重複執行不會重複附加）。
 - **路徑**：`/account/admin`、`/account/admin/…` 由 assets 直接服務（`wrangler.jsonc` 的 `run_worker_first` 只有 API 與 well-known）；與 web 既有的 `/account/admin-terms`、`admin-school-ids`、`admin-school-verifications` 不衝突（那三頁已由後台取代，舊網址由 `web/public/_redirects` 301 導向）。
 

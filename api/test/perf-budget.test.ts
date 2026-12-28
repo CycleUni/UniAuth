@@ -30,6 +30,7 @@ import {
   setAudiences,
   stubIdp,
   stubTurnstile,
+  NONCE,
 } from './helpers';
 import { app } from '../src/app';
 import { setQueryProbe } from '../src/db';
@@ -179,15 +180,15 @@ describe('round-trip budget', () => {
         email_verified: true,
         name: 'B G',
       });
-    data(await books().signInWithIdToken({ provider: 'google', credential: await credential() }));
+    data(await books().signInWithIdToken({ provider: 'google', credential: await credential(), nonce: NONCE }));
     const again = await credential();
     const web = await measure('POST /auth/google', async () => {
-      expect((await postIn(withGoogle, '/auth/google', { credential: again })).status).toBe(200);
+      expect((await postIn(withGoogle, '/auth/google', { credential: again, nonce: NONCE })).status).toBe(200);
     });
     within(web, BUDGET.google);
     const third = await credential();
     const rpc = await measure('RPC signInWithIdToken', async () => {
-      expect(await books().signInWithIdToken({ provider: 'google', credential: third })).toMatchObject({ ok: true });
+      expect(await books().signInWithIdToken({ provider: 'google', credential: third, nonce: NONCE })).toMatchObject({ ok: true });
     });
     within(rpc, BUDGET.googleRpc);
   });
@@ -345,7 +346,7 @@ const BUDGET = {
   googleRpc: c(3, 1, 2),
   passkey: c(2, 1, 1),
   passkeyRpc: c(4, 3, 1),
-  authorize: c(2, 2, 0),
+  authorize: c(1, 1, 0),
   exchangeCode: c(2, 1, 1),
   checkSession: c(1, 0, 1),
   me: c(1, 1, 0),
@@ -356,7 +357,7 @@ const BUDGET = {
   getTerms: c(1, 0, 1),
   acceptConsents: c(3, 1, 2),
   fedcmAccounts: c(1, 1, 0),
-  fedcmAssertion: c(2, 2, 0),
+  fedcmAssertion: c(1, 1, 0),
   getStanding: c(1, 0, 1),
   getSchoolStatus: c(2, 1, 1),
 };

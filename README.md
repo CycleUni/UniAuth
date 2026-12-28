@@ -41,7 +41,7 @@ npm run check      # web、admin、api 的檢查（api 測試不需要 web/dist�
 ### web/ 結構
 
 - `src/pages/account/*.astro`：每個頁面一個檔案，對應網址 `/account`、`/account/login` 等（`build.format: 'file'`，不帶 `.html`）。
-- 頁面一覽：`login`、`register`、`forgot-password`、`reset-password`、`verify-email`、`confirm-email`、`verify-school-email`（學校信箱確認連結）、`authorize`、帳號首頁；帳號首頁含唯讀的「學校」區塊（`GET /me/school`）。舊網址 `/account/admin-terms`、`admin-school-ids`、`admin-school-verifications` 由 `public/_redirects` 301 導到管理後台。
+- 頁面一覽：`login`、`register`、`forgot-password`、`reset-password`、`verify-email`、`confirm-email`、`verify-school-email`（學校信箱確認連結）、`authorize`、帳號首頁；帳號首頁含唯讀的「學校」區塊（`GET /me/overview` 的 `school`）。舊網址 `/account/admin-terms`、`admin-school-ids`、`admin-school-verifications` 由 `public/_redirects` 301 導到管理後台。
 - `src/layouts`、`src/components`：共用版面（品牌列、`lang`、`color-scheme`）與小元件（欄位、訊息區、Turnstile、社群登入按鈕）。
 - `src/scripts/*.ts`：各頁的邏輯；`src/lib/*.ts`：API client、Turnstile、Google／Apple、passkey、登入後導向。皆打包成 `/account/_astro/*.js` 外部檔，**不能內嵌**（CSP 沒有 `'unsafe-inline'`）。
 - `src/i18n`：`zh-TW.ts`、`zh-HK.ts`、`en.ts` 字典與錯誤碼對照；`test/i18n.test.ts` 在三種語言的 key 不一致時失敗。

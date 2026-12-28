@@ -24,7 +24,6 @@ import {
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
 import { staffSignInEnforced } from '../lib/environment';
-import { nonceExemptOf } from '../lib/providers';
 import { AppError } from '../lib/errors';
 import { displayNameFrom } from '../lib/names';
 import { DAY, MINUTE, now } from '../lib/time';
@@ -34,7 +33,7 @@ import { MAIL_LANGS } from '../mail/types';
 import type { AuthUser } from '../rpc/types';
 import { audit, auditStatement } from './audit';
 import { notifyIdentityLinked } from './notices';
-import { AVATAR_VISIBILITIES, avatarVisibility, STORED_VISIBILITY } from '../lib/avatar';
+import { AVATAR_VISIBILITIES, STORED_VISIBILITY } from '../lib/avatar';
 import { eventIntent, publishEvent } from './events';
 import { issueMergeToken } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
@@ -95,8 +94,6 @@ export const profilePatch = z
       .refine((u) => u.startsWith('https://') && AVATAR_HOSTS.has(new URL(u).host), 'host')
       .nullable(),
     avatarVisibility: z.enum(AVATAR_VISIBILITIES),
-    /** The on / off switch of before: an account page still open from then. */
-    showAvatar: z.boolean(),
   })
   .partial();
 
@@ -143,12 +140,10 @@ export const meColumns = {
 };
 export type MeRow = UserRow & { identities: string; passkeys: number };
 
-/** `showAvatar`: for an account page still open from before `avatarVisibility`. */
-type Me = AuthUser & { showAvatar: boolean; identities: Identity[]; passkeys: number };
+type Me = AuthUser & { identities: Identity[]; passkeys: number };
 
 const meView = (user: UserRow, identities: Identity[], passkeys: number): Me => ({
   ...toAuthUser(user),
-  showAvatar: avatarVisibility(user) === 'everyone',
   identities,
   passkeys,
 });
@@ -172,10 +167,6 @@ export async function getOverview(env: Env, session: AuthSession) {
   };
 }
 
-export async function getMe(env: Env, userId: string) {
-  return toMe(requireLive(await createDb(env.UNIAUTH_DB).select(meColumns).from(users).where(eq(users.id, userId)).then(firstRow)));
-}
-
 export async function updateProfile(env: Env, userId: string, patch: z.infer<typeof profilePatch>): Promise<AuthUser> {
   const user = await requireLiveUser(env, userId);
   const keys = ['displayName', 'givenName', 'familyName', 'locale', 'avatarUrl'] as const;
@@ -184,8 +175,7 @@ export async function updateProfile(env: Env, userId: string, patch: z.infer<typ
     const value = (patch as Record<string, string | null | undefined>)[key];
     if (value !== undefined) set[key] = value === '' ? null : value;
   }
-  const visibility = patch.avatarVisibility ?? (patch.showAvatar === undefined ? undefined : patch.showAvatar ? 'everyone' : 'self');
-  if (visibility !== undefined) set.showAvatar = STORED_VISIBILITY[visibility];
+  if (patch.avatarVisibility !== undefined) set.showAvatar = STORED_VISIBILITY[patch.avatarVisibility];
   // The shown name follows the parts, so one a client composed or remembered cannot win; it counts only when both parts end up empty.
   if ('displayName' in set || 'givenName' in set || 'familyName' in set) {
     const part = (key: 'givenName' | 'familyName', stored: string | null) => (key in set ? set[key] : stored);
@@ -297,7 +287,7 @@ export async function linkProvider(
   requireRecent(session);
   const user = await requireLiveUser(env, session.userId);
   if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
-  const v = await verifyCredential(provider, credential, nonce, audiences, nonceExemptOf(env));
+  const v = await verifyCredential(provider, credential, nonce, audiences);
   const profile = { ...v, avatarUrl: v.picture };
   const db = createDb(env.UNIAUTH_DB);
   const owner = await identityOwner(env, provider, v.sub);
@@ -538,7 +528,7 @@ async function proveOwner(env: Env, user: UserRow, proof: OwnerProof, audiences:
     await verifyOwnPassword(env, user, proof.password);
     return;
   }
-  const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type], nonceExemptOf(env));
+  const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type]);
   const owner = await identityOwner(env, proof.type, v.sub);
   if (owner?.user_id !== user.id) throw new AppError('auth.errInvalidCredentials');
 }
@@ -709,8 +699,6 @@ const toSessions = (rows: Awaited<ReturnType<typeof sessionsStatement>>, session
     lastSeenAt: r.last_seen_at,
   }));
 
-export const listSessions = async (env: Env, session: AuthSession) => toSessions(await sessionsStatement(env, session.userId), session);
-
 export async function revokeSessionById(env: Env, session: AuthSession, id: string): Promise<void> {
   const db = createDb(env.UNIAUTH_DB);
   const a = authSessions;
@@ -737,18 +725,6 @@ function productsStatement(env: Env, userId: string) {
     .innerJoin(clients, eq(clients.id, p.clientId))
     .where(eq(p.userId, userId))
     .orderBy(asc(p.firstSeenAt));
-}
-
-export const listProducts = async (env: Env, userId: string) => await productsStatement(env, userId);
-
-export async function listConsents(env: Env, userId: string) {
-  const c = userConsents;
-  const results = await createDb(env.UNIAUTH_DB)
-    .select({ document: c.document, version: c.version, accepted_at: c.acceptedAt })
-    .from(c)
-    .where(eq(c.userId, userId))
-    .orderBy(desc(c.acceptedAt));
-  return results.map((r) => ({ document: r.document, version: r.version, acceptedAt: r.accepted_at }));
 }
 
 // ── deletion ──

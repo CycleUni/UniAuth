@@ -25,7 +25,7 @@
 
 ## 4. Google ID token 的 nonce
 
-網頁流程一律要求 nonce（Apple 本來就要求）。舊的原生 app 流程可以暫時豁免：在 `GOOGLE_NATIVE_CLIENT_IDS`（逗號分隔）列出原生 app 的 Google client id，簽發對象（`aud`）在清單內的 token 才免 nonce。**預設為空 = 全部都要 nonce。** 日落開關：`GOOGLE_NATIVE_NONCE_UNTIL`（ISO 日期），過了這個時間豁免自動失效；日期無法解析時豁免關閉。**上線前要確認**：舊的 UniBooks／UniCou 原生 app 的 Google client id 要填進去，否則舊版 app 的 Google 登入會失敗。
+Google 和 Apple 的 ID token 一律要求 nonce，沒有例外（舊原生 app 的豁免已於 2026-12-28 移除）。
 
 ## 5. 以 Email 綁定第三方身分
 

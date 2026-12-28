@@ -30,6 +30,7 @@ import {
   setOff,
   stubIdp,
   stubTurnstile,
+  NONCE,
 } from './helpers';
 import { d1 } from './pg';
 
@@ -277,7 +278,7 @@ describe('exchangeCode', () => {
     const both = await Promise.all([books().exchangeCode(code), books().exchangeCode(code)]);
     expect(both.map((r) => (r.ok ? 'ok' : r.code)).sort()).toEqual(['auth.errInvalidCode', 'ok']);
     expect(await books().exchangeCode(code)).toMatchObject({ ok: false, code: 'auth.errInvalidCode' });
-    expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE actor_id = ? AND action = 'auth.code_exchanged'", p.id)).toBe(1);
+    expect(await count('SELECT COUNT(*) AS n FROM user_products WHERE user_id = ?', p.id)).toBe(1);
   });
 
   it('refuses a person switched off since the code was issued, and marks no visit', async () => {
@@ -319,7 +320,7 @@ describe('sign-in with a provider or a passkey', () => {
     const idp = await stubIdp();
     const sub = crypto.randomUUID();
     const claims = { iss: GOOGLE_ISS, aud: 'gid.apps.googleusercontent.com', sub, email: `${sub}@example.com`, email_verified: true };
-    const ask = async () => books().signInWithIdToken({ provider: 'google', credential: await idp.mint(claims) });
+    const ask = async () => books().signInWithIdToken({ provider: 'google', credential: await idp.mint(claims), nonce: NONCE });
     const id = data(await ask()).user.id;
     const used = () =>
       d1
