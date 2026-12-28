@@ -84,10 +84,11 @@
     // their own (support@unibooks.app, support@unicou.app), shown on the hosted restriction page (docs/04, docs/12 §7).
     "MAIL_SUPPORT": "support@cycleuni.com",
     // Mail abuse limits (services/limits.ts): mails one client address may cause per hour / per day through sign-up and
-    // forgot-password (a school's shared address registers a class at once: keep these well above one classroom), and (optional, off by
-    // default) MAIL_DAILY_CAP, a platform-wide daily breaker that pauses both pages. Remove a line to get the default shown.
-    "MAIL_IP_PER_HOUR": "10",
-    "MAIL_IP_PER_DAY": "50",
+    // forgot-password (a school's shared address registers several classes at once; the day must be at least as high as the hour, or
+    // it stops them first), and (optional, off by default) MAIL_DAILY_CAP, a platform-wide daily breaker that pauses both pages.
+    // Remove a line to get the default shown.
+    "MAIL_IP_PER_HOUR": "200",
+    "MAIL_IP_PER_DAY": "200",
     // Staff console (middleware/admin.ts): hours a staff session may be used on /admin after sign-in, minutes it may sit unused, and how
     // recent a sign-in the sensitive routes (clients, SSO, role grants, student-ID photos) want. Remove a line to get the default shown.
     "STAFF_SESSION_HOURS": "8",
