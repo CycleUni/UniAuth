@@ -37,8 +37,6 @@ export const claimMap = z.object({
   /** The two name fields of the account; a school that sends neither leaves them empty. */
   given_name: z.string().min(1).max(60).default('given_name'),
   family_name: z.string().min(1).max(60).default('family_name'),
-  /** Accepted so a saved configuration still parses; UniAuth no longer reads the student number from the school (docs/14 §3). */
-  student_no: z.string().min(1).max(60).optional(),
   affiliation: z.string().min(1).max(60).optional(),
 });
 export type ClaimMap = z.infer<typeof claimMap>;

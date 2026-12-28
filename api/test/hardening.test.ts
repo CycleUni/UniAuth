@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { AUDIT_RETENTION, cleanup } from '../src/services/invites';
-import { API, books, login, seedUser, setAudiences, stubIdp, stubTurnstile, GOOGLE_ISS, type Idp, setOff } from './helpers';
+import { API, books, login, seedUser, setAudiences, stubIdp, stubTurnstile, GOOGLE_ISS, type Idp, setOff, NONCE } from './helpers';
 import { d1 } from './pg';
 
 const withGoogle = { ...env, GOOGLE_CLIENT_IDS: 'gid.apps.googleusercontent.com' };
@@ -38,7 +38,11 @@ describe('hardening from the review', () => {
     });
     const res = await app.request(
       `${API}/me/identities/google`,
-      { method: 'POST', body: JSON.stringify({ credential }), headers: { 'Content-Type': 'application/json', Cookie: cookie } },
+      {
+        method: 'POST',
+        body: JSON.stringify({ credential, nonce: NONCE }),
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      },
       withGoogle,
     );
     expect(res.status).toBe(409);

@@ -17,6 +17,7 @@ import {
   setAudiences,
   stubIdp,
   type Idp,
+  NONCE,
 } from './helpers';
 import { d1 } from './pg';
 
@@ -32,7 +33,7 @@ const google = (sub: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const ask = (credential: string, extra: Record<string, unknown> = {}) =>
-  books().signInWithIdToken({ provider: 'google', credential, clientIp: '203.0.113.7', ...extra });
+  books().signInWithIdToken({ provider: 'google', credential, clientIp: '203.0.113.7', nonce: NONCE, ...extra });
 
 describe('signInWithIdToken', () => {
   let idp: Idp;
@@ -289,7 +290,7 @@ describe('signInWithIdToken', () => {
     await ask(await idp.mint(google('p-old', { email: 'prov@example.com' })));
     const clash = await ask(await idp.mint(google('p-new', { email: 'prov@example.com' })));
     const rebindToken = rebindTokenOf(clash);
-    const proof = { type: 'google', credential: await idp.mint(google('p-old', { email: 'prov@example.com' })) };
+    const proof = { type: 'google', credential: await idp.mint(google('p-old', { email: 'prov@example.com' })), nonce: NONCE };
     expect(await books().rebind({ rebindToken, proof })).toMatchObject({ ok: true, data: { user: { id } } });
   });
 
@@ -333,7 +334,7 @@ describe('POST /auth/google (hosted page)', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('is unavailable until a Google client id is configured, then starts a UniAuth session', async () => {
-    const body = JSON.stringify({ credential: await idp.mint(google('web1')) });
+    const body = JSON.stringify({ credential: await idp.mint(google('web1')), nonce: NONCE });
     const headers = { 'Content-Type': 'application/json' };
     expect((await app.request(`${API}/auth/google`, { method: 'POST', body, headers }, env)).status).toBe(503);
 

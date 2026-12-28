@@ -19,13 +19,4 @@ interface Window {
       };
     };
   };
-  AppleID?: {
-    auth: {
-      init(options: Record<string, unknown>): void;
-      signIn(): Promise<{
-        authorization: { id_token: string };
-        user?: { name?: { firstName?: string; lastName?: string } };
-      }>;
-    };
-  };
 }

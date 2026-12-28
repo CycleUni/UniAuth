@@ -1,6 +1,6 @@
 // Pieces several pages draw the same way.
 import { onLangChange, t } from "../i18n/runtime";
-import { badge, breakable, code, el, emptyNote, stamp, table, type Column, type Tone } from "./dom";
+import { badge, breakable, code, el, emptyNote, stamp, table, type Column } from "./dom";
 
 export interface AuditEvent {
   id: string;
@@ -71,7 +71,6 @@ export const METHOD_KEY = { email: "methodEmail", google: "methodGoogle", staff:
 export type Status = keyof typeof STATUS_KEY;
 
 export const statusBadge = (s: Status): HTMLElement => badge(t(STATUS_KEY[s]), s === "approved" ? "ok" : s === "rejected" ? "bad" : s === "pending" ? "warn" : undefined);
-export const stateBadge = (key: string, tone?: Tone): HTMLElement => badge(t(key), tone);
 
 /**
  * The region filter of a region-scoped list. A person with global scope types a region code (or leaves it empty); a person with

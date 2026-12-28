@@ -89,9 +89,6 @@ html.for-product .auth-head:has(.kicker) h1,
 .auth-card form > button.full {
   margin-top: var(--space-5);
 }
-.field + .field.after-link {
-  margin-top: var(--space-4);
-}
 
 /* Links under a form */
 .links {

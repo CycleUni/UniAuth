@@ -20,6 +20,7 @@ import {
   stubTurnstile,
   GOOGLE_ISS,
   setOff,
+  NONCE,
 } from './helpers';
 import { d1 } from './pg';
 
@@ -303,7 +304,7 @@ describe('campus Google account', () => {
   it('verifies a Workspace account on the school’s Google domain', async () => {
     const u = await person();
     const credential = await minted({ email: `gws${n}@ntu.edu.tw`, hd: 'ntu.edu.tw' });
-    expect(data(await books().verifySchoolEmailWithGoogle({ userId: u.id, credential }))).toMatchObject({
+    expect(data(await books().verifySchoolEmailWithGoogle({ userId: u.id, credential, nonce: NONCE }))).toMatchObject({
       method: 'google',
       schoolId: 'TW-NTU',
       live: true,
@@ -314,19 +315,22 @@ describe('campus Google account', () => {
   it('accepts a sub-domain mailbox whose hosted domain is the school’s (connect.hku.hk under hku.hk)', async () => {
     const u = await person();
     const credential = await minted({ email: `g${n}@connect.hku.hk`, hd: 'connect.hku.hk' });
-    expect(data(await books().verifySchoolEmailWithGoogle({ userId: u.id, credential })).schoolId).toBe('HK-HKU');
+    expect(data(await books().verifySchoolEmailWithGoogle({ userId: u.id, credential, nonce: NONCE })).schoolId).toBe('HK-HKU');
   });
 
   it('refuses: no hosted domain (a personal account), a wrong domain, an unverified address, a bad token', async () => {
     const u = await person();
-    expect(code(await books().verifySchoolEmailWithGoogle({ userId: u.id, credential: await minted({ email: `p${n}@ntu.edu.tw` }) }))).toBe(
-      'school.errGoogleDomain',
-    );
+    expect(
+      code(
+        await books().verifySchoolEmailWithGoogle({ userId: u.id, credential: await minted({ email: `p${n}@ntu.edu.tw` }), nonce: NONCE }),
+      ),
+    ).toBe('school.errGoogleDomain');
     expect(
       code(
         await books().verifySchoolEmailWithGoogle({
           userId: u.id,
           credential: await minted({ email: `p${n}@ntu.edu.tw`, hd: 'evil.example' }),
+          nonce: NONCE,
         }),
       ),
     ).toBe('school.errGoogleDomain');
@@ -336,6 +340,7 @@ describe('campus Google account', () => {
         await books().verifySchoolEmailWithGoogle({
           userId: u.id,
           credential: await minted({ email: `p${n}@nccu.edu.tw`, hd: 'nccu.edu.tw' }),
+          nonce: NONCE,
         }),
       ),
     ).toBe('school.errGoogleDomain');
@@ -344,10 +349,11 @@ describe('campus Google account', () => {
         await books().verifySchoolEmailWithGoogle({
           userId: u.id,
           credential: await minted({ email: `p${n}@ntu.edu.tw`, hd: 'ntu.edu.tw', email_verified: false }),
+          nonce: NONCE,
         }),
       ),
     ).toBe('auth.errEmailUnverified');
-    expect(code(await books().verifySchoolEmailWithGoogle({ userId: u.id, credential: 'garbage.token.here' }))).toBe(
+    expect(code(await books().verifySchoolEmailWithGoogle({ userId: u.id, credential: 'garbage.token.here', nonce: NONCE }))).toBe(
       'auth.errIdTokenInvalid',
     );
   });
@@ -366,6 +372,7 @@ describe('campus Google account', () => {
         await books().verifySchoolEmailWithGoogle({
           userId: u.id,
           credential: await minted({ sub: 'g-shared', email: `s${n}@ntu.edu.tw`, hd: 'ntu.edu.tw' }),
+          nonce: NONCE,
         }),
       ),
     ).toBe('school.errEmailTaken');
@@ -377,6 +384,7 @@ describe('campus Google account', () => {
         await books().verifySchoolEmailWithGoogle({
           userId: u.id,
           credential: await minted({ email: takenEmail, hd: 'ntu.edu.tw' }),
+          nonce: NONCE,
         }),
       ),
     ).toBe('school.errEmailTaken');
@@ -721,7 +729,7 @@ describe('what products read', () => {
         await cou().declareSchool({ userId: u.id, regionCode: 'TW', schoolId: 'TW-NTU' }),
         await cou().startSchoolEmailVerification({ userId: u.id, eduEmail: 'a@ntu.edu.tw' }),
         await cou().confirmSchoolEmail({ id: 'a', token: 'b' }),
-        await cou().verifySchoolEmailWithGoogle({ userId: u.id, credential: 'x' }),
+        await cou().verifySchoolEmailWithGoogle({ userId: u.id, credential: 'x', nonce: NONCE }),
         await cou().unbindSchoolVerification({ userId: u.id, regionCode: 'TW' }),
         await cou().submitStudentIdVerification({
           userId: u.id,

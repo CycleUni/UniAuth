@@ -3,8 +3,7 @@ import { createDb, firstRow, runBatch, type Statement, userIdentities, users } f
 import type { Env } from '../env';
 import { randomToken, sha256Hex, verifyPassword } from '../lib/crypto';
 import { AppError } from '../lib/errors';
-import { APPLE, GOOGLE, flag, issuedTo, nonceBound, verifyIdToken } from '../lib/oidc';
-import { nonceExemptOf } from '../lib/providers';
+import { APPLE, GOOGLE, flag, nonceBound, verifyIdToken } from '../lib/oidc';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
 import type { MailLang } from '../mail/types';
@@ -61,14 +60,11 @@ export async function verifyCredential(
   credential: string,
   nonce: string | undefined,
   audiences: readonly string[],
-  /** Google client ids whose tokens may omit the nonce (`nonceExemptOf(env)`); a call that passes none requires the nonce. */
-  nonceExempt: readonly string[] = [],
 ): Promise<Verified> {
   if (audiences.filter(Boolean).length === 0) throw new AppError('auth.errProviderNotConfigured');
   const cfg = provider === 'google' ? GOOGLE : APPLE;
   const claims = await verifyIdToken(credential, { certsUrl: cfg.certsUrl, issuers: cfg.issuers, audiences });
-  const required = provider === 'apple' || !issuedTo(claims.aud, nonceExempt);
-  if (!(await nonceBound(claims.nonce, nonce, required))) throw new AppError('auth.errIdTokenInvalid');
+  if (!(await nonceBound(claims.nonce, nonce))) throw new AppError('auth.errIdTokenInvalid');
   const email = typeof claims.email === 'string' ? normalizeEmail(claims.email) : null;
   return {
     sub: claims.sub,
@@ -162,7 +158,7 @@ async function methodsOf(env: Env, user: UserRow): Promise<string[]> {
  */
 export async function idTokenSignIn(env: Env, input: IdSignInInput): Promise<{ user: UserRow; created: boolean }> {
   await ipLimit(env, input.ip);
-  const v = await verifyCredential(input.provider, input.credential, input.nonce, input.audiences, nonceExemptOf(env));
+  const v = await verifyCredential(input.provider, input.credential, input.nonce, input.audiences);
   const profile = profileFrom(input, v);
 
   const owner = await linkedUser(env, input.provider, v.sub, input.clientId);
@@ -264,7 +260,6 @@ export async function rebind(
     audiences: Record<Provider, readonly string[]>;
     ip?: string | undefined;
     clientId?: string | undefined;
-    deferSecondFactor?: boolean | undefined;
     pending?: Statement[] | undefined;
   },
 ): Promise<UserRow> {
@@ -290,7 +285,7 @@ export async function rebind(
       if (failures > 0) await clearFailures(env, user.email);
     } else await recordFailure(env, user.email);
   } else {
-    const v = await verifyCredential(proof.type, proof.credential, proof.nonce, input.audiences[proof.type], nonceExemptOf(env));
+    const v = await verifyCredential(proof.type, proof.credential, proof.nonce, input.audiences[proof.type]);
     proven = (await identityOwner(env, proof.type, v.sub)) === user.id && !(proof.type === grant.provider && v.sub === grant.sub);
   }
   if (!proven) throw new AppError('auth.errInvalidCredentials');
@@ -320,7 +315,6 @@ export async function rebind(
   await completeSignIn(env, user, proof.type === 'password' ? 'pwd' : grant.provider, {
     ip: input.ip,
     clientId: input.clientId,
-    deferSecondFactor: input.deferSecondFactor,
     pending: input.pending,
   });
   return user;
