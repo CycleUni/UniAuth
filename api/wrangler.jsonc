@@ -7,7 +7,9 @@
   "name": "uniauth",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public: a school's sign-in endpoints are addresses the console stores and the Worker fetches; a name in our own
+  // zone then goes through Cloudflare's front door like any other, never straight to what is behind it.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": false,
   // Workers Builds runs `wrangler preview` for branches, which stops without a `previews` block. Empty on purpose: a preview gets none of
   // the bindings below (no database, storage, queues or Durable Objects), and with preview_urls off nobody can reach it. It only shows
@@ -138,7 +140,13 @@
     { "name": "UNIAUTH_LIMIT_30_PER_MIN", "namespace_id": "3004", "simple": { "limit": 30, "period": 60 } },
     { "name": "UNIAUTH_LIMIT_60_PER_MIN", "namespace_id": "3005", "simple": { "limit": 60, "period": 60 } },
   ],
-  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  // Our own log lines only. Invocation logs would store every full URL: the one-time tokens of the mailed links and sign-in codes are in
+  // there. Uncaught exceptions are still kept.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false },
+  },
   // Once a day, housekeeping only. Refused events are retried by the OutboxRetry alarm; ended suspensions are settled at sign-in, so
   // the daily sweep only tidies the rows of people who did not come back.
   "triggers": { "crons": ["17 3 * * *"] },

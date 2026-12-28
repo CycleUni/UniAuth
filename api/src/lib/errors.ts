@@ -4,6 +4,7 @@
  * Business errors cross the service binding as values (Result), not as exceptions.
  */
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { describeError } from './describeError';
 
 export const ERROR_CODES = {
   'common.errNotFound': 404,
@@ -125,7 +126,7 @@ export async function toResult<T>(fn: () => Promise<T>): Promise<Result<T>> {
   } catch (e) {
     if (e instanceof AppError) return err(e.code, e.fields, e.extra);
     // Not the caller's mistake: keep the details (SQL, stack) in our logs, give the product a plain answer.
-    console.error('rpc failed', e);
+    console.error('rpc failed', describeError(e));
     return err('common.errInternal');
   }
 }

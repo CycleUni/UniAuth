@@ -5,6 +5,7 @@
 import { eq } from 'drizzle-orm';
 import { createDb, firstRow, mailSent } from '../db';
 import type { Env } from '../env';
+import { describeError } from '../lib/describeError';
 import { now } from '../lib/time';
 import { buildMail, type RenderedMail } from './render';
 import type { MailMessage } from './types';
@@ -90,7 +91,7 @@ async function markSent(env: Env, id: string): Promise<void> {
   try {
     await createDb(env.UNIAUTH_DB).insert(mailSent).values({ messageId: id, sentAt: now() }).onConflictDoNothing();
   } catch (e) {
-    console.warn('[mail] could not record a sent message', e);
+    console.warn('[mail] could not record a sent message', describeError(e));
   }
 }
 

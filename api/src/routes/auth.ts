@@ -64,6 +64,7 @@ const verifyBody = z.object({
   token: z.string().min(1).max(256),
   locale: z.string().max(16).optional(),
 });
+const confirmBody = verifyBody.extend({ password: passwordSchema });
 const credentialBody = z.object({
   credential: z.string().min(1).max(8192),
   nonce: z.string().max(256).optional(),
@@ -151,7 +152,7 @@ export const authRoutes = new Hono<AppEnv>()
     return c.json({ status: 'pending' }, 202);
   })
   .post('/auth/email/verify', ipApiLimit, async (c) => {
-    await verifyEmail(c.env, parse(verifyBody, await c.req.json()));
+    await verifyEmail(c.env, parse(confirmBody, await c.req.json()));
     return c.body(null, 204);
   })
   // The page behind the mailed school-email link calls this (POST, never GET: a mail scanner opening the link must not spend it).

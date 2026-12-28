@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FAIL_LIMIT } from '../src/services/limits';
+import { FAIL_LIMIT, FAIL_LIMIT_TOTAL } from '../src/services/limits';
 import {
   books,
   captureMail,
@@ -18,6 +18,8 @@ import { d1 } from './pg';
 
 const signup = (over: Record<string, unknown> = {}) =>
   post('/auth/register', { email: 'new@example.com', password: 'long-enough-pw', display_name: 'New', turnstile: 'ok', ...over });
+
+const confirm = (link: { id: string; token: string }, password = 'owner-password-1') => post('/auth/email/verify', { ...link, password });
 
 const userByEmail = (email: string) =>
   d1
@@ -42,9 +44,9 @@ describe('registration and e-mail confirmation', () => {
     expect((await userByEmail('new@example.com'))?.email_verified_at).toBeNull();
 
     const params = linkParams(mail[0]);
-    expect((await post('/auth/email/verify', params)).status).toBe(204);
+    expect((await confirm(params)).status).toBe(204);
     expect((await userByEmail('new@example.com'))?.email_verified_at).not.toBeNull();
-    const again = await post('/auth/email/verify', params);
+    const again = await confirm(params);
     expect(again.status).toBe(400);
     expect(await again.json()).toEqual({ error: { code: 'auth.errTokenInvalid' } });
   });
@@ -69,8 +71,8 @@ describe('registration and e-mail confirmation', () => {
     expect(mail).toHaveLength(2);
     const [first, second] = [linkParams(mail[0]), linkParams(mail[1])];
 
-    expect((await post('/auth/email/verify', first)).status).toBe(400); // only the newest link counts
-    expect((await post('/auth/email/verify', second)).status).toBe(204);
+    expect((await confirm(first)).status).toBe(400); // only the newest link counts
+    expect((await confirm(second)).status).toBe(204);
 
     expect((await post('/auth/login', { email: 'hijack@example.com', password: 'attacker-password', turnstile: 'ok' })).status).toBe(401);
     expect((await login('hijack@example.com', 'owner-password-1')).length).toBeGreaterThan(0);
@@ -82,7 +84,7 @@ describe('registration and e-mail confirmation', () => {
     await signup({ email: 'renamed@example.com', display_name: 'Stranger' });
     await signup({ email: 'renamed@example.com', display_name: 'Owner Lin', given_name: 'Owner', family_name: 'Lin' });
     expect(mail[1]).toMatchObject({ name: 'Owner Lin' });
-    expect((await post('/auth/email/verify', linkParams(mail[1]))).status).toBe(204);
+    expect((await confirm(linkParams(mail[1]))).status).toBe(204);
     const row = await d1
       .prepare('SELECT display_name, given_name, family_name FROM users WHERE email = ?')
       .bind('renamed@example.com')
@@ -96,7 +98,7 @@ describe('registration and e-mail confirmation', () => {
     expect(mail[0]).toMatchObject({ name: '周恭煥' });
     const name = () => d1.prepare('SELECT display_name FROM users WHERE email = ?').bind(email).first('display_name');
     expect(await name()).toBe('周恭煥');
-    expect((await post('/auth/email/verify', linkParams(mail[0]))).status).toBe(204);
+    expect((await confirm(linkParams(mail[0]))).status).toBe(204);
     expect(await name()).toBe('周恭煥');
   });
 
@@ -123,7 +125,7 @@ describe('registration and e-mail confirmation', () => {
     await signup({ email: 'pre1@example.com', password: 'attacker-password' });
     const id = await plant('pre1@example.com');
     expect(await planted(id)).toEqual({ identities: 1, passkeys: 1, required: 1 });
-    expect((await post('/auth/email/verify', linkParams(mail[0]))).status).toBe(204);
+    expect((await confirm(linkParams(mail[0]))).status).toBe(204);
     expect(await planted(id)).toEqual({ identities: 0, passkeys: 0, required: 0 });
   });
 
@@ -151,9 +153,20 @@ describe('registration and e-mail confirmation', () => {
     expect(await planted(id)).toMatchObject({ identities: 1, passkeys: 1 });
   });
 
-  it('keeps the password when the one who registered also confirms', async () => {
+  it('never puts the password of the sign-up into force: the one set behind the link counts', async () => {
+    await signup({ email: 'planted@example.com', password: 'attacker-password' });
+    const link = linkParams(mail[0]);
+    expect((await post('/auth/email/verify', link)).status).toBe(400); // opening the link alone confirms nothing ...
+    expect((await confirm(link, 'short')).status).toBe(400);
+    expect((await userByEmail('planted@example.com'))?.email_verified_at).toBeNull();
+    expect((await confirm(link)).status).toBe(204); // ... and does not spend it
+    expect((await post('/auth/login', { email: 'planted@example.com', password: 'attacker-password', turnstile: 'ok' })).status).toBe(401);
+    expect((await login('planted@example.com', 'owner-password-1')).length).toBeGreaterThan(0);
+  });
+
+  it('lets the one who registered set the same password again', async () => {
     await signup({ email: 'solo@example.com', password: 'only-password-1' });
-    expect((await post('/auth/email/verify', linkParams(mail[0]))).status).toBe(204);
+    expect((await confirm(linkParams(mail[0]), 'only-password-1')).status).toBe(204);
     expect((await login('solo@example.com', 'only-password-1')).length).toBeGreaterThan(0);
   });
 
@@ -259,6 +272,21 @@ describe('wrong-password lockout', () => {
     expect((await attempt('right-password')).status).toBe(429);
     await env.UNIAUTH_KV.delete('fail:brute@example.com'); // the window passing
     expect((await attempt('right-password')).status).toBe(200);
+  });
+
+  it('does not lock the owner out for failures from somewhere else, but bounds guessing from many addresses', async () => {
+    await seedUser({ email: 'target@example.com', password: 'right-password' });
+    const from = (ip: string, password: string) =>
+      post('/auth/login', { email: 'target@example.com', password, turnstile: 'ok' }, undefined, { 'CF-Connecting-IP': ip });
+    for (let i = 0; i < FAIL_LIMIT; i++) expect((await from('198.51.100.1', 'wrong')).status).toBe(401);
+    expect((await from('198.51.100.1', 'right-password')).status).toBe(429);
+    expect((await from('203.0.113.9', 'right-password')).status).toBe(200);
+
+    const spread = { total: FAIL_LIMIT_TOTAL, by: {} };
+    await env.UNIAUTH_KV.put('fail:target@example.com', JSON.stringify(spread));
+    expect((await from('203.0.113.9', 'right-password')).status).toBe(429);
+    await env.UNIAUTH_KV.put('fail:target@example.com', '3'); // the form before this one
+    expect((await from('203.0.113.9', 'right-password')).status).toBe(200);
   });
 
   it('is not driven by requests without a valid challenge', async () => {

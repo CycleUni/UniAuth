@@ -261,7 +261,7 @@ export async function claimUnverifiedAccount(
       .where(eq(users.id, userId)),
     db.delete(userIdentities).where(eq(userIdentities.userId, userId)),
     db.delete(passkeys).where(eq(passkeys.userId, userId)),
-    // An unspent confirmation link carries the password its sign-up chose: it must not be applied to the claimed account later.
+    // An unspent confirmation link sets a password and a name: it must not be applied to the claimed account later.
     db
       .update(oneTimeTokens)
       .set({ consumedAt: at, payload: null })

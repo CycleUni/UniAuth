@@ -1,5 +1,6 @@
 import type { ErrorHandler, NotFoundHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { describeError } from '../lib/describeError';
 import { AppError } from '../lib/errors';
 import type { AppEnv } from '../env';
 
@@ -13,7 +14,7 @@ export const errorHandler: ErrorHandler<AppEnv> = (e, c) => {
   }
   if (e instanceof HTTPException)
     return c.json({ error: { code: e.status === 404 ? 'common.errNotFound' : 'common.errValidation' } }, e.status);
-  console.error('unhandled', e);
+  console.error('unhandled', describeError(e));
   return c.json({ error: { code: 'common.errInternal' } }, 500);
 };
 

@@ -100,6 +100,7 @@ export const en: Record<Key, string> = {
   termsVersion: "Version {version}",
   consentIntro: "Read and agree to these terms to continue to {product}.",
   confirmEmail: "Confirm email",
+  confirmEmailSetPassword: "Set the password for this account to finish. If you did not sign up for CycleUni, close this page.",
   resetPassword: "Reset password",
   confirmNewEmail: "Confirm new email",
   authorizeTitle: "Authorize",

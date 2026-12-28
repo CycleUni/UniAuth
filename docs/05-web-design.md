@@ -202,9 +202,9 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 | 使用者 | 從哪來 | 旅程 |
 | --- | --- | --- |
 | 學生（多數，手機為主） | 產品的「登入」→ `/account/login?return=/account/authorize?client_id=…` | 登入（密碼／Google／Apple／passkey／學校）→ 授權頁自動導回產品；第一次或條款更新時多一步同意 |
-| 新使用者 | 登入頁的「建立帳號」 | 註冊 → 收驗證信 → 點連結確認 → 登入 |
+| 新使用者 | 登入頁的「建立帳號」 | 註冊 → 收驗證信 → 點連結、設定密碼 → 登入 |
 | 忘記密碼的人 | 登入頁 | 填 Email → 收信 → 點連結 → 設新密碼 → 登入 |
-| 收信的人 | 信中連結 | `/verify-email`、`/confirm-email`、`/reset-password`：看到處理中 → 成功或失敗 → 下一步 |
+| 收信的人 | 信中連結 | `/confirm-email`：看到處理中 → 成功或失敗 → 下一步；`/verify-email`、`/reset-password`：設定密碼 → 成功或失敗 → 下一步 |
 | 管理帳號的人 | `/account` | 看總覽 → 改資料／密碼／passkey → 看裝置 → 必要時刪除帳號 |
 | 同意條款的人 | 授權頁偵測到未同意或有新版 | 看列表 → 閱讀 → 勾選 → 同意並繼續 |
 | 管理員（極少） | `/account/admin-terms` | 看各文件現行版本與同意人數 → 發布新版（有二次確認） |
@@ -220,7 +220,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 /account/register           註冊
 /account/forgot-password    忘記密碼
 /account/reset-password     重設密碼（信中連結）
-/account/verify-email       確認 Email（信中連結）
+/account/verify-email       確認 Email（信中連結）：設定密碼後才確認
 /account/confirm-email      確認新 Email（信中連結）
 /account/authorize          授權＋同意條款（產品導來；多半只閃過「處理中」）
 /account/verify-school-email 確認學校信箱（信中連結；只由頁面 POST，連結被掃描器 GET 不會消耗）

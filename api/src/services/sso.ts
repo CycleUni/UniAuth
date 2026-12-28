@@ -11,7 +11,7 @@ import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
-import { verifyIdToken } from '../lib/oidc';
+import { flag, verifyIdToken } from '../lib/oidc';
 import { nameColumns } from '../lib/names';
 import { s256 } from '../lib/pkce';
 import { isCurrentSeal, seal, unseal } from '../lib/seal';
@@ -325,6 +325,8 @@ interface SchoolProfile {
   /** Not read from schools: an avatar already there stays. */
   avatarUrl: null;
   linkByEmail: boolean;
+  /** Somebody checked that the person reads this mailbox: the school (its own domain, or it says `email_verified`). */
+  emailProven: boolean;
   school: SchoolClaims;
 }
 
@@ -334,6 +336,7 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
   const rawEmail = asText(claimAt(person, claims.email));
   if (!sub || !rawEmail?.includes('@')) throw new AppError('auth.errSchoolSsoNoEmail');
   const email = normalizeEmail(rawEmail);
+  const linkByEmail = config.emailDomains.includes(email.slice(email.lastIndexOf('@') + 1));
   return {
     subject: `${config.schoolId}:${sub}`.slice(0, 255),
     email,
@@ -342,7 +345,9 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
     givenName: asText(claimAt(person, claims.given_name)),
     familyName: asText(claimAt(person, claims.family_name)),
     avatarUrl: null,
-    linkByEmail: config.emailDomains.includes(email.slice(email.lastIndexOf('@') + 1)),
+    linkByEmail,
+    // `email_verified` speaks of the standard `email` claim only, not of another field the school's mapping reads.
+    emailProven: linkByEmail || (claims.email === 'email' && flag(person.email_verified)),
     school: {
       schoolId: config.schoolId,
       affiliation: claims.affiliation ? (asText(claimAt(person, claims.affiliation))?.slice(0, 40) ?? undefined) : undefined,
@@ -394,6 +399,9 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
     await notifyIdentityLinked(env, linked, { schoolId: p.school.schoolId });
     return { user: linked, created: false };
   }
+  // A new account's address counts as confirmed, so one the person merely typed into their school profile must not make one: it would
+  // take that address from its owner.
+  if (!p.emailProven) throw failed();
   const id = uuidv7();
   const names = nameColumns(p);
   await db.insert(users).values({

@@ -269,6 +269,18 @@ describe('school sign-in', () => {
     expect(cookieOf(cb, '__Secure-ua_sid')).toBe('');
   });
 
+  it('makes no account for an address outside its domains that nobody checked; one the school verified is fine', async () => {
+    const count = async () =>
+      (await d1.prepare("SELECT COUNT(*) AS n FROM users WHERE email = 'typed@gmail.com'").first<{ n: number }>())?.n;
+    const typed = { sub: 'p-typed', email: 'typed@gmail.com', name: 'X' };
+    const { cb } = await signInAt(idp, typed);
+    expect(cb.headers.get('location')).toBe('/account/login?sso_error=auth.errSchoolSsoFailed');
+    expect(cookieOf(cb, '__Secure-ua_sid')).toBe('');
+    expect(await count()).toBe(0);
+    expect(cookieOf((await signInAt(idp, { ...typed, email_verified: true })).cb, '__Secure-ua_sid')).toContain('=');
+    expect(await count()).toBe(1);
+  });
+
   it('refuses a callback from another browser, a replayed state, a bad nonce, and a provider failure', async () => {
     const other = await signInAt(idp, { sub: 'p-5', email: 'p5@ssou.edu.tw' }, { binding: false });
     expect(other.cb.headers.get('location')).toContain('auth.errSchoolSsoFailed');

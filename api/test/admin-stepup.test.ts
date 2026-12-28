@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOUR, MINUTE } from '../src/lib/time';
-import { call, login, seedUser, stubTurnstile } from './helpers';
+import { app } from '../src/app';
+import { API, call, login, production, seedUser, stubTurnstile } from './helpers';
 import { d1 } from './pg';
 
 // The staff console is stricter than the account: its own shorter lifetime, and a recent sign-in for the sensitive routes.
@@ -63,6 +64,29 @@ describe('staff sessions and step-up', () => {
           .first<{ n: number }>()
       )?.n,
     ).toBe(1);
+  });
+
+  it("in production a staff member's password does not renew it through the account page either", async () => {
+    const a = await staff();
+    await age(a.id, 'auth_time', 20 * MINUTE);
+    const before = await d1.prepare('SELECT auth_time FROM auth_sessions WHERE user_id = ?').bind(a.id).first('auth_time');
+    const reauth = (cookie: string) =>
+      app.request(
+        `${API}/me/reauth`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: 'https://cycleuni.com', Cookie: cookie },
+          body: JSON.stringify({ type: 'password', password: 'right-password' }),
+        },
+        production(),
+      );
+    const res = await reauth(a.cookie);
+    expect([res.status, await code(res)]).toEqual([403, 'auth.errSecondFactorRequired']);
+    expect(await d1.prepare('SELECT auth_time FROM auth_sessions WHERE user_id = ?').bind(a.id).first('auth_time')).toBe(before);
+
+    const email = `plain${++n}@example.com`;
+    await seedUser({ email, password: 'right-password' });
+    expect((await reauth(await login(email, 'right-password'))).status).toBe(204);
   });
 
   it('the limits are configurable', async () => {

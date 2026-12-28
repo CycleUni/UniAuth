@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FAIL_LIMIT_TOTAL } from '../src/services/limits';
 import {
   acceptAll,
   call,
@@ -127,11 +128,19 @@ describe('account center', () => {
     expect((await d1.prepare('SELECT token_version AS v FROM users WHERE id = ?').bind(a.id).first<{ v: number }>())?.v).toBeGreaterThan(0);
   });
 
-  it('counts wrong current passwords toward the sign-in lockout', async () => {
+  it('locks the password check of an open session after wrong ones, and counts them toward the total for sign-in', async () => {
     const a = await account();
     for (let i = 0; i < 5; i++) await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: `bad-${i}` }, a.cookie);
     expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: PW }, a.cookie)).status).toBe(429);
+    // Other proofs asked of a session share the lock.
+    expect((await call('POST', '/me/reauth', { type: 'password', password: PW }, a.cookie)).status).toBe(429);
+    const key = `fail:${a.email}`;
+    expect(await env.UNIAUTH_KV.get(key, 'json')).toEqual({ total: 5, by: { session: 5 } });
+    // The owner still signs in elsewhere, until the total is reached.
+    await env.UNIAUTH_KV.put(key, JSON.stringify({ total: FAIL_LIMIT_TOTAL, by: { session: FAIL_LIMIT_TOTAL } }));
     expect((await post('/auth/login', { email: a.email, password: PW, turnstile: 'ok' })).status).toBe(429);
+    await env.UNIAUTH_KV.put(key, JSON.stringify({ total: 5, by: { session: 5 } }));
+    expect((await post('/auth/login', { email: a.email, password: PW, turnstile: 'ok' })).status).toBe(200);
   });
 
   it('lists and revokes devices, and ends other sessions when asked', async () => {

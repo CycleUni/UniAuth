@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FAIL_LIMIT } from '../src/services/limits';
 import { webauthn } from '../src/services/passkeys';
@@ -94,7 +95,7 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
     expect(linked?.n).toBe(0);
   });
 
-  it('counts wrong passwords toward the sign-in lockout', async () => {
+  it('locks after wrong passwords, which count toward the total for sign-in', async () => {
     const email = `rl-${crypto.randomUUID()}@example.edu`;
     const id = await seedUser({ email, password: 'right-password' });
     await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
@@ -106,7 +107,8 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
     expect(await cou().reauthProof({ userId: id, proof: { type: 'password', password: 'right-password' } })).toMatchObject({
       code: 'common.errThrottled',
     });
-    expect((await post('/auth/login', { email, password: 'right-password', turnstile: 'ok' })).status).toBe(429);
+    expect(await env.UNIAUTH_KV.get(`fail:${email}`, 'json')).toEqual({ total: FAIL_LIMIT, by: { session: FAIL_LIMIT } });
+    expect((await post('/auth/login', { email, password: 'right-password', turnstile: 'ok' })).status).toBe(200);
   });
 
   it('an unknown account is not found; a locked one is disabled', async () => {

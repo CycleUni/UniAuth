@@ -63,6 +63,12 @@ export async function auditFailureBudget(env: Env, ip: string | undefined): Prom
   return (await env.UNIAUTH_LIMIT_10_PER_MIN.limit({ key: `loginfail-audit:${ipKey(ip)}` })).success;
 }
 
+/** Password attempts per account and minute: 10 from one place, 60 from everywhere (the reasons are those of the lockout below). */
+export async function loginLimit(env: Env, email: string, ip: string | undefined): Promise<void> {
+  await keyLimit(env, `login:${email}:${placeOf(ip)}`);
+  if (!(await env.UNIAUTH_LIMIT_60_PER_MIN.limit({ key: `login:${email}` })).success) throw new AppError('common.errThrottled');
+}
+
 export async function keyLimit(env: Env, key: string): Promise<void> {
   if (!(await env.UNIAUTH_LIMIT_10_PER_MIN.limit({ key })).success) throw new AppError('common.errThrottled');
 }
@@ -167,24 +173,44 @@ export async function mailCap(env: Env, email: string): Promise<void> {
 }
 
 /**
- * Wrong-password lockout per address: FAIL_LIMIT failures within FAIL_WINDOW block password sign-in for the rest of the window.
+ * Wrong-password lockout, within FAIL_WINDOW: FAIL_LIMIT failures from one place block password sign-in to that account from there, and
+ * FAIL_LIMIT_TOTAL failures from everywhere block it altogether. Per place, because a lockout per account alone lets anybody who knows
+ * an address keep its owner out; the total still bounds guessing from many addresses. The place is the client address (IPv6: its /64),
+ * or SIGNED_IN for a password asked of a session that is already open.
  * Only requests that solved the Turnstile challenge reach it, so it cannot be driven by anonymous spam. KV is not atomic;
  * a few extra attempts under a race are acceptable.
  */
 export const FAIL_LIMIT = 5;
+export const FAIL_LIMIT_TOTAL = 50;
 export const FAIL_WINDOW = 15 * MINUTE;
+export const SIGNED_IN = 'session';
 const failKey = (email: string) => `fail:${email}`;
+const placeOf = (from: string | undefined) => (from ? ipKey(from) : 'unknown');
 
-/** Throws when locked out; otherwise answers the failures counted so far, so a success can skip `clearFailures` when there are none. */
-export async function assertNotLockedOut(env: Env, email: string): Promise<number> {
-  const count = Number((await env.UNIAUTH_KV.get(failKey(email))) ?? '0');
-  if (count >= FAIL_LIMIT) throw new AppError('common.errThrottled');
-  return count;
+/** One KV value per account, so the check stays one read. */
+interface Failures {
+  total: number;
+  by: Record<string, number>;
+}
+async function readFailures(env: Env, email: string): Promise<Failures> {
+  const raw = await env.UNIAUTH_KV.get(failKey(email));
+  if (raw === null) return { total: 0, by: {} };
+  const seen = JSON.parse(raw) as Failures | number;
+  return typeof seen === 'number' ? { total: seen, by: {} } : seen; // a bare count: written before places were told apart
 }
 
-export async function recordFailure(env: Env, email: string): Promise<void> {
-  const count = Number((await env.UNIAUTH_KV.get(failKey(email))) ?? '0') + 1;
-  await env.UNIAUTH_KV.put(failKey(email), String(count), { expirationTtl: FAIL_WINDOW / 1000 });
+/** Throws when locked out; otherwise answers the failures counted so far, so a success can skip `clearFailures` when there are none. */
+export async function assertNotLockedOut(env: Env, email: string, from: string | undefined): Promise<number> {
+  const { total, by } = await readFailures(env, email);
+  if (total >= FAIL_LIMIT_TOTAL || (by[placeOf(from)] ?? 0) >= FAIL_LIMIT) throw new AppError('common.errThrottled');
+  return total;
+}
+
+export async function recordFailure(env: Env, email: string, from: string | undefined): Promise<void> {
+  const { total, by } = await readFailures(env, email);
+  const place = placeOf(from);
+  const next: Failures = { total: total + 1, by: { ...by, [place]: (by[place] ?? 0) + 1 } };
+  await env.UNIAUTH_KV.put(failKey(email), JSON.stringify(next), { expirationTtl: FAIL_WINDOW / 1000 });
 }
 
 export async function clearFailures(env: Env, email: string): Promise<void> {
