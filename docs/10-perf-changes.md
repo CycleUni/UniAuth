@@ -26,7 +26,7 @@
 5. **登入寫入一個 batch**（`signin.ts`、`sessions.ts`、`audit.ts`、`routes/auth.ts`）。`last_login_at`、`auth.login` audit、`auth_sessions` 新增在同一個 `db.batch`（hosted 路由：密碼、Google、Apple、rebind、passkey、第二因素）；產品 RPC 的登入（沒有 session）把 last_login＋audit 併成一個 batch。**行為變更：** batch 是交易，audit 寫入失敗現在會讓登入失敗，且不留 session、不更新 `last_login_at`（`test/signin-batch.test.ts` 用 trigger 驗證）。audit 保持同步。**未改：** 學校 SSO callback（`services/sso.ts`）仍分步寫入。
 6. **`/admin/me` 不重載 grants**（`services/staff.ts`、`routes/admin.ts`），且 `loadGrants` 的兩個循序讀改成一個 `db.batch`（帳號不存活時角色列被忽略，答案相同）。每個 `/admin/*` 請求與 `getStaffScopes`／`checkStaff` 都受益。
 7. **其他 P0（只動 `api/src`、無政策決定）：**
-   - `recordProductVisit`（`services/authorize.ts`）：`user_products` upsert、`auth.code_exchanged` audit、缺少條款查詢同一個 batch；`exchangeCode` 與四個 RPC 登入（`signInWithPassword`、`signInWithPasskey`、`signInWithIdToken`、`rebind`）使用。audit 仍同步、與 visit 同一交易。`test/product-visit.test.ts`。
+   - `recordProductVisit`（`services/authorize.ts`）：`user_products` upsert、登入的 audit（`auth.code_exchanged` 已於 2026-12-28 併入 `auth.login`，docs/09 Q7）、缺少條款查詢同一個 batch；`exchangeCode` 與四個 RPC 登入（`signInWithPassword`、`signInWithPasskey`、`signInWithIdToken`、`rebind`）使用。audit 仍同步、與 visit 同一交易。`test/product-visit.test.ts`。
    - `/authorize` 移除 `requireLiveUser`：`readSession` 在同一請求已 JOIN `users` 要求 `is_active = 1 AND deleted_at IS NULL`。
    - `checkSession`：帳號列與條款檢查一個 batch。
    - `getSchoolStatus`：users 列（存在與 `school_prompted_at`）只讀一次，四個讀取一個 batch。

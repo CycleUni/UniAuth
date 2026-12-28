@@ -23,6 +23,7 @@ import {
 import { idTokenSignIn } from '../services/idsignin';
 import { COOKIE_NAME, commitSession, revokeSession, sessionStatement, type SchoolClaims, type Statement } from '../services/sessions';
 import { passwordSignIn, recordSignIn } from '../services/signin';
+import { signInProduct } from '../services/signin-product';
 import { invalidateAllSessions, toAuthUser, type UserRow } from '../services/users';
 import type { Amr } from '../rpc/types';
 import { ipLimit } from '../services/limits';
@@ -36,6 +37,7 @@ const loginBody = z.object({
   email: z.string().min(3).max(254),
   password: z.string().min(1).max(256),
   turnstile: z.string().max(2048).optional(),
+  client_id: signInProduct,
 });
 const registerBody = z.object({
   email: z.email().max(254),
@@ -69,8 +71,9 @@ const credentialBody = z.object({
   given_name: z.string().max(100).optional(),
   family_name: z.string().max(100).optional(),
   locale: z.string().max(16).optional(),
+  client_id: signInProduct,
 });
-const passkeyBody = z.object({ challenge_id: z.string().min(1).max(128), response: authenticationResponse });
+const passkeyBody = z.object({ challenge_id: z.string().min(1).max(128), response: authenticationResponse, client_id: signInProduct });
 
 type Ctx = Context<AppEnv>;
 const ipOf = (c: Ctx) => c.req.header('CF-Connecting-IP');
@@ -110,6 +113,7 @@ export const authRoutes = new Hono<AppEnv>()
       password: body.password,
       turnstileToken: body.turnstile,
       ip: ipOf(c),
+      clientId: body.client_id,
       deferSecondFactor: true,
       pending,
     });
@@ -123,6 +127,7 @@ export const authRoutes = new Hono<AppEnv>()
       ...body,
       audiences: audiencesOf(c.env).google,
       ip: ipOf(c),
+      auditClientId: body.client_id,
       locale: body.locale ? pickMailLang(body.locale) : localeOf(c),
       deferSecondFactor: true,
       pending,
@@ -181,7 +186,7 @@ export const authRoutes = new Hono<AppEnv>()
     const body = parse(passkeyBody, await c.req.json());
     const pending: Statement[] = [];
     const user = await loginWithPasskey(c.env, { challengeId: body.challenge_id, response: asAuthentication(body.response), pending });
-    await recordSignIn(c.env, user, ['passkey'], { ip: ipOf(c), pending });
+    await recordSignIn(c.env, user, ['passkey'], { ip: ipOf(c), clientId: body.client_id, pending });
     return startSession(c, user, 'passkey', ['passkey'], pending);
   })
   // After a school by redirect: the browser that proved the first factor picks up its challenge, once.
@@ -198,7 +203,7 @@ export const authRoutes = new Hono<AppEnv>()
       response: asAuthentication(body.response),
       pending,
     });
-    await recordSignIn(c.env, user, [first, 'passkey'], { ip: ipOf(c), pending });
+    await recordSignIn(c.env, user, [first, 'passkey'], { ip: ipOf(c), clientId: body.client_id, pending });
     return startSession(c, user, first, ['passkey'], pending, school);
   })
   .post('/auth/email/change', ipApiLimit, async (c) => {

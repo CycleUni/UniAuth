@@ -379,7 +379,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 |
 | --- | --- |
-| `POST /auth/login` | `{email, password, turnstile}`；錯誤一律 `auth.errInvalidCredentials`。成功回 `{user}` 並設 `ua_sid`；帳號要 passkey 時不設 cookie，回 `{secondFactor:{challengeId, options}}` |
+| `POST /auth/login` | `{email, password, turnstile, client_id?}`（`client_id`：登入後要去的產品，只寫進 `auth.login` 稽核；不認得的值忽略。`/auth/google`、`/auth/passkey/verify`、`/auth/second-factor/verify` 相同；整頁轉址與學校登入從 `return` 讀出）；錯誤一律 `auth.errInvalidCredentials`。成功回 `{user}` 並設 `ua_sid`；帳號要 passkey 時不設 cookie，回 `{secondFactor:{challengeId, options}}` |
 | `POST /auth/register` | `{email, password, display_name, given_name?, family_name?, turnstile}`（有姓或名時 `display_name` 由伺服器重組，送來的值不採用），寄驗證信，一律 202 `{status:'pending'}` |
 | `POST /auth/google` | `{credential, nonce, name?}`（網頁 GIS 回傳；姓、名讀 ID token；Apple 只走下面的轉址登入），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
@@ -489,7 +489,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 - **Open redirect**：所有 `redirect_uri`、`return_to` 只接受 `CLIENT_REDIRECT_URIS` 或帳號中心內部路徑。
 - **Code**：60 秒、單次、與 `client_id`、`redirect_uri`、PKCE 綁定；DO 內原子消耗。**規劃中（尚未實作）**：重放偵測時撤銷該 code 簽發的 session。
 - **Token 雜湊**：`ua_sid`、code、一次性 token 只存 SHA-256。
-- **稽核**：登入成功／失敗、code 核發／兌換、連結／解除、合併、密碼與 Email 變更、passkey 變更、後台操作都寫 `audit_events`（保留 365 天）；`detail_json` 不含祕密。
+- **稽核**：登入成功／失敗、連結／解除、合併、密碼與 Email 變更、passkey 變更、後台操作都寫 `audit_events`（保留 365 天）；`detail_json` 不含祕密。一次登入只有一筆 `auth.login`，`client_id` 是這次登入要去的產品；code 核發與兌換不另外寫（docs/09 Q7），已登入時直接轉到產品也不寫，那個產品最近一次使用的時間在 `user_products`。
 - **CSP**：`/account` 頁面不載第三方腳本（Google GIS 只在登入頁以固定來源載入，並以 nonce／hash 限定）。
 - **日誌**：不記 email 以外的 PII；密碼與 token 永不進日誌與 Sentry。
 

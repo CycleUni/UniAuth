@@ -36,8 +36,8 @@ export function finishSignIn(result: SignInResult | null, onDone: () => void | P
   return onDone();
 }
 
-/** Answer the passkey challenge of a second step. A cancelled browser prompt rejects with a DOMException (see isCancelled). */
-export async function answerSecondFactor(sf: SecondFactor): Promise<void> {
+/** Answer the passkey challenge of a second step. A cancelled browser prompt rejects with a DOMException (see isCancelled). `client_id`: the product it is for. */
+export async function answerSecondFactor(sf: SecondFactor, client_id?: string): Promise<void> {
   const response = await getAssertion(sf.options);
-  await api("POST", "/auth/second-factor/verify", { challenge_id: sf.challengeId, response });
+  await api("POST", "/auth/second-factor/verify", { challenge_id: sf.challengeId, response, client_id });
 }

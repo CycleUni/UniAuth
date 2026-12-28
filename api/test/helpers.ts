@@ -154,6 +154,15 @@ export async function login(email: string, password: string): Promise<string> {
   return setCookie.split(';')[0] ?? '';
 }
 
+/** The product the person's last sign-in was recorded for. */
+export const signInProduct = async (userId: string): Promise<string | null | undefined> =>
+  (
+    await d1
+      .prepare("SELECT client_id FROM audit_events WHERE actor_id = ? AND action = 'auth.login' ORDER BY at DESC, id DESC LIMIT 1")
+      .bind(userId)
+      .first<{ client_id: string | null }>()
+  )?.client_id;
+
 export async function pkce(): Promise<{ verifier: string; challenge: string }> {
   const verifier = randomToken(32);
   return { verifier, challenge: await s256(verifier) };

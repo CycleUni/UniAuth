@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PBKDF2_ITERATIONS } from '../src/lib/crypto';
 import { app } from '../src/app';
-import { API, books, post, seedUser, stubTurnstile } from './helpers';
+import { API, books, post, seedUser, signInProduct, stubTurnstile } from './helpers';
 import { d1 } from './pg';
 
 const input = (email: string, password: string, turnstileToken = 'ok') => ({ email, password, turnstileToken, clientIp: '203.0.113.9' });
@@ -117,5 +117,21 @@ describe('sign-in guards', () => {
     );
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: { code: 'common.errValidation' } });
+  });
+});
+
+describe('the product of a hosted sign-in (docs/09 Q7)', () => {
+  beforeEach(stubTurnstile);
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ['unicou', 'unicou'],
+    ['made-up', null], // the page's word, not a proof: an unknown one is dropped, and never stops the sign-in
+    [undefined, null],
+  ])('client_id %s is audited as %s', async (client_id, recorded) => {
+    const email = `for-${client_id ?? 'none'}@example.com`;
+    const id = await seedUser({ email, password: 'right-password' });
+    expect((await post('/auth/login', { email, password: 'right-password', turnstile: 'ok', client_id })).status).toBe(200);
+    expect(await signInProduct(id)).toBe(recorded);
   });
 });

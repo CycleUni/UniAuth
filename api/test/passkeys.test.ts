@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { webauthn } from '../src/services/passkeys';
-import { books, call, captureMail, login, post, seedUser, stubTurnstile } from './helpers';
+import { books, call, captureMail, login, post, seedUser, signInProduct, stubTurnstile } from './helpers';
 import { d1 } from './pg';
 
 const PW = 'right-password';
@@ -121,8 +121,13 @@ describe('signing in with a passkey', () => {
     await addPasskey(a.id, `login-${a.id}`);
     verified(7);
     const { challengeId } = await (await post('/auth/passkey/options', {})).json<{ challengeId: string }>();
-    const res = await post('/auth/passkey/verify', { challenge_id: challengeId, response: assertion(`login-${a.id}`) });
+    const res = await post('/auth/passkey/verify', {
+      challenge_id: challengeId,
+      response: assertion(`login-${a.id}`),
+      client_id: 'unicou',
+    });
     expect(res.status).toBe(200);
+    expect(await signInProduct(a.id)).toBe('unicou');
     expect(res.headers.get('set-cookie')).toContain('__Secure-ua_sid=');
     const row = await d1
       .prepare('SELECT counter, last_used_at FROM passkeys WHERE id = ?')
@@ -189,7 +194,12 @@ describe('passkey as the second step', () => {
       (await post('/auth/second-factor/verify', { challenge_id: await start(), response: assertion(`other-${other.id}`) })).status,
     ).toBe(401); // another account's passkey
     const challengeId = await start();
-    const ok = await post('/auth/second-factor/verify', { challenge_id: challengeId, response: assertion(`mfa-${a.id}`) });
+    const ok = await post('/auth/second-factor/verify', {
+      challenge_id: challengeId,
+      response: assertion(`mfa-${a.id}`),
+      client_id: 'unibooks',
+    });
+    expect(await signInProduct(a.id)).toBe('unibooks');
     expect(ok.status).toBe(200);
     const cookie = (ok.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
     expect(cookie).toContain('__Secure-ua_sid=');

@@ -346,7 +346,7 @@ const BUDGET = {
   googleRpc: c(3, 1, 2),
   passkey: c(2, 1, 1),
   passkeyRpc: c(4, 3, 1),
-  authorize: c(2, 2, 0),
+  authorize: c(1, 1, 0),
   exchangeCode: c(2, 1, 1),
   checkSession: c(1, 0, 1),
   me: c(1, 1, 0),
@@ -357,7 +357,7 @@ const BUDGET = {
   getTerms: c(1, 0, 1),
   acceptConsents: c(3, 1, 2),
   fedcmAccounts: c(1, 1, 0),
-  fedcmAssertion: c(2, 2, 0),
+  fedcmAssertion: c(1, 1, 0),
   getStanding: c(1, 0, 1),
   getSchoolStatus: c(2, 1, 1),
 };
