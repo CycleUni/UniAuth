@@ -11,6 +11,8 @@ const SAME = new Set([
   'compatibility_date',
   'compatibility_flags',
   'minify',
+  'upload_source_maps',
+  'placement',
   'dev',
   'assets',
   'version_metadata',
