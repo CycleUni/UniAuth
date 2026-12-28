@@ -466,51 +466,65 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
   if (!canWrite) return;
   const form = el("form", undefined, "stack");
   const c = cfg;
+  const group = (title: string, ...fields: HTMLElement[]) => {
+    const set = el("fieldset", undefined, "stack");
+    set.append(el("legend", title), ...fields);
+    return set;
+  };
   form.append(
-    checkbox("o-enabled", t("schoolSsoEnabled"), c?.enabled ?? false),
-    field(
-      t("schoolSsoButton"),
-      input("o-label", c?.buttonLabel ?? "", { maxLength: 40 }),
-    ),
-    field("Issuer", input("o-issuer", c?.issuer ?? "")),
-    field(
-      t("schoolSsoAuth"),
-      input("o-auth", c?.authorizationEndpoint ?? "", { required: true }),
-    ),
-    field(
-      t("schoolSsoToken"),
-      input("o-token", c?.tokenEndpoint ?? "", { required: true }),
-    ),
-    field("Userinfo", input("o-userinfo", c?.userinfoEndpoint ?? "")),
-    field("JWKS", input("o-jwks", c?.jwksUri ?? "")),
-    field(
-      "Client ID",
-      input("o-client", c?.clientId ?? "", { required: true }),
-    ),
-    field(
-      t("schoolSsoSecret"),
-      input("o-secret", "", { type: "password", autocomplete: "new-password" }),
-      c?.hasSecret ? t("schoolSsoSecretSet") : t("schoolSsoSecretNone"),
-    ),
-    field("Scopes", input("o-scopes", c?.scopes ?? "openid email profile")),
-    field(
-      t("schoolSsoClaims"),
-      area(
-        "o-claims",
-        JSON.stringify(
-          c?.claims ?? { subject: "sub", email: "email", name: "name" },
-          null,
-          1,
-        ),
-        5,
+    group(
+      t("schoolSsoIdp"),
+      field("Issuer", input("o-issuer", c?.issuer ?? "")),
+      field(
+        t("schoolSsoAuth"),
+        input("o-auth", c?.authorizationEndpoint ?? "", { required: true }),
       ),
-      t("schoolSsoClaimsHint"),
+      field(
+        t("schoolSsoToken"),
+        input("o-token", c?.tokenEndpoint ?? "", { required: true }),
+      ),
+      field("Userinfo", input("o-userinfo", c?.userinfoEndpoint ?? "")),
+      field("JWKS", input("o-jwks", c?.jwksUri ?? "")),
     ),
-    field(
-      t("schoolDomains"),
-      area("o-domains", (c?.emailDomains ?? []).join("\n")),
-      t("schoolOnePerLine"),
+    group(
+      t("schoolSsoClient"),
+      field(
+        "Client ID",
+        input("o-client", c?.clientId ?? "", { required: true }),
+      ),
+      field(
+        t("schoolSsoSecret"),
+        input("o-secret", "", { type: "password", autocomplete: "new-password" }),
+        c?.hasSecret ? t("schoolSsoSecretSet") : t("schoolSsoSecretNone"),
+      ),
+      field("Scopes", input("o-scopes", c?.scopes ?? "openid email profile")),
     ),
+    group(
+      t("schoolSsoPeople"),
+      field(
+        t("schoolSsoButton"),
+        input("o-label", c?.buttonLabel ?? "", { maxLength: 40 }),
+      ),
+      field(
+        t("schoolDomains"),
+        area("o-domains", (c?.emailDomains ?? []).join("\n")),
+        t("schoolOnePerLine"),
+      ),
+      field(
+        t("schoolSsoClaims"),
+        area(
+          "o-claims",
+          JSON.stringify(
+            c?.claims ?? { subject: "sub", email: "email", name: "name" },
+            null,
+            1,
+          ),
+          5,
+        ),
+        t("schoolSsoClaimsHint"),
+      ),
+    ),
+    checkbox("o-enabled", t("schoolSsoEnabled"), c?.enabled ?? false),
   );
   const err = el("p", undefined, "msg");
   err.setAttribute("role", "alert");
