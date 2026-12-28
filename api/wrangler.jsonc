@@ -18,9 +18,6 @@
   "previews": {},
   // Bundle 1.85 MB -> 1.04 MB (docs/09-performance.md 2); add upload_source_maps if readable production stack traces are needed.
   "minify": true,
-  // Run fetch() next to the database (Neon, Singapore): most requests ask it several things in turn. The products' RPC calls are not moved,
-  // they run where the product's Worker does. A placed answer carries a `cf-placement` header. docs/09-performance.md §3.8.
-  "placement": { "region": "aws:ap-southeast-1" },
   // Route (not a Custom Domain): cycleuni.com has other content, /account and below is only ours. Needs the zone in this account.
   // "account*" without the slash: a pattern is held against the whole address, query included, so "/account" alone does not match
   // /account?link=ready and the official website answers it with its own 404. It also takes any other path that begins with /account:
