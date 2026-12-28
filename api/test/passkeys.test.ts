@@ -64,7 +64,7 @@ describe('passkey registration', () => {
     expect(done.status).toBe(201);
     expect(await done.json()).toEqual({ id: 'cred-1', name: 'My phone' });
     expect(mail.at(-1)).toMatchObject({ type: 'passkey_added', to: a.email, passkeyName: 'My phone' });
-    expect(await (await call('GET', '/me/passkeys', undefined, a.cookie)).json()).toMatchObject({
+    expect(await (await call('GET', '/me/overview', undefined, a.cookie)).json()).toMatchObject({
       passkeys: [{ id: 'cred-1', name: 'My phone' }],
     });
     expect(await (await call('GET', '/me', undefined, a.cookie)).json()).toMatchObject({ passkeys: 1 });

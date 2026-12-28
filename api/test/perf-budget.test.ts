@@ -30,6 +30,7 @@ import {
   setAudiences,
   stubIdp,
   stubTurnstile,
+  NONCE,
 } from './helpers';
 import { app } from '../src/app';
 import { setQueryProbe } from '../src/db';
@@ -179,15 +180,15 @@ describe('round-trip budget', () => {
         email_verified: true,
         name: 'B G',
       });
-    data(await books().signInWithIdToken({ provider: 'google', credential: await credential() }));
+    data(await books().signInWithIdToken({ provider: 'google', credential: await credential(), nonce: NONCE }));
     const again = await credential();
     const web = await measure('POST /auth/google', async () => {
-      expect((await postIn(withGoogle, '/auth/google', { credential: again })).status).toBe(200);
+      expect((await postIn(withGoogle, '/auth/google', { credential: again, nonce: NONCE })).status).toBe(200);
     });
     within(web, BUDGET.google);
     const third = await credential();
     const rpc = await measure('RPC signInWithIdToken', async () => {
-      expect(await books().signInWithIdToken({ provider: 'google', credential: third })).toMatchObject({ ok: true });
+      expect(await books().signInWithIdToken({ provider: 'google', credential: third, nonce: NONCE })).toMatchObject({ ok: true });
     });
     within(rpc, BUDGET.googleRpc);
   });

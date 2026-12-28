@@ -68,7 +68,7 @@
 
 `reauthProof` 本身：新增回傳 `presence`（向後相容：多一個欄位）。`signInWithPassword`／`signInWithPasskey`／`signInWithIdToken`／`exchangeCode`：可選地回傳一張 `scope` 為 `*recent`（只能換成上述 scope 的票，不能直接用）的票，讓產品不必為了剛登入的人多一次 `reauthProof`；不是必要，可留到階段 2。
 
-不受影響：所有登入前的 RPC（`register`、`requestPasswordReset`、`signInWith*`、`passkeyLoginOptions`）、`getStaffScopes`、`checkStaff`、`getTerms`、`acceptConsents`、`listSchools`、`getSchool`、`matchSchoolByEmail`、`listRegions`、`listCities`、`listSsoSchools`。
+不受影響：所有登入前的 RPC（`register`、`requestPasswordReset`、`signInWith*`、`passkeyLoginOptions`）、`getStaffScopes`、`checkStaff`、`getTerms`、`acceptConsents`、`listSchools`、`getSchool`、`matchSchoolByEmail`、`listSsoSchools`。
 
 ## 4. 產品端要做的事
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FAIL_LIMIT } from '../src/services/limits';
 import { webauthn } from '../src/services/passkeys';
-import { GOOGLE_ISS, cou, data, post, putPasskey, seedUser, setAudiences, stubIdp, type Idp } from './helpers';
+import { GOOGLE_ISS, cou, data, post, putPasskey, seedUser, setAudiences, stubIdp, type Idp, NONCE } from './helpers';
 import { d1 } from './pg';
 
 const GID = 'gid.apps.googleusercontent.com';
@@ -77,16 +77,16 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
   it('accepts a Google token of the account and refuses one of another account', async () => {
     const id = await seedUser({ email: `rg-${crypto.randomUUID()}@example.edu` });
     await linkGoogle(id, `rg-${id}`);
-    const own = { type: 'google', credential: await idp.mint(google(`rg-${id}`)) };
+    const own = { type: 'google', credential: await idp.mint(google(`rg-${id}`)), nonce: NONCE };
     expect(data(await cou().reauthProof({ userId: id, proof: own })).user.id).toBe(id);
-    const stranger = { type: 'google', credential: await idp.mint(google(`someone-${id}`)) };
+    const stranger = { type: 'google', credential: await idp.mint(google(`someone-${id}`)), nonce: NONCE };
     expect(await cou().reauthProof({ userId: id, proof: stranger })).toMatchObject({ ok: false, code: 'auth.errInvalidCredentials' });
   });
 
   it('a forged token is invalid, and nothing is linked or created by trying', async () => {
     const id = await seedUser({ email: `rf-${crypto.randomUUID()}@example.edu` });
     const forged = await idp.mint(google(`rf-${id}`), { key: idp.otherKey });
-    expect(await cou().reauthProof({ userId: id, proof: { type: 'google', credential: forged } })).toMatchObject({
+    expect(await cou().reauthProof({ userId: id, proof: { type: 'google', credential: forged, nonce: NONCE } })).toMatchObject({
       ok: false,
       code: 'auth.errIdTokenInvalid',
     });
@@ -124,7 +124,7 @@ describe('reauthProof (UniCou: prove again before a sensitive action)', () => {
       ok: false,
       code: 'auth.errSecondFactorRequired',
     });
-    const token = { type: 'google', credential: await idp.mint(google(`rk-${id}`)) };
+    const token = { type: 'google', credential: await idp.mint(google(`rk-${id}`)), nonce: NONCE };
     expect(data(await cou().reauthProof({ userId: id, proof: token })).user.id).toBe(id);
     verifiedPasskey();
     expect(data(await cou().reauthProof({ userId: id, proof: await passkeyProof(key) })).user.id).toBe(id);

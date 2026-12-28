@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
 import { createSanction } from '../src/services/sanctions';
 import type { AuthEventMessage } from '../src/services/events';
-import { API, books, call, cou, login, seedUser, setAudiences, stubIdp, stubTurnstile, GOOGLE_ISS, type Idp } from './helpers';
+import { API, books, call, cou, login, seedUser, setAudiences, stubIdp, stubTurnstile, GOOGLE_ISS, type Idp, NONCE } from './helpers';
 import { d1 } from './pg';
 
 const PW = 'right-password';
@@ -60,7 +60,11 @@ describe('merging accounts', () => {
     });
     const res = await app.request(
       `${API}/me/identities/google`,
-      { method: 'POST', body: JSON.stringify({ credential }), headers: { 'Content-Type': 'application/json', Cookie: keepCookie } },
+      {
+        method: 'POST',
+        body: JSON.stringify({ credential, nonce: NONCE }),
+        headers: { 'Content-Type': 'application/json', Cookie: keepCookie },
+      },
       withGoogle,
     );
     expect(res.status).toBe(409);
@@ -130,7 +134,7 @@ describe('merging accounts', () => {
     expect(await books().ackMerge({ requestId, ok: true })).toEqual({ ok: true, data: { status: 'done' } });
     expect(await books().ackMerge({ requestId, ok: true })).toEqual({ ok: true, data: { status: 'done' } });
     expect((await call('GET', '/me', undefined, ok.goneCookie)).status).toBe(401);
-    expect(await (await call('GET', '/me/products', undefined, ok.keepCookie)).json()).toMatchObject({
+    expect(await (await call('GET', '/me/overview', undefined, ok.keepCookie)).json()).toMatchObject({
       products: [{ clientId: 'unibooks' }],
     });
 
@@ -170,6 +174,7 @@ describe('merging accounts', () => {
             email: `gone${first.k}@example.com`,
             email_verified: true,
           }),
+          nonce: NONCE,
         }),
         headers: { 'Content-Type': 'application/json', Cookie: first.keepCookie },
       },

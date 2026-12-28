@@ -14,12 +14,13 @@ import {
   stubTurnstile,
   GOOGLE_ISS,
   type Idp,
+  NONCE,
 } from './helpers';
 import { app } from '../src/app';
 import { shownAvatar } from '../src/lib/avatar';
 import { updateProfile } from '../src/services/profile';
 import { authUserOf, readStandingRaw } from '../src/services/standing';
-import { visibleProfiles } from '../src/services/users';
+import { visibleProfileStatements } from '../src/services/users';
 import { API } from './helpers';
 import { d1 } from './pg';
 
@@ -136,7 +137,7 @@ describe('account center', () => {
   it('lists and revokes devices, and ends other sessions when asked', async () => {
     const a = await account();
     const second = await login(a.email, PW);
-    const list = await (await call('GET', '/me/sessions', undefined, a.cookie)).json<{ sessions: { id: string; current: boolean }[] }>();
+    const list = await (await call('GET', '/me/overview', undefined, a.cookie)).json<{ sessions: { id: string; current: boolean }[] }>();
     expect(list.sessions).toHaveLength(2);
     const target = list.sessions.find((s) => !s.current);
     expect(list.sessions.filter((s) => s.current)).toHaveLength(1);
@@ -207,21 +208,26 @@ describe('account center', () => {
     expect((await call('GET', '/me/overview')).status).toBe(401);
   });
 
-  it('lists products and consents', async () => {
+  it('lists the products used', async () => {
     const a = await account();
     await d1
       .prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 2)")
       .bind(a.id)
       .run();
-    expect(await (await call('GET', '/me/products', undefined, a.cookie)).json()).toMatchObject({
+    expect(await (await call('GET', '/me/overview', undefined, a.cookie)).json()).toMatchObject({
       products: [{ clientId: 'unibooks', firstSeenAt: 1, lastSeenAt: 2 }],
     });
+  });
+
+  it('consents to the current version of a document only', async () => {
+    const a = await account();
     const version = (await d1.prepare("SELECT value FROM platform_settings WHERE key = 'terms.cycleuni'").first<{ value: string }>())
       ?.value;
-    expect((await call('POST', '/me/consents', { document: 'cycleuni', version: 'old' }, a.cookie)).status).toBe(409);
-    expect((await call('POST', '/me/consents', { document: 'cycleuni', version }, a.cookie)).status).toBe(204);
-    expect(await (await call('GET', '/me/consents', undefined, a.cookie)).json()).toMatchObject({
-      consents: [{ document: 'cycleuni', version }],
+    expect((await call('POST', '/consents', { document: 'cycleuni', version: 'old' }, a.cookie)).status).toBe(409);
+    expect((await call('POST', '/consents', { document: 'cycleuni', version }, a.cookie)).status).toBe(204);
+    expect(await d1.prepare('SELECT document, version FROM user_consents WHERE user_id = ?').bind(a.id).first()).toEqual({
+      document: 'cycleuni',
+      version,
     });
   });
 
@@ -370,19 +376,21 @@ describe('linking sign-in methods', () => {
 
   it('links Google, refuses one that belongs to someone else, and keeps the last method', async () => {
     const a = await account();
-    const res = await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')) }, a.cookie);
+    const res = await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')), nonce: NONCE }, a.cookie);
     expect(await res.json()).toMatchObject({ identities: [{ provider: 'google' }] });
-    expect((await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-b')) }, a.cookie)).status).toBe(409);
+    expect(
+      (await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-b')), nonce: NONCE }, a.cookie)).status,
+    ).toBe(409);
 
     const b = await account();
     expect(
-      await (await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')) }, b.cookie)).json(),
+      await (await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')), nonce: NONCE }, b.cookie)).json(),
     ).toMatchObject({
       error: { code: 'auth.errIdentityTaken' },
     });
 
     expect(await (await call('DELETE', '/me/identities/google', undefined, a.cookie)).json()).toMatchObject({ identities: [] }); // password remains
-    await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')) }, a.cookie);
+    await send('POST', '/me/identities/google', { credential: await idp.mint(claims('lnk-a')), nonce: NONCE }, a.cookie);
     await call('DELETE', '/me/password', { current_password: PW }, a.cookie); // google remains
     expect(await (await call('DELETE', '/me/identities/google', undefined, a.cookie)).json()).toEqual({
       error: { code: 'auth.errLastSignInMethod' },
@@ -400,7 +408,7 @@ describe('linking sign-in methods', () => {
     };
     const picture = 'https://lh3.googleusercontent.com/a/me';
     const link = async () =>
-      send('POST', '/me/identities/google', { credential: await idp.mint({ ...claims('av-a'), picture }) }, a.cookie);
+      send('POST', '/me/identities/google', { credential: await idp.mint({ ...claims('av-a'), picture }), nonce: NONCE }, a.cookie);
     const unlink = () => call('DELETE', '/me/identities/google', undefined, a.cookie);
     expect((await link()).status).toBe(200);
     const linked = await avatar();
@@ -422,13 +430,14 @@ describe('linking sign-in methods', () => {
     const a = await account();
     const picture = 'https://lh3.googleusercontent.com/a/me';
     const minted = await idp.mint({ ...claims('show-a'), picture });
-    expect((await send('POST', '/me/identities/google', { credential: minted }, a.cookie)).status).toBe(200);
+    expect((await send('POST', '/me/identities/google', { credential: minted, nonce: NONCE }, a.cookie)).status).toBe(200);
     const set = async (patch: object) => (await call('PATCH', '/me', patch, a.cookie)).status;
     const seen = async () => {
       const me = await (
         await call('GET', '/me', undefined, a.cookie)
-      ).json<{ avatarUrl: string | null; picture: string | null; avatarVisibility: string; showAvatar: boolean; profileVersion: number }>();
-      const [other] = await visibleProfiles(env, [a.id]);
+      ).json<{ avatarUrl: string | null; picture: string | null; avatarVisibility: string; profileVersion: number }>();
+      const [statement] = visibleProfileStatements(env, [a.id]);
+      const [other] = (await statement) ?? [];
       const { user } = await readStandingRaw(env, a.id);
       if (!other || !user) throw new Error('the account is missing');
       const given = authUserOf(user);
@@ -437,7 +446,7 @@ describe('linking sign-in methods', () => {
     };
     const before = await seen();
     expect(before.open).toEqual([picture, picture, picture]);
-    expect(before.me).toMatchObject({ picture, avatarVisibility: 'everyone', showAvatar: true });
+    expect(before.me).toMatchObject({ picture, avatarVisibility: 'everyone' });
 
     expect(await set({ avatarVisibility: 'nobody' })).toBe(400);
     let version = before.me.profileVersion;
@@ -445,22 +454,15 @@ describe('linking sign-in methods', () => {
       expect(await set({ avatarVisibility })).toBe(200);
       const now = await seen();
       expect(now.open).toEqual([null, null, null]);
-      expect(now.me).toMatchObject({ picture, avatarVisibility, showAvatar: false });
+      expect(now.me).toMatchObject({ picture, avatarVisibility });
       expect(now.me.profileVersion).toBeGreaterThan(version); // what makes the products' copies follow
       version = now.me.profileVersion;
     }
 
     // A new picture from Google does not change who sees it.
     const again = await idp.mint({ ...claims('show-a'), picture: `${picture}2` });
-    expect((await send('POST', '/me/identities/google', { credential: again }, a.cookie)).status).toBe(200);
+    expect((await send('POST', '/me/identities/google', { credential: again, nonce: NONCE }, a.cookie)).status).toBe(200);
     expect((await seen()).me).toMatchObject({ avatarUrl: null, picture: `${picture}2`, avatarVisibility: 'self' });
-
-    // An account page still open from when this was a switch.
-    expect(await set({ showAvatar: 'no' })).toBe(400);
-    expect(await set({ showAvatar: true })).toBe(200);
-    expect((await seen()).open).toEqual([`${picture}2`, `${picture}2`, `${picture}2`]);
-    expect(await set({ showAvatar: false })).toBe(200);
-    expect((await seen()).me.avatarVisibility).toBe('self');
   });
 
   it('a change of who sees the picture is told to the products that know the person; other edits and a repeat are not', async () => {
@@ -485,7 +487,7 @@ describe('linking sign-in methods', () => {
   it('refuses to bind Google or a passkey to an account whose address was never confirmed (pre-registration takeover)', async () => {
     const a = await account();
     await d1.prepare('UPDATE users SET email_verified_at = NULL WHERE id = ?').bind(a.id).run();
-    const link = await send('POST', '/me/identities/google', { credential: await idp.mint(claims('pre-a')) }, a.cookie);
+    const link = await send('POST', '/me/identities/google', { credential: await idp.mint(claims('pre-a')), nonce: NONCE }, a.cookie);
     expect(link.status).toBe(403);
     expect(await link.json()).toMatchObject({ error: { code: 'auth.errEmailUnverified' } });
     const options = await call('POST', '/me/passkeys/register/options', undefined, a.cookie);
@@ -495,11 +497,16 @@ describe('linking sign-in methods', () => {
 
   it('reauthenticates with the linked Google account', async () => {
     const a = await account();
-    await send('POST', '/me/identities/google', { credential: await idp.mint(claims('re-a')) }, a.cookie);
+    await send('POST', '/me/identities/google', { credential: await idp.mint(claims('re-a')), nonce: NONCE }, a.cookie);
     await age(a.id);
-    const stranger = await send('POST', '/me/reauth', { type: 'google', credential: await idp.mint(claims('re-other')) }, a.cookie);
+    const stranger = await send(
+      'POST',
+      '/me/reauth',
+      { type: 'google', credential: await idp.mint(claims('re-other')), nonce: NONCE },
+      a.cookie,
+    );
     expect(stranger.status).toBe(401);
-    const ok = await send('POST', '/me/reauth', { type: 'google', credential: await idp.mint(claims('re-a')) }, a.cookie);
+    const ok = await send('POST', '/me/reauth', { type: 'google', credential: await idp.mint(claims('re-a')), nonce: NONCE }, a.cookie);
     expect(ok.status).toBe(204);
     expect((await call('PUT', '/me/password', { password: 'brand-new-pass', current_password: PW }, a.cookie)).status).toBe(204);
   });

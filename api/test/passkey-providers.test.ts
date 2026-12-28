@@ -50,7 +50,7 @@ describe('passkey providers', () => {
     }
   });
 
-  it('is listed with each passkey: /me/passkeys, /me/overview and the RPC', async () => {
+  it('is listed with each passkey: /me/overview and the RPC', async () => {
     const a = await account();
     for (const [i, aaguid] of [GOOGLE, ZERO, null].entries()) {
       const id = await putPasskey(a.id);
@@ -59,13 +59,12 @@ describe('passkey providers', () => {
         .bind(aaguid, i + 1, id)
         .run();
     }
-    const { passkeys } = await (await call('GET', '/me/passkeys', undefined, a.cookie)).json<{ passkeys: Listed[] }>();
+    const { passkeys } = await (await call('GET', '/me/overview', undefined, a.cookie)).json<{ passkeys: Listed[] }>();
     expect(passkeys).toMatchObject([
       { name: 'Test', aaguid: GOOGLE, provider: 'Google Password Manager', iconLight: expect.stringMatching(ICON) as string },
       { aaguid: ZERO, provider: null, iconLight: null, iconDark: null },
       { aaguid: null, provider: null, iconLight: null, iconDark: null },
     ]);
-    expect((await (await call('GET', '/me/overview', undefined, a.cookie)).json<{ passkeys: Listed[] }>()).passkeys).toEqual(passkeys);
     expect(data(await books().listPasskeys({ userId: a.id })).passkeys).toEqual(passkeys);
   });
 

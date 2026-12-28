@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { vi } from 'vitest';
+import { sha256Hex } from '../src/lib/crypto';
 import { app } from '../src/app';
 import { hashPassword, randomToken } from '../src/lib/crypto';
 import { _resetKeyCache } from '../src/lib/oidc';
@@ -243,13 +244,17 @@ export async function stubIdp(): Promise<Idp> {
     school,
     async mint(claims, opts = {}) {
       const head = b64uJson({ alg: 'RS256', kid: opts.kid ?? 'k1', typ: 'JWT' });
-      const body = b64uJson({ iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600, ...claims });
+      // Google's tokens carry the nonce of the page that asked (NONCE), unless a test names another.
+      const nonce = claims.iss === GOOGLE_ISS ? { nonce: await sha256Hex(NONCE) } : {};
+      const body = b64uJson({ iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600, ...nonce, ...claims });
       const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', opts.key ?? good.privateKey, new TextEncoder().encode(`${head}.${body}`));
       return `${head}.${body}.${b64u(sig)}`;
     },
   };
 }
 
+/** The raw nonce that goes with a Google token of `mint`. */
+export const NONCE = 'test-nonce';
 export const GOOGLE_ISS = 'https://accounts.google.com';
 export const APPLE_ISS = 'https://appleid.apple.com';
 

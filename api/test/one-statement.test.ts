@@ -30,6 +30,7 @@ import {
   setOff,
   stubIdp,
   stubTurnstile,
+  NONCE,
 } from './helpers';
 import { d1 } from './pg';
 
@@ -319,7 +320,7 @@ describe('sign-in with a provider or a passkey', () => {
     const idp = await stubIdp();
     const sub = crypto.randomUUID();
     const claims = { iss: GOOGLE_ISS, aud: 'gid.apps.googleusercontent.com', sub, email: `${sub}@example.com`, email_verified: true };
-    const ask = async () => books().signInWithIdToken({ provider: 'google', credential: await idp.mint(claims) });
+    const ask = async () => books().signInWithIdToken({ provider: 'google', credential: await idp.mint(claims), nonce: NONCE });
     const id = data(await ask()).user.id;
     const used = () =>
       d1

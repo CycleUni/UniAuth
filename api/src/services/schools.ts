@@ -79,11 +79,6 @@ const versionStatement = (env: Env) =>
     .from(platformSettings)
     .where(eq(platformSettings.key, 'schools.version'));
 
-export async function schoolsVersion(env: Env): Promise<number> {
-  const row = await versionStatement(env).then(firstRow);
-  return Number(row?.value ?? '0');
-}
-
 /** `since`: only schools changed after that version (a product refreshing its cache). Inactive ones are included so it can drop them. */
 export async function listSchools(env: Env, opts: { regionCode?: string | undefined; since?: number | undefined }) {
   const db = createDb(env.UNIAUTH_DB);
@@ -167,17 +162,14 @@ const regionsStatement = (env: Env) =>
     .where(eq(regions.isActive, 1))
     .orderBy(asc(regions.sortOrder), asc(regions.code));
 
-export const listRegions = async (env: Env) => (await regionsStatement(env)).map(toPlace);
+const listRegions = async (env: Env) => (await regionsStatement(env)).map(toPlace);
 
-/** The cities of one region, or of every region. */
-const citiesStatement = (env: Env, regionCode?: string) =>
+/** The cities of every region. */
+const citiesStatement = (env: Env) =>
   createDb(env.UNIAUTH_DB)
     .select({ region_code: cities.regionCode, code: cities.code, name: cities.name, translations: cities.translations })
     .from(cities)
-    .where(regionCode === undefined ? undefined : eq(cities.regionCode, regionCode))
     .orderBy(asc(cities.sortOrder), asc(cities.code));
-
-export const listCities = async (env: Env, regionCode: string) => (await citiesStatement(env, regionCode)).map(toPlace);
 
 /**
  * The languages a region's school names are translated into. `name` itself is the English one, so English is not listed. In code and not in
@@ -255,7 +247,6 @@ export const importItem = z.object({
   google_domains: z.array(domain).max(20).optional(),
   is_active: z.boolean().optional(),
 });
-export type ImportItem = z.infer<typeof importItem>;
 
 export interface ImportReport {
   applied: boolean;
@@ -474,9 +465,4 @@ export async function saveSchool(env: Env, input: { id: string; edit: SchoolEdit
   const id = report.created[0] ?? report.modified[0]?.id ?? report.unchanged[0] ?? ('id' in input ? input.id : undefined);
   const school = report.errors.length > 0 || !id ? null : await getSchool(env, id);
   return { report, school, changes: report.modified[0]?.changes ?? [] };
-}
-
-export function requireSchool(school: SchoolRecord | null): SchoolRecord {
-  if (!school) throw new AppError('common.errNotFound');
-  return school;
 }

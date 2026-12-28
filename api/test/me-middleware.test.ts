@@ -21,7 +21,7 @@ describe('/me middleware runs once per request', () => {
       batch: () => undefined,
     });
     try {
-      for (const path of ['/me', '/me/passkeys']) {
+      for (const path of ['/me', '/me/overview']) {
         sessionReads = 0;
         reads.mockClear();
         expect((await call('GET', path, undefined, cookie)).status).toBe(200);
@@ -39,7 +39,7 @@ describe('/me middleware runs once per request', () => {
 
   it('still needs a session on /me and /me/*', async () => {
     expect((await call('GET', '/me')).status).toBe(401);
-    expect((await call('GET', '/me/sessions')).status).toBe(401);
+    expect((await call('GET', '/me/overview')).status).toBe(401);
     expect((await call('PATCH', '/me', { displayName: 'x' })).status).toBe(401);
   });
 });

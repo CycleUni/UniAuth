@@ -278,13 +278,6 @@ export async function claimUnverifiedAccount(
 const visible = and(isNull(users.deletedAt), sql`${users.isActive} = 1`);
 
 /** Public display rows of the given ids; deleted and locked accounts are absent. One query per IN_LIST_CHUNK ids. */
-export async function visibleProfiles(
-  env: Env,
-  ids: readonly string[],
-): Promise<{ id: string; display_name: string; username: string | null; avatar_url: string | null; show_avatar: number }[]> {
-  return (await runBatch(createDb(env.UNIAUTH_DB), visibleProfileStatements(env, ids))).flat();
-}
-
 export function visibleProfileStatements(env: Env, ids: readonly string[]) {
   return chunk([...new Set(ids)]).map((part) =>
     createDb(env.UNIAUTH_DB)

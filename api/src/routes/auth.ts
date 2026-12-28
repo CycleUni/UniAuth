@@ -5,7 +5,7 @@ import { clearSessionCookie, setSessionCookie } from '../lib/sessionCookie';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { pickMailLang } from '../mail/locales';
-import { audiencesOf, proofBody } from '../lib/providers';
+import { audiencesOf } from '../lib/providers';
 import { parse } from '../lib/validate';
 import { passwordSchema, register, requestPasswordReset, resetPassword, verifyEmail } from '../services/accounts';
 import { ipApiLimit, smallBody } from '../middleware/limit';
@@ -20,7 +20,7 @@ import {
   loginWithPasskey,
   resumeSecondFactor,
 } from '../services/passkeys';
-import { idTokenSignIn, rebind } from '../services/idsignin';
+import { idTokenSignIn } from '../services/idsignin';
 import { COOKIE_NAME, commitSession, revokeSession, sessionStatement, type SchoolClaims, type Statement } from '../services/sessions';
 import { passwordSignIn, recordSignIn } from '../services/signin';
 import { signInProduct } from '../services/signin-product';
@@ -73,8 +73,6 @@ const credentialBody = z.object({
   locale: z.string().max(16).optional(),
   client_id: signInProduct,
 });
-const rebindBody = z.object({ rebind_token: z.string().min(1).max(256), proof: proofBody, client_id: signInProduct });
-
 const passkeyBody = z.object({ challenge_id: z.string().min(1).max(128), response: authenticationResponse, client_id: signInProduct });
 
 type Ctx = Context<AppEnv>;
@@ -135,37 +133,6 @@ export const authRoutes = new Hono<AppEnv>()
       pending,
     });
     return startSession(c, user, 'google', [], pending);
-  })
-  .post('/auth/apple', async (c) => {
-    const body = parse(credentialBody, await c.req.json());
-    const pending: Statement[] = [];
-    const { user } = await idTokenSignIn(c.env, {
-      provider: 'apple',
-      ...body,
-      givenName: body.given_name,
-      familyName: body.family_name,
-      audiences: audiencesOf(c.env).apple,
-      ip: ipOf(c),
-      auditClientId: body.client_id,
-      locale: body.locale ? pickMailLang(body.locale) : localeOf(c),
-      deferSecondFactor: true,
-      pending,
-    });
-    return startSession(c, user, 'apple', [], pending);
-  })
-  .post('/auth/rebind', async (c) => {
-    const body = parse(rebindBody, await c.req.json());
-    const pending: Statement[] = [];
-    const user = await rebind(c.env, {
-      rebindToken: body.rebind_token,
-      proof: body.proof,
-      audiences: audiencesOf(c.env),
-      ip: ipOf(c),
-      clientId: body.client_id,
-      deferSecondFactor: true,
-      pending,
-    });
-    return startSession(c, user, body.proof.type === 'password' ? 'pwd' : body.proof.type, [], pending);
   })
   // Sign-up and password reset answer the same way whatever the address is (a mail goes out in every case that matters).
   .post('/auth/register', async (c) => {

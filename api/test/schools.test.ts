@@ -95,13 +95,6 @@ describe('school registry import', () => {
     expect(await books().matchSchoolByEmail({ email: 'x@gmail.com' })).toEqual({ ok: true, data: null });
   });
 
-  it('has the reference regions and cities', async () => {
-    const regions = await books().listRegions();
-    expect(regions.ok && regions.data.map((r) => r.code)).toEqual(['TW', 'HK']);
-    const cities = await books().listCities({ regionCode: 'TW' });
-    expect(cities.ok && cities.data).toHaveLength(22);
-  });
-
   it('imports the whole SchoolList fixture, then finds it unchanged', async () => {
     const path = '/Users/kenchou2006/Documents/GitHub/CycleUniProject/SchoolList/schools.json';
     let items: unknown[];

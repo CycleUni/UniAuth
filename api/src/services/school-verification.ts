@@ -30,7 +30,6 @@ import { resolveMailLang } from '../mail/locales';
 import type { MailLang } from '../mail/types';
 import { audit, auditStatement } from './audit';
 import { eventIntent, publishEvent, publishEvents, type SchoolMethod } from './events';
-import { nonceExemptOf } from '../lib/providers';
 import { verifyCredential } from './idsignin';
 import { keyLimit, mailCap, windowCap } from './limits';
 import {
@@ -673,7 +672,7 @@ export async function verifySchoolEmailWithGoogle(
 ): Promise<VerificationView> {
   const user = await requireUser(env, input.userId);
   await keyLimit(env, `schoolmail:${user.id}`);
-  const v = await verifyCredential('google', input.credential, input.nonce, input.audiences, nonceExemptOf(env));
+  const v = await verifyCredential('google', input.credential, input.nonce, input.audiences);
   if (!v.email || !v.emailVerified) throw new AppError('auth.errEmailUnverified');
   const school = await matchSchoolByEmail(env, v.email);
   if (!school) throw new AppError('school.errNotSupported');

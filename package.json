@@ -1,17 +1,17 @@
 {
   "name": "uniauth",
   "private": true,
-  "description": "Convenience scripts over web/, admin/ and api/; each has its own package.json and lockfile. admin/ (the staff app served at /account/admin) is optional until it exists.",
+  "description": "Convenience scripts over web/, admin/ and api/; each has its own package.json and lockfile. admin/ is the staff app served at /account/admin.",
   "scripts": {
     "sync:brand": "node scripts/sync-brand.mjs",
     "build": "npm run sync:brand && npm --prefix web run build && npm run build:admin && npm run merge:admin && npm run verify:assets",
     "build:production": "node -e \"require('child_process').execSync('npm run build',{stdio:'inherit',env:{...process.env,UNIAUTH_PRODUCTION_BUILD:'1'}})\"",
     "build:staging": "node -e \"require('child_process').execSync('npm run build',{stdio:'inherit',env:{...process.env,UNIAUTH_WRANGLER_CONFIG:'wrangler.staging.json'}});require('fs').writeFileSync('web/dist/staging-build.txt','staging')\"",
     "verify:assets": "node scripts/verify-assets.mjs",
-    "build:admin": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('admin/package.json')){console.log('admin/: no project yet, skipped');process.exit(0)}cp.execSync('npm --prefix admin run build',{stdio:'inherit'})\"",
+    "build:admin": "npm --prefix admin run build",
     "merge:admin": "node scripts/merge-admin.mjs",
     "check:contract": "node scripts/check-contract.mjs",
-    "check:admin": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('admin/package.json')){console.log('admin/: no project yet, skipped');process.exit(0)}cp.execSync('npm --prefix admin run check',{stdio:'inherit'})\"",
+    "check:admin": "npm --prefix admin run check",
     "check": "npm run sync:brand && npm --prefix web run check && npm run check:admin && npm run verify:assets && npm run check:contract && npm run check:docs && npm run test:scripts && npm --prefix api run check",
     "check:docs": "node scripts/check-docs.mjs",
     "test:scripts": "node --test 'scripts/*.test.mjs'"

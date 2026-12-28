@@ -85,7 +85,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 
 ## 3. RPC 方法
 
-所有輸入都是單一物件（`ping`、`getTerms`、`listRegions` 除外）。下表為目前 `ClientRpc` 的**全部**公開方法。
+所有輸入都是單一物件（`ping`、`getTerms` 除外）。下表為目前 `ClientRpc` 的**全部**公開方法。
 
 ### 3.1 登入與換票
 
@@ -127,7 +127,6 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `resolveUsername({username})` → `{userId}\|null` | `/@username` 個人頁；去掉開頭 `@`、轉小寫後比對 |
 | `listSchools({regionCode?, since?})` → `{version, schools[]}` | 學校主檔。不帶 `since` 只回啟用中的；帶 `since`（先前回答的 `version`）只回有異動的，**含已停用**。產品放 KV |
 | `getSchool({id})` → 學校或 `null`；`matchSchoolByEmail({email})` | 學校查詢與以信箱網域比對（母網域也算）|
-| `listRegions()`、`listCities({regionCode})` | 主檔輔助 |
 | `listSsoSchools()` → `[{id, buttonLabel}]` | 已啟用校園 SSO、且學校仍啟用的學校，給產品畫「用學校帳號登入」按鈕（與 HTTP `GET /sso/schools` 同一份清單，只回 id 與按鈕文字；名稱等由產品從 `listSchools` 鏡像取得）|
 
 > **規劃中（尚未實作）**：`getUser`（完整 `AuthUser`）。產品需要自己的 `AuthUser` 時用 `checkSession`。
@@ -380,9 +379,9 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 |
 | --- | --- |
-| `POST /auth/login` | `{email, password, turnstile, client_id?}`（`client_id`：登入後要去的產品，只寫進 `auth.login` 稽核；不認得的值忽略。`/auth/google`、`/auth/apple`、`/auth/rebind`、`/auth/passkey/verify`、`/auth/second-factor/verify` 相同；整頁轉址與學校登入從 `return` 讀出）；錯誤一律 `auth.errInvalidCredentials`。成功回 `{user}` 並設 `ua_sid`；帳號要 passkey 時不設 cookie，回 `{secondFactor:{challengeId, options}}` |
+| `POST /auth/login` | `{email, password, turnstile, client_id?}`（`client_id`：登入後要去的產品，只寫進 `auth.login` 稽核；不認得的值忽略。`/auth/google`、`/auth/passkey/verify`、`/auth/second-factor/verify` 相同；整頁轉址與學校登入從 `return` 讀出）；錯誤一律 `auth.errInvalidCredentials`。成功回 `{user}` 並設 `ua_sid`；帳號要 passkey 時不設 cookie，回 `{secondFactor:{challengeId, options}}` |
 | `POST /auth/register` | `{email, password, display_name, given_name?, family_name?, turnstile}`（有姓或名時 `display_name` 由伺服器重組，送來的值不採用），寄驗證信，一律 202 `{status:'pending'}` |
-| `POST /auth/google`、`POST /auth/apple` | `{credential, nonce?, name?, given_name?, family_name?}`（網頁 GIS／Apple JS 回傳；姓、名只有 Apple 需要傳，Google 讀 ID token），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
+| `POST /auth/google` | `{credential, nonce, name?}`（網頁 GIS 回傳；姓、名讀 ID token；Apple 只走下面的轉址登入），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
 | `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗回 `/account/login?sso_error=<code>`；要 passkey 的帳號不建立 session，改走下面的「轉址登入的第二步」 |
 | `GET /auth/{google｜apple}/start?return=&lang=`、`POST /auth/{google｜apple}/callback` | 登入頁按鈕用的整頁轉址登入：state＋nonce 綁 `__Secure-ua_oauth` cookie（10 分鐘）；成功 303 回 `return`，失敗回 `/account/login?return=…&auth_error=<code>`（取消為 `cancelled`）；已連結的帳號不需要第二步（即使開了兩步驟驗證）。只有 Email 相符、尚未連結的帳號若要求 passkey，仍回 `auth_error=auth.errSecondFactorRequired`，不連結也不進第二步 |
@@ -390,7 +389,6 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /auth/second-factor/options` | **轉址登入的第二步**。學校驗證成功但帳號要 passkey 時，callback 只設 `__Secure-ua_2fa`（HttpOnly、`SameSite=Lax`、`Path=/account/api/auth`、5 分鐘，對應 Durable Object 內的單次紀錄）並 303 到 `/account/login?return=…&second_factor=1`（網址不含任何憑證）。登入頁呼叫這支（無參數）換得 `{secondFactor:{challengeId, options}}`，之後同密碼登入：`POST /auth/second-factor/verify`，再前往 `return`。只能領一次；沒有 cookie、過期或用過回 400 `auth.errPasskeyChallenge`。session 與 `auth.login` 稽核都在 verify 通過後才寫，`amr` 為 `[sso, passkey]`，學校資訊照樣帶進 session |
 | `POST /auth/passkey/options`、`POST /auth/passkey/verify` | discoverable credential 登入；verify 為 `{challenge_id, response}`，challenge 10 分鐘內有效（登入頁讓它在 Email 欄位的建議裡等候，9 分鐘換新） |
 | `POST /auth/second-factor/verify` | `passkey_required` 的第二道驗證 `{challenge_id, response}`；challenge 來自登入回應（或 `/auth/second-factor/options`）的 `secondFactor`，2 分鐘內有效，一個 challenge 只能試一次 |
-| `POST /auth/rebind` | `{rebind_token, proof}`，同 RPC `rebind` |
 | `POST /auth/logout`、`POST /auth/logout-all` | 清 `ua_sid`；`logout-all`（需登入）另 `token_version +1` 並撤銷全部 session |
 | `POST /auth/password/forgot`、`POST /auth/password/reset` | forgot `{email, turnstile}` 一律 202 `{status:'pending'}`（防列舉）；reset `{id, token, password}` → 204，成功後 `token_version +1`、撤銷全部 `auth_sessions` |
 | `POST /auth/email/verify` | `{id, token}`，消耗 `verify_email` token → 204 |
@@ -402,23 +400,20 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 | 需最近登入 |
 | --- | --- | --- |
-| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `showAvatar`、`identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl／avatarVisibility`（任一個）；`avatarVisibility` 改變時發 `profile.changed`。`showAvatar`（布林，`true`＝`everyone`、`false`＝`self`）只為改版前就開著的帳號頁保留。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
+| `GET /me`、`PATCH /me` | 讀：`AuthUser` 加 `identities`、`passkeys`（數量）。寫：`displayName／givenName／familyName／locale／avatarUrl／avatarVisibility`（任一個）；`avatarVisibility` 改變時發 `profile.changed`。`displayName` 由伺服器以姓、名重組，送來的值只在兩者最後都空時採用 | — |
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
 | `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在 | — |
-| `GET /me/identities` | 已連結的登入方式 | — |
 | `POST /me/identities/google｜apple` | `{credential, nonce?}` 連結；屬於另一帳號時回 409 `auth.errIdentityTaken`＋`mergeToken`（對方要 passkey 則 `auth.errPasskeyNeeded`）| ✔ |
 | `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）；解除 Google 時一併清掉來自 Google 的頭像 | ✔ |
 | `POST /me/merge` | `{merge_token}` → `{requestId, status:'done'\|'pending'}`（200／202），見 §5 | ✔ |
 | `GET /me/merge/{id}` | 查合併請求 `{requestId, status, reason}`；逾時顯示 `failed`／`timeout` | — |
 | `PUT /me/password`、`DELETE /me/password` | `{password, current_password?}`／`{current_password?}` 設定／修改／移除密碼（移除須仍有其他登入方式）；其他瀏覽器登出，本機保留 | ✔ |
 | `POST /me/email` | `{email}` 申請改 Email，寄確認信到新信箱；一律 202（地址已有帳號時改寄通知，不透露）| ✔ |
-| `GET /me/passkeys`、`POST /me/passkeys/register/options｜verify`、`DELETE /me/passkeys/{id}` | 最多 10 把；清單欄位同 §3.5 `listPasskeys`（`/me/overview` 的 `passkeys` 也是）；verify 為 `{challenge_id, response, name?}` → 201 `{id, name}`，省略 `name` 時用提供者名稱 | 註冊／刪除 ✔ |
+| `POST /me/passkeys/register/options｜verify`、`DELETE /me/passkeys/{id}` | 最多 10 把；清單在 `/me/overview` 的 `passkeys`，欄位同 §3.5 `listPasskeys`；verify 為 `{challenge_id, response, name?}` → 201 `{id, name}`，省略 `name` 時用提供者名稱 | 註冊／刪除 ✔ |
 | `PATCH /me/passkeys/{id}` | `{name}` 改名（去頭尾空白後 1～60 字，否則 400）→ `{id, name}`；不是自己的 passkey 回 404 | — |
 | `PUT /me/passkey-required` | `{required: boolean}`，至少有一把 passkey 才能開 | ✔ |
-| `GET /me/sessions`、`DELETE /me/sessions/{id}` | UniAuth 登入裝置；撤銷時 `token_version +1`，各產品下次 refresh 失效 | — |
-| `GET /me/school` | 自己的學校狀態：`{userId, promptedAt, declared:[{regionCode, schoolId, updatedAt}], verifications:[{id, regionCode, schoolId, method, eduEmail, studentNumber, verifiedAt, lastReverifiedAt, expiresAt, active, live}], studentIdRequests:[每地區最新一筆 {id, regionCode, schoolId, studentNumber, status, rejectReason, createdAt, updatedAt, reviewedAt}], schools:{[schoolId]: {id, regionCode, code, name, translations}}}`（`schools` 是上面提到的每所學校的名稱，頁面不必再查）。信箱與學號是本人自己的資料；失效滿 90 天後會是 `null`（06 §5.1）| — |
-| `GET /me/products` | 用過哪些產品（`user_products`）| — |
-| `GET /me/consents`、`POST /me/consents` | 查詢與同意（`{document, version}` → 204）| — |
+| `DELETE /me/sessions/{id}` | 撤銷一個 UniAuth 登入裝置（清單在 `/me/overview` 的 `sessions`），`token_version +1`，各產品下次 refresh 失效 | — |
+| `GET /me/overview` | 帳號首頁的全部資料，一次讀完：`{me, passkeys, sessions, products, school}`。`me` 同 `GET /me`，`products` 是用過的產品（`user_products`），`school` 是自己的學校狀態（讀不到時為 null）：`{userId, promptedAt, declared:[{regionCode, schoolId, updatedAt}], verifications:[{id, regionCode, schoolId, method, eduEmail, studentNumber, verifiedAt, lastReverifiedAt, expiresAt, active, live}], studentIdRequests:[每地區最新一筆 {id, regionCode, schoolId, studentNumber, status, rejectReason, createdAt, updatedAt, reviewedAt}], schools:{[schoolId]: {id, regionCode, code, name, translations}}}`（`schools` 是上面提到的每所學校的名稱，頁面不必再查）。信箱與學號是本人自己的資料；失效滿 90 天後會是 `null`（06 §5.1）| — |
 | `DELETE /me` | 軟刪除帳號並發 `account.deleted`，見 §6.5 | ✔ |
 
 > **規劃中（尚未實作）**：`POST /me/avatar`（頭像上傳，R2）；`POST /me/identities/sso`（在帳號中心連結校園 SSO，校園 SSO 目前只能從登入頁進入）。
@@ -495,7 +490,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 - **Code**：60 秒、單次、與 `client_id`、`redirect_uri`、PKCE 綁定；DO 內原子消耗。**規劃中（尚未實作）**：重放偵測時撤銷該 code 簽發的 session。
 - **Token 雜湊**：`ua_sid`、code、一次性 token 只存 SHA-256。
 - **稽核**：登入成功／失敗、連結／解除、合併、密碼與 Email 變更、passkey 變更、後台操作都寫 `audit_events`（保留 365 天）；`detail_json` 不含祕密。一次登入只有一筆 `auth.login`，`client_id` 是這次登入要去的產品；code 核發與兌換不另外寫（docs/09 Q7），已登入時直接轉到產品也不寫，那個產品最近一次使用的時間在 `user_products`。
-- **CSP**：`/account` 頁面不載第三方腳本（Google GIS／Apple JS 只在登入頁以固定來源載入，並以 nonce／hash 限定）。
+- **CSP**：`/account` 頁面不載第三方腳本（Google GIS 只在登入頁以固定來源載入，並以 nonce／hash 限定）。
 - **日誌**：不記 email 以外的 PII；密碼與 token 永不進日誌與 Sentry。
 
 ## 9. 版本與相容
@@ -552,16 +547,16 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | 密碼登入（Turnstile → IP 限流 → 每地址限流 → 失敗鎖定 5 次／15 分）| `signInWithPassword` | `POST /auth/login` |
 | 註冊、Email 確認 | `register` | `POST /auth/register`、`/auth/email/verify` |
 | 忘記／重設密碼（重設後撤銷全部 session、token_version +1）；產品內改密碼 | `requestPasswordReset`、`changePassword` | `POST /auth/password/forgot`、`/reset` |
-| Google／Apple（簽章、iss、aud、exp、nonce）| `signInWithIdToken` | `POST /auth/google`、`/auth/apple` |
-| 綁定衝突與換綁（需既有方式證明）| `rebind` | `POST /auth/rebind` |
+| Google／Apple（簽章、iss、aud、exp、nonce）| `signInWithIdToken` | `POST /auth/google`、`/auth/{google｜apple}/start`＋`/callback` |
+| 綁定衝突與換綁（需既有方式證明）| `rebind` | — |
 | 授權碼（PKCE、`prompt=login`、`max_age` 30～86400 秒、條款在發碼前）| `exchangeCode` | `POST /authorize`、`/consents` |
 | 狀態與資料 | `ping`、`checkSession`、`getProfiles`、`resolveUsername` | — |
-| 條款（產品畫面內同意）| `getTerms`、`acceptConsents` | `GET /config`、`/me/consents` |
+| 條款（產品畫面內同意）| `getTerms`、`acceptConsents` | `GET /config`、`POST /consents` |
 | 寄信 Queue、Mailjet、DLQ | — | — |
 
 安全處理：預先註冊攻擊（未確認的同 Email 帳號不能登入、不能綁第三方身分或 passkey；第一次確認信箱時——確認連結、重設密碼、Google／Apple／學校 SSO 擔保——在同一個 batch 清掉密碼、所有第三方身分、passkey、`passkey_required` 並撤銷 session）；沒有確認 Email 的帳號不會被自動連結到別人的身分；`passkey_required=1` 的帳號在 passkey 流程完成前一律拒絕登入（產品 RPC 回 `auth.errSecondFactorRequired`，網頁登入頁回 `secondFactor` challenge）。
 
-| 學校主檔（匯入沿用 SchoolList 格式、依 email 網域比對學校、地區與城市）| `listSchools`（`since` 增量）、`getSchool`、`matchSchoolByEmail`、`listRegions`、`listCities` | `GET /admin/schools`、`POST /admin/schools/import`（preview／apply，僅平台管理員）|
+| 學校主檔（匯入沿用 SchoolList 格式、依 email 網域比對學校、地區與城市）| `listSchools`（`since` 增量）、`getSchool`、`matchSchoolByEmail` | `GET /admin/schools`、`POST /admin/schools/import`（preview／apply，僅平台管理員）|
 
 | 產品事件 Queue（`uniauth-events-unibooks／unicou`）：`account.deleted`、`account.locked`、`account.merged`、`school.changed`、`consent.changed` 皆已有發送點；Queue 拒收的事件進 `event_outbox`，由 `OutboxRetry` alarm（退避）與每日 cron 以同一 `eventId` 重送 | — | — |
 | 名冊邀請（預設 14 天，產品可指定到 180 天並延長；Google／Apple／Email 確認時認領）與每日清理 cron（保留期見 §5.2）| `createInvite`、`extendInvites` | — |
