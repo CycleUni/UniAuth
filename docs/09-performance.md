@@ -193,7 +193,7 @@ D1 依「**讀／寫的列數**」計費（寫包含索引列），不是依查�
 - **observability**：三個 Worker 皆 `head_sampling_rate: 1`（UniAuth `wrangler.jsonc:76`、UniCou `:127`；UniBooks `:134` 起另有設定未逐項讀）。Workers Logs 自 2026-12-01 併入 Observability 計價（費率未查）。每個請求一則 invocation log＋所有 `console.*`。提案：`0.1–0.25` 取樣，**但**取樣是 invocation 層級，未取樣的請求其 `console.error` 也不會留下。折衷：以 Sentry／Analytics Engine 收錯誤，Logs 降取樣。**政策題 Q6**。
 - **`limits.cpu_ms`**：未設（預設上限很高）。PBKDF2 100k 次是原生 Web Crypto，但仍計 CPU，**實測 CPU 時間未知**。提案：先看 Observability 的 CPU p99，再設保護性上限（例如 1000 ms），防失控請求吃帳單；**不要**設在 PBKDF2 的 p99 之下。P2。
 - **Smart Placement**（`placement.mode: "smart"`）：UniAuth 有「HTTP 路徑 4–8 次循序 D1」，若 D1 主庫離使用者很遠，把 Worker 放近 D1 可能降延遲。但：(1) 這是**延遲**不是帳單；(2) **與 service-binding RPC 的交互未驗證**——UniBooks 呼叫 UniAuth RPC 時，被呼叫端若被搬到 D1 附近，可能對每次 RPC 增加一段網路。**建議順序：先把往返數砍掉（本文 #2–#7），再用 Observability 的延遲數據決定要不要開。** P2。
-  - **2026-12-28 決定：開，用固定地區 `placement.region: "aws:ap-southeast-1"`**（Neon 在新加坡；Smart 模式需要持續的多地流量才會生效）。依據是正式環境 2026-12-21～28 的數字：台灣進來的 973 個請求，牆鐘時間中位數 231 ms、CPU 6 ms，幾乎都在等網路。上面 (2) 的疑慮已由 Cloudflare 文件釐清：placement 只搬預設進入點的 `fetch()`，RPC、具名進入點與 cron 都不搬，所以產品呼叫 UniAuth 不受影響。換碼（RPC）會多一點：授權碼的 Durable Object 會建在新加坡附近。上線後看回應的 `cf-placement` 標頭與同一個中位數；沒有變快就拿掉這個設定。
+  - **2026-12-28 決定：不固定執行地區**（使用者決定；同日曾以 `placement.region: "aws:ap-southeast-1"` 上線，隨後拿掉）。查好幾次資料庫的請求因此每次查詢仍各跑一趟新加坡：2026-12-21～28 台灣進來的 973 個請求，牆鐘時間中位數 231 ms、CPU 6 ms。要再降延遲時，先減少依序的查詢次數。若日後重新考慮：placement 只搬預設進入點的 `fetch()`，不搬 RPC、具名進入點與 cron；不查資料庫的請求會變慢，離新加坡越遠越明顯。
 - **D1 read replication／Sessions API**（`withSession`）：延遲／分流功能，**不降低計費列數**。安全語意：session 撤銷、`token_version`、鎖定、員工權限這些讀取**不可**讀到過期副本。建議只用在公開唯讀（`/schools`、`/config`、`webauthn` 來源）並要記得 bookmark；授權路徑一律留在主庫。P2，且需先在資料庫開啟 replication（未開啟，未驗證）。
 
 ### 3.9 UniCou（`UniCou/api`）
