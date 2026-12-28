@@ -22,6 +22,7 @@ import { audit } from './audit';
 import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
+import { productOfReturn } from './signin-product';
 import { refuseStaffAutoLink } from './staff';
 import type { SchoolClaims } from './sessions';
 import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
@@ -471,7 +472,7 @@ export async function finishSchoolSignIn(
   const tokens = await post(config.tokenEndpoint, body);
   const profile = profileOf(config, await readPerson(config, tokens, flow.nonce));
   const { user } = await resolveAccount(env, profile, flow.locale ?? input.locale);
-  await completeSignIn(env, user, 'sso', { ip: input.ip, deferSecondFactor: true });
+  await completeSignIn(env, user, 'sso', { ip: input.ip, clientId: productOfReturn(flow.returnTo), deferSecondFactor: true });
   return { user, returnTo: flow.returnTo, school: profile.school, needsSecondFactor: user.passkey_required === 1 };
 }
 

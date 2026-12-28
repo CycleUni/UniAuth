@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { API, APPLE_ISS, GOOGLE_ISS, post, seedUser, stubIdp, stubTurnstile, type Idp } from './helpers';
+import { API, APPLE_ISS, GOOGLE_ISS, post, seedUser, signInProduct, stubIdp, stubTurnstile, type Idp } from './helpers';
 import { app } from '../src/app';
 import { holdSecondFactor, webauthn } from '../src/services/passkeys';
 import { findById, type UserRow } from '../src/services/users';
@@ -307,6 +307,7 @@ describe('Apple / Google sign-in by redirect', () => {
       expect(cookieOf(res, '__Secure-ua_sid')).toBeDefined();
       expect(pendingOf(res)).toBeUndefined();
       expect([await sessions(id), await signIns(id)]).toEqual([1, 1]);
+      expect(await signInProduct(id)).toBe('unicou');
       const row = await d1.prepare('SELECT amr FROM auth_sessions WHERE user_id = ?').bind(id).first<{ amr: string }>();
       expect(JSON.parse(row?.amr ?? '[]')).toEqual([provider]);
     });

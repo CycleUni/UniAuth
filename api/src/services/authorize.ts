@@ -7,7 +7,6 @@ import { oneWrite } from '../lib/oneWrite';
 import { CHALLENGE_RE, VERIFIER_RE, s256 } from '../lib/pkce';
 import { MINUTE, SECOND, now } from '../lib/time';
 import type { AuthContext, AuthUser, ClientId, Standing } from '../rpc/types';
-import { audit, auditStatement } from './audit';
 import { clientActive, clientRedirectUris } from '../lib/client-config';
 import { readClient, readWithClient } from './clients';
 import { missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
@@ -114,7 +113,6 @@ export async function authorize(
   const url = new URL(input.redirectUri);
   url.searchParams.set('code', code);
   url.searchParams.set('state', input.state);
-  await audit(env, { actorId: session.userId, actorKind: 'user', clientId: input.clientId, action: 'auth.code_issued' });
   return { redirect: url.toString() };
 }
 
@@ -200,7 +198,7 @@ export async function exchangeCode(
       clientId,
       consentDocument: client.consent_document,
       at,
-      writes: [(await auditStatement(env, { actorId: row.id, actorKind: 'client', clientId, action: 'auth.code_exchanged' })).statement],
+      writes: [], // no audit row: the sign-in's own `auth.login` names the product (docs/09 Q7)
     },
     // Not active and still here: an ended suspension was just settled, so what was read is no longer the standing.
     active ? read.parse(rows.slice(1)) : undefined,

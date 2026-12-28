@@ -21,6 +21,7 @@ import { audiencesOf } from '../lib/providers';
 import { ipApiLimit } from '../middleware/limit';
 import { pickMailLang } from '../mail/locales';
 import { idTokenSignIn } from '../services/idsignin';
+import { productOfReturn } from '../services/signin-product';
 import { COOKIE_NAME, commitSession, readSession, sessionStatement, type Statement } from '../services/sessions';
 
 const BIND_COOKIE = '__Secure-ua_oauth';
@@ -152,6 +153,7 @@ export const oauthRedirectRoutes = new Hono<AppEnv>()
         ...name,
         audiences: audiencesOf(c.env)[provider],
         ip,
+        auditClientId: productOfReturn(ret),
         locale: bound.lang ? pickMailLang(bound.lang) : pickMailLang(c.req.header('Accept-Language')?.split(',')[0]),
         deferSecondFactor: true,
         pending,

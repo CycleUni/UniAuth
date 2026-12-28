@@ -277,7 +277,7 @@ describe('exchangeCode', () => {
     const both = await Promise.all([books().exchangeCode(code), books().exchangeCode(code)]);
     expect(both.map((r) => (r.ok ? 'ok' : r.code)).sort()).toEqual(['auth.errInvalidCode', 'ok']);
     expect(await books().exchangeCode(code)).toMatchObject({ ok: false, code: 'auth.errInvalidCode' });
-    expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE actor_id = ? AND action = 'auth.code_exchanged'", p.id)).toBe(1);
+    expect(await count('SELECT COUNT(*) AS n FROM user_products WHERE user_id = ?', p.id)).toBe(1);
   });
 
   it('refuses a person switched off since the code was issued, and marks no visit', async () => {
