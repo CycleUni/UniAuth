@@ -99,8 +99,8 @@ const setting = (raw: string | undefined, fallback: number): number => {
 
 /**
  * Mails one client address may cause, whoever they are for: per hour and per day (IPv6: per /64). One KV key holds both windows
- * (one read, one write per request). Config: MAIL_IP_PER_HOUR (default 10) and MAIL_IP_PER_DAY (default 50): a school's shared address
- * registers a class at once, so these are far above one person's need but far below a mail bomber's.
+ * (one read, one write per request). Config: MAIL_IP_PER_HOUR (default 10) and MAIL_IP_PER_DAY (default 50); wrangler.jsonc sets both
+ * higher: a school's shared address registers several classes at once. Far above one person's need, far below a mail bomber's.
  */
 export async function mailIpCap(env: Env, ip: string | undefined): Promise<void> {
   if (!ip) return;

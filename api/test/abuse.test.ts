@@ -47,15 +47,41 @@ describe('mail abuse limits', () => {
     expect((await forgot('someone.else@gmail.com')).status).toBe(202);
   });
 
-  it('one client address (and its /64) is capped on mails per hour, whatever addresses it asks for', async () => {
-    const perHour = Number(env.MAIL_IP_PER_HOUR ?? 10);
-    for (let i = 0; i < perHour; i++) expect((await forgot(`cap-a${i}@example.com`, '203.0.113.50')).status).toBe(202);
-    expect((await forgot('cap-a-next@example.com', '203.0.113.50')).status).toBe(429);
-    expect((await register('cap-a-reg@example.com', '203.0.113.50')).status).toBe(429); // register and forgot share the budget
-    expect((await forgot('cap-b@example.com', '203.0.113.51')).status).toBe(202); // another address is unaffected
+  // Small caps of its own: the deployed ones (wrangler.jsonc) are sized for a school and would mean hundreds of requests here.
+  const cappedAt = (perHour: number, perDay: number) => {
+    const capped = { ...env, MAIL_IP_PER_HOUR: String(perHour), MAIL_IP_PER_DAY: String(perDay) };
+    const ask = async (path: string, body: unknown, ip: string) => {
+      const headers = { 'Content-Type': 'application/json', ...from(ip) };
+      return (await app.request(`${API}${path}`, { method: 'POST', body: JSON.stringify(body), headers }, capped)).status;
+    };
+    return {
+      forgot: (email: string, ip: string) => ask('/auth/password/forgot', { email, turnstile: 'ok' }, ip),
+      register: (email: string, ip: string) =>
+        ask('/auth/register', { email, password: 'long-enough-pw', display_name: 'N', turnstile: 'ok' }, ip),
+    };
+  };
 
-    for (let i = 0; i < perHour; i++) await forgot(`v6-${i}@example.com`, `2001:db8:9:9::${i + 1}`);
-    expect((await forgot('v6-next@example.com', '2001:db8:9:9:ffff::1')).status).toBe(429); // same /64
+  it('one client address (and its /64) is capped on mails per hour, whatever addresses it asks for', async () => {
+    const perHour = 5;
+    const c = cappedAt(perHour, 50);
+    for (let i = 0; i < perHour; i++) expect(await c.forgot(`cap-a${i}@example.com`, '203.0.113.50')).toBe(202);
+    expect(await c.forgot('cap-a-next@example.com', '203.0.113.50')).toBe(429);
+    expect(await c.register('cap-a-reg@example.com', '203.0.113.50')).toBe(429); // register and forgot share the budget
+    expect(await c.forgot('cap-b@example.com', '203.0.113.51')).toBe(202); // another address is unaffected
+
+    for (let i = 0; i < perHour; i++) expect(await c.forgot(`v6-${i}@example.com`, `2001:db8:9:9::${i + 1}`)).toBe(202);
+    expect(await c.forgot('v6-next@example.com', '2001:db8:9:9:ffff::1')).toBe(429); // same /64
+  });
+
+  it('the daily cap stops one client address before the hourly one when it is lower', async () => {
+    const c = cappedAt(50, 3);
+    for (let i = 0; i < 3; i++) expect(await c.forgot(`day-${i}@example.com`, '203.0.113.60')).toBe(202);
+    expect(await c.forgot('day-next@example.com', '203.0.113.60')).toBe(429);
+  });
+
+  it('the deployed caps let several classes behind one school address sign up in the same hour', () => {
+    expect(Number(env.MAIL_IP_PER_HOUR)).toBeGreaterThanOrEqual(200);
+    expect(Number(env.MAIL_IP_PER_DAY)).toBeGreaterThanOrEqual(Number(env.MAIL_IP_PER_HOUR));
   });
 
   it('the daily breaker pauses sign-up and forgot-password together, and releases when the count drops', async () => {
