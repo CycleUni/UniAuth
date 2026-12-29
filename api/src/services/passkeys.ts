@@ -28,6 +28,7 @@ import { requireRecent } from './profile';
 import { refuseIfRestricted } from './sanctions';
 import { endPasswordSessionsStatement, holdsStaffRole } from './staff';
 import { eventIntent, publishEvent } from './events';
+import type { StandingRaw } from './standing';
 import type { AuthSession, SchoolClaims } from './sessions';
 import { findById, requireLiveUser, userColumns, type UserRow } from './users';
 
@@ -208,6 +209,7 @@ export async function verifyRegistrationFor(
   userId: string,
   input: { challengeId: string; response: RegistrationResponseJSON; name?: string | undefined } & LangHint,
   caller: Caller,
+  onStanding?: (raw: StandingRaw) => void,
 ) {
   const expectedOrigin = resolveOrigin(env, caller);
   const user = await requireLiveUser(env, userId);
@@ -269,7 +271,7 @@ export async function verifyRegistrationFor(
   } catch (e) {
     console.error('passkey notice not queued', e instanceof Error ? e.message : 'unknown');
   }
-  if (staffIntent) await publishEvent(env, passkeyDraft(user.id), { intent: staffIntent });
+  if (staffIntent) await publishEvent(env, passkeyDraft(user.id), { intent: staffIntent, ...(onStanding ? { onStanding } : {}) });
   return { id: info.credential.id, name };
 }
 

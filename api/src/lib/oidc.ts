@@ -20,29 +20,44 @@ export type IdTokenClaims = Record<string, unknown> & { sub: string };
 interface Jwks {
   keys: (JsonWebKey & { kid?: string })[];
 }
-const keyCache = new Map<string, { at: number; maxAge: number; jwks: Jwks }>();
+const keyCache = new Map<string, { at: number; maxAge: number; jwks: Jwks; imported: Map<string, Promise<CryptoKey>> }>();
 
 /** Test hook. */
 export function _resetKeyCache(): void {
   keyCache.clear();
 }
 
-async function fetchJwks(url: string): Promise<Jwks> {
-  const cached = keyCache.get(url);
-  if (cached && Date.now() - cached.at < cached.maxAge) return cached.jwks;
-  let jwks: Jwks;
-  let res: Response;
-  try {
-    res = await fetch(url, { signal: AbortSignal.timeout(CERTS_TIMEOUT_MS) });
-    if (!res.ok) throw new Error(`certs HTTP ${res.status}`);
-    jwks = await res.json<Jwks>();
-    if (!Array.isArray(jwks.keys)) throw new Error('no keys');
-  } catch {
-    throw new AppError('common.errUnavailable'); // the provider's outage, not a bad credential
+async function fetchKey(url: string, kid: string): Promise<CryptoKey | null> {
+  let entry = keyCache.get(url);
+  if (!entry || Date.now() - entry.at >= entry.maxAge) {
+    let jwks: Jwks;
+    let res: Response;
+    try {
+      res = await fetch(url, { signal: AbortSignal.timeout(CERTS_TIMEOUT_MS) });
+      if (!res.ok) throw new Error(`certs HTTP ${res.status}`);
+      jwks = await res.json<Jwks>();
+      if (!Array.isArray(jwks.keys)) throw new Error('no keys');
+    } catch {
+      throw new AppError('common.errUnavailable'); // the provider's outage, not a bad credential
+    }
+    const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get('Cache-Control') ?? '')?.[1] ?? 3600) * 1000;
+    entry = { at: Date.now(), maxAge, jwks, imported: new Map() };
+    keyCache.set(url, entry);
   }
-  const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get('Cache-Control') ?? '')?.[1] ?? 3600) * 1000;
-  keyCache.set(url, { at: Date.now(), maxAge, jwks });
-  return jwks;
+  const cachedKey = entry.imported.get(kid);
+  if (cachedKey) return cachedKey;
+  const jwk = entry.jwks.keys.find((k) => k.kid === kid);
+  if (!jwk) return null;
+  const promise = crypto.subtle.importKey(
+    'jwk',
+    { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  );
+  entry.imported.set(kid, promise);
+  promise.catch(() => entry.imported.delete(kid));
+  return promise;
 }
 
 function b64urlDecode(part: string): Uint8Array<ArrayBuffer> {
@@ -84,23 +99,7 @@ export async function verifyIdToken(
   }
   if (header.alg !== 'RS256' || typeof header.kid !== 'string') throw invalid();
 
-  const jwk = (await fetchJwks(opts.certsUrl)).keys.find((k) => k.kid === header.kid);
-  if (!jwk) throw invalid();
-  let ok: boolean;
-  try {
-    const key = await crypto.subtle.importKey(
-      'jwk',
-      { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['verify'],
-    );
-    ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature, new TextEncoder().encode(`${h}.${p}`));
-  } catch {
-    ok = false;
-  }
-  if (!ok) throw invalid();
-
+  // Reject malformed, expired, or mis-targeted tokens before fetching JWKS or running RSA verify.
   const now = Math.floor(Date.now() / 1000);
   if (typeof payload.iss !== 'string' || !opts.issuers.includes(payload.iss)) throw invalid();
   const aud = payload.aud;
@@ -108,6 +107,16 @@ export async function verifyIdToken(
   if (typeof payload.exp !== 'number' || payload.exp + LEEWAY_SECONDS < now) throw invalid();
   if (typeof payload.iat === 'number' && payload.iat - LEEWAY_SECONDS > now) throw invalid();
   if (typeof payload.sub !== 'string' || !payload.sub) throw invalid();
+
+  const key = await fetchKey(opts.certsUrl, header.kid);
+  if (!key) throw invalid();
+  let ok: boolean;
+  try {
+    ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature, new TextEncoder().encode(`${h}.${p}`));
+  } catch {
+    ok = false;
+  }
+  if (!ok) throw invalid();
   return payload as IdTokenClaims;
 }
 

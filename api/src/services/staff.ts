@@ -118,13 +118,13 @@ export interface Scope {
 export const platformAdminId = (userId: string) => `platform_admin:${userId}`;
 
 /** A live account and its role rows, for one statement. The role rows are simply ignored when the account is not live. */
-function grantStatements(env: Env, userId: string) {
+function grantStatements(env: Env, userId: string, withStrong = true) {
   const db = createDb(env.UNIAUTH_DB);
   return [
     db
       .select({
         is_platform_admin: users.isPlatformAdmin,
-        strong: hasStrongMethod(outer(users.id)),
+        strong: withStrong ? hasStrongMethod(outer(users.id)) : sql<number>`0`,
       })
       .from(users)
       .where(and(eq(users.id, userId), sql`${users.isActive} = 1`, isNull(users.deletedAt))),
@@ -159,7 +159,7 @@ function grantsFrom(userId: string, [userRows, results]: Rows<ReturnType<typeof 
 
 /** A live account's grants. An inactive, locked or deleted account has none. */
 export async function loadGrants(env: Env, userId: string): Promise<Grant[]> {
-  return grantsFrom(userId, await runBatch(createDb(env.UNIAUTH_DB), grantStatements(env, userId))).grants;
+  return grantsFrom(userId, await runBatch(createDb(env.UNIAUTH_DB), grantStatements(env, userId, false))).grants;
 }
 
 /** permission → scope, unioned over every grant whose role carries it. */

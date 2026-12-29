@@ -65,12 +65,9 @@ export function setQueryProbe(next: QueryProbe | undefined): void {
   probe = next;
 }
 
-function connect(hd: Hyperdrive) {
-  // fetch_types: no catalog round trip on connect (no custom types are used). ONE connection per request. Await queries ONE AFTER
-  // ANOTHER: reads awaited together (Promise.all) outside a transaction stayed pending forever through Hyperdrive (GET /me/overview,
-  // 2026-12). `runBatch` pipelines too, but inside BEGIN..COMMIT, which pins one connection, and relies on that (below).
-  const watch = probe;
-  const client = postgres(hd.connectionString, {
+function openClient(hd: Hyperdrive, watch: QueryProbe | undefined) {
+  // fetch_types: no catalog round trip on connect (no custom types are used). ONE connection per request.
+  return postgres(hd.connectionString, {
     max: 1,
     fetch_types: false,
     idle_timeout: 20,
@@ -83,14 +80,75 @@ function connect(hd: Hyperdrive) {
         }
       : {}),
   });
-  // Every query goes through `unsafe`: drizzle's, runBatch's and rawStatement's.
-  const unsafe = client.unsafe.bind(client);
-  client.unsafe = ((query: string, params: unknown[] = [], options?: postgres.UnsafeQueryOptions) =>
-    unsafe(query, typed(client, params), options)) as typeof client.unsafe;
-  return drizzle({ client, schema });
+}
+type Client = ReturnType<typeof openClient>;
+
+/** A request's connection as `runBatch` uses it: the client itself, and the queue every query of the request waits in. */
+interface Line {
+  raw: Client;
+  /** Runs `start` once everything queued before it has settled; nothing queued after it starts until it settles (`withDb` clients). */
+  turn: <T>(start: () => PromiseLike<T>) => Promise<T>;
+}
+const lines = new WeakMap<object, Line>();
+
+/**
+ * The client drizzle is given: postgres.js' own, except that `unsafe` (every query drizzle sends goes through it) waits its turn.
+ * Queries awaited together (Promise.all) outside a transaction were pipelined on the one connection and stayed pending forever through
+ * Hyperdrive (GET /me/overview, 2026-12), so a query starts only once the one before it has settled, whoever awaits them.
+ * Only a request's own client (`withDb`) queues; the unscoped client (tests only) stays unqueued.
+ */
+function oneAtATime(raw: Client, queued: boolean): { client: Client; line: Line } {
+  let tail: Promise<unknown> = Promise.resolve();
+  const settled = () => undefined;
+  const turn = <T>(start: () => PromiseLike<T>): Promise<T> => {
+    if (!queued) return Promise.resolve().then(start);
+    const run = tail.then(start);
+    tail = run.then(settled, settled);
+    return run;
+  };
+  const unsafe = (query: string, params: unknown[] = [], options?: postgres.UnsafeQueryOptions) => {
+    let values = false;
+    let run: Promise<unknown> | undefined;
+    const start = () => {
+      run ??= turn(() => {
+        const q = raw.unsafe(query, typed(raw, params), options);
+        return values ? q.values() : q;
+      });
+      return run;
+    };
+    const pending = {
+      values: () => {
+        values = true;
+        return pending;
+      },
+      then: (ok?: (v: unknown) => unknown, fail?: (e: unknown) => unknown) => start().then(ok, fail),
+    };
+    return pending;
+  };
+  function get(target: Client, key: string | symbol, receiver: unknown): unknown {
+    return key === 'unsafe' ? unsafe : Reflect.get(target, key, receiver);
+  }
+  const client = new Proxy(raw, { get });
+  return { client, line: { raw, turn } };
+}
+
+function connect(hd: Hyperdrive, queued: boolean) {
+  // One query at a time on the request's connection (oneAtATime); `runBatch` pipelines, but only inside BEGIN..COMMIT, which pins one
+  // connection, and relies on that (below).
+  const watch = probe;
+  const { client, line } = oneAtATime(openClient(hd, watch), queued);
+  const db = drizzle({ client, schema });
+  lines.set(db, line);
+  return db;
 }
 
 export type Database = ReturnType<typeof connect>;
+
+function lineOf(db: Database): Line {
+  const line = lines.get(db);
+  if (!line) throw new Error('not a client from createDb');
+  return line;
+}
 
 const scope = new AsyncLocalStorage<Map<Hyperdrive, Database>>();
 /** Outside `withDb`: one client per binding for the whole isolate. Only the tests run there (a Worker request may not reuse another's sockets). */
@@ -100,7 +158,7 @@ export function createDb(hd: Hyperdrive): Database {
   const open = scope.getStore() ?? unscoped;
   let db = open.get(hd);
   if (!db) {
-    db = connect(hd);
+    db = connect(hd, open !== unscoped);
     open.set(hd, db);
   }
   return db;
@@ -123,7 +181,7 @@ export function withDb<T>(ctx: { waitUntil(p: Promise<unknown>): void } | undefi
     try {
       return await fn();
     } finally {
-      const closing = Promise.all([...open.values()].map((db) => db.$client.end({ timeout: 5 })));
+      const closing = Promise.allSettled([...open.values()].map((db) => db.$client.end({ timeout: 5 })));
       if (ctx) ctx.waitUntil(closing);
       else await closing;
     }
@@ -151,7 +209,8 @@ const mapResultRow = (drizzleUtils as unknown as Record<'mapResultRow', MapResul
 /**
  * Several statements as one unit in ONE round trip, as D1's `db.batch` was. Each result is what awaiting that statement alone returns:
  * rows for a select or a `.returning()`, otherwise postgres.js' result list, whose `count` is the number of rows written (`writtenRows`).
- * Every statement sent through Hyperdrive counts toward its query allowance (BEGIN and COMMIT too), so a batch sends as few as it can:
+ * Every statement sent through Hyperdrive counts toward its query allowance (BEGIN and COMMIT too), so a batch sends as few as
+ * it can:
  *   - one statement: sent alone (a single statement is atomic by itself);
  *   - builder selects only: ONE statement that reads them all (`mergedSelect`), so they share one snapshot;
  *   - otherwise: BEGIN, the statements and COMMIT, pipelined on the request's one connection without waiting for each other. They are
@@ -169,9 +228,10 @@ export async function runBatch<const T extends readonly Statement[]>(
 export async function runBatch(db: Database, statements: readonly Statement[]): Promise<unknown[]> {
   if (statements.length === 0) return [];
   const prepared = statements.map((s) => (s as unknown as { _prepare(): Prepared })._prepare());
-  const client = db.$client;
+  const { raw, turn } = lineOf(db);
+  const unsafe = (query: string, params: unknown[] = []) => raw.unsafe(query, typed(raw, params));
   const send = (p: Prepared) => {
-    const q = client.unsafe(p.queryString, p.params as never[]);
+    const q = unsafe(p.queryString, p.params);
     return (p.fields || p.customResultMapper ? q.values() : q).execute();
   };
   const shape = (p: Prepared, rows: unknown) => {
@@ -179,31 +239,33 @@ export async function runBatch(db: Database, statements: readonly Statement[]): 
     if (p.fields) return (rows as unknown[][]).map((row) => mapResultRow(p.fields, row, p.joinsNotNullableMap));
     return rows;
   };
-  if (prepared.length === 1) {
-    const only = prepared[0] as Prepared;
-    probe?.batch(1);
-    return [shape(only, await send(only))];
-  }
-  const merged = mergedSelect(prepared);
-  if (merged) {
-    probe?.batch(1);
-    const [row] = (await client.unsafe(merged.sql, merged.params as never[]).values()) as unknown as string[][];
-    return prepared.map((p, i) => shape(p, JSON.parse(row?.[i] ?? '[]')));
-  }
-  const readOnly = prepared.every((p) => /^\s*select\b/i.test(p.queryString));
-  probe?.batch(prepared.length + 2);
-  const begin = client.unsafe(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN').execute();
-  const queries = prepared.map(send);
-  const commit = client.unsafe('COMMIT').execute();
-  const settled = await Promise.allSettled([begin, ...queries, commit]);
-  // The first refusal is the real error; the ones after it only say the transaction was already aborted.
-  const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-  if (failed) {
-    // A refused COMMIT (or a lost connection) can leave the transaction open: end it so the connection is usable again.
-    if (settled.at(-1)?.status === 'rejected') await client.unsafe('ROLLBACK').catch(() => undefined);
-    throw failed.reason;
-  }
-  return prepared.map((p, i) => shape(p, (settled[i + 1] as PromiseFulfilledResult<unknown>).value));
+  return turn(async () => {
+    if (prepared.length === 1) {
+      const only = prepared[0] as Prepared;
+      probe?.batch(1);
+      return [shape(only, await send(only))];
+    }
+    const merged = mergedSelect(prepared);
+    if (merged) {
+      probe?.batch(1);
+      const [row] = (await unsafe(merged.sql, merged.params).values()) as unknown as string[][];
+      return prepared.map((p, i) => shape(p, JSON.parse(row?.[i] ?? '[]')));
+    }
+    const readOnly = prepared.every((p) => /^\s*select\b/i.test(p.queryString));
+    probe?.batch(prepared.length + 2);
+    const begin = unsafe(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN').execute();
+    const queries = prepared.map(send);
+    const commit = unsafe('COMMIT').execute();
+    const settled = await Promise.allSettled([begin, ...queries, commit]);
+    // The first refusal is the real error; the ones after it only say the transaction was already aborted.
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      // A refused COMMIT (or a lost connection) can leave the transaction open: end it so the connection is usable again.
+      if (settled.at(-1)?.status === 'rejected') await unsafe('ROLLBACK').catch(() => undefined);
+      throw failed.reason;
+    }
+    return prepared.map((p, i) => shape(p, (settled[i + 1] as PromiseFulfilledResult<unknown>).value));
+  });
 }
 
 /** Postgres allows 65,535 bound parameters in one statement; a merged read stays well below. */
