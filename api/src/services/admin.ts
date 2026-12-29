@@ -1,5 +1,5 @@
 /** Platform administration (docs/02-rpc-api.md §6.4). Never returns password hashes, token hashes or sealed secrets. */
-import { and, count, desc, eq, gt, inArray, isNotNull, isNull, ilike, lt, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, ilike, lt, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   auditEvents,
@@ -29,6 +29,15 @@ import { eventIntent, publishEvent } from './events';
 const like = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 /** `column ILIKE 'prefix%' ESCAPE '\'`, the prefix escaped (case-insensitive, as the D1 LIKE was for ASCII). */
 const startsWith = (column: AnyColumn, prefix: string): SQL => sql`${ilike(column, `${like(prefix)}%`)} ESCAPE '\\'`;
+/** Range scan for lowercased indexed columns (`ux_users_email`, `ux_users_username`); falls back to ILIKE when empty or at max code unit. */
+function prefixRange(column: AnyColumn, raw: string): SQL {
+  const lower = raw.toLowerCase();
+  const last = lower.codePointAt(lower.length - 1);
+  if (last === undefined || last >= 0x10ffff) return startsWith(column, lower);
+  const tail = String.fromCodePoint(last);
+  const upper = lower.slice(0, lower.length - tail.length) + String.fromCodePoint(last + 1);
+  return sql`(${gte(column, lower)} AND ${lt(column, upper)})`;
+}
 
 export const USER_STATES = ['active', 'locked', 'deleted'] as const;
 export type UserState = (typeof USER_STATES)[number];
@@ -64,11 +73,7 @@ export async function searchUsers(env: Env, query: UserQuery, everyone: boolean)
   const db = createDb(env.UNIAUTH_DB);
   const matches = and(
     term
-      ? or(
-          eq(users.id, term),
-          startsWith(users.email, normalizeEmail(term)),
-          startsWith(users.username, term.replace(/^@/, '').toLowerCase()),
-        )
+      ? or(eq(users.id, term), prefixRange(users.email, normalizeEmail(term)), prefixRange(users.username, term.replace(/^@/, '')))
       : undefined,
     state && inState(state),
   );

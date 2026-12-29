@@ -341,11 +341,11 @@ describe('round-trip budget', () => {
 const c = (sent: number, db: number, batch: number, kvGet = 0, kvPut = 0, kvDel = 0): Counts => ({ sent, db, batch, kvGet, kvPut, kvDel });
 const BUDGET = {
   login: c(2, 1, 1, 1, 0, 0),
-  passwordRpc: c(4, 3, 1, 1),
+  passwordRpc: c(3, 2, 1, 1),
   google: c(2, 1, 1),
   googleRpc: c(3, 1, 2),
   passkey: c(2, 1, 1),
-  passkeyRpc: c(4, 3, 1),
+  passkeyRpc: c(3, 2, 1),
   authorize: c(1, 1, 0),
   exchangeCode: c(2, 1, 1),
   checkSession: c(1, 0, 1),
@@ -359,5 +359,5 @@ const BUDGET = {
   fedcmAccounts: c(1, 1, 0),
   fedcmAssertion: c(1, 1, 0),
   getStanding: c(1, 0, 1),
-  getSchoolStatus: c(2, 1, 1),
+  getSchoolStatus: c(1, 0, 1),
 };

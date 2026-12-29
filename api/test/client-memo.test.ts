@@ -69,13 +69,13 @@ describe('the clients row is read once per RPC call', () => {
     expect(result).toMatchObject({ ok: true, data: { missing: ['cycleuni'] } });
   });
 
-  it('passkey options read the row for the active check only', async () => {
+  it('passkey options read no clients row (checked via clientActive)', async () => {
     setOrigins('unibooks', ['https://unibooks.app']);
     let ok: unknown;
-    expect(await clientReads(async () => (ok = await books().passkeyLoginOptions({ origin: 'https://unibooks.app' })))).toBe(1);
+    expect(await clientReads(async () => (ok = await books().passkeyLoginOptions({ origin: 'https://unibooks.app' })))).toBe(0);
     expect(ok).toMatchObject({ ok: true });
     let bad: unknown;
-    expect(await clientReads(async () => (bad = await books().passkeyLoginOptions({ origin: 'https://evil.example' })))).toBe(1);
+    expect(await clientReads(async () => (bad = await books().passkeyLoginOptions({ origin: 'https://evil.example' })))).toBe(0);
     expect(bad).toMatchObject({ ok: false, code: 'common.errForbiddenOrigin' });
   });
 

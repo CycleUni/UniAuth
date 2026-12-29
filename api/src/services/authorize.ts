@@ -12,7 +12,7 @@ import { readClient, readWithClient } from './clients';
 import { missingConsentsStatement, missingFromRows, type ConsentDocument } from './consents';
 import { refuseIfRestricted } from './sanctions';
 import { missingTerms, readStandingRaw, standingFor, standingStatements, type StandingRaw } from './standing';
-import { findByIdStatement, toAuthUser, touchProductStatement } from './users';
+import { toAuthUser, touchProductStatement } from './users';
 import type { AuthSession, SchoolClaims } from './sessions';
 
 export const CODE_TTL = 60 * SECOND;
@@ -185,8 +185,9 @@ export async function exchangeCode(
   // The product's own row, the account and its standing: one statement.
   const at = now();
   const read = standingStatements(env, grant.userId, at);
-  const { client, rows } = await readWithClient(env, clientId, [findByIdStatement(env, grant.userId), ...read.statements]);
-  const row = rows[0][0];
+  const { client, rows } = await readWithClient(env, clientId, read.statements);
+  const parsed = read.parse(rows);
+  const row = parsed.user;
   if (!row || row.deleted_at !== null) throw new AppError('auth.errInvalidCode');
   const active = row.is_active === 1;
   await refuseIfRestricted(env, row);
@@ -201,10 +202,10 @@ export async function exchangeCode(
       writes: [], // no audit row: the sign-in's own `auth.login` names the product (docs/09 Q7)
     },
     // Not active and still here: an ended suspension was just settled, so what was read is no longer the standing.
-    active ? read.parse(rows.slice(1)) : undefined,
+    active ? parsed : undefined,
   );
   return {
-    user: toAuthUser(row),
+    user: toAuthUser({ ...row, password_hash: row.has_password === 1 ? '' : null }),
     ctx: {
       authTime: grant.authTime,
       amr: grant.amr,

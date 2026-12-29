@@ -223,8 +223,8 @@ export async function setLocaleForProduct(
 
 const usernameShape = /^[a-z0-9_]{3,20}$/;
 
-export async function setUsername(env: Env, userId: string, raw: string | null, clientId?: string): Promise<AuthUser> {
-  const user = await requireLiveUser(env, userId);
+async function applyUsername(env: Env, user: UserRow, raw: string | null, clientId?: string): Promise<AuthUser> {
+  const userId = user.id;
   const username = raw === null ? null : raw.trim().replace(/^@/, '').toLowerCase();
   if (username !== null) {
     if (!usernameShape.test(username)) throw new AppError('common.errValidation', { username: 'format' });
@@ -232,18 +232,26 @@ export async function setUsername(env: Env, userId: string, raw: string | null, 
   }
   if (username === user.username) return toAuthUser(user);
   const db = createDb(env.UNIAUTH_DB);
-  const changedAt = (await db.select({ t: users.usernameChangedAt }).from(users).where(eq(users.id, userId)).then(firstRow))?.t;
-  if (user.username !== null && changedAt) {
-    const setting = await db
-      .select({ value: platformSettings.value })
-      .from(platformSettings)
-      .where(eq(platformSettings.key, 'username.cooldown_days'))
-      .then(firstRow);
-    const days = Number(setting?.value ?? '30');
-    if (now() - changedAt < days * DAY) throw new AppError('users.errUsernameCooldown');
+  if (user.username !== null) {
+    const changedAt = (await db.select({ t: users.usernameChangedAt }).from(users).where(eq(users.id, userId)).then(firstRow))?.t;
+    if (changedAt) {
+      const setting = await db
+        .select({ value: platformSettings.value })
+        .from(platformSettings)
+        .where(eq(platformSettings.key, 'username.cooldown_days'))
+        .then(firstRow);
+      const days = Number(setting?.value ?? '30');
+      if (now() - changedAt < days * DAY) throw new AppError('users.errUsernameCooldown');
+    }
   }
+  const at = now();
+  let updated: UserRow | undefined;
   try {
-    await db.update(users).set({ username, usernameChangedAt: now(), updatedAt: now() }).where(eq(users.id, userId));
+    [updated] = await db
+      .update(users)
+      .set({ username, usernameChangedAt: at, updatedAt: at })
+      .where(eq(users.id, userId))
+      .returning(userColumns);
   } catch {
     throw new AppError('users.errUsernameTaken'); // the partial unique index
   }
@@ -253,7 +261,11 @@ export async function setUsername(env: Env, userId: string, raw: string | null, 
     ...(clientId === undefined ? {} : { clientId }),
     action: 'account.username_changed',
   });
-  return toAuthUser((await findById(env, userId)) as UserRow);
+  return toAuthUser(updated ?? { ...user, username, updated_at: at });
+}
+
+export async function setUsername(env: Env, userId: string, raw: string | null, clientId?: string): Promise<AuthUser> {
+  return applyUsername(env, await requireLiveUser(env, userId), raw, clientId);
 }
 
 /**
@@ -270,7 +282,8 @@ export async function setInitialUsernameForProduct(
   const user = await findById(env, userId);
   if (!user || user.deleted_at !== null) throw new AppError('common.errNotFound');
   if (user.username !== null) throw new AppError('common.errConflict');
-  const au = await setUsername(env, userId, raw, clientId);
+  if (user.is_active !== 1) throw new AppError('auth.errAccountDisabled');
+  const au = await applyUsername(env, user, raw, clientId);
   return { username: au.username as string, profileVersion: au.profileVersion };
 }
 

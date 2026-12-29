@@ -112,22 +112,22 @@ describe('products', () => {
   it('roster invites: 100 people cost the same as one', async () => {
     const at = Date.now() + 30 * DAY;
     const people = Array.from({ length: 100 }, (_, i) => ({ email: `perf-inv-${i}@example.com` }));
-    expect(await cost(async () => data(await cou().createInvites({ invites: people, expiresAt: at })))).toEqual({ sent: 6, trips: 2 });
-    expect(await cost(async () => data(await cou().createInvites({ invites: people, expiresAt: at })))).toEqual({ sent: 6, trips: 2 });
-    expect(await cost(async () => data(await cou().createInvite({ email: 'perf-one@example.com' })))).toEqual({ sent: 3, trips: 3 });
-    expect(await cost(async () => data(await cou().createInvite({ email: 'perf-one@example.com' })))).toEqual({ sent: 3, trips: 3 });
+    expect(await cost(async () => data(await cou().createInvites({ invites: people, expiresAt: at })))).toEqual({ sent: 5, trips: 1 });
+    expect(await cost(async () => data(await cou().createInvites({ invites: people, expiresAt: at })))).toEqual({ sent: 5, trips: 1 });
+    expect(await cost(async () => data(await cou().createInvite({ email: 'perf-one@example.com' })))).toEqual({ sent: 2, trips: 2 });
+    expect(await cost(async () => data(await cou().createInvite({ email: 'perf-one@example.com' })))).toEqual({ sent: 2, trips: 2 });
   });
 
   it('declaring a school and proving the campus address', async () => {
     const userId = await seedUser({ email: 'perf-s@pfa.edu.tw' });
     await uses(userId);
     expect(await cost(async () => data(await cou().declareSchool({ userId, regionCode: 'TW', schoolId: 'TW-PFA' })))).toEqual({
-      sent: 11,
-      trips: 6,
+      sent: 9,
+      trips: 4,
     });
     expect(await cost(async () => data(await cou().startSchoolEmailVerification({ userId, eduEmail: 'perf-s@pfa.edu.tw' })))).toEqual({
-      sent: 14,
-      trips: 8,
+      sent: 12,
+      trips: 6,
     });
   });
 });

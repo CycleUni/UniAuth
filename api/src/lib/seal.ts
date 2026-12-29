@@ -48,15 +48,24 @@ function candidates(env: SealEnv): { id: string; secret: string }[] {
   return list;
 }
 
-async function derive(secret: string): Promise<CryptoKey> {
-  const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'HKDF', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('uniauth.seal.v1'), info: enc.encode('school_sso.client_secret') },
-    base,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
+const derivedKeys = new Map<string, Promise<CryptoKey>>();
+
+function derive(secret: string): Promise<CryptoKey> {
+  const cached = derivedKeys.get(secret);
+  if (cached) return cached;
+  const promise = (async () => {
+    const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('uniauth.seal.v1'), info: enc.encode('school_sso.client_secret') },
+      base,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+  })();
+  derivedKeys.set(secret, promise);
+  promise.catch(() => derivedKeys.delete(secret));
+  return promise;
 }
 
 export async function seal(env: SealEnv, plain: string): Promise<string> {

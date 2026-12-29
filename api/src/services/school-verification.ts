@@ -45,7 +45,7 @@ import {
 } from './schools';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { findById, userColumns, type UserRow } from './users';
-import { chunk } from '../lib/validate';
+import type { StandingRaw } from './standing';
 import { sha256Hex } from '../lib/crypto';
 
 /** How long a verification lasts before the student must prove it again (UniBooks VERIFICATION_TTL_YEARS). */
@@ -346,25 +346,26 @@ export interface SchoolBrief {
 /** Bulk read for other people's badges: live verifications and declared schools, no e-mail addresses, no student numbers. */
 export async function getSchoolStatuses(env: Env, userIds: string[], regionCode?: string): Promise<Record<string, SchoolBrief>> {
   const out: Record<string, SchoolBrief> = {};
+  const ids = [...new Set(userIds)];
+  if (ids.length === 0) return out;
   const region = regionCode?.trim().toUpperCase();
   const brief = (id: string) => (out[id] ??= { declared: [], verifications: [] });
   const at = now();
-  for (const ids of chunk([...new Set(userIds)], 90)) {
-    const db = createDb(env.UNIAUTH_DB);
-    const us = userSchools;
-    // One after another: reads awaited together outside a transaction stay pending through Hyperdrive (see runBatch for the pinned way).
-    const declared = await db
+  const db = createDb(env.UNIAUTH_DB);
+  const us = userSchools;
+  const [declared, verified] = await runBatch(db, [
+    db
       .select({ user_id: us.userId, region_code: us.regionCode, school_id: us.schoolId })
       .from(us)
-      .where(and(inArray(us.userId, ids), region ? eq(us.regionCode, region) : undefined));
-    const verified = await db
+      .where(and(inArray(us.userId, ids), region ? eq(us.regionCode, region) : undefined)),
+    db
       .select({ user_id: sv.userId, region_code: sv.regionCode, school_id: sv.schoolId, method: sv.method, expires_at: sv.expiresAt })
       .from(sv)
-      .where(and(inArray(sv.userId, ids), region ? eq(sv.regionCode, region) : undefined, liveAt(at)));
-    for (const d of declared) brief(d.user_id).declared.push({ regionCode: d.region_code, schoolId: d.school_id });
-    for (const v of verified) {
-      brief(v.user_id).verifications.push({ regionCode: v.region_code, schoolId: v.school_id, method: v.method, expiresAt: v.expires_at });
-    }
+      .where(and(inArray(sv.userId, ids), region ? eq(sv.regionCode, region) : undefined, liveAt(at))),
+  ]);
+  for (const d of declared) brief(d.user_id).declared.push({ regionCode: d.region_code, schoolId: d.school_id });
+  for (const v of verified) {
+    brief(v.user_id).verifications.push({ regionCode: v.region_code, schoolId: v.school_id, method: v.method, expiresAt: v.expires_at });
   }
   return out;
 }
@@ -375,6 +376,7 @@ export async function declareSchool(
   env: Env,
   clientId: string,
   input: { userId: string; regionCode: string; schoolId: string | null; skip?: boolean | undefined },
+  onStanding?: (raw: StandingRaw) => void,
 ): Promise<{ declared: { regionCode: string; schoolId: string } | null; promptedAt: number | null }> {
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
@@ -417,7 +419,7 @@ export async function declareSchool(
       (await audited(null)).statement,
       ...(intent?.statements ?? []),
     ]);
-    if (intent) await publishEvent(env, draft, { intent });
+    if (intent) await publishEvent(env, draft, { intent, ...(onStanding ? { onStanding } : {}) });
     return { declared: null, promptedAt: await prompted(stamped) };
   }
 
@@ -431,7 +433,7 @@ export async function declareSchool(
     (await audited(school.id)).statement,
     ...(intent?.statements ?? []),
   ]);
-  if (intent) await publishEvent(env, draft, { intent });
+  if (intent) await publishEvent(env, draft, { intent, ...(onStanding ? { onStanding } : {}) });
   return { declared: { regionCode, schoolId: school.id }, promptedAt: await prompted(stamped) };
 }
 
@@ -449,6 +451,7 @@ async function applyEmailVerification(
   school: SchoolRecord,
   email: string,
   method: 'email' | 'google',
+  onStanding?: (raw: StandingRaw) => void,
 ): Promise<VerificationView> {
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
@@ -532,10 +535,11 @@ async function applyEmailVerification(
     throw e;
   }
   if (!row) throw new Error('verification row missing after write');
-  await publishEvents(env, [
-    { draft: verifiedDraft, intent: verifiedIntent },
-    ...(declaredIntent ? [{ draft: declaredDraft, intent: declaredIntent }] : []),
-  ]);
+  await publishEvents(
+    env,
+    [{ draft: verifiedDraft, intent: verifiedIntent }, ...(declaredIntent ? [{ draft: declaredDraft, intent: declaredIntent }] : [])],
+    onStanding ? { onStanding } : undefined,
+  );
   return toVerification(row);
 }
 
@@ -554,7 +558,12 @@ export type StartResult =
  * no address, so the request cannot be pointed at another). An address that is the account's own CONFIRMED sign-in address is
  * proven already and verifies at once; anything else gets a link mailed to the campus address.
  */
-export async function startSchoolEmailVerification(env: Env, clientId: string, input: StartInput): Promise<StartResult> {
+export async function startSchoolEmailVerification(
+  env: Env,
+  clientId: string,
+  input: StartInput,
+  onStanding?: (raw: StandingRaw) => void,
+): Promise<StartResult> {
   const user = await requireUser(env, input.userId);
   let email: string;
   let renewRegion: string | undefined;
@@ -581,7 +590,7 @@ export async function startSchoolEmailVerification(env: Env, clientId: string, i
   if (isTaken(taken)) throw new AppError('school.errEmailTaken');
 
   if (email === user.email && user.email_verified_at !== null) {
-    const verification = await applyEmailVerification(env, clientId, user.id, school, email, 'email');
+    const verification = await applyEmailVerification(env, clientId, user.id, school, email, 'email', onStanding);
     return { status: 'verified', eduEmail: email, schoolId: school.id, verification };
   }
 
@@ -669,6 +678,7 @@ export async function verifySchoolEmailWithGoogle(
   env: Env,
   clientId: string,
   input: { userId: string; credential: string; nonce?: string | undefined; audiences: readonly string[] },
+  onStanding?: (raw: StandingRaw) => void,
 ): Promise<VerificationView> {
   const user = await requireUser(env, input.userId);
   await keyLimit(env, `schoolmail:${user.id}`);
@@ -689,10 +699,15 @@ export async function verifySchoolEmailWithGoogle(
     .then(firstRow);
   if (owner && owner.user_id !== user.id) throw new AppError('school.errEmailTaken');
   if (await emailTaken(env, v.email, user.id)) throw new AppError('school.errEmailTaken');
-  return applyEmailVerification(env, clientId, user.id, school, v.email, 'google');
+  return applyEmailVerification(env, clientId, user.id, school, v.email, 'google', onStanding);
 }
 
-export async function unbindSchoolVerification(env: Env, clientId: string, input: { userId: string; regionCode: string }): Promise<void> {
+export async function unbindSchoolVerification(
+  env: Env,
+  clientId: string,
+  input: { userId: string; regionCode: string },
+  onStanding?: (raw: StandingRaw) => void,
+): Promise<void> {
   await requireUser(env, input.userId);
   const regionCode = input.regionCode.trim().toUpperCase();
   const at = now();
@@ -730,7 +745,7 @@ export async function unbindSchoolVerification(env: Env, clientId: string, input
     action: 'school.unbound',
     detail: { regionCode, schoolId: found.school_id },
   });
-  await publishEvent(env, draft, { intent });
+  await publishEvent(env, draft, { intent, ...(onStanding ? { onStanding } : {}) });
 }
 
 // ── student ID ──

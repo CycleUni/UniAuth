@@ -6,7 +6,11 @@ export async function verifyTurnstile(env: Env, token: string | undefined, ip: s
   const body = new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token });
   if (ip) body.set('remoteip', ip);
   try {
-    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body });
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
     if (!res.ok) return false;
     return (await res.json<{ success?: boolean }>()).success === true;
   } catch {

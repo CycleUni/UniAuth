@@ -110,7 +110,7 @@ const hasUser = (e: AuthEventDraft): e is WithStanding => 'userId' in e && !user
 function recipientsOf(event: AuthEventDraft, raw: StandingRaw | null, merged: string[]): Product[] {
   if (event.type === 'staff.changed') return [event.product];
   const names = userOnly(event)
-    ? (raw?.products ?? [])
+    ? (raw?.products ?? merged)
     : !hasUser(event)
       ? event.type === 'account.merged'
         ? merged
@@ -153,6 +153,8 @@ export interface PublishOptions {
   recipients?: readonly Product[];
   /** The outbox rows the caller's own batch wrote (`eventIntent`); without it `publishEvent` writes them first. */
   intent?: Pick<EventIntent, 'id' | 'at'>;
+  /** Called with the snapshot already read for the event, so write-through RPCs avoid a second standing read. */
+  onStanding?: (raw: StandingRaw) => void;
 }
 
 export interface EventIntent {
@@ -284,9 +286,13 @@ async function publish(
     // Platform-wide, or a merge (two people, no snapshot): tell the products that know them.
     const merged = event.type === 'account.merged' ? await productsOf(env, [event.fromUserId, event.toUserId]) : [];
     recipients = recipientsOf(event, null, merged);
+  } else if (userOnly(event)) {
+    // Snapshot-less events only need the products that know the user.
+    recipients = [...(opts.recipients ?? recipientsOf(event, null, await productsOf(env, [event.userId])))];
   } else {
     // One batch: the snapshot, the version it belongs to, every product's terms document, and who to tell.
     raw = await readStandingRaw(env, event.userId, { allClients: true, recipients: true });
+    opts.onStanding?.(raw);
     recipients = [...(opts.recipients ?? recipientsOf(event, raw, []))];
   }
   const outcome = await sendTo(env, event, recipients, raw, eventId, at);
@@ -302,12 +308,14 @@ async function publish(
 export async function publishEvents(
   env: Env,
   events: readonly { draft: WithStanding; intent: Pick<EventIntent, 'id' | 'at'> }[],
+  opts: { onStanding?: (raw: StandingRaw) => void } = {},
 ): Promise<void> {
   const due = events.filter((e) => env.UA_STANDING !== 'legacy' || !STANDING_ONLY.has(e.draft.type));
   const [first] = due;
   if (!first) return;
   try {
     const raw = await readStandingRaw(env, first.draft.userId, { allClients: true, recipients: true });
+    opts.onStanding?.(raw);
     const outcomes: Outcome[] = [];
     for (const { draft, intent } of due) outcomes.push(await sendTo(env, draft, recipientsOf(draft, raw, []), raw, intent.id, intent.at));
     await settle(env, outcomes);

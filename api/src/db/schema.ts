@@ -57,6 +57,9 @@ export const users = pgTable(
     uniqueIndex('ux_users_email')
       .on(t.email)
       .where(sql`deleted_at IS NULL`),
+    index('ix_users_platform_admin')
+      .on(t.id)
+      .where(sql`is_platform_admin = 1`),
   ],
 );
 
@@ -385,6 +388,7 @@ export const schoolVerifications = pgTable(
       .on(t.expiresAt)
       .where(sql`is_active = 1`),
     index('ix_school_verifications_school').on(t.schoolId),
+    index('ix_sv_created').on(t.createdAt.desc(), t.id.desc()),
     unique().on(t.userId, t.regionCode),
     unique().on(t.eduEmail),
   ],
@@ -423,6 +427,13 @@ export const studentIdRequests = pgTable(
       .where(sql`status = 'pending'`),
     index('ix_student_id_requests_user').on(t.userId),
     index('ix_student_id_requests_queue').on(t.regionCode, t.status, t.createdAt),
+    index('ix_sir_school_student_no').on(t.schoolId, t.studentNumber),
+    index('ix_sir_image')
+      .on(t.id)
+      .where(sql`image_key IS NOT NULL`),
+    index('ix_sir_reviewed_by')
+      .on(t.reviewedBy)
+      .where(sql`reviewed_by IS NOT NULL`),
   ],
 );
 
@@ -470,6 +481,7 @@ export const accountSanctions = pgTable(
     index('ix_sanctions_user_active')
       .on(t.userId)
       .where(sql`lifted_at IS NULL`),
+    index('ix_sanctions_user').on(t.userId),
   ],
 );
 
