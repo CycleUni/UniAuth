@@ -1,4 +1,4 @@
-// The browser entry products send people to: GET /account/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256[&nonce][&prompt=login][&max_age]
+// The browser entry products send people to: GET /account/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256[&nonce][&prompt=login][&max_age][&fresh=1]
 import { onLangChange, t } from "../i18n/runtime";
 import { $, busy, leaving, releaseBusy, show } from "../lib/dom";
 import { ApiError, api, config } from "../lib/api";
@@ -6,6 +6,7 @@ import { getAssertion, isCancelled, passkeysSupported } from "../lib/passkey";
 import { showError } from "../lib/restriction";
 import { closeFedcmWindow, resolveFedcm } from "../lib/fedcm";
 import { goto } from "../lib/session";
+import { afterFreshSignIn } from "../lib/fresh";
 import { applyProduct, productName as nameOf } from "../lib/products";
 
 const msg = $("#msg");
@@ -66,7 +67,8 @@ onLangChange(() => {
   drawConsent?.();
   redrawMsg?.();
 });
-const here = () => `/account/login?return=${encodeURIComponent(location.pathname + location.search)}`;
+const loginFor = (target: string) => `/account/login?return=${encodeURIComponent(target)}`;
+const here = () => loginFor(location.pathname + location.search);
 
 /**
  * The page stopped before going back (terms, a passkey, an error): show which account is signed in, with a way to switch, and a
@@ -284,5 +286,17 @@ async function askConsent(documents: string[]): Promise<void> {
     });
 }
 
+/** The product's session was signed out in this browser: end the one here too, before it can answer, and ask who it is now. */
+async function signInAfresh(target: string): Promise<void> {
+  try {
+    await api("POST", "/auth/logout");
+  } catch (e) {
+    await pause();
+    return fail(e); // still signed in as the last person: do not go on
+  }
+  goto(loginFor(target));
+}
+
 say("working", "loading");
-await attempt();
+const afresh = afterFreshSignIn(location.pathname, location.search);
+await (afresh === null ? attempt() : signInAfresh(afresh));
