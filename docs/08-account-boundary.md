@@ -79,7 +79,7 @@
 - 遷移前就開了兩步驟的使用者（`migrate/unibooks.ts` 只把他們列進 `passkeyOwners` 報告，**沒有**在 UniAuth 設 `passkey_required`）今天**唯一的第二因素就是這套本地的**。直接刪掉它而不先在 UniAuth 補上，等於把他們的第二因素拿掉。
 - 它和 UniAuth 的 `passkey_required` 是兩套互不知道的開關。
 
-**UniCou**：`middleware/secondFactor.ts: requireSecondFactor` ＋ `services/accounts/passkeys.ts`（UniCou 自己的 passkey、RP＝頁面 origin、`session_second_factors`、`ADMIN_PASSKEY_REQUIRED`）。UniCou 尚未呼叫 `getStaffScopes`（`api/src` 內只有 `lib/uniauth.ts` 的型別宣告），角色仍讀本地 `users.role／admin_scope`。同樣是第二套。
+**UniCou**：`middleware/secondFactor.ts: requireSecondFactor` ＋ `services/accounts/passkeys.ts`（UniCou 自己的 passkey、RP＝頁面 origin、`session_second_factors`、`ADMIN_PASSKEY_REQUIRED`）。UniCou 的平台／超級管理員仍讀本地 `users.role／admin_scope`；`AUTH_BACKEND=uniauth` 時校方管理者只來自 `getStaffScopes`（學校職務第二期，每個後台請求問一次）。第二因素同樣是第二套。
 
 **Firefox／ROR 的限制**（[02-rpc-api.md](02-rpc-api.md) §3.5、[04-deployment.md](04-deployment.md) §85）：產品頁面（`unibooks.app`）要用 `cycleuni.com` 的 passkey 靠 Related Origin Requests；Chrome／Edge 128+、Safari 18+ 支援，**Firefox 不支援**，部分密碼管理器也不支援。產品要用 `getClientCapabilities().relatedOrigins` 偵測，不支援就隱藏 passkey 並導向託管頁。**UniBooks 目前沒有任何導向託管頁的流程**（`grep exchangeCode|account/authorize` 在 `UniBooks/server/src`、`client/src` 只在型別檔 `lib/uniauth.ts:138` 出現；UniAuth 的 `/account/authorize` 只被 UniCou 的 App 流程設計用到，未驗證 UniCou 實際是否已接）。結果：
 
@@ -156,7 +156,7 @@ checkSession({ userId, ref?, wantStaff?: boolean }) → {
 - **A2**：要「帳號層級」（選項 4，簡單）還是需要「session／近期層級」（選項 1b／2，較重）？哪些動作算敏感、需近期 passkey（改角色、批次下架、檢視學生證、停權）？近期窗口多久（5／10／30 分鐘）？
 - **A3**：`checkSession` 合併後快取「無權限」60 秒（授予最多延遲 60 秒）可以嗎？停權的可接受延遲是 60 秒、15 秒，還是一定要事件（事件會清快取，但跨 isolate 仍有窗口）？
 - **A4**：Firefox 員工要不要支援？（不支援＝明講請用 Chrome／Safari，成本最低；支援＝先做託管頁流程。）
-- **A5**：UniCou 何時改接 `getStaffScopes`（目前仍用本地 `role／admin_scope`）？其 `requireSecondFactor`／`ADMIN_PASSKEY_REQUIRED` 要等這一步一起退役。
+- **A5**：UniCou 的平台／超級管理員何時改接 `getStaffScopes`（校方管理者已改接；平台仍用本地 `role／admin_scope`）？其 `requireSecondFactor`／`ADMIN_PASSKEY_REQUIRED` 要等這一步一起退役。
 - **A6**：本地 passkey 2FA 使用者（`passkeyOwners`）的遷移期：強制重新註冊的期限？期間是否保留本地舊 passkey 驗證？
 
 ---
@@ -204,7 +204,7 @@ checkSession({ userId, ref?, wantStaff?: boolean }) → {
 | `/auth/reauth`（`reauthenticate`／`proveAccountOwner`）| **本地證明**（本地密碼／本地 identity）；鏡像列 `passwordHash: null` → 密碼證明對 UniAuth 帳號不可能成功；Google／Apple 證明是否走 UniAuth 未驗證 | 應搬（缺口，未驗證）| 改用 `/account/authorize?prompt=login&max_age=`（[02](02-rpc-api.md) §4.3 已設計）|
 | `routes/identities.ts`（`/identities/google｜apple｜sso`、`DELETE`、`/merge`）| 本地連結 identity、本地 `mergeAccounts`；uniauth 模式沒有分支（未驗證是否另有守門）；UniAuth 擁有 `user_identities` 與 `/me/merge` | 應搬／移除 | uniauth 模式回 409＋導向 UniAuth 帳號中心；`account.merged` 事件路徑保留 |
 | `routes/passkeys.ts`、`requireSecondFactor` | UniCou 自己的 passkey 與二步驟 | 切換後移除（§A）| §A.5 |
-| `users.role`、`admin_scope`、`school_id`（站務角色）| 本地；UniAuth 已有 `unicou_admin`／`unicou_school_admin` 與遷移工具，**UniCou 未接 `getStaffScopes`** | 應搬（待接）| 待決 A5；UniCou 要先接 RPC，再停止讀本地欄位 |
+| `users.role`、`admin_scope`、`school_id`（站務角色）| 校方管理者：UniAuth 的學校角色（`school_owner`／`school_it`／`school_academic`），UniCou 每個後台請求問 `getStaffScopes`；平台／超級管理員：本地 | 校方已搬；平台仍在本地 | `migrate/staff-roles.ts` 把 `admin_scope='school'` 轉成 `school_owner`；平台管理員何時搬待決 A5 |
 | `DELETE /me`（`deleteAccount`）| 只動 UniCou 資料；擁有課程者拒絕；UniAuth 帳號不受影響 | 同 UniBooks（待決 B2）| 見 B.4 |
 | `/me/terms` | `acceptInUniauth` | 已搬 | — |
 | `is_banned`／`is_active`（`PATCH /admin/users/:id`，`schemas/admin.ts:32-33`）| UniCou 的產品停權 | 留在產品 | §C |
@@ -228,6 +228,7 @@ checkSession({ userId, ref?, wantStaff?: boolean }) → {
    - UniBooks／UniCou：把 `checkSession` 併入請求與 refresh（§A.4／§C）。
    - 修 UniBooks→UniAuth 遷移對 `is_active=0` 的處理（§C.6）。
 2. **UniCou 接 `getStaffScopes`**，退役本地角色欄位與 `requireSecondFactor`（§A）。
+   - 現況：校方管理者已接（學校職務第二期）；平台管理員、本地第二因素尚未退役。
 3. **本地憑證清理**（回滾窗口後）：清 `password_hash`、`google_id`、`passkeys`、`passkey_2fa`，刪對應路由。
 4. **身分欄位**：UniAuth 補 `updateProfile`／`setUsername` RPC（或導向帳號中心），產品改名入口導走；頭像上傳在 UniAuth（`/me/avatar` 規劃中）。
 5. **裝置清單／登出所有產品**：隨選項 1b。
@@ -396,7 +397,7 @@ CREATE INDEX ix_sanctions_expiry ON account_sanctions (expires_at) WHERE lifted_
 | A2 | 保護層級 | 帳號層還是 session／近期層 | **已決定**：只做帳號層，不做 per-session amr／step-up |
 | A3 | 快取 | 無權限快取與停權延遲 | **已決定（取代）**：產品本地鏡像＋事件，無 TTL 快取，見 [11](11-standing-sync.md) |
 | A4 | Firefox | 是否支援員工在 Firefox 使用 UniBooks | **已決定**：支援，託管頁登入 fallback（§D.1）|
-| A5 | UniCou | 何時接 `getStaffScopes`、退役本地 passkey／角色 | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）**：在真人資料遷移的同一個切換日把 UniCou 的 `UA_STANDING` 從 `legacy` 切到 `mirror`（程式已接好，0 行碼；切換前先跑 `migrate/staff-roles.ts` 並確認 `[standing] mismatch` 為 0）；本地 `role`、`admin_scope`、`passkeys.ts` 的退役併入 B7。UniCou 管理端只有 Web（使用者確認），不需要 App 託管登入 |
+| A5 | UniCou | 何時接 `getStaffScopes`、退役本地 passkey／角色 | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）**：在真人資料遷移的同一個切換日把 UniCou 的 `UA_STANDING` 從 `legacy` 切到 `mirror`（程式已接好，0 行碼；切換前先跑 `migrate/staff-roles.ts` 並確認 `[standing] mismatch` 為 0）；本地 `role`、`admin_scope`、`passkeys.ts` 的退役併入 B7。UniCou 管理端只有 Web（使用者確認），不需要 App 託管登入。**現況**：UniCou 沒有 `ua_staff` 鏡像；校方管理者改由每個後台請求呼叫 `getStaffScopes`（學校職務第二期），平台管理員仍讀本地欄位 |
 | A6 | 本地 passkey 2FA | `passkeyOwners` 遷移期限與方式 | **已決定（Claude 代為決定，2026-12-12，使用者可推翻）**：不設獨立期限、不強制重新註冊；遷移日人工寄一封通知信（名單來自 `passkey-owners.json`），窗口內保留 UniBooks 本地 2FA，B7 清理時一併刪除。一般使用者的 2FA 是選用，期限到了只是回到「只有密碼」；員工的 passkey 已由 UniAuth 強制 |
 | B1 | 顯示名稱／頭像 | 全域還是各產品可覆寫 | **已決定**：全域 |
 | B2 | 產品內「刪除」 | 離開本產品／刪整個帳號／並存 | **已決定**：「離開本產品」，說明 CycleUni 帳號仍在並附刪除連結（§D.5）|

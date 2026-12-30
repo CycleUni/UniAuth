@@ -1,10 +1,12 @@
 /**
  * UniBooks and UniCou admins → UniAuth staff roles (docs/07-admin-roles.md §9). Pure: exports of each product's admin accounts
- * (plus UniBooks' `staff_managed_regions`) and UniAuth's users / regions / schools in, SQL for UniAuth's database out, together with a
- * report. It never guesses and never escalates:
+ * (plus UniBooks' `staff_managed_regions`) and UniAuth's users / regions / schools / staff_roles in, SQL for UniAuth's database out,
+ * together with a report. It never guesses and never escalates:
  *   - UniBooks `admin` → `unibooks_admin` (+ `student_id_reviewer` everywhere: they review student IDs today). NOT `platform_admin`.
  *   - UniBooks `staff` → per managed region `unibooks_staff(region)` + `student_id_reviewer(region)`.
- *   - UniCou `admin`+`platform` → `unicou_admin`. NOT `platform_admin`. `admin`+`school` → `unicou_school_admin(school)`.
+ *   - UniCou `admin`+`platform`/`super` → `unicou_admin`. NOT `platform_admin`. `admin`+`school` → `school_owner(school)`, unless the
+ *     person holds a school role there already (kept as it is). The export gives UniAuth's school id, not UniCou's.
+ *   - Existing `unicou_school_admin` grants become `school_owner` (only removed when the person holds a school role there).
  *   - `platform_admin` is only ever listed under `platformAdminCandidates` for a person to decide (users.is_platform_admin is untouched).
  * A person is found by id AND e-mail; an id that matches with another e-mail, an e-mail used by two accounts, an unknown region or
  * school, or a school admin without a school is a conflict, not a guess. Banned / inactive / deleted accounts get nothing (noted).
@@ -21,7 +23,17 @@ export interface ProductAdminUser {
 }
 export interface UniCouAdminUser extends ProductAdminUser {
   admin_scope?: string | null;
+  /** UniAuth's id of the person's school (`schools.uniauth_id`); null when there is no school or it is not linked. */
   school_id?: string | null;
+  /** The school here, to name one that is not linked. */
+  unicou_school_id?: string | null;
+  school_name?: string | null;
+}
+export interface UniAuthStaffRef {
+  user_id: string;
+  role: string;
+  scope_type: string;
+  scope_value: string;
 }
 export interface UniAuthUserRef {
   id: string;
@@ -34,6 +46,8 @@ export interface StaffImportInput {
   uniauthUsers: UniAuthUserRef[];
   uniauthRegions: string[];
   uniauthSchoolIds: string[];
+  /** The grants UniAuth holds already; without them existing roles are not looked at. */
+  uniauthStaff?: UniAuthStaffRef[];
   unibooks?: { users: ProductAdminUser[]; managedRegions: { user_id: string; region_code: string }[] };
   unicou?: { users: UniCouAdminUser[] };
   now?: number;
@@ -46,19 +60,27 @@ export interface StaffConflict {
 }
 export interface StaffImportPlan {
   statements: string[];
-  counts: { grants: number; people: number };
+  counts: { grants: number; people: number; removed: number };
   conflicts: StaffConflict[];
   /** Admins who hold a product admin role and may be UniAuth platform admins: a human decides (grant via the admin API or SQL). */
   platformAdminCandidates: { product: 'unibooks' | 'unicou'; userId: string; email: string }[];
   notes: string[];
 }
 
+const SCHOOL_ROLES = ['school_owner', 'school_it', 'school_academic'];
+
 const q = (v: string): string => `'${v.replace(/'/g, "''")}'`;
 const key = (s: string) => s.trim().toLowerCase();
 
 export function buildStaffImport(input: StaffImportInput): StaffImportPlan {
   const at = input.now ?? Date.now();
-  const plan: StaffImportPlan = { statements: [], counts: { grants: 0, people: 0 }, conflicts: [], platformAdminCandidates: [], notes: [] };
+  const plan: StaffImportPlan = {
+    statements: [],
+    counts: { grants: 0, people: 0, removed: 0 },
+    conflicts: [],
+    platformAdminCandidates: [],
+    notes: [],
+  };
   const regions = new Set(input.uniauthRegions.map((r) => r.toUpperCase()));
   const schools = new Set(input.uniauthSchoolIds);
   const byId = new Map(input.uniauthUsers.map((u) => [u.id, u]));
@@ -78,6 +100,30 @@ export function buildStaffImport(input: StaffImportInput): StaffImportPlan {
       `INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, granted_by, created_at) VALUES (${q(id)}, ${q(userId)}, ${q(role)}, ${q(scopeType)}, ${q(scopeValue)}, 'migration', ${Math.trunc(at)}) ON CONFLICT DO NOTHING;`,
     );
   };
+
+  /** `<userId> <schoolId>` → the school role held there already. */
+  const held = new Map<string, string>();
+  /** Pairs whose old `unicou_school_admin` grant is already in the notes. */
+  const replaced = new Set<string>();
+  if (!input.uniauthStaff) plan.notes.push('uniauth-staff.json not given: existing roles were not looked at');
+  else {
+    const atSchools = input.uniauthStaff.filter((r) => r.scope_type === 'school');
+    for (const r of atSchools) if (SCHOOL_ROLES.includes(r.role)) held.set(`${r.user_id} ${r.scope_value}`, r.role);
+    for (const r of atSchools) {
+      if (r.role !== 'unicou_school_admin') continue;
+      const pair = `${r.user_id} ${r.scope_value}`;
+      const kept = held.get(pair);
+      if (!kept) grant(r.user_id, 'school_owner', 'school', r.scope_value);
+      replaced.add(pair);
+      plan.notes.push(
+        `uniauth ${r.user_id}: unicou_school_admin of ${r.scope_value} ${kept ? `removed, ${kept} held there is kept` : 'becomes school_owner'}`,
+      );
+      plan.counts.removed++;
+      plan.statements.push(
+        `DELETE FROM staff_roles WHERE user_id = ${q(r.user_id)} AND role = 'unicou_school_admin' AND scope_type = 'school' AND scope_value = ${q(r.scope_value)};`,
+      );
+    }
+  }
 
   /** The UniAuth account of a product account, or null after recording why not. */
   const resolve = (product: 'unibooks' | 'unicou', u: ProductAdminUser): UniAuthUserRef | null => {
@@ -150,11 +196,18 @@ export function buildStaffImport(input: StaffImportInput): StaffImportPlan {
       if (!target) continue;
       if (u.admin_scope === 'school') {
         const school = (u.school_id ?? '').trim();
-        if (!school) plan.conflicts.push({ product: 'unicou', userId: u.id, reason: 'school admin without a school' });
-        else if (!schools.has(school))
-          plan.conflicts.push({ product: 'unicou', userId: u.id, reason: `school ${school} is not in the UniAuth registry` });
-        else grant(target.id, 'unicou_school_admin', 'school', school);
-      } else if (u.admin_scope === 'platform' || u.admin_scope === undefined || u.admin_scope === null) {
+        const conflict = (reason: string) => plan.conflicts.push({ product: 'unicou', userId: u.id, reason });
+        if (!school && u.unicou_school_id)
+          conflict(`school ${u.unicou_school_id}${u.school_name ? ` (${u.school_name})` : ''} is not linked to UniAuth`);
+        else if (!school) conflict('school admin without a school');
+        else if (!schools.has(school)) conflict(`school ${school} is not in the UniAuth registry`);
+        else {
+          const pair = `${target.id} ${school}`;
+          const kept = held.get(pair);
+          if (!kept) grant(target.id, 'school_owner', 'school', school);
+          else if (!replaced.has(pair)) plan.notes.push(`unicou ${u.id}: holds ${kept} on ${school} already: kept, nothing granted`);
+        }
+      } else if (u.admin_scope === 'platform' || u.admin_scope === 'super' || u.admin_scope === undefined || u.admin_scope === null) {
         grant(target.id, 'unicou_admin', 'global', '');
         plan.platformAdminCandidates.push({ product: 'unicou', userId: target.id, email: target.email });
       } else {

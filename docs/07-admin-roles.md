@@ -39,7 +39,7 @@
 | `unibooks_admin`       | global         | `unibooks.admin`、`unibooks.staff`                                                                                                  | 對應 UniBooks `role='admin'`（產品自己執行）                                |
 | `unibooks_staff`       | region         | `unibooks.staff`                                                                                                                    | 對應 UniBooks `role='staff'`＋`staff_managed_regions`                       |
 | `unicou_admin`         | global         | `unicou.admin`、`unicou.school_admin`、五個 `unicou.school.*`                                                                       | 對應 UniCou `admin`＋`admin_scope='platform'`                               |
-| `unicou_school_admin`  | school         | `unicou.school_admin`、五個 `unicou.school.*`                                                                                       | 對應 UniCou `admin`＋`admin_scope='school'`；資料搬到 `school_owner` 後移除 |
+| `unicou_school_admin`  | school         | `unicou.school_admin`、五個 `unicou.school.*`                                                                                       | 舊角色；遷移工具（§9）不再授予它，並把既有的列換成 `school_owner`；搬完後移除 |
 
 學校的三種角色：
 
@@ -208,13 +208,14 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | UniBooks `role='admin'`                          | `unibooks_admin`(global)＋`student_id_reviewer`(global)（他們今天就能審核）                                                  |
 | UniBooks `role='staff'`＋`staff_managed_regions` | 每個地區：`unibooks_staff`(region)＋`student_id_reviewer`(region)；**沒有地區的 staff 不授予**（今天什麼都看不到），列入備註 |
-| UniCou `admin`＋`admin_scope='platform'`         | `unicou_admin`(global)                                                                                                       |
-| UniCou `admin`＋`admin_scope='school'`           | `unicou_school_admin`(school=`users.school_id`)；沒有學校或學校不在 UniAuth → 衝突                                           |
+| UniCou `admin`＋`admin_scope='platform'`／`'super'`| `unicou_admin`(global)                                                                                                       |
+| UniCou `admin`＋`admin_scope='school'`           | `school_owner`(school=該校的 `schools.uniauth_id`)；沒有學校、沒連結或不在 UniAuth → 衝突；該校已有學校角色者不授予   |
+| UniAuth 既有的 `unicou_school_admin`             | 換成 `school_owner`；該校已有學校角色者只刪舊列                                                                              |
 
 - **不升級**：產品管理員**不會**變成 `platform_admin`；報告的 `platformAdminCandidates` 列出他們，由人決定（用 API 或 SQL 授予）。UniBooks admin 也**不會**自動得到 `verification_manager`、`terms_editor` 等：需要的話另行授予。
 - **對人**：先以 id **且** e-mail 都吻合的 UniAuth 帳號；id 不存在才用 e-mail 且必須唯一；id 存在但 e-mail 不同、e-mail 對到多個帳號、找不到 → **衝突**，不猜。UniBooks 的 id 在帳號遷移時保留（03），所以通常直接吻合；UniCou 的 id 不一定，會走 e-mail（備註裡會寫「matched … by e-mail」）。
 - 已停用／停權／刪除的帳號不授予（備註）。地區碼不在 UniAuth、`staff_managed_regions` 但角色是 `user`（忽略，備註）→ 前者是衝突。
-- INSERT 全部 `OR IGNORE`＋決定性 id（`mig-<role>-<scope>-<userId>`），可重跑；`granted_by='migration'`。
+- INSERT 全部 `ON CONFLICT DO NOTHING`＋決定性 id（`mig-<role>-<scope>-<scope_value>-<userId>`），可重跑；`granted_by='migration'`。
 
 ## 10. 管理後台應用程式與建置
 

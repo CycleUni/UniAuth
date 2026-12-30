@@ -374,7 +374,7 @@ authority = d.staffActive ? authorityFromScopes(m.staff) : NO_STAFF_AUTHORITY;
 
 | 檔案：符號 | 處置 |
 | --- | --- |
-| `middleware/auth.ts: authenticate`、`services/accounts/users.ts: loadAuthUser` | `loadAuthUser` 多選 `ua_*`；`AUTH_BACKEND=uniauth` 時角色／`adminScope`／`schoolId` 由 `ua_staff` 推導（`unicou_admin`→`admin/platform`、`unicou_school_admin`→`admin/school`＋scope 的 school id），本地 `role`／`admin_scope` 不再讀；沿用現有「`user.tokenVersion !== claims.tv`」 |
+| `middleware/auth.ts: authenticate`、`services/accounts/users.ts: loadAuthUser` | `loadAuthUser` 多選 `ua_*`；`AUTH_BACKEND=uniauth` 時角色／`adminScope`／`schoolId` 由 `ua_staff` 推導（`unicou_admin`→`admin/platform`、`unicou_school_admin`→`admin/school`＋scope 的 school id），本地 `role`／`admin_scope` 不再讀；沿用現有「`user.tokenVersion !== claims.tv`」。**現況**：UniCou 沒有照此實作，`unicou_school_admin` 不再產生：平台管理員仍讀本地 `role／admin_scope`，校方管理者（`school_owner`／`school_it`／`school_academic`）由每個後台請求的 `getStaffScopes` 決定（UniCou `middleware/adminAccess.ts`） |
 | `services/accounts/sessions.ts: rotateRefresh` | 加 §7.3 的 `getStanding`（目前完全不問 UniAuth） |
 | `queues/uniauthEvents.ts` | 加 `staff.*`／`school.*`／`sanction.*`／`account.unlocked`／`standing.changed` 的 `applyStanding`；`account.locked` 不再另外 `revokeAllForUser`（`tokenRaised` 時才做）；現行只處理 `account.*`，其餘落入 default（已讀碼確認） |
 | `middleware/secondFactor.ts`、`services/accounts/passkeys.ts` | 不在本文範圍（[08](08-account-boundary.md) A5 仍待決） |

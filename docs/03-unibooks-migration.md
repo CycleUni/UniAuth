@@ -118,29 +118,42 @@ done
 | --- | --- |
 | UniBooks `role='admin'` | `unibooks_admin`(global) ＋ `student_id_reviewer`(global) |
 | UniBooks `role='staff'`＋`staff_managed_regions` | 每個地區：`unibooks_staff`(region) ＋ `student_id_reviewer`(region)。沒有地區 → 不授予（備註）|
-| UniCou `admin`＋`admin_scope='platform'` | `unicou_admin`(global) |
-| UniCou `admin`＋`admin_scope='school'` | `unicou_school_admin`(school ＝ `users.school_id`)；沒有學校或不在 UniAuth → 衝突 |
+| UniCou `admin`＋`admin_scope='platform'` 或 `'super'` | `unicou_admin`(global) |
+| UniCou `admin`＋`admin_scope='school'` | `school_owner`(school ＝ `users.school_id` 對到的 `schools.uniauth_id`)；沒有學校、學校沒連到 UniAuth 或不在 UniAuth → 衝突。在該校已有學校角色（owner／IT／academic）的人原樣保留、不授予（備註），工具不升任何人的職 |
+| UniAuth 既有的 `unicou_school_admin` | 換成 `school_owner`（先新增、再刪舊列）；在該校已有學校角色者只刪舊列（備註） |
 
 - **不升級**：不會有人變成 `platform_admin`；報告的 `platformAdminCandidates` 列出產品管理員，由人決定。不會自動授予 `verification_manager`、`terms_editor` 等。
 - 人的對應：id **且**信箱吻合優先；id 不存在才用信箱（必須唯一）。id 對得上但信箱不同、信箱對到多個帳號、找不到、地區不在 UniAuth → **衝突**，不猜。已停用／停權／刪除的帳號不授予（備註）：產品端的 `is_active=0`／`deleted_at`（UniCou 還有 `is_banned`），以及 UniAuth 端 `is_active=0`（含上面由 UniBooks 本地 ban 轉成的 `ban` 處分）或已刪除。
-- `INSERT OR IGNORE`、決定性 id（`mig-<role>-<scope>-<userId>`）、`granted_by='migration'`，可重跑。
+- `ON CONFLICT DO NOTHING`、決定性 id（`mig-<role>-<scope>-<scope_value>-<userId>`）、`granted_by='migration'`；套完立刻重跑同一份 SQL 不會改變任何東西。
 
 ### 步驟
 
+UniAuth 與 UniCou 是 Postgres（Neon），用 `psql` 匯出（直連字串）；UniBooks 仍是 D1。查詢沒有列時 `json_agg` 輸出空行，工具當成空清單。
+
 ```bash
-# UniBooks（只要有角色的人）
-wrangler d1 execute <unibooks-db> --remote --json --command "SELECT id, email, role, is_active, deleted_at FROM users WHERE role != 'user'"（不選 is_banned：UniBooks 刪掉了它；被停權的人在 UniAuth 是 ban 處分＝`is_active=0`，由 uniauth-users.json 的 `is_active` 排除，所以員工匯入要在使用者匯入之後跑） > exports/unibooks-users.json
+mkdir -p exports
+# UniBooks（只要有角色的人；不選 is_banned：UniBooks 刪掉了它。被停權的人在 UniAuth 是 ban 處分＝is_active=0，
+# 由 uniauth-users.json 排除，所以員工匯入要在使用者匯入之後跑）。沒有要匯 UniBooks 就略過這兩行
+wrangler d1 execute <unibooks-db> --remote --json --command "SELECT id, email, role, is_active, deleted_at FROM users WHERE role != 'user'" > exports/unibooks-users.json
 wrangler d1 execute <unibooks-db> --remote --json --command "SELECT user_id, region_code FROM staff_managed_regions" > exports/unibooks-staff-regions.json
-# UniCou（可省略；沒有檔案就跳過）
-wrangler d1 execute <unicou-db> --remote --json --command "SELECT id, email, role, admin_scope, school_id, is_active, is_banned FROM users WHERE role = 'admin'" > exports/unicou-users.json
-# UniAuth
-wrangler d1 execute uniauth --remote --json --command "SELECT id, email, is_active, deleted_at FROM users" > exports/uniauth-users.json
-wrangler d1 execute uniauth --remote --json --command "SELECT code FROM regions" > exports/uniauth-regions.json
-wrangler d1 execute uniauth --remote --json --command "SELECT id FROM schools" > exports/uniauth-schools.json
+
+# UniCou（可省略；沒有檔案就跳過）與 UniAuth。set -e：psql 失敗時留下的空檔不可拿去用
+(
+  set -e
+  out() { psql "$1" -X -Atc "SELECT json_agg(t) FROM ($2) t" > "exports/$3"; }
+  out "$UNICOU_URL" "SELECT u.id, u.email, u.role, u.admin_scope, s.uniauth_id AS school_id, u.school_id AS unicou_school_id,
+    s.name AS school_name, u.is_active, u.is_banned, u.deleted_at
+    FROM users u LEFT JOIN schools s ON s.id = u.school_id WHERE u.role = 'admin'" unicou-users.json
+  out "$UNIAUTH_URL" "SELECT id, email, is_active, deleted_at FROM users" uniauth-users.json
+  out "$UNIAUTH_URL" "SELECT code FROM regions" uniauth-regions.json
+  out "$UNIAUTH_URL" "SELECT id FROM schools" uniauth-schools.json
+  out "$UNIAUTH_URL" "SELECT user_id, role, scope_type, scope_value FROM staff_roles" uniauth-staff.json
+)
 
 node api/scripts/migrate-staff-roles.mjs exports out      # out/staff-import.sql  out/staff-report.json
-psql "$DATABASE_URL" -1 -v ON_ERROR_STOP=1 -f out/staff-import.sql
+# 讀報告（衝突要處理完或逐筆決定）後才套用
+psql "$UNIAUTH_URL" -1 -v ON_ERROR_STOP=1 -f out/staff-import.sql
 ```
 
-報告含 `counts`、`conflicts`、`platformAdminCandidates`、`notes`。套用後用 `GET /admin/staff` 核對；產品切換到 RPC 之前，舊的 `users.role`／`staff_managed_regions` 仍照舊運作。
+報告含 `counts`（`grants`、`people`、`removed`）、`conflicts`、`platformAdminCandidates`、`notes`；沒有 `uniauth-staff.json` 時不看既有角色（備註會寫），已是 IT／academic 的人會多拿到 owner。匯出後、套用前不要改員工角色。套用後用 `GET /admin/staff` 核對；產品切換到 RPC 之前，舊的 `users.role`／`staff_managed_regions` 仍照舊運作。`exports/`、`out/` 含個資，用完刪掉。
 

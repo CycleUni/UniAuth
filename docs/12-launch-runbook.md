@@ -119,7 +119,7 @@
 - [ ] **merged／deleted**：`email LIKE 'merged+%@invalid.unibooks'` 的列**不在** UniAuth `users`（抽查 3 筆）；`deleted_at` 不為空者已匿名化、email 已釋出（`SELECT COUNT(*) FROM users WHERE deleted_at IS NOT NULL` 與預期一致，且其 email 不是原值）。
 - [ ] `passkey-owners.json` 的人數記下；通知信稿備好（§5 步驟 5 寄）。
 - [ ] 學校驗證資料（03 〈學校驗證資料〉）：先確認 UniAuth 學校主檔已用 `POST /admin/schools/import` 匯入；匯出六個檔、`node api/scripts/migrate-unibooks-school.mjs exports out`，預期結束碼 0 或衝突全部有人工決定；套 `out/school-import.sql` 到副本。`out/school-photos.json` 非空時用 03 的 `wrangler r2 object get/put` 迴圈搬圖，搬完用 `SELECT id FROM student_id_requests WHERE status='pending' AND image_key IS NOT NULL` 與 bucket 物件比對，缺圖列入清單。
-- [ ] **員工角色對應（每位現有 admin 在鏡像之前都要有角色）**：依 03 〈員工角色〉匯出（UniBooks `role != 'user'`＋`staff_managed_regions`；UniCou `role='admin'`＋`admin_scope`＋`school_id`；UniAuth users／regions／schools），`node api/scripts/migrate-staff-roles.mjs exports out`。預期：結束碼 0；`out/staff-report.json` 的 `conflicts` 空（或逐筆處理完）；`notes` 中「沒有地區 → 不授予」的 staff 名單交給 UniBooks 負責人確認是否合理。
+- [ ] **員工角色對應（每位現有 admin 在鏡像之前都要有角色）**：依 03 〈員工角色〉匯出（UniBooks `role != 'user'`＋`staff_managed_regions`；UniCou `role='admin'`＋`admin_scope`＋`school_id`；UniAuth users／regions／schools／staff_roles），`node api/scripts/migrate-staff-roles.mjs exports out`。預期：結束碼 0；`out/staff-report.json` 的 `conflicts` 空（或逐筆處理完）；`notes` 中「沒有地區 → 不授予」的 staff 名單交給 UniBooks 負責人確認是否合理。
 - [ ] 對帳：**每一位**產品現有 admin（UniBooks `role='admin'`；UniCou `role='admin'`，含 `admin_scope='school'`）對應 `staff_roles` 有一列（`SELECT user_id, role FROM staff_roles WHERE granted_by='migration'`）。**不在名單者＝切到 mirror 後立即失去管理權，視為 No-go。**
 - [ ] 決定誰是 `platform_admin`（`platformAdminCandidates` 只是候選，工具不會升級任何人）。
 - [ ] 每位要使用員工功能的人已**註冊至少一把 passkey**（沒有的角色休眠，11／08 A1）。清單與完成度逐人打勾。
@@ -196,6 +196,19 @@
 
 **步驟 9：清理（回滾窗口之後，另案進行）**
 - [ ] 回滾窗口＝切換完成日起 30 天（08 B7，Claude 2026-12-12 代決，使用者可推翻；**若切換時產品還沒有真人使用者，窗口為 0 天，切換後冒煙通過即可清**）。窗口過後才：刪產品的 `uniauthStanding.ts`、`staffAuthority.ts` 的快取、舊事件處理與 KV 去重、移除 `UA_STANDING` 旗標（11 §11 步驟 5）。`users.role`、`staff_managed_regions` 再留一個版本。**不屬於上線當天。**
+
+## 5.1 升級：學校職務（學校管理員第二期）
+
+已部署的環境依序做；UniCou 端另見其 `docs/runbook-launch.md` §4.4。
+
+1. [ ] 跑 [16](16-hardening.md) §6 的「已存學校端點」查詢，查到的先請學校改好。
+2. [ ] 部署 UniAuth（`npm run build:production`，再 `cd api && npm run deploy`：先 migrate 再部署）。新角色生效，`unicou_school_admin` 仍有效，舊版 UniCou 照常。
+3. [ ] 先告知要轉換的學校管理員：拿到角色起，他們在 UniAuth 是站務人員（工作階段時限、§2 的二次驗證；有 passkey 者密碼後要過 passkey，只連 Google／Apple／學校者不能再用密碼登入），且立刻能用 UniAuth 的學校後台（`school_owner` 含登入設定、管理員、學生證審核、稽核）。**只用密碼的人角色休眠**（正式環境），要新增 passkey 或連結其他登入方式；UniCou 另要求後台以該方式登入（`ADMIN_PASSKEY_REQUIRED="1"`）。
+4. [ ] 依 [03](03-unibooks-migration.md) 〈員工角色〉匯出、跑工具、讀報告、套 SQL，再看 `GET /admin/staff`。學校沒連到 UniAuth 會是衝突：先在 UniCou 連結再重新匯出。
+5. [ ] 部署 UniCou（`0041` 只加欄位與索引並回填，舊版 Worker 照常）。
+6. [ ] 平台管理員在 UniCou 使用者頁把留下的 `admin`／`school` 帳號改成教師。
+
+**回復**：舊版 UniCou 仍讀 `role`／`admin_scope`，所以先回滾 UniCou（再視需要回滾 UniAuth）；第 6 步確定不回滾了才做。
 
 ## 6. 監控與警報
 
