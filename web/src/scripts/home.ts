@@ -14,6 +14,7 @@ import { endEdit, fadeIn, settle, startEdit, syncList, visible, type Item } from
 import { readShape, writeShape } from "../lib/shape";
 import { validateForm } from "../lib/validate";
 import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
+import { JOB_KEY, type SchoolJob } from "../lib/school-invite";
 
 const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
 
@@ -944,6 +945,47 @@ publicConfig()
   })
   .catch(() => undefined);
 
+// ── school roles: a section only people who have one see ──
+
+// Shape: api/src/services/school-staff.ts (listOwnSchoolRoles).
+interface SchoolRole {
+  id: string;
+  role: SchoolJob;
+  school: SchoolNames;
+}
+let schoolRoles: SchoolRole[] = [];
+function drawRoles(): void {
+  const has = schoolRoles.length > 0;
+  $("#roles-link").hidden = !has;
+  $("#roles").hidden = !has;
+  if (!has && location.hash === "#roles") location.replace("#profile");
+  $("#role-list").replaceChildren(
+    ...schoolRoles.map((r) => {
+      const vars = { school: schoolName(r.school, lang, r.school.name), job: t(JOB_KEY[r.role]) };
+      const give = button(t("giveUp"), async (b) => {
+        if (!(await sure(t("giveUp"), t("giveUpConfirm", vars), t("giveUp")))) return;
+        if (await act(b, () => api("DELETE", `/me/school-roles/${encodeURIComponent(r.id)}`), () => t("gaveUp"))) {
+          await loadRoles();
+          if (!schoolRoles.length) put(msg, t("gaveUp"), "ok"); // the section, and the line in it, are gone
+        }
+      }, "danger small", t("giveUpOf", vars));
+      const line = row(vars.school, vars.job, give);
+      line.dataset.key = r.id;
+      return line;
+    }),
+  );
+}
+/** A request of its own, not waited for: the rest of the page does not need it. A failure leaves the section as it was. */
+async function loadRoles(): Promise<void> {
+  try {
+    schoolRoles = (await api<{ roles: SchoolRole[] }>("GET", "/me/school-roles")).roles;
+  } catch {
+    return;
+  }
+  drawRoles();
+  markSection();
+}
+
 // One section shows at a time, chosen by the address (account.css), so Back, a reload and a link all lead to it.
 const links = [...document.querySelectorAll<HTMLAnchorElement>(".side a")];
 function markSection(): void {
@@ -967,10 +1009,12 @@ onLangChange(() => {
   if (!data) return;
   for (const line of document.querySelectorAll<HTMLElement>("[data-state], #msg")) put(line, ""); // written in the other language
   draw(data);
+  drawRoles();
   remember();
 });
 
 // The page stands with its placeholders since the first paint; this gives them the sizes this browser saw last time.
 drawPlaceholders();
 await load();
+void loadRoles();
 await linkReturned();

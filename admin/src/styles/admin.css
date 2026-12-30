@@ -54,6 +54,22 @@ header.site .column {
   font-weight: 600;
   letter-spacing: 0.06em;
 }
+/* The school's name is a title to read, not a small group label */
+.nav-group h2.school-name {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+#school-pick {
+  width: 100%;
+  margin-bottom: var(--space-2);
+}
+#nav-out {
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
 .nav-group ul {
   margin: 0;
   padding: 0;
@@ -235,6 +251,18 @@ header.site .column {
 }
 .page-head h1 {
   font-size: var(--text-xl);
+}
+.page-school {
+  order: 1; /* a line of its own under the title and its buttons */
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+@media (min-width: 801px) {
+  .page-school.in-menu {
+    display: none;
+  }
 }
 .page-head .actions {
   margin: 0;
@@ -554,6 +582,14 @@ button.id-link {
 }
 .badge + .badge {
   margin-left: var(--space-2);
+}
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.badges .badge {
+  margin: 0;
 }
 
 /* ---------- Loading: a bar inside the line box of the text to come ---------- */
@@ -1018,4 +1054,77 @@ fieldset legend {
 .domain {
   display: inline-block;
   margin-right: var(--space-2);
+}
+
+/* ---------- A school's pages ---------- */
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.row-actions + .msg:not(:empty) {
+  margin-top: var(--space-2);
+}
+/* One choice to a line: the radio, the name, and under it what that means */
+fieldset.choices {
+  display: grid;
+  gap: var(--space-2);
+}
+.choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+  min-height: var(--tap-min);
+  margin: 0;
+  cursor: pointer;
+}
+.choice input {
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+}
+.choice-name {
+  display: block;
+  font-weight: 600;
+}
+.settings-page {
+  max-width: 40rem;
+}
+.settings-page > section {
+  margin-bottom: var(--space-6);
+}
+.settings-page > section .section-head {
+  margin-top: 0;
+}
+/* The form's own spacing between fields, inside a disclosure too */
+.fold-body {
+  padding-top: var(--space-3);
+}
+.settings-page fieldset.checks {
+  display: grid;
+}
+.settings-page .actions {
+  flex-wrap: wrap;
+}
+.settings-page .actions .danger {
+  margin-left: auto;
+}
+.facts.mono dd {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.facts.mono dt {
+  overflow-wrap: anywhere;
+}
+input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+/* A state beside a word */
+.job .badge,
+label > .badge {
+  margin-left: var(--space-2);
+}
+.settings-page .draft > * + * {
+  margin-top: var(--space-3);
 }

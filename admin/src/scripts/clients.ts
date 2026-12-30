@@ -31,7 +31,7 @@ const list = listPage<Client>({
 });
 
 list.prepare();
-await begin("clients.read");
+await begin("clients");
 const panel = drawer();
 
 function openClient(c: Client): void {

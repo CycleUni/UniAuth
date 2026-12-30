@@ -1,11 +1,13 @@
 import { lang, onLangChange, t } from "../i18n/runtime";
-import { $, act, ask, badge, bar, button, drawer, el, fact, failNote, lines, say, show } from "../lib/dom";
+import { $, act, badge, button, drawer, el, fact, lines, say, show } from "../lib/dom";
 import { ApiError, api, errorText } from "../lib/api";
 import { listPage } from "../lib/listpage";
 import { begin } from "../lib/shell";
 import { can } from "../lib/perm";
+import { schoolHref } from "../lib/menu";
 
-// Shapes: api/src/services/schools.ts (SchoolRecord, importItem, ImportReport), api/src/services/sso.ts (SsoConfig, ssoInput).
+// Shapes: api/src/services/schools.ts (SchoolRecord, importItem, ImportReport). Sign-in settings and administrators are pages of
+// their own (school-sign-in, school-staff), linked from a school's record.
 // Add is POST /admin/schools, edit is PUT /admin/schools/:id (region, short code and main domain are fixed); the bulk import stays for many at once.
 interface School {
   id: string;
@@ -19,6 +21,9 @@ interface School {
   googleDomains: string[];
   cityCode: string | null;
   isActive: boolean;
+  /** In use (sign-in on, or with administrators) without an owner; only for a platform-wide grant. */
+  noOwner?: boolean;
+  draftWaiting?: boolean;
 }
 /** GET /admin/regions. `languages`: what school names are translated into there; the name itself is English. */
 interface Place {
@@ -37,23 +42,16 @@ interface Report {
   unchanged: string[];
   errors: { index: number; email_domain: string; error: string }[];
 }
-interface Sso {
-  schoolId: string;
-  enabled: boolean;
-  buttonLabel: string | null;
-  issuer: string | null;
-  authorizationEndpoint: string;
-  tokenEndpoint: string;
-  userinfoEndpoint: string | null;
-  jwksUri: string | null;
-  clientId: string;
-  hasSecret: boolean;
-  scopes: string;
-  claims: Record<string, string | undefined>;
-  emailDomains: string[];
-}
-
 const state = (s: School) => (s.isActive ? badge(t("schoolOpen"), "ok") : badge(t("schoolClosed"), "bad"));
+const marks = (s: School): HTMLElement[] => [
+  ...(s.noOwner ? [badge(t("schoolNoOwner"), "warn")] : []),
+  ...(s.draftWaiting ? [badge(t("schoolDraftWaiting"), "warn")] : []),
+];
+const states = (s: School): HTMLElement => {
+  const d = el("div", undefined, "badges");
+  d.append(state(s), ...marks(s));
+  return d;
+};
 let schools: School[] = [];
 let regions: Region[] = [];
 
@@ -84,7 +82,7 @@ const list = listPage<School>({
         return d;
       },
     },
-    { key: "colState", w: "state", at: "corner", cell: state },
+    { key: "colState", w: "state", at: "corner", cell: states },
   ],
   key: (s) => s.id,
   open: (s) => open(s.id),
@@ -100,9 +98,10 @@ const list = listPage<School>({
 
 list.prepare();
 renderFilter();
-const me = await begin("schools.read");
+const me = await begin("schools");
 const canWrite = can(me, "schools.write");
-const canSso = can(me, "schools.sso");
+const canSso = !!me.permissions["schools.sso"]?.global;
+const canStaff = !!me.permissions["school_staff.read"]?.global;
 const panel = drawer();
 const bulk = drawer("bulk");
 let openId: string | undefined; // undefined: closed; "" : adding
@@ -157,8 +156,10 @@ function filtered(): School[] {
   const text = ($("#f-text") as HTMLInputElement).value.trim().toLowerCase();
   const state = ($("#f-state") as HTMLSelectElement).value;
   return schools.filter((s) => {
-    if (s.regionCode !== region) return false;
-    if (state && String(+s.isActive) !== state) return false;
+    // What waits for approval is looked for in every region at once.
+    if (state === "draft") {
+      if (!s.draftWaiting) return false;
+    } else if (s.regionCode !== region || (state && String(+s.isActive) !== state)) return false;
     if (!text) return true;
     const hay = [
       s.id,
@@ -235,12 +236,19 @@ function renderDrawer(): void {
     t("schoolGoogleDomains"),
     s.googleDomains.join(", ") || t("detailNone"),
   );
-  fact(
-    facts,
-    t("colState"),
-    state(s),
-  );
+  fact(facts, t("colState"), states(s));
   body.append(facts);
+  const pages = el("div", undefined, "actions");
+  for (const [allowed, path, key] of [
+    [canSso, "school-sign-in", "navSchoolSignIn"],
+    [canStaff, "school-staff", "navSchoolStaff"],
+  ] as const) {
+    if (!allowed) continue;
+    const a = el("a", t(key), "button secondary small");
+    a.href = schoolHref({ path }, s.id);
+    pages.append(a);
+  }
+  if (pages.childElementCount) body.append(pages);
   if (canWrite) {
     const a = el("div", undefined, "actions");
     a.append(
@@ -254,12 +262,6 @@ function renderDrawer(): void {
       ),
     );
     body.append(a);
-  }
-  if (canSso) {
-    body.append(el("h3", t("schoolSso")));
-    const holder = el("div");
-    body.append(holder);
-    void drawSso(s, holder);
   }
 }
 
@@ -380,7 +382,7 @@ function editForm(s: School | undefined): HTMLElement {
         } catch (e) {
           return here() ? show(err, saveError(e), "error") : say(saveError(e), "error");
         }
-        schools = s ? schools.map((x) => (x.id === school.id ? school : x)) : [...schools, school];
+        schools = s ? schools.map((x) => (x.id === school.id ? { ...x, ...school } : x)) : [...schools, school];
         renderFilter();
         refilter();
         if (here()) open(school.id);
@@ -443,164 +445,6 @@ function reportView(r: Report): HTMLElement {
     line(t("nothingChanged"), "muted");
   if (r.applied) line(t("schoolApplied"), "msg ok");
   return box;
-}
-
-// ── campus SSO ──
-
-async function drawSso(s: School, holder: HTMLElement): Promise<void> {
-  holder.replaceChildren(bar());
-  let cfg: Sso | null = null;
-  try {
-    cfg = (
-      await api<{ sso: Sso | null }>(
-        "GET",
-        `/admin/schools/${encodeURIComponent(s.id)}/sso`,
-      )
-    ).sso;
-  } catch (e) {
-    return void holder.replaceChildren(failNote(e, () => drawSso(s, holder)));
-  }
-  if (openId !== s.id) return;
-  holder.replaceChildren(el("p", cfg ? t("schoolSsoOn", { client: cfg.clientId }) : t("schoolSsoNone"), "muted"));
-  if (!canWrite) return;
-  const form = el("form", undefined, "stack");
-  const c = cfg;
-  const group = (title: string, ...fields: HTMLElement[]) => {
-    const set = el("fieldset", undefined, "stack");
-    set.append(el("legend", title), ...fields);
-    return set;
-  };
-  form.append(
-    group(
-      t("schoolSsoIdp"),
-      field("Issuer", input("o-issuer", c?.issuer ?? "")),
-      field(
-        t("schoolSsoAuth"),
-        input("o-auth", c?.authorizationEndpoint ?? "", { required: true }),
-      ),
-      field(
-        t("schoolSsoToken"),
-        input("o-token", c?.tokenEndpoint ?? "", { required: true }),
-      ),
-      field("Userinfo", input("o-userinfo", c?.userinfoEndpoint ?? "")),
-      field("JWKS", input("o-jwks", c?.jwksUri ?? "")),
-    ),
-    group(
-      t("schoolSsoClient"),
-      field(
-        "Client ID",
-        input("o-client", c?.clientId ?? "", { required: true }),
-      ),
-      field(
-        t("schoolSsoSecret"),
-        input("o-secret", "", { type: "password", autocomplete: "new-password" }),
-        c?.hasSecret ? t("schoolSsoSecretSet") : t("schoolSsoSecretNone"),
-      ),
-      field("Scopes", input("o-scopes", c?.scopes ?? "openid email profile")),
-    ),
-    group(
-      t("schoolSsoPeople"),
-      field(
-        t("schoolSsoButton"),
-        input("o-label", c?.buttonLabel ?? "", { maxLength: 40 }),
-      ),
-      field(
-        t("schoolDomains"),
-        area("o-domains", (c?.emailDomains ?? []).join("\n")),
-        t("schoolOnePerLine"),
-      ),
-      field(
-        t("schoolSsoClaims"),
-        area(
-          "o-claims",
-          JSON.stringify(
-            c?.claims ?? { subject: "sub", email: "email", name: "name" },
-            null,
-            1,
-          ),
-          5,
-        ),
-        t("schoolSsoClaimsHint"),
-      ),
-    ),
-    checkbox("o-enabled", t("schoolSsoEnabled"), c?.enabled ?? false),
-  );
-  const err = el("p", undefined, "msg");
-  err.setAttribute("role", "alert");
-  const actions = el("div", undefined, "actions");
-  const save = el("button", t("save"));
-  const fail = (text: string) => (form.isConnected ? show(err, text, "error") : say(text, "error"));
-  actions.append(save);
-  if (c) {
-    const remove = button(
-      t("schoolSsoRemove"),
-      async () => {
-        if (!(await ask(t("schoolSsoRemove"), t("schoolSsoRemoveConfirm"), t("remove")))) return;
-        await act(
-          remove,
-          async () => {
-            await api("DELETE", `/admin/schools/${encodeURIComponent(s.id)}/sso`);
-            say(t("saved"));
-            if (form.isConnected) await drawSso(s, holder);
-          },
-          fail,
-          [save],
-        );
-      },
-      "danger",
-    );
-    actions.append(remove);
-  }
-  form.append(err, actions);
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const v = (id: string) =>
-      ($(`#${id}`, form) as HTMLInputElement).value.trim();
-    let claims: unknown;
-    try {
-      claims = JSON.parse(v("o-claims"));
-    } catch {
-      return void show(err, t("schoolSsoClaimsInvalid"), "error");
-    }
-    const body = {
-      enabled: ($("#o-enabled", form) as HTMLInputElement).checked,
-      buttonLabel: v("o-label") || null,
-      issuer: v("o-issuer") || null,
-      authorizationEndpoint: v("o-auth"),
-      tokenEndpoint: v("o-token"),
-      userinfoEndpoint: v("o-userinfo") || null,
-      jwksUri: v("o-jwks") || null,
-      clientId: v("o-client"),
-      // write-only: an empty field keeps the stored secret
-      ...(v("o-secret") ? { clientSecret: v("o-secret") } : {}),
-      scopes: v("o-scopes"),
-      claims,
-      emailDomains: lines(v("o-domains")),
-    };
-    show(err, "");
-    await act(
-      save,
-      async () => {
-        try {
-          await api("PUT", `/admin/schools/${encodeURIComponent(s.id)}/sso`, body);
-        } catch (e) {
-          // The API's general message would not say which of a dozen fields to change.
-          const fields = e instanceof ApiError ? (e.body.fields as Record<string, string> | undefined) : undefined;
-          if (fields?.emailDomains) return fail(t("schoolSsoDomainsForeign"));
-          if (fields?.clientSecret) return fail(t("schoolSsoSecretAgain"));
-          throw e;
-        }
-        say(t("saved"));
-        if (form.isConnected) await drawSso(s, holder);
-      },
-      fail,
-      [...actions.querySelectorAll("button")].filter((b) => b !== save),
-    );
-  });
-  // Folded: a dozen fields most visits do not come for
-  const fold = el("details", undefined, "fold");
-  fold.append(el("summary", t(c ? "ssoEdit" : "ssoAdd")), form);
-  holder.append(fold);
 }
 
 // ── bulk import ──
@@ -711,6 +555,11 @@ if (canWrite) {
   imp.hidden = false;
   imp.addEventListener("click", openImport);
 }
+const stateFilter = $<HTMLSelectElement>("#f-state");
+const regionFollows = (): void => void ($<HTMLSelectElement>("#f-region").disabled = stateFilter.value === "draft");
+if (new URLSearchParams(location.search).get("draft") === "1") stateFilter.value = "draft";
+regionFollows();
+stateFilter.addEventListener("input", regionFollows);
 for (const id of ["f-text", "f-state"]) $(`#${id}`).addEventListener("input", refilter);
 $("#f-region").addEventListener("change", (ev) => chooseRegion((ev.target as HTMLSelectElement).value));
 $("#filters").addEventListener("submit", (ev) => ev.preventDefault());

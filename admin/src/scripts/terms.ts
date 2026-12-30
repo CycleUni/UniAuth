@@ -135,7 +135,7 @@ async function load(): Promise<void> {
 }
 
 wait();
-canPublish = can(await begin("terms.read"), "terms.publish");
+canPublish = can(await begin("terms"), "terms.publish");
 onLangChange(() => {
   hush();
   if (terms.length) draw();

@@ -719,3 +719,22 @@ dialog.wide {
 .stack > button + button {
   margin-left: var(--space-2);
 }
+/* Full-width ones stand under each other */
+.stack > button.full + button.full {
+  margin-left: 0;
+}
+
+/* ---------- A few facts, name over value (the school invitation) ---------- */
+.summary-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+.summary-list dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.summary-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

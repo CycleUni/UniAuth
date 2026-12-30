@@ -128,7 +128,7 @@ async function load(): Promise<void> {
 }
 
 wait();
-canWrite = can(await begin("settings.read"), "settings.write");
+canWrite = can(await begin("settings"), "settings.write");
 onLangChange(() => {
   hush();
   if (settings.length) frame(...settings.map(line));

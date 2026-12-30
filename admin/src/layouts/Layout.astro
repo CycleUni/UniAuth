@@ -4,7 +4,7 @@
 // the chosen language in as soon as the page is parsed and, until then, the stylesheet hides translatable text (no flash of the wrong language).
 import "../styles/admin.css";
 import { zh } from "../i18n";
-import { GROUPS, NAV, hrefOf } from "../nav";
+import { GROUPS, NAV, SCHOOL_NAV, hrefOf } from "../nav";
 
 interface Props {
   /** Dictionary key of the page title. */
@@ -73,10 +73,10 @@ const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
               <h2 data-t={g}>{zh[g]}</h2>
               <ul>
                 {NAV.filter((i) => i.group === g).map((i) => (
-                  <li data-perm={i.perm ?? "*"}>
+                  <li data-item={i.id}>
                     <a href={hrefOf(i)} aria-current={i.id === current ? "page" : undefined}>
                       <span data-t={i.key}>{zh[i.key]}</span>
-                      {i.id === "student-ids" && <span id="nav-pending" class="count" hidden />}
+                      {i.id === "student-ids" && <span class="count nav-pending" hidden />}
                     </a>
                   </li>
                 ))}
@@ -84,6 +84,26 @@ const logo = `${base}/brand/cycleuni/cycleuni-wordmark-transparent`;
             </div>
           ))
         }
+        <!-- One school's pages: its name, or a picker for somebody with several (lib/shell.ts). -->
+        <div class="nav-group" data-group="mySchool" hidden>
+          <h2 id="school-name" class="school-name" />
+          <select id="school-pick" data-tl="scopeSchool" aria-label={zh.scopeSchool} hidden />
+          <ul>
+            {SCHOOL_NAV.map((i) => (
+              <li data-school={i.id}>
+                <a href={hrefOf(i)}>
+                  <span data-t={i.key}>{zh[i.key]}</span>
+                  {i.id === "student-ids" && <span class="count nav-pending" hidden />}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div class="nav-group" id="nav-out" hidden>
+          <ul>
+            <li><a id="nav-unicou" href="/account" data-t="navUnicou">{zh.navUnicou}</a></li>
+          </ul>
+        </div>
         <!-- On a phone the header has no room for these: they are at the end of the menu (lib/shell.ts moves the language menu here). -->
         <div id="nav-foot" class="nav-foot">
           <span class="name who-is"></span>

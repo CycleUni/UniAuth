@@ -2,7 +2,8 @@ import { onLangChange, t } from "../i18n/runtime";
 import { $, bar, el, failNote, skeletonTable } from "../lib/dom";
 import { api } from "../lib/api";
 import { begin, pendingInNav } from "../lib/shell";
-import { can, regionsFor, scopeText } from "../lib/perm";
+import { regionsFor, scopeText } from "../lib/perm";
+import { platformAllows } from "../lib/menu";
 import { auditColumns, auditTable, type AuditEvent } from "../lib/views";
 
 /** Each part of the page loads by itself: a bar or a table's shape, then the answer, or why not with its own retry. */
@@ -29,9 +30,9 @@ function drawRecent(): void {
 }
 drawRecent(); // the cards have their bars in the page itself
 
-const me = await begin(null);
-const reviewer = can(me, "student_id.review");
-const auditor = can(me, "audit.read");
+const me = await begin("dashboard");
+const reviewer = platformAllows(me, { perm: "student_id.review", regions: true });
+const auditor = platformAllows(me, { perm: "audit.read" });
 
 async function loadPending(): Promise<void> {
   pending = { state: "loading" };
@@ -61,6 +62,11 @@ function drawWho(): void {
   $("#pending-scope").textContent = regions === null ? t("scopeAllRegions") : t("scopeRegions", { regions: regions.join(", ") });
 }
 
+if (me.draftsWaiting === undefined) $("#card-drafts").remove();
+else {
+  $("#drafts-number").textContent = String(me.draftsWaiting);
+  $("#card-drafts").hidden = false;
+}
 if (!reviewer) $("#card-pending").remove();
 if (!auditor) $("#audit-section").remove();
 drawWho();

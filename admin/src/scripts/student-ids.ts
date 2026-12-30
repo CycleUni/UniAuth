@@ -3,10 +3,10 @@ import { joinClauses } from "@web/i18n/format";
 import { $, act, ask, bar, button, drawer, el, fact, failNote, reasonDialog, say, stamp, val, who } from "../lib/dom";
 import { ApiError, api, apiBlob } from "../lib/api";
 import { listPage, onFilter } from "../lib/listpage";
-import { begin, pendingInNav } from "../lib/shell";
+import { begin, pendingInNav, viewSchool } from "../lib/shell";
 import { regionsFor } from "../lib/perm";
 import { detailDrawer, type DetailView } from "../lib/detail";
-import { STATUS_KEY, regionFilter, statusBadge, type Status } from "../lib/views";
+import { STATUS_KEY, oneSchool, regionFilter, statusBadge, type Status } from "../lib/views";
 
 // Shapes: api/src/services/school-review.ts (listStudentIdRequests, getStudentIdRequest).
 interface Row {
@@ -57,12 +57,14 @@ const list = listPage<Row, number>({
     pendingInNav(pendingCount);
     return { rows, next: rows.length < PAGE ? null : String(rows[rows.length - 1]!.createdAt), extra: pendingCount };
   },
-  count: (v) => t("pendingCount", { count: v.extra ?? 0 }),
+  // The server counts what waits in everything the person reaches, which is not what one school's page shows.
+  count: (v) => (viewSchool() ? (v.rows?.length ? t(v.next === null ? "listCount" : "listCountMore", { count: v.rows.length }) : "") : t("pendingCount", { count: v.extra ?? 0 })),
 });
 
 list.prepare();
-const me = await begin("student_id.review");
-const regionOf = regionFilter(regionsFor(me, "student_id.review"), $("#scope-notice"));
+const me = await begin("student-ids");
+const school = viewSchool();
+const regionOf = school ? oneSchool() : regionFilter(regionsFor(me, "student_id.review"), $("#scope-notice"));
 const panel = drawer();
 const view = detailDrawer<Row, Detail>(panel, { key: (r) => r.id, load: (id) => api<Detail>("GET", `/admin/student-id-requests/${encodeURIComponent(id)}`), draw: drawDetail });
 
@@ -70,7 +72,8 @@ function search(): Promise<void> {
   const p = new URLSearchParams();
   if (val("f-status")) p.set("status", val("f-status"));
   if (regionOf()) p.set("region", regionOf());
-  if (val("f-school")) p.set("school", val("f-school"));
+  const asked = school ?? val("f-school");
+  if (asked) p.set("school", asked);
   return list.start(p.toString());
 }
 

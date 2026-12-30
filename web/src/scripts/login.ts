@@ -148,7 +148,9 @@ if (wanted === "apple" || wanted === "google" || wanted === "passkey") {
 document.documentElement.classList.remove("no-form-yet"); // boot.js held the form back until the lines above had decided
 $<HTMLAnchorElement>("#reg").href = `/account/register?return=${ret}`;
 $<HTMLAnchorElement>("#forgot").href = `/account/forgot-password?return=${ret}`;
-if (qs.get("sso_error")) say(() => show(msg, ssoError(qs.get("sso_error")!), "error"));
+// A school sign-in of an unconfirmed address is not a failure to retry: a confirmation mail is on its way, and the page says so.
+if (qs.get("sso_error") === "auth.errEmailUnverified") say(() => show(msg, t("ssoConfirmSent")));
+else if (qs.get("sso_error")) say(() => show(msg, ssoError(qs.get("sso_error")!), "error"));
 
 // A failed third-party script (blocked, offline) must not stop the form, which is wired first below.
 const soft = <T>(fn: () => Promise<T>) => fn().catch(() => undefined);

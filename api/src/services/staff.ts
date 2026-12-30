@@ -237,8 +237,14 @@ const toGrantJson = (g: Grant) => ({ id: g.id, role: g.role, scopeType: g.scopeT
 /** What the admin app needs to draw only what is allowed. */
 export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]; perms: Map<Permission, Scope> }) {
   const { grants, perms } = staff; // already loaded by requireStaff for this very request
+  // How many schools' sign-in changes wait, for the dashboard: a column of the statement that is sent anyway.
+  const approves = perms.get('schools.sso')?.global === true;
   const user = await createDb(env.UNIAUTH_DB)
-    .select({ email: users.email, display_name: users.displayName })
+    .select({
+      email: users.email,
+      display_name: users.displayName,
+      drafts: approves ? sql<number>`(SELECT COUNT(*) FROM school_sso_drafts)::int` : sql<number>`0`,
+    })
     .from(users)
     .where(eq(users.id, userId))
     .then(firstRow);
@@ -248,6 +254,9 @@ export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]
     /** Whether the step-up takes the password (never in production, docs/07 §7.1): the console offers it only then. */
     passwordStepUp: !staffSignInEnforced(env),
     permissions: Object.fromEntries([...perms].filter(([p]) => isAdminPermission(p))),
+    /** The products this person has a role in (their permissions stay with them): the console links to those consoles. */
+    products: [...new Set(grants.flatMap((g) => productsOf(g.role)))],
+    ...(approves ? { draftsWaiting: user?.drafts ?? 0 } : {}),
   };
 }
 

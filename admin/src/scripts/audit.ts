@@ -1,7 +1,7 @@
 import { api } from "../lib/api";
 import { $, val } from "../lib/dom";
 import { listPage, onFilter } from "../lib/listpage";
-import { begin } from "../lib/shell";
+import { begin, viewSchool } from "../lib/shell";
 import { auditColumns, type AuditEvent } from "../lib/views";
 
 const PAGE = 50;
@@ -27,10 +27,12 @@ const list = listPage<AuditEvent>({
 function search(): Promise<void> {
   const p = new URLSearchParams();
   for (const [key, id] of FIELDS) if (val(id)) p.set(key, val(id));
+  const school = viewSchool();
+  if (school) p.set("school", school);
   return list.start(p.toString());
 }
 
 list.prepare();
-await begin("audit.read");
+await begin("audit");
 onFilter(search);
 await search();

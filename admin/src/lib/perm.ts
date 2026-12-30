@@ -11,6 +11,10 @@ export interface Me {
   /** The step-up takes the password too (never in production). */
   passwordStepUp?: boolean;
   permissions: Record<string, Scope>;
+  /** The products the person has a role in. */
+  products?: string[];
+  /** Schools' sign-in changes that wait; only for who approves them. */
+  draftsWaiting?: number;
 }
 
 export const can = (me: Pick<Me, "permissions">, permission: string): boolean => permission in me.permissions;

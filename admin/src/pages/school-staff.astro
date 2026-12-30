@@ -1,0 +1,50 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { zh } from "../i18n";
+import { JOBS, JOB_TEXT_KEY } from "../lib/school-staff";
+---
+
+<Layout titleKey="navSchoolStaff" current="school-staff">
+  <div class="page-head">
+    <h1 data-t="navSchoolStaff">{zh.navSchoolStaff}</h1>
+    <div class="actions"><button id="invite-open" type="button" data-t="staffInvite" hidden>{zh.staffInvite}</button></div>
+  </div>
+  <p id="list-status" class="list-status" role="status"></p>
+  <div id="items" class="items" tabindex="-1"></div>
+  <section id="invites" aria-labelledby="invites-title" hidden>
+    <div class="section-head"><h2 id="invites-title" data-t="staffInvites">{zh.staffInvites}</h2></div>
+    <div id="invite-items"></div>
+  </section>
+  <dialog id="job" slot="after" class="narrow" aria-labelledby="job-title">
+    <form id="job-form" class="stack" novalidate>
+      <h2 id="job-title"></h2>
+      <p id="job-who" hidden></p>
+      <div class="field" id="job-email-wrap">
+        <label for="job-email" data-t="email">{zh.email}</label>
+        <input id="job-email" type="email" maxlength="254" autocomplete="off" />
+      </div>
+      <fieldset class="choices">
+        <legend data-t="staffJob">{zh.staffJob}</legend>
+        {
+          JOBS.map((j) => (
+            <label class="choice">
+              <input type="radio" name="job" value={j} aria-describedby={`job-${j}`} />
+              <span>
+                <span class="choice-name" data-t={`role_${j}`}>{zh[`role_${j}`]}</span>
+                <span class="sub" id={`job-${j}`} data-t={JOB_TEXT_KEY[j]}>{zh[JOB_TEXT_KEY[j]]}</span>
+              </span>
+            </label>
+          ))
+        }
+      </fieldset>
+      <p id="job-msg" class="msg" role="alert"></p>
+      <div class="actions">
+        <button id="job-ok" type="submit"></button>
+        <button id="job-cancel" type="button" class="secondary" data-t="cancel">{zh.cancel}</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    import "../scripts/school-staff";
+  </script>
+</Layout>

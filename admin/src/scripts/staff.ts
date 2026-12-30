@@ -80,7 +80,7 @@ const list = listPage<Grant>({
 
 list.prepare();
 renderFilter();
-const me = await begin("staff.read");
+const me = await begin("staff");
 canManage = can(me, "staff.manage");
 const canSearch = can(me, "users.read");
 const grantButton = $<HTMLButtonElement>("#grant-open");

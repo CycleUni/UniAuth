@@ -177,6 +177,8 @@ export const adminRoutes = new Hono<AppEnv>()
     const q = c.req.query();
     const before = q.before === undefined ? undefined : Number(q.before);
     if (before !== undefined && !Number.isFinite(before)) throw new AppError('common.errValidation', { before: 'invalid' });
+    // `school`: one of those the person reaches, for the console's school picker.
+    if (q.school && !scope.global && !scope.schools.includes(q.school)) throw new AppError('common.errNotFound');
     return c.json({
       events: await queryAudit(c.env, {
         actorId: q.actor,
@@ -184,7 +186,7 @@ export const adminRoutes = new Hono<AppEnv>()
         targetId: q.target,
         before,
         limit: q.limit ? Number(q.limit) || undefined : undefined,
-        schoolIds: scope.global ? undefined : scope.schools,
+        schoolIds: q.school ? [q.school] : scope.global ? undefined : scope.schools,
       }),
     });
   })
@@ -202,7 +204,7 @@ export const adminRoutes = new Hono<AppEnv>()
   .get('/admin/schools', need('schools.read', ['school']), async (c) => {
     const scope = c.get('scope');
     const ids = scope.global ? undefined : scope.schools;
-    return c.json(await listSchools(c.env, { regionCode: c.req.query('region'), since: 0, ids }));
+    return c.json(await listSchools(c.env, { regionCode: c.req.query('region'), since: 0, ids, marks: scope.global }));
   })
   // Regions and cities are public reference data: nothing about any school.
   .get('/admin/regions', need('schools.read', ['school']), async (c) => c.json({ regions: await listAdminRegions(c.env) }))

@@ -99,7 +99,7 @@ CREATE TABLE staff_roles (
 | `POST /admin/users/{id}/sanctions`、`POST /admin/sanctions/{id}/lift`                                       | `security_lock`：`users.lock`；`ban`／`suspension`：`users.ban` | —              | 對員工帳號另需 `staff.manage`；對自己 409                                                                                                                                  |
 | `GET /admin/sanctions/review-due`、`POST /admin/sanctions/{id}/review`                                      | `users.ban`                                                     | —              | 永久停權複審：列出逾 2 年未複審者／記錄一次複審（稽核 `admin.sanction_reviewed`）；只限生效中的 `ban`；對員工帳號另需 `staff.manage`                                       |
 | `GET /admin/clients`                                                                                        | `clients.read`                                                  | —              | —                                                                                                                                                                          |
-| `GET /admin/audit`                                                                                          | `audit.read`                                                    | school         | 學校授權只回那些學校的列，不含 IP 雜湊                                                                                                                                     |
+| `GET /admin/audit`                                                                                          | `audit.read`                                                    | school         | 學校授權只回那些學校的列（`school=` 再縮到其中一所），不含 IP 雜湊                                                                                                                                     |
 | `GET /admin/terms`、`POST /admin/terms/{document}`                                                          | `terms.read`／`terms.publish`                                   | —              | —                                                                                                                                                                          |
 | `GET /admin/settings`、`PUT /admin/settings/{key}`                                                          | `settings.read`／`settings.write`                               | —              | —                                                                                                                                                                          |
 | `GET /admin/schools`                                                                                        | `schools.read`                                                  | school         | 只列自己的學校                                                                                                                                                             |
@@ -130,7 +130,9 @@ CREATE TABLE staff_roles (
   "user": { "id", "email", "displayName" },
   "roles": [{ "id", "role": "student_id_reviewer", "scopeType": "region", "scopeValue": "TW" }],
   // 只列 UniAuth 後台權限（產品權限不在這裡）；後台據此決定顯示哪些頁面與按鈕（伺服器仍每個路由再檢查）
-  "permissions": { "student_id.review": { "global": false, "regions": ["TW"], "schools": [] } }
+  "permissions": { "student_id.review": { "global": false, "regions": ["TW"], "schools": [] } },
+  "products": [], // 有任何角色的產品（後台用來連到該產品的後台）
+  "draftsWaiting": 0 // 等待核准的學校登入設定數；只給全域 `schools.sso`
 }
 ```
 

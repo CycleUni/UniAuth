@@ -105,3 +105,9 @@ export function regionFilter(regions: string[] | null, notice: HTMLElement): () 
   slot.setAttribute("aria-describedby", notice.id); // it stands under the list, where its coming moves nothing
   return () => slot.value;
 }
+
+/** A page about one school needs neither filter: the school is the address's. Returns the region choice, which is none. */
+export function oneSchool(): () => string {
+  for (const id of ["f-region", "f-school"]) document.getElementById(id)?.closest(".field")?.remove();
+  return () => "";
+}

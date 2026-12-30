@@ -482,3 +482,62 @@ describe('the three jobs and their products', () => {
     expect(by.unibooks_staff).toEqual(['unibooks']);
   });
 });
+
+describe('what the console’s menu and lists ask for', () => {
+  const me = async (cookie: string) =>
+    (await call('GET', '/admin/me', undefined, cookie)).json<{ products: string[]; draftsWaiting?: number }>();
+  const marks = async (cookie: string) =>
+    Object.fromEntries(
+      (
+        await (
+          await call('GET', '/admin/schools', undefined, cookie)
+        ).json<{
+          schools: { id: string; noOwner?: boolean; draftWaiting?: boolean }[];
+        }>()
+      ).schools.map((s) => [s.id, [s.noOwner, s.draftWaiting]]),
+    );
+  const sso = {
+    enabled: false,
+    authorizationEndpoint: 'https://idp.sr-a.test/a',
+    tokenEndpoint: 'https://idp.sr-a.test/t',
+    userinfoEndpoint: 'https://idp.sr-a.test/u',
+    clientId: 'c',
+    claims: { subject: 'sub', email: 'email', name: 'name' },
+    emailDomains: ['sr-a.edu.tw'],
+  };
+
+  it('names the products of the roles, counts waiting drafts for who approves, and marks schools for a platform-wide grant', async () => {
+    await d1.exec("DELETE FROM school_sso_drafts; DELETE FROM school_sso; DELETE FROM staff_roles WHERE scope_type = 'school'");
+    const it1 = await staff(['school_it', 'school', A]);
+    expect(await me(it1.cookie)).toMatchObject({ products: ['unicou'] });
+    expect((await me(it1.cookie)).draftsWaiting).toBeUndefined();
+    expect((await me(root.cookie)).draftsWaiting).toBe(0);
+    expect((await call('PUT', `/admin/schools/${A}/sso`, sso, it1.cookie)).status).toBe(200);
+    expect((await me(root.cookie)).draftsWaiting).toBe(1);
+
+    // A has an administrator and no owner; B has neither; a school sees no marks.
+    expect(await marks(root.cookie)).toMatchObject({ [A]: [true, true], [B]: [false, false] });
+    expect(await marks(it1.cookie)).toEqual({ [A]: [undefined, undefined] });
+    const owner = await staff(['school_owner', 'school', A]);
+    expect(await marks(root.cookie)).toMatchObject({ [A]: [false, true] });
+    await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(owner.id).run();
+    expect(await marks(root.cookie)).toMatchObject({ [A]: [true, true] });
+  });
+
+  it('narrows the log to one school of the person’s, and no other', async () => {
+    const both = await staff(['school_it', 'school', A], ['school_it', 'school', B]);
+    const schoolsIn = async (query: string, cookie: string) => {
+      const res = await call('GET', `/admin/audit${query}`, undefined, cookie);
+      expect(res.status).toBe(200);
+      const { events } = await res.json<{ events: { id: string }[] }>();
+      // The answer does not say which school a row is about: the table does.
+      const rows = await d1.prepare('SELECT id, school_id FROM audit_events').all<{ id: string; school_id: string | null }>();
+      const schoolOf = new Map(rows.results.map((r) => [r.id, r.school_id]));
+      return [...new Set(events.map((e) => schoolOf.get(e.id)))].sort();
+    };
+    expect(await schoolsIn('', both.cookie)).toEqual([A, B]);
+    expect(await schoolsIn(`?school=${B}`, both.cookie)).toEqual([B]);
+    expect(await schoolsIn(`?school=${B}`, root.cookie)).toEqual([B]);
+    expect((await call('GET', `/admin/audit?school=${H}`, undefined, both.cookie)).status).toBe(404);
+  });
+});

@@ -25,6 +25,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <a href="#methods" data-t="methods">{zh.methods}</a>
       <a href="#devices" data-t="devices">{zh.devices}</a>
       <a href="#school" data-t="schoolSection">{zh.schoolSection}</a>
+      <a href="#roles" id="roles-link" data-t="schoolRoles" hidden>{zh.schoolRoles}</a>
       <a href="#usage" data-t="products">{zh.products}</a>
       <a href="#danger" data-t="deleteAccount">{zh.deleteAccount}</a>
     </nav>
@@ -177,6 +178,14 @@ import { zhTW as zh } from "../../i18n/zh-TW";
         <div class="panel">
           <div id="school-list" class="schools"></div>
           <p class="note" id="school-manage"></p>
+        </div>
+      </section>
+
+      <section class="block" inert id="roles" aria-labelledby="roles-h" hidden>
+        <h2 id="roles-h" class="section-heading" data-t="schoolRoles">{zh.schoolRoles}</h2>
+        <div class="panel" data-acts>
+          <div id="role-list" class="list"></div>
+          <p class="msg" id="roles-state" role="status" data-state></p>
         </div>
       </section>
 

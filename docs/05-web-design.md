@@ -224,6 +224,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 /account/confirm-email      確認新 Email（信中連結）
 /account/authorize          授權＋同意條款（產品導來；多半只閃過「處理中」）
 /account/verify-school-email 確認學校信箱（信中連結；只由頁面 POST，連結被掃描器 GET 不會消耗）
+/account/school-invite       接受學校管理員邀請（信中連結；行為見 §18.1）
 /account/admin/*            管理後台（獨立專案 admin/，見 §8、§18）
 /account/admin-terms ...    舊網址，301 到 /account/admin/terms、student-ids、verifications
 其他 /account/*（含 /account/admin/*） 找不到頁面（web/src/pages/404.astro → dist/404.html，狀態 404、noindex；網址一律絕對路徑，任何深度都能用；
@@ -454,19 +455,23 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 ### 18.0 導覽與進頁流程
 
-- 導覽由 `GET /admin/me` 的 `permissions` 決定：沒有權限的項目與整組都**從 DOM 移除**（不是停用）。`student_id.review` 持有者在「學生證審核」旁顯示待審數。≤ 800px 側欄收成「選單」按鈕。
+- 導覽由 `GET /admin/me` 的 `permissions` 與其**範圍**決定（`admin/src/lib/menu.ts`）：沒有權限的項目與整組都**從 DOM 移除**（不是停用）。平台頁要全域授權（學生證審核與學校驗證也接受地區授權）；只對某校持有的權限不會打開平台頁。`student_id.review` 持有者在「學生證審核」旁顯示待審數。
+- **學校群組**：持學校授權者多一組「校園登入、管理員、學生證審核、學校驗證、稽核紀錄」，各依該校的權限出現。一所學校顯示校名，多所是側欄上的選單；選擇放在網址 `?school=`，換頁保留，不是自己的學校則退回第一所。兩種授權都有的人兩組都看得到。只有學校授權的人，首頁是第一個學校頁。審核、驗證、稽核頁在學校檢視沒有地區與學校篩選，直接帶 `school`。
+- 有 `unicou.*` 權限的人，側欄底部有 UniCou 後台的連結（網址取自建置時內嵌的公開設定 `about.unicou`）。≤ 800px 側欄收成「選單」按鈕。
 - `/admin/me` 回來之前，頁面外框（標題、篩選、骨架）已經畫出但是 `inert`，不能操作；拒絕時整個換成說明。上次的導覽項目記在 `sessionStorage`（`ua-admin-nav`），只用來讓骨架的列數相同，**不決定任何權限**，登出或被拒時清除。
-- 每頁開頭 `enter()`（`admin/src/lib/shell.ts`）：`/admin/me` → 401 導到登入頁（`return` 回來）；403 `auth.errSecondFactorRequired` → 「需要通行密鑰登入」；其他 403 → 「這個帳號沒有管理權限」；有員工角色但缺這頁的權限 → 「你的角色看不到這個頁面」；其他錯誤 → 錯誤文字＋重試。伺服器仍每個路由再檢查一次。
+- 每頁開頭 `enter(頁面 id)`（`admin/src/lib/shell.ts`）：`/admin/me` → 401 導到登入頁（`return` 回來）；403 `auth.errSecondFactorRequired` → 「需要通行密鑰登入」；其他 403 → 「這個帳號沒有管理權限」；有員工角色但缺這頁的權限 → 「你的角色看不到這個頁面」；其他錯誤 → 錯誤文字＋重試。伺服器仍每個路由再檢查一次。
 - 區域範圍：學生證審核與學校驗證的地區篩選，全域範圍給文字欄，地區範圍只給自己的地區（下拉）並在列表下方顯示範圍提示；選範圍外的地區伺服器回 403 `admin.errRegionForbidden`，範圍外的單筆回 404。
 
 ### 18.1 頁面與用到的 API
 
 | 頁 | 權限 | API |
 | --- | --- | --- |
-| 儀表板 | 任一員工 | `GET /admin/me`、`GET /admin/student-id-requests?limit=1`（待審數）、`GET /admin/audit?limit=8` |
+| 儀表板 | 平台或地區授權 | `GET /admin/me`（含待核准的登入設定數 `draftsWaiting`）、`GET /admin/student-id-requests?limit=1`（待審數）、`GET /admin/audit?limit=8` |
 | 使用者 | `users.read`；鎖定需 `users.lock` | `GET /admin/users?q=&state=&cursor=`（平台管理員一進頁就列出全部，可依狀態篩選、「載入更多」；其他角色要先搜尋，至少 2 字）、`GET /admin/users/{id}`、`POST …/lock｜unlock` |
 | 員工角色 | `staff.read`；授予／撤銷需 `staff.manage` | `GET /admin/staff?role=&user=`、`GET /admin/staff/roles`、`POST /admin/staff`、`DELETE /admin/staff/{id}` |
-| 學校主檔 | `schools.read`；編輯／新增／匯入需 `schools.write`；SSO 需 `schools.sso` | 一次看一個地區（記在瀏覽器），名稱欄位依地區的語言；匯入預先填好該地區的 GitHub 清單網址。`GET /admin/regions`、`GET /admin/schools`、`GET /admin/schools/source?url=`、`POST /admin/schools`／`PUT /admin/schools/{id}`（單筆新增／編輯，直接儲存）、`POST /admin/schools/import`（批次，預覽→套用）、`GET／PUT／DELETE /admin/schools/{id}/sso` |
+| 學校主檔 | `schools.read`；編輯／新增／匯入需 `schools.write`；校園登入與管理員各是一頁，從學校資料連過去 | 一次看一個地區（記在瀏覽器），名稱欄位依地區的語言；匯入預先填好該地區的 GitHub 清單網址。`GET /admin/regions`、`GET /admin/schools`、`GET /admin/schools/source?url=`、`POST /admin/schools`／`PUT /admin/schools/{id}`（單筆新增／編輯，直接儲存）、`POST /admin/schools/import`（批次，預覽→套用）。全域授權的清單另標示「沒有負責人」與「登入設定待核准」，狀態篩選可只看待核准者 |
+| 校園登入（`school-sign-in?school=`）| `schools.sso`（學校或全域） | `GET／PUT／DELETE /admin/schools/{id}/sso`、`…/sso/discover`、`…/sso/test`、`…/sso/draft`、`…/sso/draft/approve` |
+| 管理員（`school-staff?school=`）| `school_staff.read`；操作需 `.manage` | `GET／POST /admin/schools/{id}/staff`、`PATCH／DELETE …/staff/{grantId}`、`DELETE …/invitations/{id}`、`POST …/resend` |
 | 學生證審核 | `student_id.review`（依地區） | `GET /admin/student-id-requests`、`…/{id}`、`…/{id}/image`（blob）、`POST …/approve｜reject` |
 | 學校驗證 | `school_verification.read`；撤銷需 `.revoke`（依地區） | `GET /admin/school-verifications`、`POST …/{id}/revoke` |
 | 產品登記 | `clients.read` | `GET /admin/clients`。唯讀：值都是部署設定（[04](04-deployment.md) §5.1），以純文字顯示，沒有欄位與儲存按鈕 |
@@ -481,6 +486,12 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 **動作之後的列表**：鎖定、解鎖、處分、核准、撤銷之後，那一列立刻跟著變；不再符合目前篩選的列離開列表，總數與導覽的待審數一起改，不必重新整理。
 
 **待複審的停權**是使用者頁的另一個檢視（同一個表格位置，從頁標題右側切換），不是搜尋結果的一種。
+
+**校園登入頁**：供應商（Google Workspace、Microsoft Entra ID、其他 OpenID Connect、自訂 OAuth 2.0）只在瀏覽器填欄位，資料在 `admin/src/lib/sso-presets.ts`，一列一個供應商。OpenID Connect 用 issuer 讀端點，端點收在展開區；自訂則全部展開。重新導向網址可複製；密鑰只寫不讀；網域從學校自己的網域勾選。尚未核准過的學校，不提供啟用與按鈕文字。有待核准的草稿時，表單顯示草稿的值，上方只列出不同的欄位（目前／變更為），可捨棄；平台管理員可核准（送出看到的版本，409 重新載入並說明），直接儲存前會先確認。測試登入在同一分頁前往供應商，回來後讀一次結果、把 `test` 移出網址，結果只以文字節點呈現。
+
+**管理員頁**：兩張表（管理員、尚未接受的邀請）。三種職務只在選擇時（邀請、變更職務的對話框）各用一行說明。移除前確認，動到自己時問句會講明；最後一位負責人等錯誤顯示在按下的那一列。邀請的 `expired` 顯示「已失效」，重寄即可。
+
+**受邀者**（`/account/school-invite`，web）：`id`、`token` 讀到就移出網址，只存在這個分頁的 `sessionStorage`（儲存被擋時才放進同源的 `return`）。顯示學校、職務、遮蔽的 Email、期限與「接受」。未登入 → 登入或建立帳號；其他帳號 → 登出後改登入；需要通行密鑰 → 新增（另開分頁）後重新登入；登入太久 → 重新登入。接受後依職務連到學校管理頁與／或 UniCou 後台。帳號首頁有職務的人多一節「學校職務」（`GET /me/school-roles`），可放棄。登入頁遇 `sso_error=auth.errEmailUnverified` 改顯示「確認信已寄到學校提供的 Email」。
 
 ### 18.2 共用程式（CSS 見 §15）
 

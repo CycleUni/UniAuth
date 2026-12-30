@@ -14,7 +14,7 @@ export const api = <T = any>(method: string, path: string, body?: unknown): Prom
 export const apiBlob = (path: string, signal?: AbortSignal): Promise<Blob> => withStepUp(() => plainBlob(path, signal));
 
 /** Sign-in, and back to this console page afterwards. `reauth` keeps the sign-in page from sending a person with a stale staff session straight back. */
-export const loginUrl = (): string => `/account/login?reauth=1&return=${encodeURIComponent(location.pathname)}`;
+export const loginUrl = (): string => `/account/login?reauth=1&return=${encodeURIComponent(location.pathname + location.search)}`;
 
 // A console page that outlived its session (or its staff lifetime) goes to sign-in on its next call.
 setSessionEndHandler(() => location.assign(loginUrl()));

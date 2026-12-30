@@ -1,0 +1,105 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { zh } from "../i18n";
+import { CLAIMS, ENDPOINTS } from "../lib/sso-form";
+import { PRESETS } from "../lib/sso-presets";
+---
+
+<Layout titleKey="navSchoolSignIn" current="school-sign-in">
+  <div class="page-head"><h1 data-t="navSchoolSignIn">{zh.navSchoolSignIn}</h1></div>
+  <p id="list-status" class="list-status" role="status" data-t="listLoading">{zh.listLoading}</p>
+  <div id="load-failed"></div>
+  <div class="settings-page">
+    <section id="draft" class="draft" aria-labelledby="draft-title" hidden>
+      <div class="section-head"><h2 id="draft-title" data-t="ssoDraftTitle">{zh.ssoDraftTitle}</h2></div>
+      <p id="draft-by" class="muted"></p>
+      <div id="draft-diff"></div>
+      <p id="draft-msg" class="msg" role="alert"></p>
+      <div class="actions">
+        <button id="approve" type="button" data-t="approve" hidden>{zh.approve}</button>
+        <button id="discard" type="button" class="secondary" data-t="ssoDiscard">{zh.ssoDiscard}</button>
+      </div>
+    </section>
+    <section id="result" aria-labelledby="result-title" aria-live="polite" hidden>
+      <div class="section-head"><h2 id="result-title" tabindex="-1" data-t="ssoTestTitle">{zh.ssoTestTitle}</h2></div>
+      <div id="result-body" class="stack"></div>
+    </section>
+    <form id="sso" class="stack" novalidate hidden>
+      <div class="field">
+        <label for="o-provider" data-t="ssoProvider">{zh.ssoProvider}</label>
+        <select id="o-provider">
+          {PRESETS.map((p) => <option value={p.id} data-t={p.key}>{zh[p.key]}</option>)}
+        </select>
+      </div>
+      <div class="field" id="o-tenant-wrap">
+        <label for="o-tenant" data-t="ssoTenant">{zh.ssoTenant}</label>
+        <input id="o-tenant" type="text" class="mono" maxlength="100" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="field" id="o-issuer-wrap">
+        <label for="o-issuer" data-t="ssoIssuer">{zh.ssoIssuer}</label>
+        <input id="o-issuer" type="text" inputmode="url" class="mono" maxlength="500" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="actions" id="o-discover-wrap">
+        <button id="o-discover" type="button" class="secondary" data-t="ssoDiscover">{zh.ssoDiscover}</button>
+      </div>
+      <details class="fold" id="o-endpoints">
+        <summary data-t="ssoEndpoints">{zh.ssoEndpoints}</summary>
+        <div class="stack fold-body">
+          {ENDPOINTS.map((e) => (
+            <div class="field">
+              <label for={`o-${e.id}`} data-t={e.key}>{zh[e.key]}</label>
+              <input id={`o-${e.id}`} type="text" inputmode="url" class="mono" maxlength="500" autocomplete="off" spellcheck="false" />
+            </div>
+          ))}
+          <div class="field">
+            <label for="o-scopes" data-t="ssoScopes">{zh.ssoScopes}</label>
+            <input id="o-scopes" type="text" class="mono" maxlength="200" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+      </details>
+      <div class="field">
+        <label for="o-redirect" data-t="ssoRedirect">{zh.ssoRedirect}</label>
+        <div class="inline-field">
+          <input id="o-redirect" type="text" class="mono" readonly />
+          <button id="o-copy" type="button" class="secondary" data-t="ssoCopy">{zh.ssoCopy}</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="o-clientId" data-t="ssoClientId">{zh.ssoClientId}</label>
+        <input id="o-clientId" type="text" class="mono" maxlength="300" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="field">
+        <label for="o-clientSecret"><span data-t="schoolSsoSecret">{zh.schoolSsoSecret}</span> <span id="o-saved" class="badge ok" data-t="ssoSecretSaved" hidden>{zh.ssoSecretSaved}</span></label>
+        <input id="o-clientSecret" type="password" maxlength="500" autocomplete="new-password" />
+      </div>
+      <fieldset id="o-emailDomains" class="checks">
+        <legend data-t="schoolDomains">{zh.schoolDomains}</legend>
+      </fieldset>
+      <div class="field" id="o-buttonLabel-wrap">
+        <label for="o-buttonLabel" data-t="schoolSsoButton">{zh.schoolSsoButton}</label>
+        <input id="o-buttonLabel" type="text" maxlength="40" autocomplete="off" />
+      </div>
+      <details class="fold" id="o-claims">
+        <summary data-t="ssoClaims">{zh.ssoClaims}</summary>
+        <div class="stack fold-body">
+          {CLAIMS.map((c) => (
+            <div class="field">
+              <label for={`o-claim-${c.id}`} data-t={c.key}>{zh[c.key]}</label>
+              <input id={`o-claim-${c.id}`} type="text" class="mono" maxlength="60" autocomplete="off" spellcheck="false" />
+            </div>
+          ))}
+        </div>
+      </details>
+      <label class="check" id="o-enabled-wrap"><input id="o-enabled" type="checkbox" role="switch" /> <span data-t="schoolSsoEnabled">{zh.schoolSsoEnabled}</span></label>
+      <p id="sso-msg" class="msg" role="alert"></p>
+      <div class="actions">
+        <button id="save" type="submit" data-t="save">{zh.save}</button>
+        <button id="test" type="button" class="secondary" data-t="ssoTest">{zh.ssoTest}</button>
+        <button id="remove" type="button" class="danger" data-t="schoolSsoRemove" hidden>{zh.schoolSsoRemove}</button>
+      </div>
+    </form>
+  </div>
+  <script>
+    import "../scripts/school-sign-in";
+  </script>
+</Layout>

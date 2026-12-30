@@ -5,7 +5,7 @@
  */
 import { and, asc, desc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
 import * as z from 'zod';
-import { cities, createDb, firstRow, platformSettings, regions, runBatch, schoolDomains, schools, type Statement } from '../db';
+import { cities, createDb, firstRow, outer, platformSettings, regions, runBatch, schoolDomains, schools, type Statement } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';
 import { now } from '../lib/time';
@@ -73,6 +73,19 @@ export const toRecord = (r: SchoolRow): SchoolRecord => ({
   version: r.version,
 });
 
+/**
+ * For the staff's list: a school that is in use (sign-in on, or with an administrator) and has no owner whose account works, and one
+ * whose sign-in change waits for approval. Columns of the list's own statement.
+ */
+const MARKS = {
+  no_owner: sql<number>`((EXISTS (SELECT 1 FROM school_sso m WHERE m.school_id = ${outer(schools.id)} AND m.enabled = 1)
+      OR EXISTS (SELECT 1 FROM staff_roles a WHERE a.scope_type = 'school' AND a.scope_value = ${outer(schools.id)}
+        AND a.role IN ('school_owner', 'school_it', 'school_academic')))
+    AND NOT EXISTS (SELECT 1 FROM staff_roles o JOIN users ou ON ou.id = o.user_id WHERE o.role = 'school_owner'
+      AND o.scope_type = 'school' AND o.scope_value = ${outer(schools.id)} AND ou.is_active = 1 AND ou.deleted_at IS NULL))::int`,
+  draft_waiting: sql<number>`(EXISTS (SELECT 1 FROM school_sso_drafts d WHERE d.school_id = ${outer(schools.id)}))::int`,
+};
+
 const versionStatement = (env: Env) =>
   createDb(env.UNIAUTH_DB)
     .select({ value: platformSettings.value })
@@ -82,13 +95,13 @@ const versionStatement = (env: Env) =>
 /** `since`: only schools changed after that version (a product refreshing its cache). Inactive ones are included so it can drop them. */
 export async function listSchools(
   env: Env,
-  opts: { regionCode?: string | undefined; since?: number | undefined; ids?: string[] | undefined },
+  opts: { regionCode?: string | undefined; since?: number | undefined; ids?: string[] | undefined; marks?: boolean },
 ) {
   const db = createDb(env.UNIAUTH_DB);
   // One statement: the version belongs to exactly these rows.
   const [results, [version]] = await runBatch(db, [
     db
-      .select(COLUMNS)
+      .select(opts.marks ? { ...COLUMNS, ...MARKS } : COLUMNS)
       .from(schools)
       .where(
         and(
@@ -100,7 +113,13 @@ export async function listSchools(
       .orderBy(schools.regionCode, schools.code),
     versionStatement(env),
   ]);
-  return { version: Number(version?.value ?? '0'), schools: results.map(toRecord) };
+  return {
+    version: Number(version?.value ?? '0'),
+    schools: results.map((r) => {
+      const m = r as typeof r & { no_owner?: number; draft_waiting?: number };
+      return m.no_owner === undefined ? toRecord(r) : { ...toRecord(r), noOwner: m.no_owner === 1, draftWaiting: m.draft_waiting === 1 };
+    }),
+  };
 }
 
 /** What anyone may see of a school: names only (no mailbox domains, no sign-in provider). Translations are cut down to `name`. */

@@ -2,9 +2,9 @@ import { t } from "../i18n/runtime";
 import { $, badge, button, el, reasonDialog, say, stamp, val, type Column } from "../lib/dom";
 import { api } from "../lib/api";
 import { listPage, onFilter } from "../lib/listpage";
-import { begin } from "../lib/shell";
+import { begin, viewSchool } from "../lib/shell";
 import { can, regionsFor } from "../lib/perm";
-import { METHOD_KEY, regionFilter } from "../lib/views";
+import { METHOD_KEY, oneSchool, regionFilter } from "../lib/views";
 
 // Shape: api/src/services/school-review.ts (listSchoolVerifications).
 interface Row {
@@ -97,16 +97,19 @@ const revoke = reasonDialog(
 );
 
 list.prepare();
-const me = await begin("school_verification.read");
-canRevoke = can(me, "school_verification.revoke");
-const regionOf = regionFilter(regionsFor(me, "school_verification.read"), $("#scope-notice"));
+const me = await begin("verifications");
+const school = viewSchool();
+const revokes = me.permissions["school_verification.revoke"];
+canRevoke = school ? !!revokes && (revokes.global || revokes.schools.includes(school)) : can(me, "school_verification.revoke");
+const regionOf = school ? oneSchool() : regionFilter(regionsFor(me, "school_verification.read"), $("#scope-notice"));
 
 function search(): Promise<void> {
   const p = new URLSearchParams();
   if (val("f-active")) p.set("active", val("f-active"));
   if (val("f-user")) p.set("user", val("f-user"));
   if (regionOf()) p.set("region", regionOf());
-  if (val("f-school")) p.set("school", val("f-school"));
+  const asked = school ?? val("f-school");
+  if (asked) p.set("school", asked);
   return list.start(p.toString());
 }
 onFilter(search);

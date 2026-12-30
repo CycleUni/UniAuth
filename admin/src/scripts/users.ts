@@ -111,7 +111,7 @@ function drawDueButton(): void {
 }
 
 list.prepare();
-const me = await begin("users.read");
+const me = await begin("users");
 // The whole list is for platform administrators; anyone else with users.read has to search (the server enforces it).
 const everyone = me.roles.some((r) => r.role === "platform_admin");
 const panel = drawer();
