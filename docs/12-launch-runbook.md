@@ -238,7 +238,7 @@
 - [x] **Flutter App 的員工託管登入：不需要**（2026-12-12 使用者確認：admin 一直只在 Web 後台，App 沒有 admin 操作；UniCou 06 §13.6 不做）。
 - [ ] **管理後台的制裁畫面與託管頁的限制文字、`require=passkey` 步驟**：[11](11-standing-sync.md) §15 與近期 commit（`79c0034`、`cc5f5fc`）已記為完成。上線前仍要在 production 用測試帳號逐項點過一遍（§3，公開關卡之前）（建立／解除制裁、被處分帳號登入看到的文字與申訴連結、員工走 `require=passkey`）；缺漏的以 API（`POST /admin/users/{id}/sanctions` 等，需 `users.ban`／`users.lock`）代替並限定操作人。
 - [ ] 登記後續追蹤（不阻擋上線）：
-  - 密碼雜湊目前是 PBKDF2-SHA256 10 萬次（01 §0 約定：格式帶 `iter`，可據以判斷何時 rehash）；評估 Argon2 或提高迭代數。
+  - 密碼雜湊目前是 PBKDF2-SHA256 10 萬次（01 §0 約定：格式帶 `iter`，可據以判斷何時 rehash）；評估 Argon2 或提高迭代數。**升到 Workers 付費方案後**：先實測登入的 CPU 時間，再選「串接 6 輪共 60 萬次」或 Argon2。Workers 一次 `deriveBits` 最多 10 萬次，串接的結果不等於標準 PBKDF2，所以新做法要用自己的演算法名稱（例如 `pbkdf2_sha256_chained`），不能只把 `pbkdf2_sha256` 的次數調高；`parse`、`needsRehash`、`dummyVerify` 要一起改，舊雜湊在下次密碼登入時升級。
   - 全域限流器：目前限流是 Cloudflare ratelimit binding（每 colo、近似），沒有全域精確限流。
   - 對帳工作：沒有定期比對產品鏡像與 UniAuth 的 reconciliation job（現在靠 refresh 的 `getStanding` 與 `[standing] mismatch` 取樣）；11 §11 步驟 3 的暖機 cron（近 30 天活躍者）也是選配、未實作。
   - 清理舊程式碼（§5 步驟 9）、UniBooks 三張舊學校表在回滾窗口後刪除（03）。
