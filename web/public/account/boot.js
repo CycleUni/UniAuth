@@ -19,7 +19,9 @@ document.documentElement.classList.add("js");
   var ours = function (v) {
     return { "zh-tw": "zh-TW", "zh-hk": "zh-HK", en: "en" }[String(v).toLowerCase()];
   };
-  var tag = (navigator.language || "en").toLowerCase();
+  var tags = [].concat(navigator.languages || navigator.language || [], Intl.DateTimeFormat().resolvedOptions().locale);
+  var tag = "en"; // the first Chinese one, wherever it stands
+  for (var n = 0; n < tags.length && tag === "en"; n++) if (/^zh/i.test(tags[n])) tag = tags[n].toLowerCase();
   var lang = ours(new URLSearchParams(q).get("lang")) || ours(stored) || (/^zh(-hant)?-(hk|mo)(-|$)/.test(tag) ? "zh-HK" : tag.indexOf("zh") === 0 ? "zh-TW" : "en");
   if (lang === "zh-TW") root.add("i18n-ready");
 

@@ -20,7 +20,10 @@ const save = (key: string, value: Lang): void => {
 };
 const queryLang = (): string | null => new URLSearchParams(location.search).get("lang");
 
-export let lang: Lang = resolveLang({ query: queryLang(), stored: saved(), browser: navigator.language });
+/** The languages for web pages, then the one of the browser's own menus (what Intl formats in by default). */
+const browserLangs = (): string[] => [...(navigator.languages ?? [navigator.language]), Intl.DateTimeFormat().resolvedOptions().locale];
+
+export let lang: Lang = resolveLang({ query: queryLang(), stored: saved(), browser: browserLangs() });
 export const t = (key: string, vars?: Record<string, string | number>): string => translate(lang, key, vars);
 export const errorTextOf = (code: string | undefined): string => errorTextFor(lang, code);
 export const ssoError = (param: string): string => ssoErrorText(lang, param);
