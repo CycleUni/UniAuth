@@ -7,7 +7,7 @@
  */
 import { withDb, type Statement } from '../db';
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { Env } from '../env';
 import { shownAvatar } from '../lib/avatar';
 import { AppError, ok, toResult, type Result } from '../lib/errors';

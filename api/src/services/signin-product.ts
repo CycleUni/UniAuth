@@ -2,7 +2,7 @@
  * The product a sign-in on the hosted page leads to: `client_id` of the `auth.login` audit row, the one row a sign-in writes (docs/09
  * Q7). It is what the page says, recorded and nothing else: it opens nothing, and a name that is no product is dropped, never refused.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 import { PRODUCTS } from './standing';
 import type { ClientId } from '../rpc/types';
 

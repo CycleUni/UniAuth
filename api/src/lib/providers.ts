@@ -1,5 +1,5 @@
 /** What the sign-in routes (routes/auth.ts) and the account routes (routes/me.ts) share about Google and Apple ID tokens. */
-import { z } from 'zod';
+import * as z from 'zod';
 import type { Env } from '../env';
 import type { Provider } from '../services/idsignin';
 

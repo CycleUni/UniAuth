@@ -4,7 +4,7 @@
  * products can cache and ask "what changed since N".
  */
 import { and, asc, desc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
-import { z } from 'zod';
+import * as z from 'zod';
 import { cities, createDb, firstRow, platformSettings, regions, runBatch, schoolDomains, schools, type Statement } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';

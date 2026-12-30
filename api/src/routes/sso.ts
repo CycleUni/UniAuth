@@ -4,7 +4,7 @@
  */
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppEnv } from '../env';
 import { AppError } from '../lib/errors';
 import { parse } from '../lib/validate';

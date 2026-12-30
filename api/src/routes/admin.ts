@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppEnv } from '../env';
 import { parse } from '../lib/validate';
 import { anyStaff, requirePermission as need, requireRecentAuth as recent, requireStaff } from '../middleware/admin';

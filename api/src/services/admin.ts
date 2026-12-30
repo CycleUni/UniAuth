@@ -1,6 +1,6 @@
 /** Platform administration (docs/02-rpc-api.md §6.4). Never returns password hashes, token hashes or sealed secrets. */
 import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, ilike, lt, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
   auditEvents,
   authSessions,

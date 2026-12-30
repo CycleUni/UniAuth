@@ -5,7 +5,7 @@
  * endpoint; an existing account is matched by e-mail only for the school's own mailbox domains.
  */
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
-import { z } from 'zod';
+import * as z from 'zod';
 import { createDb, firstRow, runBatch, schools, schoolSso, type Statement, userIdentities, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';

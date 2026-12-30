@@ -13,7 +13,7 @@ import { Hono } from 'hono';
 import type { Context, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppEnv, Env } from '../env';
 import { AppError } from '../lib/errors';
 import { FEDCM_COOKIE, FEDCM_PATH } from '../lib/sessionCookie';

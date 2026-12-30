@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { clearSessionCookie, setSessionCookie } from '../lib/sessionCookie';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppEnv } from '../env';
 import { pickMailLang } from '../mail/locales';
 import { audiencesOf } from '../lib/providers';
