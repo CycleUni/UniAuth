@@ -5,13 +5,14 @@ import code from "../public/account/boot.js?raw";
 import { googleIdToken } from "../src/lib/fedcm";
 
 /** Runs boot.js as a page would; gives the classes it set and what its timer does. */
-function boot(at: { search?: string; stored?: string | null; language?: string }) {
+function boot(at: { search?: string; stored?: string | null; languages?: string[]; ui?: string }) {
   const classes = new Set<string>();
   const page = {
     window: {},
     location: { search: at.search ?? "", pathname: "/account" },
     localStorage: { getItem: () => at.stored ?? null },
-    navigator: { language: at.language },
+    navigator: { language: at.languages?.[0], languages: at.languages },
+    Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ locale: at.ui ?? "en-US" }) }) },
     document: { documentElement: { classList: { add: (c: string) => classes.add(c) } } },
     setInterval: () => 0,
   };
@@ -23,8 +24,11 @@ describe("boot.js", () => {
   it("shows the zh-TW text at once exactly when the page's script will settle on zh-TW", () => {
     for (const query of [null, "en", "zh-tw", "zh-HK", "fr"])
       for (const stored of [null, "en", "zh-TW", "zh-HK", "xx"])
-        for (const language of ["zh-TW", "zh", "zh-CN", "zh-HK", "zh-Hant-HK", "zh-MO", "en-US", "ja", undefined])
-          expect(boot({ search: query ? `?lang=${query}` : "", stored, language }).has("i18n-ready"), `${query} ${stored} ${language}`).toBe(resolveLang({ query, stored, browser: language }) === "zh-TW");
+        for (const languages of [["zh-TW"], ["zh"], ["zh-CN"], ["zh-HK"], ["zh-Hant-HK"], ["zh-MO"], ["en-US"], ["en-US", "en", "zh-TW"], ["en-US", "zh-HK", "zh-TW"], ["ja"], [], undefined])
+          for (const ui of ["en-US", "zh-TW", "zh-HK"])
+            expect(boot({ search: query ? `?lang=${query}` : "", stored, languages, ui }).has("i18n-ready"), `${query} ${stored} ${languages} ${ui}`).toBe(
+              resolveLang({ query, stored, browser: [...(languages ?? []), ui] }) === "zh-TW",
+            );
   });
 });
 

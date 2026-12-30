@@ -55,9 +55,13 @@ export const accountLang = (input: { account?: string | null; seen?: string | nu
   return asLang(input.stored) || account === "zh-TW" ? undefined : account;
 };
 
-/** The language of a page view: ?lang= first, then the saved choice, then the browser's language. */
-export const resolveLang = (input: { query?: string | null; stored?: string | null; browser?: string | undefined }): Lang =>
-  asLang(input.query) ?? asLang(input.stored) ?? pickLang(input.browser);
+/**
+ * The language of a page view: ?lang= first, then the saved choice, then the browser's languages (`navigator.languages` and the
+ * language of its own menus). The first Chinese one among them wins, wherever it stands: Chrome on a Chinese computer or phone
+ * often puts English first, or lists only English.
+ */
+export const resolveLang = (input: { query?: string | null; stored?: string | null; browser?: readonly (string | undefined)[] }): Lang =>
+  asLang(input.query) ?? asLang(input.stored) ?? pickLang(input.browser?.find((tag) => pickLang(tag) !== "en"));
 
 /** Replace `{name}` placeholders. */
 export const format = (text: string, vars?: Record<string, string | number>): string =>

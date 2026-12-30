@@ -73,14 +73,21 @@ describe("pickLang", () => {
 
 describe("resolveLang", () => {
   it("prefers ?lang=, then the saved choice, then the browser", () => {
-    expect(resolveLang({ query: "en", stored: "zh-HK", browser: "zh-TW" })).toBe("en");
-    expect(resolveLang({ query: null, stored: "zh-HK", browser: "en-US" })).toBe("zh-HK");
-    expect(resolveLang({ query: null, stored: null, browser: "zh-MO" })).toBe("zh-HK");
-    expect(resolveLang({ browser: "fr" })).toBe("en");
+    expect(resolveLang({ query: "en", stored: "zh-HK", browser: ["zh-TW"] })).toBe("en");
+    expect(resolveLang({ query: null, stored: "zh-HK", browser: ["en-US"] })).toBe("zh-HK");
+    expect(resolveLang({ query: null, stored: null, browser: ["zh-MO"] })).toBe("zh-HK");
+    expect(resolveLang({ browser: ["fr"] })).toBe("en");
+    expect(resolveLang({})).toBe("en");
+  });
+  it("is Chinese when the browser names Chinese anywhere: its list may start with English on a Chinese computer or phone", () => {
+    expect(resolveLang({ browser: ["en-US", "en", "zh-TW", "zh"] })).toBe("zh-TW");
+    expect(resolveLang({ browser: ["en-US", "zh-HK", "zh-TW"] })).toBe("zh-HK");
+    expect(resolveLang({ browser: ["en-US", "en", "zh-TW"], stored: "en" })).toBe("en");
+    expect(resolveLang({ browser: ["en-US", undefined, "en"] })).toBe("en");
   });
   it("ignores a query or saved value that is not one of our languages", () => {
-    expect(resolveLang({ query: "fr", stored: "zh-TW", browser: "en" })).toBe("zh-TW");
-    expect(resolveLang({ query: "<x>", stored: "junk", browser: "zh-HK" })).toBe("zh-HK");
+    expect(resolveLang({ query: "fr", stored: "zh-TW", browser: ["en"] })).toBe("zh-TW");
+    expect(resolveLang({ query: "<x>", stored: "junk", browser: ["zh-HK"] })).toBe("zh-HK");
     expect(asLang("ZH-hk")).toBe("zh-HK");
     expect(asLang("zh")).toBeUndefined();
   });

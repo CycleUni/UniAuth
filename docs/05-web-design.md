@@ -332,7 +332,7 @@ token 只有一份：`web/src/styles/tokens.css`（`web/` 與 `admin/` 都 impor
 
 ### 13.1 語言
 
-三種：`zh-TW`、`zh-HK`、`en`，完整字典（`web/src/i18n/*.ts`），三者 key 完全一致（測試把關），不允許缺 key 時退回他語。解析順序：`?lang=` → `localStorage.uc_lang` → `navigator.language`（zh-HK／zh-MO → zh-HK，其他 zh → zh-TW，其餘 en）。靜態 HTML 是 zh-TW 字典文字；`boot.js`（外部、阻塞）加 `html.js` 並決定語言；緊接著的 `words.<hash>.js`（`web/scripts/words.mjs` 建置時產生，web 與 admin 各一份，只有靜態頁面用到的 zh-HK 與 en 文字）讓 `boot.js` 在 HTML 解析完就換好文字、標題與 `<html lang>`，不等頁面腳本；兩者必須在 `<title>` 之前。CSS 在語言套用前隱藏 `[data-t]` 與語言選單（3 秒保險後顯示），故無錯語言閃爍。頁首語言選單與帳號頁「語言」選項相同。
+三種：`zh-TW`、`zh-HK`、`en`，完整字典（`web/src/i18n/*.ts`），三者 key 完全一致（測試把關），不允許缺 key 時退回他語。解析順序：`?lang=` → `localStorage.uc_lang` → 瀏覽器語言：`navigator.languages` 加上瀏覽器介面語言（`Intl` 的預設語系），取其中第一個中文，不論排在第幾（中文電腦、手機上的 Chrome 常把英文排第一，或只列英文；zh-HK／zh-MO → zh-HK，其他 zh → zh-TW），完全沒有中文才是 en。靜態 HTML 是 zh-TW 字典文字；`boot.js`（外部、阻塞）加 `html.js` 並決定語言；緊接著的 `words.<hash>.js`（`web/scripts/words.mjs` 建置時產生，web 與 admin 各一份，只有靜態頁面用到的 zh-HK 與 en 文字）讓 `boot.js` 在 HTML 解析完就換好文字、標題與 `<html lang>`，不等頁面腳本；兩者必須在 `<title>` 之前。CSS 在語言套用前隱藏 `[data-t]` 與語言選單（3 秒保險後顯示），故無錯語言閃爍。頁首語言選單與帳號頁「語言」選項相同。
 
 帳號儲存的語言（`users.locale`）隨帳號首頁的資料到達：這個瀏覽器還沒有選過語言，或帳號的值與上次看到的（`localStorage` 的 `ua-account-lang`）不同時，採用它並寫入 `uc_lang`，之後的造訪從第一次繪製就正確（新裝置第一次會在資料到達時換一次）。欄位預設值是 `zh-TW`，所以第一次看到 `zh-TW` 時不取代瀏覽器語言。
 
