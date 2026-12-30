@@ -246,6 +246,7 @@ export const auditEvents = pgTable(
     targetId: text('target_id'),
     ipHash: text('ip_hash'),
     detailJson: text('detail_json'),
+    schoolId: text('school_id'),
   },
   (t) => [
     index('ix_audit_at').on(t.at),
@@ -253,6 +254,9 @@ export const auditEvents = pgTable(
       .on(t.targetId, t.at)
       .where(sql`target_id IS NOT NULL`),
     index('ix_audit_actor').on(t.actorId, t.at),
+    index('ix_audit_school')
+      .on(t.schoolId, t.at)
+      .where(sql`school_id IS NOT NULL`),
     index('ix_audit_login_failed')
       .on(t.at)
       .where(sql`action = 'auth.login_failed'`),

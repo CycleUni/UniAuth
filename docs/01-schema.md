@@ -311,8 +311,10 @@ CREATE TABLE audit_events (
   action     TEXT NOT NULL,                      -- 'auth.login'、'identity.link'、'account.merge'…
   target_id  TEXT,
   ip_hash    TEXT,
-  detail_json TEXT
+  detail_json TEXT,
+  school_id  TEXT                                -- 動作所在的學校（migration 0016_audit_school.sql）
 );
+CREATE INDEX ix_audit_school ON audit_events (school_id, at) WHERE school_id IS NOT NULL;  -- 學校管理員讀自己的稽核（07 §12）
 CREATE INDEX ix_audit_actor  ON audit_events (actor_id, at);
 CREATE INDEX ix_audit_action ON audit_events (action, at);
 

@@ -38,45 +38,60 @@ export const PERMISSIONS = [
   'school_verification.revoke',
   'staff.read',
   'staff.manage',
+  // A school's own administrators: not `staff.*`, because holding `staff.manage` is what lets somebody lock staff accounts.
+  'school_staff.read',
+  'school_staff.manage',
   'unibooks.admin',
   'unibooks.staff',
   'unicou.admin',
   'unicou.school_admin',
+  'unicou.school.view',
+  'unicou.school.sources',
+  'unicou.school.import',
+  'unicou.school.teaching',
+  'unicou.school.audit',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export interface RoleDef {
   /** Scope types a grant of this role may carry. */
   scopes: readonly ScopeType[];
-  /** The product that enforces it (its roles are readable through that product's RPC), or null for UniAuth's own admin. */
-  product: Product | null;
+  /** A role may carry permissions of UniAuth and of products (`productsOf`). */
   permissions: readonly Permission[];
 }
 
-export const isAdminPermission = (p: Permission) => !p.startsWith('unibooks.') && !p.startsWith('unicou.');
+/** The product that enforces a permission (`<product>.*`), or null for UniAuth's own admin. */
+const productOfPermission = (p: Permission): Product | null =>
+  p.startsWith('unibooks.') ? 'unibooks' : p.startsWith('unicou.') ? 'unicou' : null;
+export const isAdminPermission = (p: Permission) => productOfPermission(p) === null;
 const ALL_ADMIN: Permission[] = PERMISSIONS.filter(isAdminPermission);
+const COU_OWNER: Permission[] = [
+  'unicou.school.view',
+  'unicou.school.sources',
+  'unicou.school.import',
+  'unicou.school.teaching',
+  'unicou.school.audit',
+];
 
 export const ROLES = {
   /** Everything in UniAuth's admin, nothing in the products (they have their own admin roles below). Stored as users.is_platform_admin. */
-  platform_admin: { scopes: ['global'], product: null, permissions: ALL_ADMIN },
+  platform_admin: { scopes: ['global'], permissions: ALL_ADMIN },
   /** Looks at student-ID photos and decides requests, only in the given regions (or everywhere). */
-  student_id_reviewer: { scopes: ['global', 'region'], product: null, permissions: ['student_id.review'] },
+  student_id_reviewer: { scopes: ['global', 'region'], permissions: ['student_id.review'] },
   /** Looks up and revokes school verifications (support), by region. */
   verification_manager: {
     scopes: ['global', 'region'],
-    product: null,
     permissions: ['school_verification.read', 'school_verification.revoke'],
   },
   /** Maintains the school master data (not the sign-in provider secrets: that is platform_admin). */
-  school_editor: { scopes: ['global'], product: null, permissions: ['schools.read', 'schools.write'] },
-  terms_editor: { scopes: ['global'], product: null, permissions: ['terms.read', 'terms.publish'] },
-  client_admin: { scopes: ['global'], product: null, permissions: ['clients.read'] },
+  school_editor: { scopes: ['global'], permissions: ['schools.read', 'schools.write'] },
+  terms_editor: { scopes: ['global'], permissions: ['terms.read', 'terms.publish'] },
+  client_admin: { scopes: ['global'], permissions: ['clients.read'] },
   /** Customer support: find an account, lock or unlock it, and (docs/08 C1) ban or suspend it. Staff accounts still need `staff.manage`. */
-  user_support: { scopes: ['global'], product: null, permissions: ['users.read', 'users.lock', 'users.ban'] },
+  user_support: { scopes: ['global'], permissions: ['users.read', 'users.lock', 'users.ban'] },
   /** Read only. No photos, no changes. */
   auditor: {
     scopes: ['global'],
-    product: null,
     permissions: [
       'audit.read',
       'users.read',
@@ -88,16 +103,50 @@ export const ROLES = {
       'staff.read',
     ],
   },
+  // A school's administrators (school scope only), with UniAuth's and UniCou's permissions in one role.
+  school_owner: {
+    scopes: ['school'],
+    permissions: [
+      'schools.read',
+      'schools.sso',
+      'audit.read',
+      'school_staff.read',
+      'school_staff.manage',
+      'student_id.review',
+      'school_verification.read',
+      'school_verification.revoke',
+      ...COU_OWNER,
+    ],
+  },
+  school_it: {
+    scopes: ['school'],
+    permissions: [
+      'schools.read',
+      'schools.sso',
+      'audit.read',
+      'school_staff.read',
+      'unicou.school.view',
+      'unicou.school.sources',
+      'unicou.school.import',
+      'unicou.school.audit',
+    ],
+  },
+  school_academic: { scopes: ['school'], permissions: ['unicou.school.view', 'unicou.school.import', 'unicou.school.teaching'] },
   // Product roles: UniAuth only stores them; the product enforces them (checkStaff / getStaffScopes).
-  unibooks_admin: { scopes: ['global'], product: 'unibooks', permissions: ['unibooks.admin', 'unibooks.staff'] },
-  unibooks_staff: { scopes: ['region'], product: 'unibooks', permissions: ['unibooks.staff'] },
-  unicou_admin: { scopes: ['global'], product: 'unicou', permissions: ['unicou.admin', 'unicou.school_admin'] },
-  unicou_school_admin: { scopes: ['school'], product: 'unicou', permissions: ['unicou.school_admin'] },
+  unibooks_admin: { scopes: ['global'], permissions: ['unibooks.admin', 'unibooks.staff'] },
+  unibooks_staff: { scopes: ['region'], permissions: ['unibooks.staff'] },
+  unicou_admin: { scopes: ['global'], permissions: ['unicou.admin', 'unicou.school_admin', ...COU_OWNER] },
+  // Goes away once its rows are moved to `school_owner`.
+  unicou_school_admin: { scopes: ['school'], permissions: ['unicou.school_admin', ...COU_OWNER] },
 } as const satisfies Record<string, RoleDef>;
 export type RoleName = keyof typeof ROLES;
 export const ROLE_NAMES = Object.keys(ROLES) as RoleName[];
 
 export const roleDef = (role: string): RoleDef | undefined => (role in ROLES ? ROLES[role as RoleName] : undefined);
+/** The products a role concerns: those that see it over RPC and hear when a grant of it changes. */
+export const productsOf = (role: string): Product[] => [
+  ...new Set((roleDef(role)?.permissions ?? []).flatMap((p) => productOfPermission(p) ?? [])),
+];
 
 export interface Grant {
   /** `staff_roles.id`, or `platform_admin:<userId>` for the pseudo-role. */
@@ -179,10 +228,9 @@ export function scopesOf(grants: Grant[]): Map<Permission, Scope> {
   return out;
 }
 
-/** The regions a region-scoped permission covers: null = every region. */
-export const regionsOf = (scope: Scope): string[] | null => (scope.global ? null : scope.regions);
-export const regionAllowed = (regions: string[] | null, regionCode: string | null | undefined): boolean =>
-  regions === null || (!!regionCode && regions.includes(regionCode));
+/** What a scoped permission reaches: rows of these regions' schools and of these schools (they add up). null = everything. */
+export type Reach = { regions: string[]; schools: string[] } | null;
+export const reachOf = (scope: Scope): Reach => (scope.global ? null : { regions: scope.regions, schools: scope.schools });
 
 const toGrantJson = (g: Grant) => ({ id: g.id, role: g.role, scopeType: g.scopeType, scopeValue: g.scopeValue });
 
@@ -205,6 +253,15 @@ export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]
 
 // ── products ──
 
+/** The grants of roles that carry one of the product's permissions, and only those permissions. */
+export function productGrants(all: Grant[], product: Product): { grants: Grant[]; scopes: () => Record<string, Scope> } {
+  const grants = all.filter((g) => productsOf(g.role).includes(product));
+  return {
+    grants,
+    scopes: () => Object.fromEntries([...scopesOf(grants)].filter(([p]) => productOfPermission(p) === product)),
+  };
+}
+
 /**
  * Roles and permissions that belong to one product, for its RPC. Nothing about other products leaks. In production a person who
  * holds roles here but can only sign in by password has none of the power (`dormant`, docs/07 §7.1): roles and permissions come back empty.
@@ -212,11 +269,11 @@ export async function adminMe(env: Env, userId: string, staff: { grants: Grant[]
 export async function productStaff(env: Env, product: Product, userId: string) {
   // The product's own row rides in the same statement (the guard of its RPC call).
   const { grants: all, strong } = grantsFrom(userId, (await readWithClient(env, product, grantStatements(env, userId))).rows);
-  const grants = all.filter((g) => roleDef(g.role)?.product === product);
+  const { grants, scopes } = productGrants(all, product);
   const dormant = grants.length > 0 && staffSignInEnforced(env) && !strong;
   return {
     roles: dormant ? [] : grants.map((g) => ({ role: g.role, scopeType: g.scopeType, scopeValue: g.scopeValue })),
-    permissions: dormant ? {} : Object.fromEntries([...scopesOf(grants)]),
+    permissions: dormant ? {} : scopes(),
     dormant,
   };
 }
@@ -301,7 +358,7 @@ export async function listStaff(env: Env, q: { user?: string | undefined; role?:
 export const roleCatalogue = () =>
   ROLE_NAMES.map((name) => ({
     role: name,
-    product: ROLES[name].product,
+    products: productsOf(name),
     scopes: ROLES[name].scopes,
     permissions: ROLES[name].permissions,
   }));
@@ -382,7 +439,12 @@ export function endPasswordSessionsStatement(env: Env, userId: string, at: numbe
     );
 }
 
-const touchesProduct = (role: string): Product | null => roleDef(role)?.product ?? null;
+/** One `staff.changed` for each product the role concerns, each written to the outbox only when `when` holds. */
+const staffEvents = (env: Env, userId: string, role: string, when: SQL) =>
+  productsOf(role).map((product) => {
+    const draft = { type: 'staff.changed', userId, product } as const;
+    return { draft, intent: eventIntent(env, draft, { when }) };
+  });
 
 export async function grantRole(env: Env, actorId: string, input: GrantInput): Promise<{ id: string }> {
   const def = roleDef(input.role);
@@ -425,32 +487,31 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
   let id: string;
   // Production: sessions from before the first role may rest on a password alone, which staff powers never do (docs/07 §7.1): they end.
   const enforce = endPasswordSessionsStatement(env, input.userId, at, 'first_role');
-  // The product's event is written by the same batch, and only if the grant really landed (a conflict writes no row and no event).
-  const product = touchesProduct(input.role);
-  const intentFor = (when: SQL) => (product ? eventIntent(env, { type: 'staff.changed', userId: input.userId, product }, { when }) : null);
-  let intent: ReturnType<typeof eventIntent> | null;
+  // The products' events are written by the same batch, and only if the grant really landed (a conflict writes no row and no event).
+  const eventsWhen = (when: SQL) => staffEvents(env, input.userId, input.role, when);
+  let events: ReturnType<typeof staffEvents>;
   if (input.role === 'platform_admin') {
     id = platformAdminId(input.userId);
-    intent = intentFor(sql`EXISTS (SELECT 1 FROM users WHERE id = ${input.userId} AND is_platform_admin = 1 AND updated_at = ${at})`);
+    events = eventsWhen(sql`EXISTS (SELECT 1 FROM users WHERE id = ${input.userId} AND is_platform_admin = 1 AND updated_at = ${at})`);
     const [res] = await runBatch(db, [
       db
         .update(users)
         .set({ isPlatformAdmin: 1, updatedAt: at })
         .where(and(eq(users.id, input.userId), sql`${users.isPlatformAdmin} = 0`)),
       enforce,
-      ...(intent?.statements ?? []),
+      ...events.flatMap((e) => e.intent.statements),
     ]);
     if (writtenRows(res) === 0) throw new AppError('common.errConflict');
   } else {
     id = uuidv7(at);
-    intent = intentFor(sql`EXISTS (SELECT 1 FROM staff_roles WHERE id = ${id})`);
+    events = eventsWhen(sql`EXISTS (SELECT 1 FROM staff_roles WHERE id = ${id})`);
     const [res] = await runBatch(db, [
       db
         .insert(staffRoles)
         .values({ id, userId: input.userId, role: input.role, scopeType, scopeValue, grantedBy: actorId, createdAt: at })
         .onConflictDoNothing(),
       enforce,
-      ...(intent?.statements ?? []),
+      ...events.flatMap((e) => e.intent.statements),
     ]);
     if (writtenRows(res) === 0) throw new AppError('common.errConflict');
   }
@@ -459,9 +520,10 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
     actorKind: 'admin',
     action: 'admin.staff_granted',
     targetId: input.userId,
+    ...(scopeType === 'school' ? { schoolId: scopeValue } : {}),
     detail: { role: input.role, scopeType, scopeValue },
   });
-  if (product && intent) await publishEvent(env, { type: 'staff.changed', userId: input.userId, product }, { intent });
+  for (const e of events) await publishEvent(env, e.draft, { intent: e.intent });
   return { id };
 }
 
@@ -471,7 +533,7 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
   let userId: string;
   let scopeType: ScopeType = 'global';
   let scopeValue = '';
-  let pending: { product: Product; intent: ReturnType<typeof eventIntent> } | null = null;
+  let events: ReturnType<typeof staffEvents> = [];
   if (grantId.startsWith('platform_admin:')) {
     userId = grantId.slice('platform_admin:'.length);
     role = 'platform_admin';
@@ -509,26 +571,22 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
       .then(firstRow);
     if (!row) throw new AppError('common.errNotFound');
     ({ user_id: userId, role, scope_type: scopeType, scope_value: scopeValue } = row);
-    const product = touchesProduct(role);
-    const intent = product
-      ? eventIntent(
-          env,
-          { type: 'staff.changed', userId, product },
-          { when: sql`NOT EXISTS (SELECT 1 FROM staff_roles WHERE id = ${grantId})` },
-        )
-      : null;
-    const [res] = await runBatch(db, [db.delete(staffRoles).where(eq(staffRoles.id, grantId)), ...(intent?.statements ?? [])]);
+    events = staffEvents(env, userId, role, sql`NOT EXISTS (SELECT 1 FROM staff_roles WHERE id = ${grantId})`);
+    const [res] = await runBatch(db, [
+      db.delete(staffRoles).where(eq(staffRoles.id, grantId)),
+      ...events.flatMap((e) => e.intent.statements),
+    ]);
     if (writtenRows(res) === 0) throw new AppError('common.errNotFound');
-    pending = product && intent ? { product, intent } : null;
   }
   await audit(env, {
     actorId,
     actorKind: 'admin',
     action: 'admin.staff_revoked',
     targetId: userId,
+    ...(scopeType === 'school' ? { schoolId: scopeValue } : {}),
     detail: { role, scopeType, scopeValue },
   });
-  if (pending) await publishEvent(env, { type: 'staff.changed', userId, product: pending.product }, { intent: pending.intent });
+  for (const e of events) await publishEvent(env, e.draft, { intent: e.intent });
 }
 
 /** Statements that drop a person's grants (account deletion, merge, stale-user cleanup). Returns the products to tell. */
@@ -546,7 +604,7 @@ export async function productsWithRoles(env: Env, userId: string): Promise<Produ
     .selectDistinct({ role: staffRoles.role })
     .from(staffRoles)
     .where(eq(staffRoles.userId, userId));
-  return [...new Set(results.map((r) => touchesProduct(r.role)).filter((p): p is Product => p !== null))];
+  return [...new Set(results.flatMap((r) => productsOf(r.role)))];
 }
 
 /** Whether the account holds any staff role at all (even if locked now): only a platform administrator may lock or unlock such accounts. */

@@ -37,13 +37,19 @@ export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
 export const PERMISSION_TAG = Symbol('uniauth.permission');
 
 /**
- * Per route, after requireStaff: the person must hold `permission`; `c.get('scope')` is where it applies (global, or these regions).
- * Routes that return or change region-owned data use the scope; see routes/admin.ts.
+ * Per route, after requireStaff: the person must hold `permission` globally, or in a scope the route names in `scopes`. A grant of a
+ * scope the route does not name does not count there. `c.get('scope')` is where the permission applies, of the named kinds only;
+ * a route that names any filters by it (routes/admin.ts).
  */
-export const requirePermission = (permission: Permission): MiddlewareHandler<AppEnv> => {
+export const requirePermission = (permission: Permission, scopes: readonly ('region' | 'school')[] = []): MiddlewareHandler<AppEnv> => {
   const handler: MiddlewareHandler<AppEnv> = async (c, next) => {
-    const scope = c.get('staff').perms.get(permission);
-    if (!scope) throw new AppError('common.errForbidden');
+    const held = c.get('staff').perms.get(permission);
+    const scope = held && {
+      global: held.global,
+      regions: scopes.includes('region') ? held.regions : [],
+      schools: scopes.includes('school') ? held.schools : [],
+    };
+    if (!scope || (!scope.global && scope.regions.length === 0 && scope.schools.length === 0)) throw new AppError('common.errForbidden');
     c.set('scope', scope);
     await next();
   };

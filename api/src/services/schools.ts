@@ -80,7 +80,10 @@ const versionStatement = (env: Env) =>
     .where(eq(platformSettings.key, 'schools.version'));
 
 /** `since`: only schools changed after that version (a product refreshing its cache). Inactive ones are included so it can drop them. */
-export async function listSchools(env: Env, opts: { regionCode?: string | undefined; since?: number | undefined }) {
+export async function listSchools(
+  env: Env,
+  opts: { regionCode?: string | undefined; since?: number | undefined; ids?: string[] | undefined },
+) {
   const db = createDb(env.UNIAUTH_DB);
   // One statement: the version belongs to exactly these rows.
   const [results, [version]] = await runBatch(db, [
@@ -91,6 +94,7 @@ export async function listSchools(env: Env, opts: { regionCode?: string | undefi
         and(
           opts.regionCode ? eq(schools.regionCode, opts.regionCode) : undefined,
           opts.since !== undefined ? gt(schools.version, opts.since) : eq(schools.isActive, 1),
+          opts.ids ? inArray(schools.id, opts.ids) : undefined,
         ),
       )
       .orderBy(schools.regionCode, schools.code),

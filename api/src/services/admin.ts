@@ -233,6 +233,8 @@ export async function queryAudit(
     targetId?: string | undefined;
     before?: number | undefined;
     limit?: number | undefined;
+    /** Only rows of these schools (a school grant). */
+    schoolIds?: string[] | undefined;
   },
 ) {
   const a = auditEvents;
@@ -254,6 +256,7 @@ export async function queryAudit(
         q.targetId ? eq(a.targetId, q.targetId) : undefined,
         q.action ? startsWith(a.action, q.action) : undefined,
         q.before !== undefined ? lt(a.at, q.before) : undefined,
+        q.schoolIds ? inArray(a.schoolId, q.schoolIds) : undefined,
       ),
     )
     .orderBy(desc(a.at), desc(a.id))

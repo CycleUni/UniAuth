@@ -18,7 +18,7 @@ interface Grant {
 }
 interface RoleDef {
   role: string;
-  product: string | null;
+  products: string[];
   scopes: ScopeType[];
   permissions: string[];
 }
@@ -50,8 +50,8 @@ const list = listPage<Grant>({
         key: "staffRole",
         cell: (g) => {
           const d = el("div", roleLabel(g.role));
-          const product = roles?.find((r) => r.role === g.role)?.product;
-          if (product) d.append(el("span", product, "sub"));
+          const products = roles?.find((r) => r.role === g.role)?.products ?? [];
+          if (products.length) d.append(el("span", products.join(", "), "sub"));
           return d;
         },
       },
@@ -137,7 +137,7 @@ function roleOf(): RoleDef | undefined {
 function drawGrantRole(): void {
   const r = roleOf();
   if (!r) return;
-  $("#g-perms").textContent = t("staffPerms", { permissions: r.permissions.join(", ") }) + (r.product ? ` ${t("staffProductNote", { product: r.product })}` : "");
+  $("#g-perms").textContent = t("staffPerms", { permissions: r.permissions.join(", ") }) + (r.products.length ? ` ${t("staffProductNote", { product: r.products.join(", ") })}` : "");
   const keep = typeSel.value;
   typeSel.replaceChildren();
   for (const s of r.scopes) {

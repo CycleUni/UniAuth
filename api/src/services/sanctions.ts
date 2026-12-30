@@ -130,7 +130,7 @@ export async function settleUser(env: Env, userId: string, at: number = now()): 
   const results = await runBatch(db, [
     // The audit row first: it looks at the rows the next statement marks. INSERT … SELECT (every audit_events column, schema order).
     db.insert(a).select(
-      sql`SELECT ${uuidv7(at)}, ${at}, NULL, 'system', NULL, 'admin.sanction_expired', ${userId}, NULL, '{"kind":"suspension"}'
+      sql`SELECT ${uuidv7(at)}, ${at}, NULL, 'system', NULL, 'admin.sanction_expired', ${userId}, NULL, '{"kind":"suspension"}', NULL
           WHERE ${exists(db.select(one).from(S).where(ended))}`,
     ),
     db

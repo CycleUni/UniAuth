@@ -42,7 +42,7 @@ import {
 import { audiencesOf, proofBody } from '../lib/providers';
 import { asAuthentication, authenticationResponse } from '../services/passkeys';
 import { stepUpStaff } from '../services/profile';
-import { adminMe, grantRole, holdsStaffRole, listStaff, regionsOf, revokeGrant, roleCatalogue } from '../services/staff';
+import { adminMe, grantRole, holdsStaffRole, listStaff, reachOf, revokeGrant, roleCatalogue, type Permission } from '../services/staff';
 import { AppError } from '../lib/errors';
 
 const numberOrUndefined = (v: string | undefined): number | undefined => {
@@ -53,18 +53,21 @@ const numberOrUndefined = (v: string | undefined): number | undefined => {
 };
 const importBody = z.object({ action: z.enum(['preview', 'apply']), items: z.array(z.unknown()).min(1).max(500) });
 
+/** For checks inside a handler: only a global grant counts. */
+const holds = (c: Context<AppEnv>, permission: Permission): boolean => c.get('staff').perms.get(permission)?.global === true;
+
 const isPlatformAdmin = (c: Context<AppEnv>): boolean => c.get('staff').grants.some((g) => g.role === 'platform_admin');
 
 /** Locking ends a person's powers (no grants for a locked account), so a lower role must not be able to lock staff: that takes `staff.manage`. */
 async function onlyAdminsMayTouchStaff(c: Context<AppEnv>, userId: string = c.req.param('id') ?? ''): Promise<void> {
-  if (!c.get('staff').perms.has('staff.manage') && (await holdsStaffRole(c.env, userId))) {
+  if (!holds(c, 'staff.manage') && (await holdsStaffRole(c.env, userId))) {
     throw new AppError('common.errForbidden');
   }
 }
 
 /** A security lock takes `users.lock`; a ban or suspension takes `users.ban` (docs/08 C1). The route itself only requires one of them. */
 function mayImpose(c: Context<AppEnv>, kind: SanctionKind): void {
-  if (!c.get('staff').perms.has(kind === 'security_lock' ? 'users.lock' : 'users.ban')) throw new AppError('common.errForbidden');
+  if (!holds(c, kind === 'security_lock' ? 'users.lock' : 'users.ban')) throw new AppError('common.errForbidden');
 }
 
 /** `{ reason }` for an action that must say why (lock, lift, reject, revoke): trimmed, 1 to `max` characters. */
@@ -149,7 +152,9 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .get('/admin/clients', need('clients.read'), async (c) => c.json({ clients: await listClients(c.env) }))
-  .get('/admin/audit', need('audit.read'), async (c) => {
+  // A school's own rows only for a school grant. The answer never carries the address hash (queryAudit).
+  .get('/admin/audit', need('audit.read', ['school']), async (c) => {
+    const scope = c.get('scope');
     const q = c.req.query();
     const before = q.before === undefined ? undefined : Number(q.before);
     if (before !== undefined && !Number.isFinite(before)) throw new AppError('common.errValidation', { before: 'invalid' });
@@ -160,6 +165,7 @@ export const adminRoutes = new Hono<AppEnv>()
         targetId: q.target,
         before,
         limit: q.limit ? Number(q.limit) || undefined : undefined,
+        schoolIds: scope.global ? undefined : scope.schools,
       }),
     });
   })
@@ -174,17 +180,23 @@ export const adminRoutes = new Hono<AppEnv>()
     await putSetting(c.env, c.get('session').userId, c.req.param('key'), value);
     return c.body(null, 204);
   })
-  .get('/admin/schools', need('schools.read'), async (c) =>
-    c.json(await listSchools(c.env, { regionCode: c.req.query('region'), since: 0 })),
-  )
-  .get('/admin/regions', need('schools.read'), async (c) => c.json({ regions: await listAdminRegions(c.env) }))
+  .get('/admin/schools', need('schools.read', ['school']), async (c) => {
+    const scope = c.get('scope');
+    const ids = scope.global ? undefined : scope.schools;
+    return c.json(await listSchools(c.env, { regionCode: c.req.query('region'), since: 0, ids }));
+  })
+  // Regions and cities are public reference data: nothing about any school.
+  .get('/admin/regions', need('schools.read', ['school']), async (c) => c.json({ regions: await listAdminRegions(c.env) }))
   // The items of a list CycleUni publishes on GitHub, for the import form; nothing is written.
   .get('/admin/schools/source', need('schools.write'), async (c) => c.json({ items: await fetchSchoolList(c.req.query('url') ?? '') }))
-  .get('/admin/schools/:id/sso', need('schools.sso'), async (c) => {
+  .get('/admin/schools/:id/sso', need('schools.sso', ['school']), async (c) => {
+    const scope = c.get('scope');
+    if (!scope.global && !scope.schools.includes(c.req.param('id'))) throw new AppError('common.errNotFound');
     const config = await getSso(c.env, c.req.param('id'));
     if (!config) throw new AppError('common.errNotFound');
     return c.json({ sso: config });
   })
+  // Saving stays global only: a school's own changes need drafts and approval first (a later task).
   .put('/admin/schools/:id/sso', need('schools.sso'), recent, async (c) =>
     c.json({ sso: await putSso(c.env, c.req.param('id'), parse(ssoInput, await c.req.json()), c.get('session').userId) }),
   )
@@ -193,7 +205,7 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   // ── student-ID review and school verifications (docs/06-school-verification.md §7) ──
-  .get('/admin/student-id-requests', need('student_id.review'), async (c) => {
+  .get('/admin/student-id-requests', need('student_id.review', ['region', 'school']), async (c) => {
     const q = c.req.query();
     return c.json(
       await listStudentIdRequests(
@@ -205,15 +217,15 @@ export const adminRoutes = new Hono<AppEnv>()
           before: numberOrUndefined(q.before),
           limit: numberOrUndefined(q.limit),
         },
-        regionsOf(c.get('scope')),
+        reachOf(c.get('scope')),
       ),
     );
   })
-  .get('/admin/student-id-requests/:id', need('student_id.review'), async (c) =>
-    c.json(await getStudentIdRequest(c.env, c.req.param('id'), regionsOf(c.get('scope')))),
+  .get('/admin/student-id-requests/:id', need('student_id.review', ['region', 'school']), async (c) =>
+    c.json(await getStudentIdRequest(c.env, c.req.param('id'), reachOf(c.get('scope')))),
   )
-  .get('/admin/student-id-requests/:id/image', need('student_id.review'), recent, async (c) => {
-    const obj = await readStudentIdImage(c.env, c.get('session').userId, c.req.param('id'), regionsOf(c.get('scope')));
+  .get('/admin/student-id-requests/:id/image', need('student_id.review', ['region', 'school']), recent, async (c) => {
+    const obj = await readStudentIdImage(c.env, c.get('session').userId, c.req.param('id'), reachOf(c.get('scope')));
     // A private photo: never cached, never sniffed, never allowed to run anything even if the bytes were not an image.
     return new Response(obj.body, {
       headers: {
@@ -224,16 +236,16 @@ export const adminRoutes = new Hono<AppEnv>()
       },
     });
   })
-  .post('/admin/student-id-requests/:id/approve', need('student_id.review'), async (c) => {
-    await approveStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'), regionsOf(c.get('scope')));
+  .post('/admin/student-id-requests/:id/approve', need('student_id.review', ['region', 'school']), async (c) => {
+    await approveStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'), reachOf(c.get('scope')));
     return c.body(null, 204);
   })
-  .post('/admin/student-id-requests/:id/reject', need('student_id.review'), async (c) => {
+  .post('/admin/student-id-requests/:id/reject', need('student_id.review', ['region', 'school']), async (c) => {
     const { reason } = parse(reasonBody(500), await c.req.json());
-    await rejectStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'), reason, regionsOf(c.get('scope')));
+    await rejectStudentIdRequest(c.env, c.get('session').userId, c.req.param('id'), reason, reachOf(c.get('scope')));
     return c.body(null, 204);
   })
-  .get('/admin/school-verifications', need('school_verification.read'), async (c) => {
+  .get('/admin/school-verifications', need('school_verification.read', ['region', 'school']), async (c) => {
     const q = c.req.query();
     return c.json(
       await listSchoolVerifications(
@@ -246,13 +258,13 @@ export const adminRoutes = new Hono<AppEnv>()
           before: numberOrUndefined(q.before),
           limit: numberOrUndefined(q.limit),
         },
-        regionsOf(c.get('scope')),
+        reachOf(c.get('scope')),
       ),
     );
   })
-  .post('/admin/school-verifications/:id/revoke', need('school_verification.revoke'), async (c) => {
+  .post('/admin/school-verifications/:id/revoke', need('school_verification.revoke', ['region', 'school']), async (c) => {
     const { reason } = parse(reasonBody(200), await c.req.json());
-    await revokeSchoolVerification(c.env, c.get('session').userId, c.req.param('id'), reason, regionsOf(c.get('scope')));
+    await revokeSchoolVerification(c.env, c.get('session').userId, c.req.param('id'), reason, reachOf(c.get('scope')));
     return c.body(null, 204);
   })
   // ── staff roles (docs/07-admin-roles.md): platform administrators only ──
@@ -285,6 +297,7 @@ export const adminRoutes = new Hono<AppEnv>()
       actorKind: 'admin',
       action: 'admin.school_create',
       targetId: r.school.id,
+      schoolId: r.school.id,
       detail: { active: r.school.isActive },
     });
     return c.json({ school: r.school }, 201);
@@ -298,6 +311,7 @@ export const adminRoutes = new Hono<AppEnv>()
         actorKind: 'admin',
         action: 'admin.school_edit',
         targetId: r.school.id,
+        schoolId: r.school.id,
         detail: { changes: r.changes },
       });
     }
@@ -308,10 +322,13 @@ export const adminRoutes = new Hono<AppEnv>()
     const body = parse(importBody, await c.req.json());
     const report = await importSchools(c.env, body.items, body.action === 'apply');
     if (report.applied) {
+      // One row for the whole batch: it belongs to a school only when the batch changed just one.
+      const changed = [...report.created, ...report.modified.map((m) => m.id)];
       await audit(c.env, {
         actorId: c.get('session').userId,
         actorKind: 'admin',
         action: 'admin.schools_import',
+        ...(changed.length === 1 && changed[0] ? { schoolId: changed[0] } : {}),
         detail: { created: report.created.length, modified: report.modified.length },
       });
     }

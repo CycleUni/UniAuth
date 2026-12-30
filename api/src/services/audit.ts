@@ -10,6 +10,8 @@ export interface AuditInput {
   clientId?: string;
   action: string;
   targetId?: string;
+  /** The school the action was done in: what a school's administrators read (`GET /admin/audit`). */
+  schoolId?: string;
   ip?: string;
   detail?: Record<string, unknown>;
 }
@@ -44,6 +46,7 @@ function auditInsert(env: Env, e: AuditInput, ip: string | null) {
       clientId: e.clientId ?? null,
       action: e.action,
       targetId: e.targetId ?? null,
+      schoolId: e.schoolId ?? null,
       ipHash: ip,
       detailJson: e.detail ? JSON.stringify(e.detail) : null,
     });

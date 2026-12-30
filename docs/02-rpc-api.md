@@ -228,8 +228,8 @@ interface SchoolBrief {                         // 批次、給別人看的徽�
 
 | 方法 | 輸入 → 輸出 |
 | --- | --- |
-| `getStaffScopes` | `{userId}` → `{dormant:boolean, roles:[{role, scopeType:'global'\|'region'\|'school', scopeValue}], permissions:{[permission]: {global:boolean, regions:string[], schools:string[]}}}`。帳號鎖定／停用／刪除或沒有角色 → 空的 `roles`／`permissions`。**休眠角色**：正式環境中，持有該產品角色但還沒有 passkey 的帳號 → 空的 `roles`／`permissions` 且 `dormant:true`（本機開發與測試不適用；只看該產品的角色，不洩漏別的產品）|
-| `checkStaff` | `{userId, permission, regionCode?, schoolId?}` → `{allowed:boolean, scope: {global,regions,schools} \| null}`。`permission` 須是自己產品的（`unibooks.admin`／`unibooks.staff`；`unicou.admin`／`unicou.school_admin`），否則 `common.errForbidden`。給 `regionCode`／`schoolId` 時檢查是否在範圍內（`global` 一律通過）|
+| `getStaffScopes` | `{userId}` → `{dormant:boolean, roles:[{role, scopeType:'global'\|'region'\|'school', scopeValue}], permissions:{[permission]: {global:boolean, regions:string[], schools:string[]}}}`。帳號鎖定／停用／刪除或沒有角色 → 空的 `roles`／`permissions`。只回帶有本產品權限的角色，`permissions` 只含本產品的（07 §6）。**休眠角色**：正式環境中，持有該產品角色但還沒有 passkey 的帳號 → 空的 `roles`／`permissions` 且 `dormant:true`（本機開發與測試不適用；只看該產品的角色，不洩漏別的產品）|
+| `checkStaff` | `{userId, permission, regionCode?, schoolId?}` → `{allowed:boolean, scope: {global,regions,schools} \| null}`。`permission` 須是自己產品的（`unibooks.admin`／`unibooks.staff`；`unicou.admin`／`unicou.school_admin`／`unicou.school.{view,sources,import,teaching,audit}`），否則 `common.errForbidden`。給 `regionCode`／`schoolId` 時檢查是否在範圍內（`global` 一律通過）|
 
 產品每個管理請求直接問最簡單；要快取就只快取「允許」、TTL ≤ 60 秒，收到 `staff.changed` 就清（07 §6）。
 
@@ -421,7 +421,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 ### 6.4 管理（員工角色；正式環境**所有員工**的 session 須帶 passkey，否則 `auth.errSecondFactorRequired`）
 
-每個 `/admin/*` 路由都有對應的**權限**，由員工角色授予（[07-admin-roles.md](07-admin-roles.md)）；沒有任何 UniAuth 後台權限的帳號一律 403 `common.errForbidden`，缺權限同。地區相關的路由（學生證審核、驗證查詢與撤銷）只處理員工被授權的地區：範圍外的單一物件回 404，自己指定範圍外的 `region` 回 403 `admin.errRegionForbidden`。管理後台（`admin/`，`/account/admin`）同源呼叫這些路由，先呼叫 `GET /admin/me`。
+每個 `/admin/*` 路由都有對應的**權限**，由員工角色授予（[07-admin-roles.md](07-admin-roles.md)）；沒有任何 UniAuth 後台權限的帳號一律 403 `common.errForbidden`，缺權限同。路由預設只接受 global 授權；寫明接受地區或學校授權的路由只處理範圍內的資料（07 §5）：範圍外的單一物件回 404，只有地區授權的人指定範圍外的 `region` 回 403 `admin.errRegionForbidden`。管理後台（`admin/`，`/account/admin`）同源呼叫這些路由，先呼叫 `GET /admin/me`。
 
 | 方法 路徑 | 權限／說明 |
 | --- | --- |
