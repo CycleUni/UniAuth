@@ -101,6 +101,12 @@ describe('school-scoped grants fail closed', () => {
     'POST /admin/student-id-requests/:id/reject',
     'GET /admin/school-verifications',
     'POST /admin/school-verifications/:id/revoke',
+    'GET /admin/schools/:id/staff',
+    'POST /admin/schools/:id/staff',
+    'PATCH /admin/schools/:id/staff/:grantId',
+    'DELETE /admin/schools/:id/staff/:grantId',
+    'DELETE /admin/schools/:id/invitations/:inviteId',
+    'POST /admin/schools/:id/invitations/:inviteId/resend',
   ];
   // About the person asking, not about data: every member of staff.
   const OWN = ['GET /admin/me', 'POST /admin/reauth', 'GET /admin/staff/roles'];

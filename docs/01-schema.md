@@ -35,7 +35,7 @@
 | 學校 | `regions`、`cities`、`schools` | 共用學校主檔 |
 | | `school_sso`、`sso_flows` | 校園 OIDC 設定與流程 |
 | | `user_schools`、`school_verifications`、`student_id_requests` | 宣告的學校、信箱／學生證驗證結果、學生證申請（[06](06-school-verification.md)）|
-| 員工 | `staff_roles` | 員工角色與範圍（global／region／school），見 [07](07-admin-roles.md) |
+| 員工 | `staff_roles`、`staff_invites` | 員工角色與範圍（global／region／school）、學校管理員邀請，見 [07](07-admin-roles.md) |
 | 營運 | `audit_events`、`mail_sent`、`platform_settings` | 稽核、寄信去重、設定 |
 
 ## 2. 帳號
@@ -329,6 +329,22 @@ CREATE TABLE platform_settings (
   updated_at INTEGER NOT NULL,
   updated_by TEXT
 );
+
+CREATE TABLE staff_invites (                     -- 學校管理員邀請（migration 0017_staff_invites.sql，07 §14）
+  id          TEXT PRIMARY KEY NOT NULL,
+  email       TEXT NOT NULL,                     -- 正規化後的地址
+  role        TEXT NOT NULL,
+  school_id   TEXT NOT NULL REFERENCES schools (id),
+  token_hash  TEXT NOT NULL,                     -- 只存 SHA-256
+  invited_by  TEXT,                              -- 兩個帳號 id 都不設外鍵，不擋刪帳
+  created_at  INTEGER NOT NULL,
+  sent_at     INTEGER NOT NULL,
+  expires_at  INTEGER NOT NULL,                  -- sent_at + 7 天
+  accepted_at INTEGER,
+  accepted_by TEXT
+);
+CREATE UNIQUE INDEX ux_staff_invites_open ON staff_invites (email, school_id, role) WHERE accepted_at IS NULL;
+CREATE INDEX ix_staff_invites_school ON staff_invites (school_id) WHERE accepted_at IS NULL;
 ```
 
 - 稽核 `detail_json` **不放密碼、token、完整 IP**；`ip_hash` 以每週輪替的鹽雜湊（docs/13）。

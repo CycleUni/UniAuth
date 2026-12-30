@@ -47,6 +47,16 @@ const samples = {
     ...base,
     to: 'ann@ntu.edu.tw',
   }),
+  schoolStaffInvite: (lang) => ({
+    type: 'school_staff',
+    kind: 'invite',
+    schoolName: 'National Taiwan University',
+    lang,
+    path: '/account/school-invite?id=abc&token=0123456789abcdef',
+    ...base,
+    name: '',
+  }),
+  schoolStaffAdded: (lang) => ({ type: 'school_staff', kind: 'added', schoolName: 'National Taiwan University', lang, ...base }),
   studentIdApproved: (lang) => ({
     type: 'school_notice',
     kind: 'studentIdApproved',

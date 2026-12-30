@@ -12,6 +12,7 @@ import { adminRoutes } from './routes/admin';
 import { authRoutes } from './routes/auth';
 import { meRoutes } from './routes/me';
 import { ssoRoutes } from './routes/sso';
+import { staffInviteRoutes } from './routes/staffInvites';
 import { authorizeRoutes } from './routes/authorize';
 import { fedcmRoutes, webIdentity } from './routes/fedcm';
 import { oauthRedirectRoutes } from './routes/oauthRedirect';
@@ -50,6 +51,7 @@ const api = new Hono<AppEnv>()
   .route('/', adminRoutes)
   .route('/', meRoutes)
   .route('/', ssoRoutes)
+  .route('/', staffInviteRoutes)
   .get('/health', (c) => c.json({ ok: true }));
 
 export const app = new Hono<AppEnv>()

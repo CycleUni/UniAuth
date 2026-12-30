@@ -107,6 +107,8 @@ CREATE TABLE staff_roles (
 | `POST /admin/schools`、`PUT /admin/schools/{id}`、`POST /admin/schools/import`、`GET /admin/schools/source` | `schools.write`                                                 | —              | —                                                                                                                                                                          |
 | `GET /admin/schools/{id}/sso`                                                                               | `schools.sso`                                                   | school         | 別校 → 404                                                                                                                                                                 |
 | `PUT／DELETE /admin/schools/{id}/sso`                                                                       | `schools.sso`                                                   | —              | 目前只有 global（學校自行修改要先有草稿與核准）                                                                                                                            |
+| `GET /admin/schools/{id}/staff`                                                                             | `school_staff.read`                                             | school         | 別校或不存在 → 404（§14）                                                                                                                                                  |
+| `POST /admin/schools/{id}/staff`、`PATCH／DELETE …/staff/{grantId}`、`DELETE …/invitations/{id}`、`POST …/resend` | `school_staff.manage`（需最近登入）                        | school         | 同上（§14）                                                                                                                                                                |
 | `GET /admin/student-id-requests`、`/{id}`、`/{id}/image`、`POST …/approve｜reject`                          | `student_id.review`                                             | region、school | **依範圍**（下）                                                                                                                                                           |
 | `GET /admin/school-verifications`、`POST …/{id}/revoke`                                                     | `school_verification.read`／`.revoke`                           | region、school | **依範圍**（下）                                                                                                                                                           |
 
@@ -233,3 +235,15 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 - 授權目前**沒有到期日**；需要時加 `expires_at` 欄位（不用重建表）。
 - 「授予」沒有要求最近重新登入（`requireRecent`）；正式環境已經不接受只用密碼的 session。
 - 未驗證：正式環境的 passkey 閘門（本機 `ENVIRONMENT=development` 不要求）；產品端（UniBooks、UniCou）實際改呼叫 RPC；真實 Workers 環境中的 RPC 與事件投遞。
+
+## 14. 學校管理員與邀請
+
+- 學校角色只有 `school_owner`、`school_it`、`school_academic`；這些路由碰不到其他角色的授權（404）。`GET /admin/staff`（平台）照常列出它們。
+- **邀請**：7 天有效，只存 token 的雜湊；每個地址、學校、角色只有一筆未接受的邀請，再邀一次就換 token 與時間。平台管理員對「已確認 Email 的現有帳號」直接授予並寄信通知；學校負責人一律只建立邀請，回應與清單不因該地址有沒有帳號而不同。
+- **上限**：每校 20 筆未過期的待回覆邀請（`admin.errInviteLimit`，寫在敘述裡）；每校每天（UTC）30 封邀請信、每個地址沿用 `mailCap`（`common.errThrottled`）。
+- **接受**：session 的 Email 必須就是受邀地址且已確認（否則 `admin.errInviteOtherAddress`）；另依員工登入規則（§7.1、加強驗證時限）。錯誤、過期、撤回、用過一律 `admin.errInviteInvalid`。認領與授予是同一個敘述。已有該角色時只用掉邀請。
+- **邀請人失去資格**：接受當下，寄出邀請的人必須仍是該校負責人或平台管理員，且帳號可用；否則邀請失效（清單顯示為過期），由有資格的人重寄即可再用。
+- **最後一位負責人**：學校自己的人不能移除、降級最後一位帳號可用的 `school_owner`（含放棄自己的），回 409 `admin.errLastSchoolOwner`；先鎖學校列，再以帶條件的寫入。global 授權（平台）可以；刪除帳號與合併不受限。
+- **放棄自己的角色**：`GET /me/school-roles`、`DELETE /me/school-roles/{grantId}`（需最近登入），三種角色都可用。
+- **帳號生命週期**：邀請綁地址，不隨刪帳或合併移動；合併丟棄被併帳號的授權（§8）。過期 30 天、接受 30 天後由每日清理刪除。
+- **稽核**（帶 `school_id`）：`admin.school_staff_invited`、`…_invite_resent`、`…_invite_withdrawn`、`…_invite_accepted`，授予與撤銷沿用 `admin.staff_granted`／`staff_revoked`。`detail` 只放遮罩後的地址，不放 token。

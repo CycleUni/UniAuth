@@ -61,4 +61,16 @@ export type MailMessage =
       reason?: string;
       /** When the verification lapses (epoch ms), for `verificationExpiring`. */
       expiresAt?: number;
+    }
+  | {
+      /** A school's administrators: an invitation, or the news that a platform administrator made this person one. */
+      type: 'school_staff';
+      kind: 'invite' | 'added';
+      to: string;
+      name: string;
+      lang: MailLang;
+      /** Display name of the school in the recipient's language. */
+      schoolName: string;
+      /** The invitation's link (path + query under the site origin). */
+      path?: string;
     };

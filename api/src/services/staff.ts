@@ -440,13 +440,41 @@ export function endPasswordSessionsStatement(env: Env, userId: string, at: numbe
 }
 
 /** One `staff.changed` for each product the role concerns, each written to the outbox only when `when` holds. */
-const staffEvents = (env: Env, userId: string, role: string, when: SQL) =>
-  productsOf(role).map((product) => {
+export const staffEvents = (env: Env, userId: string, roles: string | string[], when: SQL) =>
+  [...new Set([roles].flat().flatMap(productsOf))].map((product) => {
     const draft = { type: 'staff.changed', userId, product } as const;
     return { draft, intent: eventIntent(env, draft, { when }) };
   });
 
-export async function grantRole(env: Env, actorId: string, input: GrantInput): Promise<{ id: string }> {
+/** Sends what `staffEvents` wrote, once the batch that wrote it has committed. */
+export async function publishStaffEvents(env: Env, events: ReturnType<typeof staffEvents>): Promise<void> {
+  for (const e of events) await publishEvent(env, e.draft, { intent: e.intent });
+}
+
+/** The audit row of a grant made or removed. */
+export const auditGrant = (
+  env: Env,
+  e: {
+    actorId: string;
+    actorKind?: 'user' | 'admin';
+    action: 'admin.staff_granted' | 'admin.staff_revoked';
+    userId: string;
+    role: string;
+    scopeType: ScopeType;
+    scopeValue: string;
+  },
+) =>
+  audit(env, {
+    actorId: e.actorId,
+    actorKind: e.actorKind ?? 'admin',
+    action: e.action,
+    targetId: e.userId,
+    ...(e.scopeType === 'school' ? { schoolId: e.scopeValue } : {}),
+    detail: { role: e.role, scopeType: e.scopeType, scopeValue: e.scopeValue },
+  });
+
+/** `also`: more writes for the grant's own batch. */
+export async function grantRole(env: Env, actorId: string, input: GrantInput, also: Statement[] = []): Promise<{ id: string }> {
   const def = roleDef(input.role);
   if (!def) throw new AppError('common.errValidation', { role: 'unknown' });
   const scopeType: ScopeType = input.scopeType ?? (def.scopes[0] as ScopeType);
@@ -500,6 +528,7 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
         .where(and(eq(users.id, input.userId), sql`${users.isPlatformAdmin} = 0`)),
       enforce,
       ...events.flatMap((e) => e.intent.statements),
+      ...also,
     ]);
     if (writtenRows(res) === 0) throw new AppError('common.errConflict');
   } else {
@@ -512,18 +541,12 @@ export async function grantRole(env: Env, actorId: string, input: GrantInput): P
         .onConflictDoNothing(),
       enforce,
       ...events.flatMap((e) => e.intent.statements),
+      ...also,
     ]);
     if (writtenRows(res) === 0) throw new AppError('common.errConflict');
   }
-  await audit(env, {
-    actorId,
-    actorKind: 'admin',
-    action: 'admin.staff_granted',
-    targetId: input.userId,
-    ...(scopeType === 'school' ? { schoolId: scopeValue } : {}),
-    detail: { role: input.role, scopeType, scopeValue },
-  });
-  for (const e of events) await publishEvent(env, e.draft, { intent: e.intent });
+  await auditGrant(env, { actorId, action: 'admin.staff_granted', userId: input.userId, role: input.role, scopeType, scopeValue });
+  await publishStaffEvents(env, events);
   return { id };
 }
 
@@ -578,15 +601,8 @@ export async function revokeGrant(env: Env, actorId: string, grantId: string): P
     ]);
     if (writtenRows(res) === 0) throw new AppError('common.errNotFound');
   }
-  await audit(env, {
-    actorId,
-    actorKind: 'admin',
-    action: 'admin.staff_revoked',
-    targetId: userId,
-    ...(scopeType === 'school' ? { schoolId: scopeValue } : {}),
-    detail: { role, scopeType, scopeValue },
-  });
-  for (const e of events) await publishEvent(env, e.draft, { intent: e.intent });
+  await auditGrant(env, { actorId, action: 'admin.staff_revoked', userId, role, scopeType, scopeValue });
+  await publishStaffEvents(env, events);
 }
 
 /** Statements that drop a person's grants (account deletion, merge, stale-user cleanup). Returns the products to tell. */

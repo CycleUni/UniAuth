@@ -350,6 +350,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 - 已過期的一次性 token 與 session（過期後 1 天）。
 - `audit_events`：**365 天**。
 - `mail_sent`（寄信去重 id）：**7 天**。
+- 學校管理員邀請（`staff_invites`）：過期 30 天、或接受 30 天後。
 - 已結束（非 `pending`）的 `merge_requests`：30 天。
 - 學校資料（[06](06-school-verification.md) §5）：審核中超過 **30 天**的學生證申請自動取消並刪圖；已決定或取消的申請照片當下刪除（失敗由每日 cron 重試）；`rejected`／`cancelled` 的申請列 **365 天**後刪除（`approved` 保留，但學號在驗證失效滿 90 天後清除）；bucket 內沒有任何列指向、且超過 1 天的物件（孤兒）掃除；驗證到期前 **30 天**寄一次提醒信（每個 `expires_at` 一次）。驗證失效（解除、撤銷、到期未續期）滿 **90 天**清除校園信箱、學號與撤銷原因（06 §5.1）。帳號刪除時全部學校資料（含已核准的學號）與照片，以及員工角色，一併刪除。
 
@@ -430,6 +431,10 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /admin/staff?user=&role=` | `staff.read`。`{staff:[{id, role, scopeType, scopeValue, grantedBy, createdAt, user:{id,email,displayName}}]}`（含平台管理員，`id`＝`platform_admin:<userId>`）|
 | `POST /admin/staff` `{userId, role, scopeType?, scopeValue?}` | `staff.manage`。→ 201 `{id}`；`common.errValidation`／`errNotFound`／`errConflict` |
 | `DELETE /admin/staff/{id}` | `staff.manage`。→ 204；最後一位平台管理員 → 409 `admin.errLastPlatformAdmin` |
+| `GET /admin/schools/{id}/staff` | `school_staff.read`（可為學校授權）。`{staff:[{id, userId, name, email, role, createdAt, dormant}], invitations:[{id, email, role, createdAt, expiresAt, expired}]}`；`expired`＝連結已不能用（過期，或邀請人已無資格） |
+| `POST /admin/schools/{id}/staff` `{email, role}` | `school_staff.manage`＋最近登入。→ 201 `{invitation}`；平台管理員對已確認帳號 → 201 `{grant:{id}}`。409 `admin.errInviteLimit`（或已有該角色時 `common.errConflict`）、429 |
+| `PATCH／DELETE /admin/schools/{id}/staff/{grantId}` | 同上。`PATCH {role}`、`DELETE` → 204；409 `admin.errLastSchoolOwner`、`common.errConflict` |
+| `DELETE /admin/schools/{id}/invitations/{inviteId}`、`POST …/resend` | 同上。撤回 204；重寄 200 `{invitation}`（新 token，舊連結失效） |
 
 | 方法 路徑 | 說明 |
 | --- | --- |
@@ -456,6 +461,15 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /admin/terms/{document}` | `terms.publish`。發布新版本 `{version, note?}` → 204：版本已存在回 409；發 `consent.changed`，所有人下次 `/authorize` 重新同意 |
 
 > **規劃中（尚未實作）**：`POST／PATCH /admin/schools`（逐筆新增與修改學校，目前只能用 `import`）、`POST /admin/clients`（新增產品＝新增子類與資料列，不經 API）、`POST /admin/schools/{id}/sso/test`。
+
+**受邀的人**（`/account/school-invite?id=…&token=…` 信件連結；token 只放在 POST 內文；與其他連結頁相同的來源、內文大小與 IP 限制）：
+
+| 方法 路徑 | 說明 |
+| --- | --- |
+| `POST /staff-invites/preview` `{id, token}` | 不需登入。`{schoolName:{name, translations}, role, email(遮罩), expiresAt}`；400 `admin.errInviteInvalid` |
+| `POST /staff-invites/accept` `{id, token}` | 需登入。`{schoolId, role}`；依序：400 `admin.errInviteInvalid`、409 `admin.errInviteOtherAddress`、403 `auth.errSecondFactorRequired`、401 `auth.errRecentSignInRequired` |
+| `GET /me/school-roles` | 需登入。`{roles:[{id, role, createdAt, school}]}` |
+| `DELETE /me/school-roles/{grantId}` | 需最近登入。→ 204；409 `admin.errLastSchoolOwner`（07 §14） |
 
 ### 6.5 刪除帳號的跨產品阻擋
 

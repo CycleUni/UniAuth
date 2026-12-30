@@ -457,6 +457,33 @@ export const staffRoles = pgTable(
   (t) => [index('ix_staff_roles_role').on(t.role), unique().on(t.userId, t.role, t.scopeType, t.scopeValue)],
 );
 
+export const staffInvites = pgTable(
+  'staff_invites',
+  {
+    id: text('id').primaryKey(),
+    email: text('email').notNull(),
+    role: text('role').notNull(),
+    schoolId: text('school_id')
+      .notNull()
+      .references((): AnyPgColumn => schools.id),
+    tokenHash: text('token_hash').notNull(),
+    invitedBy: text('invited_by'),
+    createdAt: ms('created_at').notNull(),
+    sentAt: ms('sent_at').notNull(),
+    expiresAt: ms('expires_at').notNull(),
+    acceptedAt: ms('accepted_at'),
+    acceptedBy: text('accepted_by'),
+  },
+  (t) => [
+    uniqueIndex('ux_staff_invites_open')
+      .on(t.email, t.schoolId, t.role)
+      .where(sql`accepted_at IS NULL`),
+    index('ix_staff_invites_school')
+      .on(t.schoolId)
+      .where(sql`accepted_at IS NULL`),
+  ],
+);
+
 export const accountSanctions = pgTable(
   'account_sanctions',
   {
@@ -513,5 +540,6 @@ export const allTables = {
   schoolVerifications,
   studentIdRequests,
   staffRoles,
+  staffInvites,
   accountSanctions,
 };

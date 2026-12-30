@@ -15,6 +15,7 @@ import {
   rawStatement,
   runBatch,
   schoolVerifications,
+  staffInvites,
   staffRoles,
   studentIdRequests,
   userConsents,
@@ -240,12 +241,14 @@ export async function extendInvites(
 export const AUDIT_RETENTION = 365 * DAY;
 /** Failed sign-ins are the noisiest rows and only matter while an attack or a complaint is fresh: they go after 30 days, well inside the stated 365. */
 export const LOGIN_FAILED_RETENTION = 30 * DAY;
+/** School invitations are kept this long after they expired or were accepted. */
+export const STAFF_INVITE_RETENTION = 30 * DAY;
 
 /**
  * Housekeeping (daily cron), all set-based:
  * - unclaimed invites past their date, and self-registrations never confirmed (no sign-in, no product, no provider, 14 days);
  * - spent or expired tokens and sessions;
- * - audit rows past their retention, old mail ids, finished merge requests.
+ * - audit rows past their retention, old mail ids, finished merge requests, old school invitations.
  */
 export async function cleanup(env: Env): Promise<{ invites: number }> {
   const at = now();
@@ -287,6 +290,14 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
     db.delete(mergeRequests).where(and(ne(mergeRequests.status, 'pending'), lt(mergeRequests.updatedAt, at - 30 * DAY))),
     // The action as a literal, not a parameter: Postgres uses the partial index `ix_audit_login_failed` only when it can see it.
     db.delete(auditEvents).where(and(sql`${auditEvents.action} = 'auth.login_failed'`, lt(auditEvents.at, at - LOGIN_FAILED_RETENTION))),
+    db
+      .delete(staffInvites)
+      .where(
+        or(
+          and(isNull(staffInvites.acceptedAt), lt(staffInvites.expiresAt, at - STAFF_INVITE_RETENTION)),
+          lt(staffInvites.acceptedAt, at - STAFF_INVITE_RETENTION),
+        ),
+      ),
   ]);
   return { invites: writtenRows(results[10]) };
 }

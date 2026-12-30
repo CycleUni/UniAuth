@@ -10,6 +10,7 @@ import { userLimit } from '../middleware/limit';
 import { requireSession, requireSessionWith } from '../middleware/session';
 import { getSchoolView } from '../services/school-verification';
 import { getMergeRequest, requestMerge } from '../services/merge';
+import { giveUpSchoolRole, listOwnSchoolRoles } from '../services/school-staff';
 import { passwordSchema } from '../services/accounts';
 import {
   deleteAccount,
@@ -155,6 +156,12 @@ export const meRoutes = new Hono<AppEnv>()
   .get('/me/merge/:id', async (c) => c.json(await getMergeRequest(c.env, c.get('session').userId, c.req.param('id'))))
   .delete('/me/sessions/:id', async (c) => {
     await revokeSessionById(c.env, c.get('session'), c.req.param('id'));
+    return c.body(null, 204);
+  })
+  // A school's administrators see and give up their own role here: not every job reaches /admin (docs/07-admin-roles.md).
+  .get('/me/school-roles', async (c) => c.json({ roles: await listOwnSchoolRoles(c.env, c.get('session').userId) }))
+  .delete('/me/school-roles/:grantId', async (c) => {
+    await giveUpSchoolRole(c.env, c.get('session'), c.req.param('grantId'));
     return c.body(null, 204);
   })
   .delete('/me', async (c) => {

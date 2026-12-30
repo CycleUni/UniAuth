@@ -227,6 +227,17 @@ export function buildMail(msg: MailMessage, env: MailEnv): RenderedMail | null {
         fill(`schoolNotice.${msg.kind}.next`),
       ]);
     }
+    case 'school_staff': {
+      if (!msg.to) return null;
+      const school = oneLine(msg.schoolName);
+      const fill = (key: string) => t(lang, `schoolStaff.${msg.kind}.${key}`).replace('{school}', school);
+      const link: Line[] = [];
+      if (msg.kind === 'invite') {
+        if (!msg.path?.startsWith('/') || msg.path.startsWith('//')) return null;
+        link.push({ button: fill('button'), url: `${origin}${msg.path}` }, '');
+      }
+      return frame(fill('subject'), `schoolStaff.${msg.kind}.preheader`, [fill('intro'), '', ...link, fill('next')]);
+    }
     case 'account_exists': {
       if (!msg.to) return null;
       return frame(t(lang, 'accountExists.subject'), 'accountExists.preheader', [

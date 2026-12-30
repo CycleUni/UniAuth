@@ -40,6 +40,15 @@ import {
   type SanctionKind,
 } from '../services/sanctions';
 import { audiencesOf, proofBody } from '../lib/providers';
+import {
+  changeSchoolRole,
+  inviteSchoolStaff,
+  listSchoolStaff,
+  removeSchoolStaff,
+  resendSchoolInvite,
+  schoolRole,
+  withdrawSchoolInvite,
+} from '../services/school-staff';
 import { asAuthentication, authenticationResponse } from '../services/passkeys';
 import { stepUpStaff } from '../services/profile';
 import { adminMe, grantRole, holdsStaffRole, listStaff, reachOf, revokeGrant, roleCatalogue, type Permission } from '../services/staff';
@@ -52,6 +61,14 @@ const numberOrUndefined = (v: string | undefined): number | undefined => {
   return n;
 };
 const importBody = z.object({ action: z.enum(['preview', 'apply']), items: z.array(z.unknown()).min(1).max(500) });
+
+/** `:id` of a school route: another school than the grant's does not exist. A platform-wide grant reaches any (the service checks). */
+function schoolInReach(c: Context<AppEnv>): string {
+  const id = c.req.param('id') ?? '';
+  const scope = c.get('scope');
+  if (!scope.global && !scope.schools.includes(id)) throw new AppError('common.errNotFound');
+  return id;
+}
 
 /** For checks inside a handler: only a global grant counts. */
 const holds = (c: Context<AppEnv>, permission: Permission): boolean => c.get('staff').perms.get(permission)?.global === true;
@@ -190,9 +207,7 @@ export const adminRoutes = new Hono<AppEnv>()
   // The items of a list CycleUni publishes on GitHub, for the import form; nothing is written.
   .get('/admin/schools/source', need('schools.write'), async (c) => c.json({ items: await fetchSchoolList(c.req.query('url') ?? '') }))
   .get('/admin/schools/:id/sso', need('schools.sso', ['school']), async (c) => {
-    const scope = c.get('scope');
-    if (!scope.global && !scope.schools.includes(c.req.param('id'))) throw new AppError('common.errNotFound');
-    const config = await getSso(c.env, c.req.param('id'));
+    const config = await getSso(c.env, schoolInReach(c));
     if (!config) throw new AppError('common.errNotFound');
     return c.json({ sso: config });
   })
@@ -204,6 +219,44 @@ export const adminRoutes = new Hono<AppEnv>()
     await deleteSso(c.env, c.req.param('id'), c.get('session').userId);
     return c.body(null, 204);
   })
+  // ── a school's administrators and invitations (services/school-staff.ts) ──
+  .get('/admin/schools/:id/staff', need('school_staff.read', ['school']), async (c) =>
+    c.json(await listSchoolStaff(c.env, schoolInReach(c))),
+  )
+  .post('/admin/schools/:id/staff', need('school_staff.manage', ['school']), recent, async (c) => {
+    const school = schoolInReach(c);
+    const body = parse(z.object({ email: z.string().trim().max(254).pipe(z.email()), role: schoolRole }), await c.req.json());
+    const made = await inviteSchoolStaff(c.env, c.get('session').userId, school, body, {
+      direct: c.get('scope').global,
+      acceptLanguage: c.req.header('Accept-Language'),
+    });
+    return c.json(made, 201);
+  })
+  .patch('/admin/schools/:id/staff/:grantId', need('school_staff.manage', ['school']), recent, async (c) => {
+    const school = schoolInReach(c);
+    const { role } = parse(z.object({ role: schoolRole }), await c.req.json());
+    await changeSchoolRole(c.env, c.get('session').userId, school, c.req.param('grantId'), role, c.get('scope').global);
+    return c.body(null, 204);
+  })
+  .delete('/admin/schools/:id/staff/:grantId', need('school_staff.manage', ['school']), recent, async (c) => {
+    await removeSchoolStaff(c.env, c.get('session').userId, schoolInReach(c), c.req.param('grantId'), c.get('scope').global);
+    return c.body(null, 204);
+  })
+  .delete('/admin/schools/:id/invitations/:inviteId', need('school_staff.manage', ['school']), recent, async (c) => {
+    await withdrawSchoolInvite(c.env, c.get('session').userId, schoolInReach(c), c.req.param('inviteId'));
+    return c.body(null, 204);
+  })
+  .post('/admin/schools/:id/invitations/:inviteId/resend', need('school_staff.manage', ['school']), recent, async (c) =>
+    c.json({
+      invitation: await resendSchoolInvite(
+        c.env,
+        c.get('session').userId,
+        schoolInReach(c),
+        c.req.param('inviteId'),
+        c.req.header('Accept-Language'),
+      ),
+    }),
+  )
   // ── student-ID review and school verifications (docs/06-school-verification.md §7) ──
   .get('/admin/student-id-requests', need('student_id.review', ['region', 'school']), async (c) => {
     const q = c.req.query();

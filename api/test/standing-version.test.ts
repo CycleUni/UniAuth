@@ -215,6 +215,7 @@ describe('write-site inventory', () => {
       'services/profile.ts': 12, // password set / removed and address change share changeAndRevoke's one UPDATE (token_version and profile data, not standing) // +1 unlinkProvider clears the avatar that came from Google (avatar_url is profile data, not standing) // +1 setLocale: the locale is profile data, not standing (no standing_version bump) // + deleteAccount's DELETE FROM user_consents and its two account_sanctions UPDATEs: the same batch sets deleted_at, whose trigger bumps the version
       'services/sanctions.ts': 9, // the two lift paths share reopenStatement(); + reviewSanction's reviewed_at (a review is not a standing change: the trigger watches lifted_at / expires_at only)
       'services/school-review.ts': 8,
+      'services/school-staff.ts': 4, // removal, role change (delete and insert, so the triggers see it) and an accepted invitation: all raise it
       'services/school-verification.ts': 5, // declareSchool and the e-mail verification share one user_schools upsert
       'services/signin.ts': 3,
       'services/sso.ts': 1,

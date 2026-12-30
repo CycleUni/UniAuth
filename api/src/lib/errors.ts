@@ -78,6 +78,10 @@ export const ERROR_CODES = {
   // Staff roles (docs/07-admin-roles.md)
   'admin.errRegionForbidden': 403,
   'admin.errLastPlatformAdmin': 409,
+  'admin.errLastSchoolOwner': 409,
+  'admin.errInviteInvalid': 400,
+  'admin.errInviteOtherAddress': 409,
+  'admin.errInviteLimit': 409,
 
   'users.errUsernameTaken': 409,
   'users.errUsernameReserved': 409,
