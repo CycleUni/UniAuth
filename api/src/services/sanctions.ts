@@ -8,7 +8,7 @@
  */
 import { and, count, desc, eq, exists, gt, isNotNull, isNull, lte, ne, notExists, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { z } from 'zod';
+import * as z from 'zod';
 import { accountSanctions, auditEvents, authSessions, createDb, firstRow, runBatch, users, writtenRows } from '../db';
 import type { Env } from '../env';
 import { AppError } from '../lib/errors';

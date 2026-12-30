@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { z } from 'zod';
+import * as z from 'zod';
 import { createDb, firstRow, platformSettings, users } from '../db';
 import type { Env } from '../env';
 import { hashPassword } from '../lib/crypto';

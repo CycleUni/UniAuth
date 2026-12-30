@@ -32,7 +32,7 @@ import type { StandingRaw } from './standing';
 import type { AuthSession, SchoolClaims } from './sessions';
 import { findById, requireLiveUser, userColumns, type UserRow } from './users';
 
-import { z } from 'zod';
+import * as z from 'zod';
 
 /** Shape check of what the browser's WebAuthn JSON carries; the library does the cryptographic checks. */
 const b64 = z.string().min(1).max(20000);

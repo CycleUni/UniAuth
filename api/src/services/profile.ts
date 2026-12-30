@@ -1,6 +1,6 @@
 /** Account center (docs/02-rpc-api.md §6.3): everything a signed-in person does to their own CycleUni account. */
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
-import { z } from 'zod';
+import * as z from 'zod';
 import { and, asc, count, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import {
   accountSanctions,
