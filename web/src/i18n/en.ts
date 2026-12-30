@@ -68,6 +68,7 @@ export const en: Record<Key, string> = {
   errInviteInvalid: "This invitation is no longer valid.",
   errInviteOtherAddress: "Sign in with the email address the invitation was sent to, and confirm it first.",
   errInviteLimit: "This school has too many open invitations. Withdraw one first.",
+  errSsoNotApproved: "Sign-in can be turned on after the settings are approved.",
   errGoogleAccountMismatch: "That email is linked to a different Google account.",
   errAppleAccountMismatch: "That email is linked to a different Apple account.",
   errPasskeyChallenge: "This passkey step has expired. Start again.",

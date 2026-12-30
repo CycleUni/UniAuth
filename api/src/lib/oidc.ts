@@ -22,7 +22,37 @@ const SCHOOL_ANSWER_MAX_BYTES = 256 * 1024;
  */
 export class UnsafeAnswer extends Error {}
 
-export async function schoolFetch(url: string, init: RequestInit): Promise<Response> {
+/** `example.com` of `id.example.com`: the last two labels, or three under a shared suffix (`example.com.tw`, `name.workers.dev`). */
+function registrableDomain(host: string): string {
+  const labels = host.split('.');
+  const shared = /(^|\.)((com|net|org|edu|gov|co|ac)\.[a-z]{2}|workers\.dev|pages\.dev)$/.test(labels.slice(-2).join('.'));
+  return labels.slice(shared ? -3 : -2).join('.');
+}
+
+/**
+ * The one rule for an address a school's settings name (every administrator's, and checked again where the request is made):
+ * https on its default port, no user info, a public DNS name (no IP literal, in any spelling the URL parser normalises), and
+ * nothing of ours (`siteOrigin`'s domain).
+ */
+export function isSafeEndpoint(raw: string, siteOrigin: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+  const host = url.hostname.replace(/\.+$/, '');
+  // The parser writes every numeric form as dotted decimal, and IPv6 in brackets.
+  if (host.startsWith('[') || /^[\d.]+$/.test(host)) return false;
+  if (!host.includes('.') || /\.(localhost|local|internal)$/.test(host)) return false;
+  const own = new URL(siteOrigin).hostname;
+  const domain = registrableDomain(own);
+  return host !== own && host !== domain && !host.endsWith(`.${domain}`);
+}
+
+export async function schoolFetch(url: string, init: RequestInit, siteOrigin: string): Promise<Response> {
+  if (!isSafeEndpoint(url, siteOrigin)) throw new UnsafeAnswer('address not allowed');
   const res = await fetch(url, { ...init, redirect: 'manual' });
   if (res.status >= 300 && res.status < 400) throw new UnsafeAnswer(`redirect ${res.status}`);
   return res;
@@ -53,16 +83,16 @@ export function _resetKeyCache(): void {
   keyCache.clear();
 }
 
-async function fetchKey(url: string, kid: string, fromSchool: boolean): Promise<CryptoKey | null> {
+async function fetchKey(url: string, kid: string, fromSchool: string | undefined): Promise<CryptoKey | null> {
   let entry = keyCache.get(url);
   if (!entry || Date.now() - entry.at >= entry.maxAge) {
     let jwks: Jwks;
     let res: Response;
     try {
       const init = { signal: AbortSignal.timeout(CERTS_TIMEOUT_MS) };
-      res = await (fromSchool ? schoolFetch(url, init) : fetch(url, init));
+      res = await (fromSchool === undefined ? fetch(url, init) : schoolFetch(url, init, fromSchool));
       if (!res.ok) throw new Error(`certs HTTP ${res.status}`);
-      jwks = await (fromSchool ? readSchoolJson<Jwks>(res) : res.json<Jwks>());
+      jwks = await (fromSchool === undefined ? res.json<Jwks>() : readSchoolJson<Jwks>(res));
       if (!Array.isArray(jwks.keys)) throw new Error('no keys');
     } catch (e) {
       if (e instanceof UnsafeAnswer) throw e;
@@ -110,8 +140,8 @@ const invalid = () => new AppError('auth.errIdTokenInvalid');
 
 export async function verifyIdToken(
   credential: string,
-  /** `fromSchool`: the keys come from a school's server, so they are fetched under its limits (`UnsafeAnswer`). */
-  opts: { certsUrl: string; issuers: readonly string[]; audiences: readonly string[]; fromSchool?: boolean },
+  /** `fromSchool` (our site origin): the keys come from a school's server, so they are fetched under its limits (`UnsafeAnswer`). */
+  opts: { certsUrl: string; issuers: readonly string[]; audiences: readonly string[]; fromSchool?: string },
 ): Promise<IdTokenClaims> {
   const parts = credential.split('.');
   if (parts.length !== 3) throw invalid();
@@ -137,7 +167,7 @@ export async function verifyIdToken(
   if (typeof payload.iat === 'number' && payload.iat - LEEWAY_SECONDS > now) throw invalid();
   if (typeof payload.sub !== 'string' || !payload.sub) throw invalid();
 
-  const key = await fetchKey(opts.certsUrl, header.kid, opts.fromSchool === true);
+  const key = await fetchKey(opts.certsUrl, header.kid, opts.fromSchool);
   if (!key) throw invalid();
   let ok: boolean;
   try {

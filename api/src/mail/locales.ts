@@ -28,6 +28,9 @@ export const CATALOGS: Record<MailLang, Record<string, string>> = {
     'verifyEmail.intro':
       'Thanks for creating a CycleUni account! Follow the link below to confirm this email address (valid for 24 hours):',
     'verifyEmail.ignore': 'If you did not sign up, ignore this email — nothing will happen.',
+    'verifyEmail.school.intro':
+      'An account at {school} asked to create a CycleUni account with this email address. If that was you, follow the link below to confirm the address (valid for 24 hours):',
+    'verifyEmail.school.ignore': 'If you do not have that {school} account, ignore this email — do not confirm, and nothing will happen.',
     'passwordReset.subject': 'CycleUni — reset your password',
     'passwordReset.intro': 'Follow the link below to choose a new password (valid for 1 hour):',
     'passwordReset.ignore': 'If you did not ask for this, ignore this email — your password will not change.',
@@ -109,6 +112,9 @@ export const CATALOGS: Record<MailLang, Record<string, string>> = {
     'verifyEmail.subject': 'CycleUni：請驗證你的 Email',
     'verifyEmail.intro': '感謝建立 CycleUni 帳號！請按以下連結驗證這個 Email（24 小時內有效）：',
     'verifyEmail.ignore': '如果你沒有註冊，請忽略這封信，不會有任何事發生。',
+    'verifyEmail.school.intro':
+      '有人用{school}的學校帳號，要以這個 Email 建立 CycleUni 帳號。如果是你，請按以下連結驗證這個 Email（24 小時內有效）：',
+    'verifyEmail.school.ignore': '如果那不是你的{school}帳號，請忽略這封信、不要驗證，不會有任何事發生。',
     'passwordReset.subject': 'CycleUni：重設密碼',
     'passwordReset.intro': '請按以下連結設定新密碼（1 小時內有效）：',
     'passwordReset.ignore': '如果你沒有提出這個要求，請忽略這封信，你的密碼不會改變。',
@@ -189,6 +195,9 @@ export const CATALOGS: Record<MailLang, Record<string, string>> = {
     'verifyEmail.subject': 'CycleUni：請驗證你的電郵地址',
     'verifyEmail.intro': '多謝你建立 CycleUni 帳戶！請按以下連結驗證這個電郵地址（24 小時內有效）：',
     'verifyEmail.ignore': '如果你沒有註冊，請忽略這封電郵，不會有任何事情發生。',
+    'verifyEmail.school.intro':
+      '有人用{school}的學校帳戶，要以這個電郵地址建立 CycleUni 帳戶。如果是你，請按以下連結驗證這個電郵地址（24 小時內有效）：',
+    'verifyEmail.school.ignore': '如果那不是你的{school}帳戶，請不用理會這封電郵、不要驗證，不會有任何事情發生。',
     'passwordReset.subject': 'CycleUni：重設密碼',
     'passwordReset.intro': '請按以下連結設定新密碼（1 小時內有效）：',
     'passwordReset.ignore': '如果你沒有提出這個要求，請忽略這封電郵，你的密碼不會改變。',

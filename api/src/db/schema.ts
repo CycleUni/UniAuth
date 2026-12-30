@@ -234,6 +234,17 @@ export const schoolSso = pgTable('school_sso', {
   updatedBy: text('updated_by'),
 });
 
+export const schoolSsoDrafts = pgTable('school_sso_drafts', {
+  schoolId: text('school_id')
+    .primaryKey()
+    .references((): AnyPgColumn => schools.id),
+  settingsJson: text('settings_json').notNull(),
+  clientSecretSealed: text('client_secret_sealed'),
+  version: ms('version').notNull(),
+  createdBy: text('created_by'),
+  createdAt: ms('created_at').notNull(),
+});
+
 export const auditEvents = pgTable(
   'audit_events',
   {
@@ -529,6 +540,7 @@ export const allTables = {
   schools,
   schoolDomains,
   schoolSso,
+  schoolSsoDrafts,
   auditEvents,
   mailSent,
   platformSettings,

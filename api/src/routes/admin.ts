@@ -28,7 +28,9 @@ import {
   rejectStudentIdRequest,
   revokeSchoolVerification,
 } from '../services/school-review';
-import { deleteSso, getSso, putSso, ssoInput } from '../services/sso';
+import { startSchoolTest, takeSchoolTest } from '../services/sso';
+import { approveSsoDraft, deleteSso, deleteSsoDraft, discoverSso, getSsoView, putSso, ssoInput } from '../services/sso-settings';
+import { setBindingCookie } from './sso';
 import {
   createSanction,
   liftSanction,
@@ -206,19 +208,42 @@ export const adminRoutes = new Hono<AppEnv>()
   .get('/admin/regions', need('schools.read', ['school']), async (c) => c.json({ regions: await listAdminRegions(c.env) }))
   // The items of a list CycleUni publishes on GitHub, for the import form; nothing is written.
   .get('/admin/schools/source', need('schools.write'), async (c) => c.json({ items: await fetchSchoolList(c.req.query('url') ?? '') }))
-  .get('/admin/schools/:id/sso', need('schools.sso', ['school']), async (c) => {
-    const config = await getSso(c.env, schoolInReach(c));
-    if (!config) throw new AppError('common.errNotFound');
-    return c.json({ sso: config });
-  })
-  // Saving stays global only: a school's own changes need drafts and approval first (a later task).
-  .put('/admin/schools/:id/sso', need('schools.sso'), recent, async (c) =>
-    c.json({ sso: await putSso(c.env, c.req.param('id'), parse(ssoInput, await c.req.json()), c.get('session').userId) }),
+  // ── a school's sign-in settings (services/sso-settings.ts) ──
+  .get('/admin/schools/:id/sso', need('schools.sso', ['school']), async (c) =>
+    c.json(await getSsoView(c.env, schoolInReach(c), c.get('scope').global)),
   )
+  // A platform-wide grant saves live; a school's change of what decides whom to trust becomes a draft.
+  .put('/admin/schools/:id/sso', need('schools.sso', ['school']), recent, async (c) => {
+    const school = schoolInReach(c);
+    const body = parse(ssoInput, await c.req.json());
+    return c.json(await putSso(c.env, school, body, c.get('session').userId, c.get('scope').global));
+  })
   .delete('/admin/schools/:id/sso', need('schools.sso'), recent, async (c) => {
     await deleteSso(c.env, c.req.param('id'), c.get('session').userId);
     return c.body(null, 204);
   })
+  .post('/admin/schools/:id/sso/draft/approve', need('schools.sso'), recent, async (c) => {
+    const { version } = parse(z.object({ version: z.number().int() }), await c.req.json());
+    return c.json(await approveSsoDraft(c.env, c.req.param('id'), version, c.get('session').userId));
+  })
+  .delete('/admin/schools/:id/sso/draft', need('schools.sso', ['school']), recent, async (c) => {
+    await deleteSsoDraft(c.env, schoolInReach(c), c.get('session').userId);
+    return c.body(null, 204);
+  })
+  .post('/admin/schools/:id/sso/discover', need('schools.sso', ['school']), async (c) => {
+    schoolInReach(c);
+    const { issuer } = parse(z.object({ issuer: z.string().max(500) }), await c.req.json());
+    return c.json(await discoverSso(c.env, issuer, c.get('session').userId));
+  })
+  // A sign-in that signs nobody in: the school's answer is kept for its starter (services/sso.ts finishTest).
+  .post('/admin/schools/:id/sso/test', need('schools.sso', ['school']), recent, async (c) => {
+    const { location, binding, testId } = await startSchoolTest(c.env, schoolInReach(c), c.get('session').userId);
+    setBindingCookie(c, binding);
+    return c.json({ location, testId });
+  })
+  .get('/admin/schools/:id/sso/test/:testId', need('schools.sso', ['school']), async (c) =>
+    c.json(await takeSchoolTest(c.env, schoolInReach(c), c.get('session').userId, c.req.param('testId'))),
+  )
   // ── a school's administrators and invitations (services/school-staff.ts) ──
   .get('/admin/schools/:id/staff', need('school_staff.read', ['school']), async (c) =>
     c.json(await listSchoolStaff(c.env, schoolInReach(c))),

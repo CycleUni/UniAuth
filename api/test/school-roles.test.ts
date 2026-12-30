@@ -93,6 +93,11 @@ describe('school-scoped grants fail closed', () => {
     'GET /admin/schools',
     'GET /admin/regions',
     'GET /admin/schools/:id/sso',
+    'PUT /admin/schools/:id/sso',
+    'DELETE /admin/schools/:id/sso/draft',
+    'POST /admin/schools/:id/sso/discover',
+    'POST /admin/schools/:id/sso/test',
+    'GET /admin/schools/:id/sso/test/:testId',
     'GET /admin/audit',
     'GET /admin/student-id-requests',
     'GET /admin/student-id-requests/:id',
@@ -205,13 +210,14 @@ describe('a school sees its own school only', () => {
       expect((await call('GET', `/admin/schools/${id}/sso`, undefined, it1.cookie)).status, id).toBe(404);
     }
     expect((await call('GET', '/admin/regions', undefined, it1.cookie)).status).toBe(200);
-    // saving is for platform administrators until a school's changes are drafts
-    expect((await call('PUT', `/admin/schools/${A}/sso`, {}, it1.cookie)).status).toBe(403);
+    // a school saves its own (test/school-sso.test.ts), but cannot remove the settings or approve a draft
+    expect((await call('PUT', `/admin/schools/${A}/sso`, {}, it1.cookie)).status).toBe(400);
+    expect((await call('PUT', `/admin/schools/${B}/sso`, {}, it1.cookie)).status).toBe(404);
     expect((await call('DELETE', `/admin/schools/${A}/sso`, undefined, it1.cookie)).status).toBe(403);
 
     const two = await staff(['school_it', 'school', A], ['school_owner', 'school', H]);
     expect(await list(two.cookie)).toEqual([H, A]);
-    expect((await call('GET', `/admin/schools/${H}/sso`, undefined, two.cookie)).status).toBe(404); // theirs, nothing stored
+    expect(await (await call('GET', `/admin/schools/${H}/sso`, undefined, two.cookie)).json()).toMatchObject({ sso: null }); // theirs, nothing stored
     expect((await call('GET', `/admin/schools/${B}/sso`, undefined, two.cookie)).status).toBe(404);
   });
 

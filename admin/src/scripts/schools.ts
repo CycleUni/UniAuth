@@ -452,14 +452,13 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
   let cfg: Sso | null = null;
   try {
     cfg = (
-      await api<{ sso: Sso }>(
+      await api<{ sso: Sso | null }>(
         "GET",
         `/admin/schools/${encodeURIComponent(s.id)}/sso`,
       )
     ).sso;
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 404))
-      return void holder.replaceChildren(failNote(e, () => drawSso(s, holder)));
+    return void holder.replaceChildren(failNote(e, () => drawSso(s, holder)));
   }
   if (openId !== s.id) return;
   holder.replaceChildren(el("p", cfg ? t("schoolSsoOn", { client: cfg.clientId }) : t("schoolSsoNone"), "muted"));

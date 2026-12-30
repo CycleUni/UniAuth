@@ -82,6 +82,8 @@ export const ERROR_CODES = {
   'admin.errInviteInvalid': 400,
   'admin.errInviteOtherAddress': 409,
   'admin.errInviteLimit': 409,
+  /** A school turns its sign-in on before a platform admin approved any settings. */
+  'admin.errSsoNotApproved': 409,
 
   'users.errUsernameTaken': 409,
   'users.errUsernameReserved': 409,

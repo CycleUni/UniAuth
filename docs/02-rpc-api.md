@@ -385,7 +385,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /auth/register` | `{email, password, display_name, given_name?, family_name?, turnstile}`（有姓或名時 `display_name` 由伺服器重組，送來的值不採用），寄驗證信，一律 202 `{status:'pending'}` |
 | `POST /auth/google` | `{credential, nonce, name?}`（網頁 GIS 回傳；姓、名讀 ID token；Apple 只走下面的轉址登入），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
-| `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗回 `/account/login?sso_error=<code>`；要 passkey 的帳號不建立 session，改走下面的「轉址登入的第二步」 |
+| `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗回 `/account/login?sso_error=<code>`；要 passkey 的帳號不建立 session，改走下面的「轉址登入的第二步」。該校網域外、學校標示 `email_verified` 的新地址：建立**未確認**帳號、寄確認信（信中寫出學校名稱），回 `sso_error=auth.errEmailUnverified`，確認後才能用學校登入；確認前再登入只重寄（受寄信上限）。測試登入的回呼只記錄結果，302 到 `/account/admin/school-sign-in?school=&test=`（[07](07-admin-roles.md) §15） |
 | `GET /auth/{google｜apple}/start?return=&lang=`、`POST /auth/{google｜apple}/callback` | 登入頁按鈕用的整頁轉址登入：state＋nonce 綁 `__Secure-ua_oauth` cookie（10 分鐘）；成功 303 回 `return`，失敗回 `/account/login?return=…&auth_error=<code>`（取消為 `cancelled`）；已連結的帳號不需要第二步（即使開了兩步驟驗證）。只有 Email 相符、尚未連結的帳號若要求 passkey，仍回 `auth_error=auth.errSecondFactorRequired`，不連結也不進第二步 |
 | `GET /auth/google/start?link&lang=` → `/account?link=ready`、`POST /me/identities/google/redirected` | **帳號首頁連結 Google**。start 要有 session，且只接受本站發起（`Sec-Fetch-Site`）；callback 不登入也不連結，只把 ID token 放進 `__Secure-ua_link`（HttpOnly、`SameSite=Strict`、`Path=/account/api/me/identities`、5 分鐘，並記下發起的帳號），回到帳號首頁後由頁面呼叫後者，檢查與 `POST /me/identities/google` 相同。取消或失敗回 `/account?link=<cancelled｜code>` |
 | `POST /auth/second-factor/options` | **轉址登入的第二步**。學校驗證成功但帳號要 passkey 時，callback 只設 `__Secure-ua_2fa`（HttpOnly、`SameSite=Lax`、`Path=/account/api/auth`、5 分鐘，對應 Durable Object 內的單次紀錄）並 303 到 `/account/login?return=…&second_factor=1`（網址不含任何憑證）。登入頁呼叫這支（無參數）換得 `{secondFactor:{challengeId, options}}`，之後同密碼登入：`POST /auth/second-factor/verify`，再前往 `return`。只能領一次；沒有 cookie、過期或用過回 400 `auth.errPasskeyChallenge`。session 與 `auth.login` 稽核都在 verify 通過後才寫，`amr` 為 `[sso, passkey]`，學校資訊照樣帶進 session |
@@ -470,6 +470,8 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /staff-invites/accept` `{id, token}` | 需登入。`{schoolId, role}`；依序：400 `admin.errInviteInvalid`、409 `admin.errInviteOtherAddress`、403 `auth.errSecondFactorRequired`、401 `auth.errRecentSignInRequired` |
 | `GET /me/school-roles` | 需登入。`{roles:[{id, role, createdAt, school}]}` |
 | `DELETE /me/school-roles/{grantId}` | 需最近登入。→ 204；409 `admin.errLastSchoolOwner`（07 §14） |
+
+**學校登入設定**（權限與規則見 [07](07-admin-roles.md) §15）：`GET /admin/schools/{id}/sso` → `{sso, draft, canApprove}`（`draft`＝信任欄位＋`hasSecret, version, createdAt, createdBy:{id,name}`；沒有設定的學校是 `sso: null`）。`PUT` 同輸入、同回應；`POST …/sso/draft/approve {version}`；`DELETE …/sso/draft` → 204。`POST …/sso/discover {issuer}` → `{authorizationEndpoint, tokenEndpoint, userinfoEndpoint, jwksUri, scopes}`（每人每小時 20 次）。`POST …/sso/test` → `{location, testId}` 與綁定 cookie；`GET …/sso/test/{testId}` → `{claims, mapped, problem}` 一次（`problem`：錯誤碼、`changed` 或 null）。
 
 ### 6.5 刪除帳號的跨產品阻擋
 

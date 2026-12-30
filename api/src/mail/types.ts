@@ -20,6 +20,8 @@ export type MailMessage =
       lang: MailLang;
       /** Path + query under the site origin, e.g. "/account/verify-email?id=…&token=…". */
       path: string;
+      /** `verifyEmail` asked for by a school sign-in: the school, named so that a stranger knows what the mail is. */
+      schoolName?: string;
     }
   | {
       /** A passkey was added: the owner hears about every new way in, so a stranger's addition is noticed. */

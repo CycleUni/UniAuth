@@ -206,12 +206,17 @@ export function buildMail(msg: MailMessage, env: MailEnv): RenderedMail | null {
   switch (msg.type) {
     case 'account_link': {
       if (!msg.to || !msg.path.startsWith('/') || msg.path.startsWith('//')) return null;
+      const school = oneLine(msg.schoolName);
+      const words = (key: string) =>
+        school && msg.kind === 'verifyEmail'
+          ? t(lang, `verifyEmail.school.${key}`).replace('{school}', school)
+          : t(lang, `${msg.kind}.${key}`);
       return frame(t(lang, `${msg.kind}.subject`), `${msg.kind}.preheader`, [
-        t(lang, `${msg.kind}.intro`),
+        words('intro'),
         '',
         { button: t(lang, `${msg.kind}.button`), url: `${origin}${msg.path}` },
         '',
-        t(lang, `${msg.kind}.ignore`),
+        words('ignore'),
       ]);
     }
     case 'school_notice': {

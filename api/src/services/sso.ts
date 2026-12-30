@@ -3,29 +3,32 @@
  * against the school's provider, OpenID Connect when it has one. The flow (state, nonce, PKCE verifier) is bound to the browser
  * that started it by a cookie and can be consumed once. The person is read from a verified ID token and/or the userinfo
  * endpoint; an existing account is matched by e-mail only for the school's own mailbox domains (`school_domains`). The school's
- * servers are not ours: their redirects are not followed and their answers are bounded.
+ * servers are not ours: their redirects are not followed and their answers are bounded. A test sign-in (an administrator's) goes the
+ * same way up to reading the person, and changes nothing. The settings themselves: services/sso-settings.ts.
  */
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import * as z from 'zod';
-import { createDb, firstRow, outer, runBatch, schools, schoolSso, type Statement, userIdentities, users } from '../db';
+import { createDb, firstRow, outer, runBatch, schools, schoolSso, schoolSsoDrafts, type Statement, userIdentities, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
-import { flag, readSchoolJson, schoolFetch, UnsafeAnswer, verifyIdToken } from '../lib/oidc';
+import { flag, isSafeEndpoint, readSchoolJson, schoolFetch, UnsafeAnswer, verifyIdToken } from '../lib/oidc';
 import { nameColumns } from '../lib/names';
 import { s256 } from '../lib/pkce';
 import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
+import { resolveUnclaimedMailLang } from '../mail/locales';
 import type { MailLang } from '../mail/types';
+import { confirmationLimits, sendSchoolConfirmation } from './accounts';
 import { audit } from './audit';
-import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { notifyIdentityLinked } from './notices';
 import { completeSignIn } from './signin';
 import { productOfReturn } from './signin-product';
+import { schoolDisplayName } from './school-verification';
 import { refuseStaffAutoLink } from './staff';
-import type { SchoolClaims } from './sessions';
+import { readSession, type SchoolClaims } from './sessions';
 import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
 
 const FLOW_TTL = 10 * MINUTE;
@@ -59,9 +62,9 @@ export interface SsoConfig {
   emailDomains: string[];
 }
 
-type SsoRow = typeof schoolSso.$inferSelect;
+export type SsoRow = typeof schoolSso.$inferSelect;
 
-const toConfig = (r: SsoRow): SsoConfig => ({
+export const toConfig = (r: SsoRow): SsoConfig => ({
   schoolId: r.schoolId,
   enabled: r.enabled === 1,
   buttonLabel: r.buttonLabel,
@@ -77,24 +80,23 @@ const toConfig = (r: SsoRow): SsoConfig => ({
   emailDomains: JSON.parse(r.emailDomainsJson) as string[],
 });
 
-const loadRow = async (env: Env, schoolId: string) =>
-  await createDb(env.UNIAUTH_DB).select().from(schoolSso).where(eq(schoolSso.schoolId, schoolId)).then(firstRow);
-
-export async function getSso(env: Env, schoolId: string): Promise<SsoConfig | null> {
-  const row = await loadRow(env, schoolId);
-  return row ? toConfig(row) : null;
-}
-
 /** Equal to one of `allowed`, or under one of them on a dot boundary. */
 export const domainWithin = (domain: string, allowed: readonly string[]): boolean =>
   allowed.some((a) => domain === a || domain.endsWith(`.${a}`));
+
+/** The mailbox domains the school has now, space-separated, as a column of its `schools` row. */
+export const schoolDomainList = sql<
+  string | null
+>`(SELECT string_agg(d.domain, ' ') FROM school_domains d WHERE d.school_id = ${outer(schools.id)})`;
 
 /** The school's state, its sign-in row and the domains it has now, in one statement. Undefined: no such school. */
 async function loadSchool(env: Env, schoolId: string) {
   const row = await createDb(env.UNIAUTH_DB)
     .select({
       is_active: schools.isActive,
-      domains: sql<string | null>`(SELECT string_agg(d.domain, ' ') FROM school_domains d WHERE d.school_id = ${outer(schools.id)})`,
+      name: schools.name,
+      translations: schools.translations,
+      domains: schoolDomainList,
       sso: schoolSso,
     })
     .from(schools)
@@ -104,14 +106,78 @@ async function loadSchool(env: Env, schoolId: string) {
   return row && { ...row, domains: row.domains?.split(' ') ?? [] };
 }
 
-async function loadEnabled(env: Env, schoolId: string): Promise<{ config: SsoConfig; secret: string | null }> {
+/** What a sign-in runs with: live settings, or for a test the draft when there is one. */
+interface Settings {
+  config: SsoConfig;
+  secret: string | null;
+  /** The school's name, for mail to somebody it vouches for. */
+  school: { name: string; translations: Record<string, { name?: string }> };
+}
+
+const settingsOf = async (
+  env: Env,
+  school: { name: string; translations: string; domains: string[] },
+  config: SsoConfig,
+  sealed: string | null,
+): Promise<Settings> => ({
+  // Checked again here: a domain saved before the rule, or taken from the school since, stops linking accounts at once.
+  config: { ...config, emailDomains: config.emailDomains.filter((d) => domainWithin(d, school.domains)) },
+  secret: sealed ? await unseal(env, sealed) : null,
+  school: { name: school.name, translations: JSON.parse(school.translations) as Settings['school']['translations'] },
+});
+
+async function loadEnabled(env: Env, schoolId: string): Promise<Settings> {
   const school = await loadSchool(env, schoolId);
   const row = school?.sso;
   if (!row || row.enabled !== 1 || school.is_active !== 1) throw new AppError('auth.errSchoolSsoUnavailable');
-  const config = toConfig(row);
-  // Checked again here: a domain saved before the rule, or taken from the school since, stops linking accounts at once.
-  config.emailDomains = config.emailDomains.filter((d) => domainWithin(d, school.domains));
-  return { config, secret: row.clientSecretSealed ? await unseal(env, row.clientSecretSealed) : null };
+  return settingsOf(env, school, toConfig(row), row.clientSecretSealed);
+}
+
+/** The trust fields of a draft as stored; `keepSecret`: it has no secret of its own and uses the approved one. */
+export interface DraftSettings extends Pick<
+  SsoConfig,
+  'issuer' | 'authorizationEndpoint' | 'tokenEndpoint' | 'userinfoEndpoint' | 'jwksUri' | 'scopes' | 'claims' | 'emailDomains' | 'clientId'
+> {
+  keepSecret: boolean;
+}
+
+export const originOf = (url: string) => new URL(url).origin;
+
+/** The secret a draft goes with: its own, or the approved one while its token endpoint stays on the origin that one was entered for. */
+export function draftSecret(draft: DraftSettings, sealed: string | null, live: SsoRow | null): string | null {
+  if (!draft.keepSecret) return sealed;
+  return live && originOf(live.tokenEndpoint) === originOf(draft.tokenEndpoint) ? live.clientSecretSealed : null;
+}
+
+/** For a test sign-in: the draft, else the live settings, enabled or not. `stamp` changes with either of them. */
+async function loadForTest(env: Env, schoolId: string): Promise<Settings & { stamp: string; draft: boolean }> {
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({
+      name: schools.name,
+      translations: schools.translations,
+      domains: schoolDomainList,
+      sso: schoolSso,
+      draft: schoolSsoDrafts,
+    })
+    .from(schools)
+    .leftJoin(schoolSso, eq(schoolSso.schoolId, schools.id))
+    .leftJoin(schoolSsoDrafts, eq(schoolSsoDrafts.schoolId, schools.id))
+    .where(eq(schools.id, schoolId))
+    .then(firstRow);
+  if (!row || (!row.sso && !row.draft)) throw new AppError('common.errNotFound');
+  const school = { name: row.name, translations: row.translations, domains: row.domains?.split(' ') ?? [] };
+  const stamp = `${row.sso?.updatedAt ?? 0}:${row.draft?.version ?? 0}`;
+  let settings: Settings;
+  if (row.draft) {
+    const { keepSecret, ...trust } = JSON.parse(row.draft.settingsJson) as DraftSettings;
+    const config: SsoConfig = { ...trust, schoolId, enabled: false, buttonLabel: null, hasSecret: false };
+    const sealed = draftSecret({ ...trust, keepSecret }, row.draft.clientSecretSealed, row.sso);
+    settings = await settingsOf(env, school, config, sealed);
+  } else {
+    const sso = row.sso as SsoRow;
+    settings = await settingsOf(env, school, toConfig(sso), sso.clientSecretSealed);
+  }
+  return { ...settings, stamp, draft: row.draft !== null };
 }
 
 export function ssoSchoolsStatement(env: Env) {
@@ -140,92 +206,6 @@ export async function listSsoSchools(env: Env) {
   }));
 }
 
-// ── admin ──
-
-const url = z
-  .url()
-  .max(500)
-  .refine((u) => u.startsWith('https://'), 'https');
-const domain = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/);
-export const ssoInput = z.object({
-  enabled: z.boolean(),
-  buttonLabel: z.string().trim().min(1).max(40).nullable().optional(),
-  issuer: url.nullable().optional(),
-  authorizationEndpoint: url,
-  tokenEndpoint: url,
-  userinfoEndpoint: url.nullable().optional(),
-  jwksUri: url.nullable().optional(),
-  clientId: z.string().min(1).max(300),
-  /** Write-only: left out keeps the stored one, `null` clears it. */
-  clientSecret: z.string().min(1).max(500).nullable().optional(),
-  scopes: z.string().min(1).max(200).default('openid email profile'),
-  claims: claimMap.prefault({}),
-  emailDomains: z.array(domain).max(20).default([]),
-});
-
-export async function putSso(env: Env, schoolId: string, input: z.infer<typeof ssoInput>, adminId: string): Promise<SsoConfig> {
-  const school = await loadSchool(env, schoolId);
-  if (!school) throw new AppError('common.errNotFound');
-  const current = school.sso;
-  if (!input.emailDomains.every((d) => domainWithin(d, school.domains)))
-    throw new AppError('common.errValidation', { emailDomains: 'not a domain of this school' });
-  // The stored secret was entered for one server: a token endpoint on another origin does not get it unasked.
-  if (
-    input.clientSecret === undefined &&
-    current?.clientSecretSealed &&
-    new URL(input.tokenEndpoint).origin !== new URL(current.tokenEndpoint).origin
-  )
-    throw new AppError('common.errValidation', { clientSecret: 'required when the token endpoint moves to another origin' });
-  if (input.enabled && !input.jwksUri && !input.userinfoEndpoint)
-    throw new AppError('common.errValidation', { jwksUri: 'needs jwksUri or userinfoEndpoint' });
-  if (input.jwksUri && !input.issuer) throw new AppError('common.errValidation', { issuer: 'required with jwksUri' });
-  const secret =
-    input.clientSecret === undefined
-      ? (current?.clientSecretSealed ?? null)
-      : input.clientSecret === null
-        ? null
-        : await seal(env, input.clientSecret);
-  const row = {
-    enabled: input.enabled ? 1 : 0,
-    buttonLabel: input.buttonLabel ?? null,
-    issuer: input.issuer ?? null,
-    authorizationEndpoint: input.authorizationEndpoint,
-    tokenEndpoint: input.tokenEndpoint,
-    userinfoEndpoint: input.userinfoEndpoint ?? null,
-    jwksUri: input.jwksUri ?? null,
-    clientId: input.clientId,
-    clientSecretSealed: secret,
-    scopes: input.scopes,
-    claimsJson: JSON.stringify(input.claims),
-    emailDomainsJson: JSON.stringify(input.emailDomains),
-    updatedAt: now(),
-    updatedBy: adminId,
-  };
-  await createDb(env.UNIAUTH_DB)
-    .insert(schoolSso)
-    .values({ schoolId, ...row })
-    .onConflictDoUpdate({ target: schoolSso.schoolId, set: row });
-  await audit(env, {
-    actorId: adminId,
-    actorKind: 'admin',
-    action: 'admin.school_sso_updated',
-    schoolId,
-    detail: { schoolId, enabled: input.enabled },
-  });
-  await edgePurge(env, PURGE_SSO);
-  return (await getSso(env, schoolId)) as SsoConfig;
-}
-
-export async function deleteSso(env: Env, schoolId: string, adminId: string): Promise<void> {
-  await createDb(env.UNIAUTH_DB).delete(schoolSso).where(eq(schoolSso.schoolId, schoolId));
-  await audit(env, { actorId: adminId, actorKind: 'admin', action: 'admin.school_sso_deleted', schoolId, detail: { schoolId } });
-  await edgePurge(env, PURGE_SSO);
-}
-
 // ── start / callback ──
 
 interface Flow {
@@ -236,6 +216,8 @@ interface Flow {
   returnTo: string;
   /** The language of the page that started the sign-in; stored when this sign-in creates or claims the account. */
   locale?: MailLang;
+  /** A test sign-in: who started it, where its result goes, and the settings it began with. */
+  test?: { id: string; userId: string; stamp: string };
 }
 
 const flowStub = async (env: Env, state: string) =>
@@ -248,23 +230,17 @@ export function safeReturnTo(raw: string | undefined): string {
   return raw.slice(0, 500);
 }
 
-export async function startSchoolSignIn(
+/** Keep the flow and build the address at the school; `binding` is the cookie that ties the answer to this browser. */
+async function beginFlow(
   env: Env,
-  input: { schoolId: string; returnTo?: string | undefined; locale?: MailLang | undefined },
+  config: SsoConfig,
+  extra: Pick<Flow, 'returnTo' | 'locale' | 'test'>,
 ): Promise<{ location: string; binding: string }> {
-  const { config } = await loadEnabled(env, input.schoolId);
   const state = randomToken();
   const nonce = randomToken(16);
   const verifier = randomToken(32);
   const binding = randomToken();
-  const flow: Flow = {
-    schoolId: input.schoolId,
-    nonce,
-    verifier,
-    bindingHash: await sha256Hex(binding),
-    returnTo: safeReturnTo(input.returnTo),
-    ...(input.locale ? { locale: input.locale } : {}),
-  };
+  const flow: Flow = { schoolId: config.schoolId, nonce, verifier, bindingHash: await sha256Hex(binding), ...extra };
   await (await flowStub(env, state)).put(JSON.stringify(flow), FLOW_TTL);
   const u = new URL(config.authorizationEndpoint);
   u.searchParams.set('response_type', 'code');
@@ -278,17 +254,45 @@ export async function startSchoolSignIn(
   return { location: u.toString(), binding };
 }
 
+export async function startSchoolSignIn(
+  env: Env,
+  input: { schoolId: string; returnTo?: string | undefined; locale?: MailLang | undefined },
+): Promise<{ location: string; binding: string }> {
+  const { config } = await loadEnabled(env, input.schoolId);
+  // Only the browser opens this one, but a row from before the rule must not send it anywhere.
+  if (!isSafeEndpoint(config.authorizationEndpoint, env.SITE_ORIGIN)) throw failed();
+  return beginFlow(env, config, { returnTo: safeReturnTo(input.returnTo), ...(input.locale ? { locale: input.locale } : {}) });
+}
+
+export async function startSchoolTest(
+  env: Env,
+  schoolId: string,
+  userId: string,
+): Promise<{ location: string; binding: string; testId: string }> {
+  const { config, stamp, draft } = await loadForTest(env, schoolId);
+  if (!isSafeEndpoint(config.authorizationEndpoint, env.SITE_ORIGIN))
+    throw new AppError('common.errValidation', { authorizationEndpoint: 'not allowed' });
+  const testId = randomToken(16);
+  const started = await beginFlow(env, config, { returnTo: '/account', test: { id: testId, userId, stamp } });
+  await audit(env, { actorId: userId, actorKind: 'admin', action: 'admin.school_sso_tested', schoolId, detail: { schoolId, draft } });
+  return { ...started, testId };
+}
+
 const failed = (status?: number) => new AppError(status === 503 ? 'common.errUnavailable' : 'auth.errSchoolSsoFailed');
 
-async function post(endpoint: string, body: URLSearchParams): Promise<Record<string, unknown>> {
+async function post(env: Env, endpoint: string, body: URLSearchParams): Promise<Record<string, unknown>> {
   let res: Response;
   try {
-    res = await schoolFetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body,
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-    });
+    res = await schoolFetch(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body,
+        signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+      },
+      env.SITE_ORIGIN,
+    );
   } catch (e) {
     throw failed(e instanceof UnsafeAnswer ? undefined : 503);
   }
@@ -313,7 +317,7 @@ const asText = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : typeof v === 'number' ? String(v) : null;
 
 /** Who signed in: the verified ID token's claims merged with the userinfo answer. An ID token is never trusted unverified. */
-async function readPerson(config: SsoConfig, tokens: Record<string, unknown>, nonce: string): Promise<Record<string, unknown>> {
+async function readPerson(env: Env, config: SsoConfig, tokens: Record<string, unknown>, nonce: string): Promise<Record<string, unknown>> {
   let person: Record<string, unknown> = {};
   let verified = false;
   if (typeof tokens.id_token === 'string' && config.jwksUri && config.issuer) {
@@ -322,7 +326,7 @@ async function readPerson(config: SsoConfig, tokens: Record<string, unknown>, no
         certsUrl: config.jwksUri,
         issuers: [config.issuer],
         audiences: [config.clientId],
-        fromSchool: true,
+        fromSchool: env.SITE_ORIGIN,
       });
     } catch (e) {
       throw e instanceof AppError && e.code === 'common.errUnavailable' ? e : failed();
@@ -333,10 +337,14 @@ async function readPerson(config: SsoConfig, tokens: Record<string, unknown>, no
   if (config.userinfoEndpoint && typeof tokens.access_token === 'string') {
     let info: Record<string, unknown>;
     try {
-      const res = await schoolFetch(config.userinfoEndpoint, {
-        headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json' },
-        signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-      });
+      const res = await schoolFetch(
+        config.userinfoEndpoint,
+        {
+          headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+        },
+        env.SITE_ORIGIN,
+      );
       if (!res.ok) throw new Error(`userinfo HTTP ${res.status}`);
       info = await readSchoolJson<Record<string, unknown>>(res);
     } catch (e) {
@@ -391,8 +399,37 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
   };
 }
 
+/** Where an unconfirmed account's mail goes from: the school asking, and the person's address and page language. */
+interface Asking {
+  school: Settings['school'];
+  locale?: MailLang | undefined;
+  ip?: string | undefined;
+}
+
+/** Mail the confirmation and end the sign-in with "confirm your address": no session for a mailbox nobody has proven. */
+async function askToConfirm(
+  env: Env,
+  user: { id: string; email: string; displayName: string; locale?: string | undefined },
+  p: SchoolProfile,
+  asking: Asking,
+): Promise<never> {
+  const lang = resolveUnclaimedMailLang({ locale: asking.locale }, user.locale);
+  await sendSchoolConfirmation(env, user, {
+    lang,
+    schoolName: schoolDisplayName(asking.school, lang),
+    payload: {
+      displayName: user.displayName,
+      ...(p.givenName ? { givenName: p.givenName } : {}),
+      ...(p.familyName ? { familyName: p.familyName } : {}),
+      sso: p.subject,
+    },
+  });
+  throw new AppError('auth.errEmailUnverified');
+}
+
 /** The account for this school identity: the one already linked, else the same-domain e-mail's account, else a new one. */
-async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Promise<{ user: UserRow; created: boolean }> {
+async function resolveAccount(env: Env, p: SchoolProfile, asking: Asking): Promise<{ user: UserRow; created: boolean }> {
+  const { locale } = asking;
   const at = now();
   const db = createDb(env.UNIAUTH_DB);
   const i = userIdentities;
@@ -400,7 +437,12 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
   const owner = await db.select({ user_id: i.userId }).from(i).where(ssoSubject).then(firstRow);
   if (owner) {
     const user = await findById(env, owner.user_id);
-    if (!user || user.deleted_at !== null || user.email_verified_at === null) throw failed();
+    if (!user || user.deleted_at !== null) throw failed();
+    if (user.email_verified_at === null) {
+      if (user.is_active !== 1) throw failed();
+      await confirmationLimits(env, user.email, asking.ip);
+      return askToConfirm(env, { id: user.id, email: user.email, displayName: user.display_name, locale: user.locale }, p, asking);
+    }
     await db.update(userIdentities).set({ lastUsedAt: at }).where(ssoSubject);
     // Accounts made before the name parts were read get them now; a value already there stays.
     return { user: await refreshFromProvider(env, user, p), created: false };
@@ -435,44 +477,51 @@ async function resolveAccount(env: Env, p: SchoolProfile, locale?: MailLang): Pr
     await notifyIdentityLinked(env, linked, { schoolId: p.school.schoolId });
     return { user: linked, created: false };
   }
-  // A new account's address counts as confirmed, so one the person merely typed into their school profile must not make one: it would
-  // take that address from its owner.
+  // An address the person merely typed into their school profile must not make an account: it would take it from its owner.
   if (!p.emailProven) throw failed();
+  // The school's word confirms an address of its own domains. Another one (`email_verified`) UniAuth confirms itself, by mail.
+  const confirmed = p.linkByEmail;
+  if (!confirmed) await confirmationLimits(env, p.email, asking.ip);
   const id = uuidv7();
   const names = nameColumns(p);
+  const displayName = names.displayName ?? p.fallbackName.slice(0, 50);
   await db.insert(users).values({
     id,
     email: p.email,
-    emailVerifiedAt: at,
+    emailVerifiedAt: confirmed ? at : null,
     ...names,
-    displayName: names.displayName ?? p.fallbackName.slice(0, 50),
+    displayName,
     // The language of the page that started the sign-in; the column default only when no page named one.
     ...(locale ? { locale } : {}),
-    activatedAt: at,
+    activatedAt: confirmed ? at : null,
     createdAt: at,
     updatedAt: at,
   });
-  await link(env, id, p);
+  await link(env, id, p, confirmed);
   await audit(env, {
     actorId: id,
     actorKind: 'user',
     action: 'account.register',
     detail: { provider: 'sso', schoolId: p.school.schoolId },
   });
+  if (!confirmed) return askToConfirm(env, { id, email: p.email, displayName, ...(locale ? { locale } : {}) }, p, asking);
   return { user: (await findById(env, id)) as UserRow, created: true };
 }
 
-const link = (env: Env, userId: string, p: SchoolProfile) =>
-  createDb(env.UNIAUTH_DB).insert(userIdentities).values({
-    provider: 'sso',
-    subject: p.subject,
-    userId,
-    schoolId: p.school.schoolId,
-    email: p.email,
-    emailVerified: 1,
-    createdAt: now(),
-    lastUsedAt: now(),
-  });
+/** `verified` 0 marks the identity of an account nobody has confirmed: the cleanup does not count it (services/invites.ts). */
+const link = (env: Env, userId: string, p: SchoolProfile, verified = true) =>
+  createDb(env.UNIAUTH_DB)
+    .insert(userIdentities)
+    .values({
+      provider: 'sso',
+      subject: p.subject,
+      userId,
+      schoolId: p.school.schoolId,
+      email: p.email,
+      emailVerified: verified ? 1 : 0,
+      createdAt: now(),
+      lastUsedAt: now(),
+    });
 
 export interface SsoResult {
   user: UserRow;
@@ -492,58 +541,159 @@ export async function finishSchoolSignIn(
     ip?: string | undefined;
     /** Accept-Language of the callback, used only when the starting page named no language. */
     locale?: MailLang | undefined;
+    /** The browser's UniAuth session cookie: read for a test sign-in only. */
+    sid?: string | undefined;
   },
-): Promise<SsoResult> {
+): Promise<SsoResult | { test: string }> {
   if (!input.state) throw failed();
   const raw = await (await flowStub(env, input.state)).take(); // once: a replayed or expired state finds nothing
   if (!raw) throw failed();
   const flow = JSON.parse(raw) as Flow;
   // Started in another browser: someone else's authorisation must not sign this browser in (login CSRF).
   if (!input.binding || (await sha256Hex(input.binding)) !== flow.bindingHash) throw failed();
+  if (flow.test) return { test: await finishTest(env, flow, flow.test, input) };
   if (input.error || !input.code) throw failed();
 
-  const { config, secret } = await loadEnabled(env, flow.schoolId);
-  const body = new URLSearchParams({
-    grant_type: 'authorization_code',
-    code: input.code,
-    redirect_uri: env.SITE_ORIGIN + CALLBACK_PATH,
-    code_verifier: flow.verifier,
-    client_id: config.clientId,
-  });
-  if (secret) body.set('client_secret', secret); // client_secret_post
-  const tokens = await post(config.tokenEndpoint, body);
-  const profile = profileOf(config, await readPerson(config, tokens, flow.nonce));
-  const { user } = await resolveAccount(env, profile, flow.locale ?? input.locale);
+  const settings = await loadEnabled(env, flow.schoolId);
+  const { config } = settings;
+  const tokens = await exchange(env, settings, input.code, flow.verifier);
+  const profile = profileOf(config, await readPerson(env, config, tokens, flow.nonce));
+  const locale = flow.locale ?? input.locale;
+  const { user } = await resolveAccount(env, profile, { school: settings.school, locale, ip: input.ip });
   await completeSignIn(env, user, 'sso', { ip: input.ip, clientId: productOfReturn(flow.returnTo), deferSecondFactor: true });
   return { user, returnTo: flow.returnTo, school: profile.school, needsSecondFactor: user.passkey_required === 1 };
 }
 
+function exchange(env: Env, { config, secret }: Settings, code: string, verifier: string) {
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: env.SITE_ORIGIN + CALLBACK_PATH,
+    code_verifier: verifier,
+    client_id: config.clientId,
+  });
+  if (secret) body.set('client_secret', secret); // client_secret_post
+  return post(env, config.tokenEndpoint, body);
+}
+
+// ── test sign-in ──
+
+const TEST_TTL = 10 * MINUTE;
+const TEST_MAX_BYTES = 4096;
+
+/** One object per starter, school and test: somebody else's read finds nothing and takes nothing. */
+const testStub = async (env: Env, schoolId: string, userId: string, testId: string) =>
+  env.UNIAUTH_CODE_STORE.get(env.UNIAUTH_CODE_STORE.idFromName(`ssotest:${await sha256Hex(`${schoolId}:${userId}:${testId}`)}`));
+
+export interface SsoTestResult {
+  claims: Record<string, string | number | boolean>;
+  mapped: { subject: string | null; email: string | null; name: string | null; affiliation: string | null; inDomains: boolean } | null;
+  /** The first thing a real sign-in would have stopped at: an error code, or `changed`. */
+  problem: string | null;
+}
+
+const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+
+/** What the school sent, to show its administrator: plain values only (nested ones under dotted names), no tokens, cut to size. */
+function shownClaims(person: Record<string, unknown>, budget: number): SsoTestResult['claims'] {
+  const out: [string, string | number | boolean][] = [];
+  let left = budget;
+  const walk = (obj: Record<string, unknown>, prefix: string, depth: number) => {
+    for (const [name, value] of Object.entries(obj)) {
+      if (/token|secret|password/i.test(name)) continue;
+      const key = (prefix + name).slice(0, 60);
+      if (value !== null && typeof value === 'object') {
+        if (!Array.isArray(value) && depth < 3) walk(value as Record<string, unknown>, `${key}.`, depth + 1);
+        continue;
+      }
+      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue;
+      if (typeof value === 'string' && /^eyJ[\w-]*\.[\w-]*\./.test(value)) continue; // a JWT under another name
+      const shown = typeof value === 'string' ? value.slice(0, 200) : value;
+      const size = bytes(key) + bytes(shown) + 2;
+      if (size > left) continue;
+      left -= size;
+      out.push([key, shown]);
+    }
+  };
+  walk(person, '', 0);
+  return Object.fromEntries(out);
+}
+
+function mappedOf(config: SsoConfig, person: Record<string, unknown>): NonNullable<SsoTestResult['mapped']> {
+  const at = (name: string | undefined, max: number) => (name ? (asText(claimAt(person, name))?.slice(0, max) ?? null) : null);
+  const email = at(config.claims.email, 254)?.toLowerCase() ?? null;
+  return {
+    subject: at(config.claims.subject, 100),
+    email,
+    name: at(config.claims.name, 100),
+    affiliation: at(config.claims.affiliation, 40),
+    inDomains: email !== null && config.emailDomains.includes(email.slice(email.lastIndexOf('@') + 1)),
+  };
+}
+
+/** The callback of a test: exchange and read as for real, then only keep what was seen. No account, identity, session or mail. */
+async function finishTest(
+  env: Env,
+  flow: Flow,
+  test: NonNullable<Flow['test']>,
+  input: { code?: string | undefined; error?: string | undefined; sid?: string | undefined },
+): Promise<string> {
+  // Still the person who started it, signed in in this browser.
+  if ((await readSession(env, input.sid))?.userId !== test.userId) throw failed();
+  const result: SsoTestResult = { claims: {}, mapped: null, problem: null };
+  try {
+    const settings = await loadForTest(env, flow.schoolId);
+    if (settings.stamp !== test.stamp) result.problem = 'changed';
+    else {
+      if (input.error || !input.code) throw failed();
+      const { config } = settings;
+      const person = await readPerson(env, config, await exchange(env, settings, input.code, flow.verifier), flow.nonce);
+      result.mapped = mappedOf(config, person);
+      result.claims = shownClaims(person, TEST_MAX_BYTES - 100 - bytes(result.mapped));
+      if (!profileOf(config, person).emailProven) throw failed();
+    }
+  } catch (e) {
+    if (!(e instanceof AppError)) throw e;
+    // The settings were removed meanwhile.
+    result.problem = e.code === 'common.errNotFound' ? 'changed' : e.code;
+  }
+  await (await testStub(env, flow.schoolId, test.userId, test.id)).put(JSON.stringify(result), TEST_TTL);
+  return `/account/admin/school-sign-in?school=${encodeURIComponent(flow.schoolId)}&test=${encodeURIComponent(test.id)}`;
+}
+
+/** Once, and to the person who started it. */
+export async function takeSchoolTest(env: Env, schoolId: string, userId: string, testId: string): Promise<SsoTestResult> {
+  const raw = await (await testStub(env, schoolId, userId, testId)).take();
+  if (!raw) throw new AppError('common.errNotFound');
+  return JSON.parse(raw) as SsoTestResult;
+}
+
 /**
- * After a SECRET_KEY rotation (or for values sealed in the old `v1` format): open every client secret that is not under the current
- * key id and seal it again, in one batch. Compare-and-set on the old value, so an administrator's edit in between wins. Daily job.
+ * After a SECRET_KEY rotation (or for values sealed in the old `v1` format): open every client secret, live or drafted, that is not
+ * under the current key id and seal it again, in one batch. Compare-and-set on the old value, so an administrator's edit in between
+ * wins. Daily job.
  */
 export async function resealSchoolSecrets(env: Env): Promise<number> {
   const db = createDb(env.UNIAUTH_DB);
-  const o = schoolSso;
-  const results = await db
-    .select({ school_id: o.schoolId, client_secret_sealed: sql<string>`${o.clientSecretSealed}` })
-    .from(o)
-    .where(isNotNull(o.clientSecretSealed));
-  const stale = results.filter((r) => !isCurrentSeal(env, r.client_secret_sealed));
-  if (stale.length === 0) return 0;
   const statements: Statement[] = [];
-  for (const r of stale) {
-    try {
-      const clientSecretSealed = await seal(env, await unseal(env, r.client_secret_sealed));
-      statements.push(
-        db
-          .update(schoolSso)
-          .set({ clientSecretSealed })
-          .where(and(eq(o.schoolId, r.school_id), eq(o.clientSecretSealed, r.client_secret_sealed))),
-      );
-    } catch (e) {
-      // One value that no configured key opens must not keep the others from moving.
-      console.error('[seal] cannot re-seal a school client secret', r.school_id, e instanceof Error ? e.message : 'unknown');
+  for (const table of [schoolSso, schoolSsoDrafts]) {
+    const results = await db
+      .select({ school_id: table.schoolId, client_secret_sealed: sql<string>`${table.clientSecretSealed}` })
+      .from(table)
+      .where(isNotNull(table.clientSecretSealed));
+    for (const r of results.filter((x) => !isCurrentSeal(env, x.client_secret_sealed))) {
+      try {
+        const clientSecretSealed = await seal(env, await unseal(env, r.client_secret_sealed));
+        statements.push(
+          db
+            .update(table)
+            .set({ clientSecretSealed })
+            .where(and(eq(table.schoolId, r.school_id), eq(table.clientSecretSealed, r.client_secret_sealed))),
+        );
+      } catch (e) {
+        // One value that no configured key opens must not keep the others from moving.
+        console.error('[seal] cannot re-seal a school client secret', r.school_id, e instanceof Error ? e.message : 'unknown');
+      }
     }
   }
   if (statements.length === 0) return 0;

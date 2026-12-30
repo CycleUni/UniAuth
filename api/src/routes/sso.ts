@@ -2,7 +2,7 @@
  * /sso/* — sign in with the school's account. `start` and `callback` are browser navigations, so a failure is a redirect to
  * the sign-in page with `sso_error=<code>`, not a JSON body.
  */
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import * as z from 'zod';
 import type { AppEnv } from '../env';
@@ -11,7 +11,7 @@ import { parse } from '../lib/validate';
 import { ipApiLimit } from '../middleware/limit';
 import { ipLimit } from '../services/limits';
 import { setSessionCookie } from '../lib/sessionCookie';
-import { createSession } from '../services/sessions';
+import { COOKIE_NAME, createSession } from '../services/sessions';
 import { edgeCached } from '../lib/edgeCache';
 import { pickMailLang } from '../mail/locales';
 import { finishSchoolSignIn, listSsoSchools, startSchoolSignIn } from '../services/sso';
@@ -20,6 +20,9 @@ import { toSecondStep } from './secondStep';
 /** Binds a sign-in to the browser that started it; sent back on the provider's top-level redirect (SameSite=Lax). */
 const BINDING = '__Secure-ua_sso';
 const BINDING_COOKIE = { path: '/account', httpOnly: true, secure: true, sameSite: 'Lax' } as const;
+export const setBindingCookie = (c: Context<AppEnv>, binding: string) => {
+  setCookie(c, BINDING, binding, { ...BINDING_COOKIE, maxAge: 600 });
+};
 
 const startQuery = z.object({
   school: z.string().min(3).max(40),
@@ -45,7 +48,7 @@ export const ssoRoutes = new Hono<AppEnv>()
         returnTo: q.return_to,
         ...(q.lang ? { locale: pickMailLang(q.lang) } : {}),
       });
-      setCookie(c, BINDING, binding, { ...BINDING_COOKIE, maxAge: 600 });
+      setBindingCookie(c, binding);
       return c.redirect(location, 302);
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
@@ -64,7 +67,9 @@ export const ssoRoutes = new Hono<AppEnv>()
         binding,
         ip,
         locale: pickMailLang(c.req.header('Accept-Language')?.split(',')[0]),
+        sid: getCookie(c, COOKIE_NAME),
       });
+      if ('test' in res) return c.redirect(res.test, 302);
       if (res.needsSecondFactor) return await toSecondStep(c, res.user, 'sso', res.returnTo, res.school);
       const sid = await createSession(c.env, res.user.id, ['sso'], { ip, userAgent: c.req.header('User-Agent'), school: res.school });
       setSessionCookie(c, sid);

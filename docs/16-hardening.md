@@ -41,7 +41,21 @@ Google 和 Apple 的 ID token 一律要求 nonce，沒有例外（舊原生 app 
 - 前端：授權頁換語言不再重新載入（重新載入會再送一次 `/authorize`）；登入頁並行取得 `/config` 與 `/sso/schools` 並預留版面；後台表格第一欄是真正的按鈕（Enter／Space）；表單欄位有錯誤行、`aria-describedby`／`aria-invalid`，送出前先在本機驗證並聚焦第一個錯誤欄位。
 
 - **日誌不含個資**：查詢失敗的錯誤在 `db/index.ts` 拿掉參數值，`lib/describeError.ts` 再拿掉 Postgres 引用的資料列與值；`wrangler.jsonc` 關閉 invocation log（完整網址含信中連結的一次性 token）。
-- **學校登入的新帳號**：Email 不在該校網域、學校也沒有標示 `email_verified` 時不建立帳號（`auth.errSchoolSsoFailed`），避免有人用自己填的地址占走別人的 Email。
+- **學校登入的新帳號**：Email 不在該校網域、學校也沒有標示 `email_verified` 時不建立帳號（`auth.errSchoolSsoFailed`），避免有人用自己填的地址占走別人的 Email。有標示也只建立**未確認**帳號，由 UniAuth 自己寄確認信；別的方式（重設密碼、註冊、Google…）證明信箱的人接手帳號並移除學校 identity。14 天沒確認就清掉。
+- **學校端點的規則**（`lib/oidc.ts` `isSafeEndpoint`，儲存、探索與每次對外請求都查，平台管理員也一樣）：`https`、預設埠、無帳密、不是 IP（任何寫法）、不是 `localhost`／`.local`／`.internal`／單一標籤、不是我們自己的網域（由 `SITE_ORIGIN` 推得）。授權端點也查。規則上線前存下、不符合的設定，登入回 `auth.errSchoolSsoFailed`；上線後用下列查詢找出來，請學校改：
+
+  ```sql
+  SELECT s.school_id, e.field, e.url
+  FROM school_sso s,
+    LATERAL (VALUES ('authorization_endpoint', s.authorization_endpoint), ('token_endpoint', s.token_endpoint),
+                    ('userinfo_endpoint', s.userinfo_endpoint), ('jwks_uri', s.jwks_uri)) AS e(field, url)
+  WHERE e.url IS NOT NULL AND (
+    e.url !~* '^https://([a-z0-9-]+\.)+[a-z0-9-]+([/?#]|$)'             -- not https, user info, port, IP in brackets, single label
+    OR e.url ~* '^https://[0-9.]+([/?#]|$)'                              -- IPv4
+    OR e.url ~* '^https://[^/?#]*\.(localhost|local|internal)([/?#]|$)'
+    OR e.url ~* '^https://([^/?#]*\.)?cycleuni\.com([/?#]|$)');          -- SITE_ORIGIN 的網域
+  ```
+
 - **學校登入不超出該校**：`emailDomains` 只能是該校網域或其子網域，儲存時與每次登入都檢查；學校失去某網域（或規則上線前存下的外部網域）後，立即不再依該網域的 Email 綁定既有帳號，已以 `sub` 綁定的人不受影響。對學校端點（token、userinfo、JWKS）的請求不跟隨轉址，回應上限 256 KB，任一違反回 `auth.errSchoolSsoFailed`。token 端點換 origin 時不沿用已存的密鑰。
 
 ## 7. 共用 origin 的風險（只能靠部署架構降低）

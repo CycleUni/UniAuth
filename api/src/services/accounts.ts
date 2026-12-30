@@ -114,6 +114,36 @@ export async function register(env: Env, input: RegisterInput): Promise<void> {
     await audit(env, { actorId: user.id, actorKind: 'user', action: 'account.register', ...(input.ip ? { ip: input.ip } : {}) });
 }
 
+/** The mail caps of `register`, for the confirmation a school sign-in asks for: before the account is made, and before each resend. */
+export async function confirmationLimits(env: Env, email: string, ip: string | undefined): Promise<void> {
+  await keyLimit(env, `register:${email}`);
+  await mailIpCap(env, ip);
+  await mailCap(env, email);
+  await mailBreaker(env);
+}
+
+/**
+ * The confirmation link of an account a school sign-in made for an address outside the school's domains (services/sso.ts). The link
+ * keeps that school identity when spent; every other proof of the mailbox removes it (claimUnverifiedAccount).
+ */
+export async function sendSchoolConfirmation(
+  env: Env,
+  user: { id: string; email: string; displayName: string },
+  input: { payload: Record<string, string>; schoolName: string; lang: MailLang },
+): Promise<void> {
+  await voidTokens(env, 'verify_email', user.id);
+  const { id, token } = await issueToken(env, 'verify_email', user.id, input.payload);
+  await send(env, {
+    type: 'account_link',
+    kind: 'verifyEmail',
+    to: user.email,
+    name: user.displayName,
+    lang: input.lang,
+    schoolName: input.schoolName,
+    path: `/account/verify-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
+  });
+}
+
 /**
  * Spend a confirmation link. The password is the one typed on the page behind it, never the one typed at sign-up: opening a link proves
  * the mailbox, not that its owner is the person who registered it. Whatever that person had chosen is gone.
@@ -138,6 +168,7 @@ export async function verifyEmail(
       input.locale ? pickMailLang(input.locale) : undefined,
       // Links mailed before the name travelled with them leave the profile as it is.
       displayName ? { displayName, fallbackName: displayName, givenName, familyName } : undefined,
+      spent.payload.sso, // only the link a school sign-in mailed carries it
     );
   } else {
     // Confirmed some other way meanwhile: the same as a password reset.

@@ -105,8 +105,9 @@ CREATE TABLE staff_roles (
 | `GET /admin/schools`                                                                                        | `schools.read`                                                  | school         | 只列自己的學校                                                                                                                                                             |
 | `GET /admin/regions`                                                                                        | `schools.read`                                                  | school         | 地區與城市是公開資料，原樣回                                                                                                                                               |
 | `POST /admin/schools`、`PUT /admin/schools/{id}`、`POST /admin/schools/import`、`GET /admin/schools/source` | `schools.write`                                                 | —              | —                                                                                                                                                                          |
-| `GET /admin/schools/{id}/sso`                                                                               | `schools.sso`                                                   | school         | 別校 → 404                                                                                                                                                                 |
-| `PUT／DELETE /admin/schools/{id}/sso`                                                                       | `schools.sso`                                                   | —              | 目前只有 global（學校自行修改要先有草稿與核准）                                                                                                                            |
+| `GET /admin/schools/{id}/sso`、`POST …/sso/discover`、`GET …/sso/test/{testId}`                             | `schools.sso`                                                   | school         | 別校 → 404（§15）                                                                                                                                                          |
+| `PUT /admin/schools/{id}/sso`、`DELETE …/sso/draft`、`POST …/sso/test`（需最近登入）                        | `schools.sso`                                                   | school         | 同上（§15）                                                                                                                                                                |
+| `DELETE /admin/schools/{id}/sso`、`POST …/sso/draft/approve`（需最近登入）                                  | `schools.sso`                                                   | —              | 只有 global                                                                                                                                                                |
 | `GET /admin/schools/{id}/staff`                                                                             | `school_staff.read`                                             | school         | 別校或不存在 → 404（§14）                                                                                                                                                  |
 | `POST /admin/schools/{id}/staff`、`PATCH／DELETE …/staff/{grantId}`、`DELETE …/invitations/{id}`、`POST …/resend` | `school_staff.manage`（需最近登入）                        | school         | 同上（§14）                                                                                                                                                                |
 | `GET /admin/student-id-requests`、`/{id}`、`/{id}/image`、`POST …/approve｜reject`                          | `student_id.review`                                             | region、school | **依範圍**（下）                                                                                                                                                           |
@@ -247,3 +248,14 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 - **放棄自己的角色**：`GET /me/school-roles`、`DELETE /me/school-roles/{grantId}`（需最近登入），三種角色都可用。
 - **帳號生命週期**：邀請綁地址，不隨刪帳或合併移動；合併丟棄被併帳號的授權（§8）。過期 30 天、接受 30 天後由每日清理刪除。
 - **稽核**（帶 `school_id`）：`admin.school_staff_invited`、`…_invite_resent`、`…_invite_withdrawn`、`…_invite_accepted`，授予與撤銷沿用 `admin.staff_granted`／`staff_revoked`。`detail` 只放遮罩後的地址，不放 token。
+
+## 15. 學校的登入設定
+
+- **兩類欄位**。信任欄位：issuer、四個端點、scopes、claims、信箱網域、client ID。自有欄位：按鈕文字、開關、新密鑰（token 端點與 client ID 不變時）。
+- **global 授權**存檔即生效（等於已核准），同一交易丟掉該校草稿。
+- **學校授權**：自有欄位立即生效；任何信任欄位有異動，整組信任設定（含有給的新密鑰）寫成草稿（版本號變大），現行設定不動；信任欄位改回與現行相同就丟掉草稿。沒有核准過設定時 `enabled: true` 回 409 `admin.errSsoNotApproved`，按鈕文字要等核准後再存（草稿不收自有欄位）。
+- **核准** `POST …/sso/draft/approve {version}`：只有 global；版本不是看到的那一版回 409；儲存時的規則全部再查一次；`enabled` 維持原值，第一次核准建立的是關閉的設定。
+- **密鑰只送到它被輸入時的 origin**：token 端點換 origin 要重新輸入；草稿沒有新密鑰且 origin 相同時沿用現行密鑰（不複製）。
+- 所有寫入先鎖學校列，並以讀到的現行列為條件；期間有人改過回 409 `common.errConflict`。
+- **測試登入**：有草稿用草稿，否則用現行設定（停用中也可以）；不建立帳號、identity、session，不寄信。結果（claims 最多 4 KB，不含任何 token）保留 10 分鐘，只有發起人能讀一次。
+- 稽核（帶 `school_id`，`detail` 只記欄位名）：`admin.school_sso_updated`、`_drafted`、`_approved`、`_draft_deleted`、`_tested`、`_deleted`。

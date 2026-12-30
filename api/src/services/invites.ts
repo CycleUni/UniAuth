@@ -246,7 +246,8 @@ export const STAFF_INVITE_RETENTION = 30 * DAY;
 
 /**
  * Housekeeping (daily cron), all set-based:
- * - unclaimed invites past their date, and self-registrations never confirmed (no sign-in, no product, no provider, 14 days);
+ * - unclaimed invites past their date, and self-registrations never confirmed (no sign-in, no product, no provider, 14 days; a school sign-in that was
+ *   never confirmed is no provider);
  * - spent or expired tokens and sessions;
  * - audit rows past their retention, old mail ids, finished merge requests, old school invitations.
  */
@@ -264,7 +265,14 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
         isNull(u.emailVerifiedAt),
         isNull(u.lastLoginAt),
         lt(u.createdAt, at - INVITE_TTL),
-        notInArray(u.id, db.select({ id: userIdentities.userId }).from(userIdentities)),
+        // A school sign-in that made an account nobody confirmed (services/sso.ts) does not keep it.
+        notInArray(
+          u.id,
+          db
+            .select({ id: userIdentities.userId })
+            .from(userIdentities)
+            .where(sql`NOT (${userIdentities.provider} = 'sso' AND ${userIdentities.emailVerified} = 0)`),
+        ),
         notInArray(u.id, db.select({ id: passkeys.userId }).from(passkeys)),
       ),
     ),
@@ -282,6 +290,7 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
     // account_sanctions.user_id REFERENCES users (migration 0012): a staff-imposed lock on a never-used account must not block the delete.
     db.delete(accountSanctions).where(inArray(accountSanctions.userId, ids)),
     db.delete(mergeRequests).where(or(inArray(mergeRequests.fromUserId, ids), inArray(mergeRequests.toUserId, ids))),
+    db.delete(userIdentities).where(inArray(userIdentities.userId, ids)),
     db.delete(users).where(stale),
     db.delete(oneTimeTokens).where(lt(oneTimeTokens.expiresAt, at - DAY)),
     db.delete(authSessions).where(lt(authSessions.expiresAt, at - DAY)),
@@ -299,5 +308,5 @@ export async function cleanup(env: Env): Promise<{ invites: number }> {
         ),
       ),
   ]);
-  return { invites: writtenRows(results[10]) };
+  return { invites: writtenRows(results[11]) };
 }

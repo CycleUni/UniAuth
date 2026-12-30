@@ -269,16 +269,18 @@ describe('school sign-in', () => {
     expect(cookieOf(cb, '__Secure-ua_sid')).toBe('');
   });
 
-  it('makes no account for an address outside its domains that nobody checked; one the school verified is fine', async () => {
-    const count = async () =>
-      (await d1.prepare("SELECT COUNT(*) AS n FROM users WHERE email = 'typed@gmail.com'").first<{ n: number }>())?.n;
+  it('makes no account for an address outside its domains that nobody checked; one the school verified waits for our own mail', async () => {
+    const user = () =>
+      d1.prepare("SELECT email_verified_at FROM users WHERE email = 'typed@gmail.com'").first<{ email_verified_at: number | null }>();
     const typed = { sub: 'p-typed', email: 'typed@gmail.com', name: 'X' };
     const { cb } = await signInAt(idp, typed);
     expect(cb.headers.get('location')).toBe('/account/login?sso_error=auth.errSchoolSsoFailed');
     expect(cookieOf(cb, '__Secure-ua_sid')).toBe('');
-    expect(await count()).toBe(0);
-    expect(cookieOf((await signInAt(idp, { ...typed, email_verified: true })).cb, '__Secure-ua_sid')).toContain('=');
-    expect(await count()).toBe(1);
+    expect(await user()).toBeNull();
+    const checked = (await signInAt(idp, { ...typed, email_verified: true })).cb;
+    expect(checked.headers.get('location')).toBe('/account/login?sso_error=auth.errEmailUnverified');
+    expect(cookieOf(checked, '__Secure-ua_sid')).toBe('');
+    expect(await user()).toEqual({ email_verified_at: null });
   });
 
   it('refuses a callback from another browser, a replayed state, a bad nonce, and a provider failure', async () => {
@@ -434,9 +436,9 @@ describe('school sign-in', () => {
 
   it('asks for the client secret again when the token endpoint moves to another origin', async () => {
     const keep = (tokenEndpoint: string) => put({ tokenEndpoint, clientSecret: undefined });
-    for (const moved of ['https://evil.test/token', 'https://idp.school.test:8443/token']) {
-      expect(await refusedFields(await keep(moved))).toEqual(['clientSecret']);
-    }
+    expect(await refusedFields(await keep('https://evil.test/token'))).toEqual(['clientSecret']);
+    // another port is another origin, and no endpoint may name one at all
+    expect(await refusedFields(await put({ tokenEndpoint: 'https://idp.school.test:8443/token' }))).toEqual(['tokenEndpoint']);
     expect((await keep('https://idp.school.test/oauth2/token')).status).toBe(200);
     expect((await put({ tokenEndpoint: 'https://other.test/token', clientSecret: 'new-secret' })).status).toBe(200);
     expect((await put({ clientSecret: null })).status).toBe(200);

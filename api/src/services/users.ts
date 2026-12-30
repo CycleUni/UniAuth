@@ -221,7 +221,8 @@ export interface ClaimProfile {
  * provider / school that vouches for the address). Whatever was attached to the account before that moment was put there by
  * whoever registered the address first, so it all goes in ONE batch: the password (replaced, or removed when `password` is null),
  * every linked identity, every passkey and the passkey requirement, and every session. Nothing the pre-registrant planted survives.
- * With a `profile` (who the proof says this is) the typed name goes too.
+ * With a `profile` (who the proof says this is) the typed name goes too. `keepSsoSubject` is the one identity that stays: the
+ * school sign-in whose own confirmation mail (naming the school) is the proof.
  */
 export async function claimUnverifiedAccount(
   env: Env,
@@ -229,6 +230,7 @@ export async function claimUnverifiedAccount(
   password: { hash: string | null } | undefined,
   locale?: MailLang,
   profile?: ClaimProfile,
+  keepSsoSubject?: string,
 ): Promise<void> {
   const at = Date.now();
   const db = createDb(env.UNIAUTH_DB);
@@ -259,7 +261,16 @@ export async function claimUnverifiedAccount(
         updatedAt: at,
       })
       .where(eq(users.id, userId)),
-    db.delete(userIdentities).where(eq(userIdentities.userId, userId)),
+    db
+      .delete(userIdentities)
+      .where(
+        and(
+          eq(userIdentities.userId, userId),
+          keepSsoSubject === undefined
+            ? undefined
+            : sql`NOT (${userIdentities.provider} = 'sso' AND ${userIdentities.subject} = ${keepSsoSubject})`,
+        ),
+      ),
     db.delete(passkeys).where(eq(passkeys.userId, userId)),
     // An unspent confirmation link sets a password and a name: it must not be applied to the claimed account later.
     db

@@ -33,7 +33,7 @@
 | | `webauthn_challenges` | passkey 挑戰 |
 | | `link_tokens` | rebind／merge 暫存 |
 | 學校 | `regions`、`cities`、`schools` | 共用學校主檔 |
-| | `school_sso`、`sso_flows` | 校園 OIDC 設定與流程 |
+| | `school_sso`、`school_sso_drafts`、`sso_flows` | 校園 OIDC 設定與流程 |
 | | `user_schools`、`school_verifications`、`student_id_requests` | 宣告的學校、信箱／學生證驗證結果、學生證申請（[06](06-school-verification.md)）|
 | 員工 | `staff_roles`、`staff_invites` | 員工角色與範圍（global／region／school）、學校管理員邀請，見 [07](07-admin-roles.md) |
 | 營運 | `audit_events`、`mail_sent`、`platform_settings` | 稽核、寄信去重、設定 |
@@ -298,6 +298,19 @@ CREATE TABLE school_sso (
 ```
 
 欄位承襲 UniCou `school_sso`，只改 `school_id` 型別為主檔的 TEXT id。
+
+```sql
+CREATE TABLE school_sso_drafts (                 -- 學校改了信任欄位、等平台核准（migration 0018_school_sso_drafts.sql，07 §15）
+  school_id            TEXT PRIMARY KEY NOT NULL REFERENCES schools (id),
+  settings_json        TEXT NOT NULL,            -- 只有信任欄位（issuer、四個端點、clientId、scopes、claims、emailDomains）與 keepSecret
+  client_secret_sealed TEXT,                     -- 草稿自己的密鑰；keepSecret 時為 NULL，沿用現行密鑰
+  version              BIGINT NOT NULL,          -- 只增不重用（毫秒時間戳起跳），核准時比對
+  created_by           TEXT,                     -- 帳號 id，不設外鍵
+  created_at           BIGINT NOT NULL
+);
+```
+
+沒有核准過設定的學校沒有 `school_sso` 列，所以草稿另開一張表。
 
 ## 5. 營運
 

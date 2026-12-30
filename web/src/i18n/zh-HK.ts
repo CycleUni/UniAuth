@@ -69,6 +69,7 @@ export const zhHK: Record<Key, string> = {
   errInviteInvalid: "這個邀請已失效。",
   errInviteOtherAddress: "請用收到邀請的電郵地址帳戶登入，而且該電郵地址須已確認。",
   errInviteLimit: "這所學校待回覆的邀請太多，請先撤回部分邀請。",
+  errSsoNotApproved: "設定通過核准後才能開啟登入。",
   errGoogleAccountMismatch: "這個電郵已綁定另一個 Google 帳戶。",
   errAppleAccountMismatch: "這個電郵已綁定另一個 Apple 帳戶。",
   errPasskeyChallenge: "這次通行密鑰驗證已過期，請重新開始。",
