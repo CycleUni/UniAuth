@@ -2,16 +2,17 @@
  * Sign in with the school's account (docs/00-concept.md §5.2, ported from UniCou §22.20): OAuth 2.0 authorization code + PKCE
  * against the school's provider, OpenID Connect when it has one. The flow (state, nonce, PKCE verifier) is bound to the browser
  * that started it by a cookie and can be consumed once. The person is read from a verified ID token and/or the userinfo
- * endpoint; an existing account is matched by e-mail only for the school's own mailbox domains.
+ * endpoint; an existing account is matched by e-mail only for the school's own mailbox domains (`school_domains`). The school's
+ * servers are not ours: their redirects are not followed and their answers are bounded.
  */
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import * as z from 'zod';
-import { createDb, firstRow, runBatch, schools, schoolSso, type Statement, userIdentities, users } from '../db';
+import { createDb, firstRow, outer, runBatch, schools, schoolSso, type Statement, userIdentities, users } from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
 import { uuidv7 } from '../lib/ids';
-import { flag, verifyIdToken } from '../lib/oidc';
+import { flag, readSchoolJson, schoolFetch, UnsafeAnswer, verifyIdToken } from '../lib/oidc';
 import { nameColumns } from '../lib/names';
 import { s256 } from '../lib/pkce';
 import { isCurrentSeal, seal, unseal } from '../lib/seal';
@@ -79,19 +80,38 @@ const toConfig = (r: SsoRow): SsoConfig => ({
 const loadRow = async (env: Env, schoolId: string) =>
   await createDb(env.UNIAUTH_DB).select().from(schoolSso).where(eq(schoolSso.schoolId, schoolId)).then(firstRow);
 
-const schoolState = async (env: Env, schoolId: string) =>
-  await createDb(env.UNIAUTH_DB).select({ is_active: schools.isActive }).from(schools).where(eq(schools.id, schoolId)).then(firstRow);
-
 export async function getSso(env: Env, schoolId: string): Promise<SsoConfig | null> {
   const row = await loadRow(env, schoolId);
   return row ? toConfig(row) : null;
 }
 
+/** Equal to one of `allowed`, or under one of them on a dot boundary. */
+export const domainWithin = (domain: string, allowed: readonly string[]): boolean =>
+  allowed.some((a) => domain === a || domain.endsWith(`.${a}`));
+
+/** The school's state, its sign-in row and the domains it has now, in one statement. Undefined: no such school. */
+async function loadSchool(env: Env, schoolId: string) {
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({
+      is_active: schools.isActive,
+      domains: sql<string | null>`(SELECT string_agg(d.domain, ' ') FROM school_domains d WHERE d.school_id = ${outer(schools.id)})`,
+      sso: schoolSso,
+    })
+    .from(schools)
+    .leftJoin(schoolSso, eq(schoolSso.schoolId, schools.id))
+    .where(eq(schools.id, schoolId))
+    .then(firstRow);
+  return row && { ...row, domains: row.domains?.split(' ') ?? [] };
+}
+
 async function loadEnabled(env: Env, schoolId: string): Promise<{ config: SsoConfig; secret: string | null }> {
-  const row = await loadRow(env, schoolId);
-  const school = await schoolState(env, schoolId);
-  if (!row || row.enabled !== 1 || school?.is_active !== 1) throw new AppError('auth.errSchoolSsoUnavailable');
-  return { config: toConfig(row), secret: row.clientSecretSealed ? await unseal(env, row.clientSecretSealed) : null };
+  const school = await loadSchool(env, schoolId);
+  const row = school?.sso;
+  if (!row || row.enabled !== 1 || school.is_active !== 1) throw new AppError('auth.errSchoolSsoUnavailable');
+  const config = toConfig(row);
+  // Checked again here: a domain saved before the rule, or taken from the school since, stops linking accounts at once.
+  config.emailDomains = config.emailDomains.filter((d) => domainWithin(d, school.domains));
+  return { config, secret: row.clientSecretSealed ? await unseal(env, row.clientSecretSealed) : null };
 }
 
 export function ssoSchoolsStatement(env: Env) {
@@ -148,8 +168,18 @@ export const ssoInput = z.object({
 });
 
 export async function putSso(env: Env, schoolId: string, input: z.infer<typeof ssoInput>, adminId: string): Promise<SsoConfig> {
-  if (!(await schoolState(env, schoolId))) throw new AppError('common.errNotFound');
-  const current = await loadRow(env, schoolId);
+  const school = await loadSchool(env, schoolId);
+  if (!school) throw new AppError('common.errNotFound');
+  const current = school.sso;
+  if (!input.emailDomains.every((d) => domainWithin(d, school.domains)))
+    throw new AppError('common.errValidation', { emailDomains: 'not a domain of this school' });
+  // The stored secret was entered for one server: a token endpoint on another origin does not get it unasked.
+  if (
+    input.clientSecret === undefined &&
+    current?.clientSecretSealed &&
+    new URL(input.tokenEndpoint).origin !== new URL(current.tokenEndpoint).origin
+  )
+    throw new AppError('common.errValidation', { clientSecret: 'required when the token endpoint moves to another origin' });
   if (input.enabled && !input.jwksUri && !input.userinfoEndpoint)
     throw new AppError('common.errValidation', { jwksUri: 'needs jwksUri or userinfoEndpoint' });
   if (input.jwksUri && !input.issuer) throw new AppError('common.errValidation', { issuer: 'required with jwksUri' });
@@ -252,18 +282,18 @@ const failed = (status?: number) => new AppError(status === 503 ? 'common.errUna
 async function post(endpoint: string, body: URLSearchParams): Promise<Record<string, unknown>> {
   let res: Response;
   try {
-    res = await fetch(endpoint, {
+    res = await schoolFetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       body,
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
-  } catch {
-    throw failed(503);
+  } catch (e) {
+    throw failed(e instanceof UnsafeAnswer ? undefined : 503);
   }
   if (!res.ok) throw failed();
   try {
-    return await res.json<Record<string, unknown>>();
+    return await readSchoolJson<Record<string, unknown>>(res);
   } catch {
     throw failed();
   }
@@ -287,7 +317,12 @@ async function readPerson(config: SsoConfig, tokens: Record<string, unknown>, no
   let verified = false;
   if (typeof tokens.id_token === 'string' && config.jwksUri && config.issuer) {
     try {
-      person = await verifyIdToken(tokens.id_token, { certsUrl: config.jwksUri, issuers: [config.issuer], audiences: [config.clientId] });
+      person = await verifyIdToken(tokens.id_token, {
+        certsUrl: config.jwksUri,
+        issuers: [config.issuer],
+        audiences: [config.clientId],
+        fromSchool: true,
+      });
     } catch (e) {
       throw e instanceof AppError && e.code === 'common.errUnavailable' ? e : failed();
     }
@@ -297,14 +332,14 @@ async function readPerson(config: SsoConfig, tokens: Record<string, unknown>, no
   if (config.userinfoEndpoint && typeof tokens.access_token === 'string') {
     let info: Record<string, unknown>;
     try {
-      const res = await fetch(config.userinfoEndpoint, {
+      const res = await schoolFetch(config.userinfoEndpoint, {
         headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json' },
         signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       });
       if (!res.ok) throw new Error(`userinfo HTTP ${res.status}`);
-      info = await res.json<Record<string, unknown>>();
-    } catch {
-      throw failed(503);
+      info = await readSchoolJson<Record<string, unknown>>(res);
+    } catch (e) {
+      throw failed(e instanceof UnsafeAnswer ? undefined : 503);
     }
     if (verified && info.sub !== undefined && info.sub !== person.sub) throw failed(); // OIDC Core §5.3.2
     person = { ...person, ...info };

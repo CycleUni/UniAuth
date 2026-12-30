@@ -267,6 +267,8 @@ export const adminEn: Record<AdminKey, string> = {
   schoolSsoClaims: "Claim mapping (JSON)",
   schoolSsoClaimsHint: "subject, email, name, given_name, family_name, optionally affiliation.",
   schoolSsoClaimsInvalid: "The claim mapping is not valid JSON.",
+  schoolSsoDomainsForeign: "Email domains must be this school's own domains, or subdomains of them.",
+  schoolSsoSecretAgain: "The token endpoint has moved to another server: enter the client secret again.",
   schoolSsoRemove: "Remove SSO",
   schoolSsoRemoveConfirm: "Campus sign-in for this school stops. Remove it?",
   errRegionForbidden: "This region is outside your scope.",

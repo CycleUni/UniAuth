@@ -266,6 +266,8 @@ export const adminZhTW = {
   schoolSsoClaims: "欄位對應（JSON）",
   schoolSsoClaimsHint: "subject、email、name、given_name、family_name，另可有 affiliation。",
   schoolSsoClaimsInvalid: "欄位對應不是有效的 JSON。",
+  schoolSsoDomainsForeign: "信箱網域只能是本校的網域或其子網域。",
+  schoolSsoSecretAgain: "Token 端點換到另一台伺服器了，請重新輸入 Client secret。",
   schoolSsoRemove: "移除 SSO 設定",
   schoolSsoRemoveConfirm: "移除後，這所學校的校園帳號登入會停止。確定？",
   errRegionForbidden: "這個地區不在你的審核範圍內。",

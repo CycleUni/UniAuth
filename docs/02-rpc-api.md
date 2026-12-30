@@ -444,7 +444,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /admin/schools?region=`、`POST /admin/schools/import` | `schools.read`／`schools.write`。學校主檔（含停用）與 SchoolList 匯入：`{action:'preview'\|'apply', items[1..500]}`；有錯誤時回 422 且不寫入；每次異動 `version +1` 並發 `school.changed` |
 | `GET /admin/regions` | `schools.read`。啟用中的地區：名稱、城市，以及學校名稱要翻譯的語言 `languages`（TW `zh-TW`、HK `zh-HK`；`name` 本身是英文）。語言寫在程式（`services/schools.ts`），不在資料庫 |
 | `GET /admin/schools/source?url=` | `schools.write`。抓 CycleUni 在 GitHub 公布的清單，回 `{items}`，不寫入。只收 `https://raw.githubusercontent.com/CycleUni/…`（其他 → 400），不跟隨轉址，上限 2 MB、10 秒；抓不到 → 503 |
-| `GET／PUT／DELETE /admin/schools/{id}/sso` | `schools.sso`（僅平台管理員）。校園 OIDC 設定；`client_secret` 只寫不讀（AES-GCM 密封）|
+| `GET／PUT／DELETE /admin/schools/{id}/sso` | `schools.sso`（僅平台管理員）。校園 OIDC 設定；`client_secret` 只寫不讀（AES-GCM 密封）。`emailDomains` 只能是該校在 `school_domains` 的網域或其子網域（否則 400，欄位 `emailDomains`）；已存有密鑰時，`tokenEndpoint` 換了 origin 必須重新給 `clientSecret` 或設 `null`（否則 400，欄位 `clientSecret`）|
 | `GET /admin/clients` | `clients.read`。產品設定（唯讀，沒有修改的路由）：`redirectUris`、`allowedOrigins`、`googleAudiences`、`appleAudiences`、`isActive`，都來自部署設定（`lib/client-config.ts`，[04](04-deployment.md) §5.1） |
 | `GET /admin/student-id-requests?status=&region=&school=&before=&limit=` | 學生證審核佇列 `{pendingCount, requests[]}`（`before` 為 `createdAt` 游標，`limit` ≤100）；`student_id.review`，**限地區範圍** |
 | `GET /admin/student-id-requests/{id}`、`GET …/{id}/image` | `student_id.review`（限地區）。詳情（含同校同學號的其他帳號）；照片位元組（`private, no-store`、`nosniff`、`CSP: sandbox`，每次讀取寫稽核 `admin.student_id_image_viewed`）|

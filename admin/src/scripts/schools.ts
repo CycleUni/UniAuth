@@ -582,7 +582,15 @@ async function drawSso(s: School, holder: HTMLElement): Promise<void> {
     await act(
       save,
       async () => {
-        await api("PUT", `/admin/schools/${encodeURIComponent(s.id)}/sso`, body);
+        try {
+          await api("PUT", `/admin/schools/${encodeURIComponent(s.id)}/sso`, body);
+        } catch (e) {
+          // The API's general message would not say which of a dozen fields to change.
+          const fields = e instanceof ApiError ? (e.body.fields as Record<string, string> | undefined) : undefined;
+          if (fields?.emailDomains) return fail(t("schoolSsoDomainsForeign"));
+          if (fields?.clientSecret) return fail(t("schoolSsoSecretAgain"));
+          throw e;
+        }
         say(t("saved"));
         if (form.isConnected) await drawSso(s, holder);
       },

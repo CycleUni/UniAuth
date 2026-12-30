@@ -14,6 +14,32 @@ export const APPLE = { certsUrl: 'https://appleid.apple.com/auth/keys', issuers:
 
 const LEEWAY_SECONDS = 5;
 const CERTS_TIMEOUT_MS = 5000;
+const SCHOOL_ANSWER_MAX_BYTES = 256 * 1024;
+
+/**
+ * A school's provider is configured by the school, not by us: its servers must not send our request (and the secret in it)
+ * somewhere else, or make the Worker buffer an answer of any size.
+ */
+export class UnsafeAnswer extends Error {}
+
+export async function schoolFetch(url: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(url, { ...init, redirect: 'manual' });
+  if (res.status >= 300 && res.status < 400) throw new UnsafeAnswer(`redirect ${res.status}`);
+  return res;
+}
+
+export async function readSchoolJson<T>(res: Response): Promise<T> {
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  // Leaving the loop early cancels the stream: nothing past the limit is downloaded.
+  for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > SCHOOL_ANSWER_MAX_BYTES) throw new UnsafeAnswer('answer too large');
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return JSON.parse(text + decoder.decode()) as T;
+}
 
 export type IdTokenClaims = Record<string, unknown> & { sub: string };
 
@@ -27,17 +53,19 @@ export function _resetKeyCache(): void {
   keyCache.clear();
 }
 
-async function fetchKey(url: string, kid: string): Promise<CryptoKey | null> {
+async function fetchKey(url: string, kid: string, fromSchool: boolean): Promise<CryptoKey | null> {
   let entry = keyCache.get(url);
   if (!entry || Date.now() - entry.at >= entry.maxAge) {
     let jwks: Jwks;
     let res: Response;
     try {
-      res = await fetch(url, { signal: AbortSignal.timeout(CERTS_TIMEOUT_MS) });
+      const init = { signal: AbortSignal.timeout(CERTS_TIMEOUT_MS) };
+      res = await (fromSchool ? schoolFetch(url, init) : fetch(url, init));
       if (!res.ok) throw new Error(`certs HTTP ${res.status}`);
-      jwks = await res.json<Jwks>();
+      jwks = await (fromSchool ? readSchoolJson<Jwks>(res) : res.json<Jwks>());
       if (!Array.isArray(jwks.keys)) throw new Error('no keys');
-    } catch {
+    } catch (e) {
+      if (e instanceof UnsafeAnswer) throw e;
       throw new AppError('common.errUnavailable'); // the provider's outage, not a bad credential
     }
     const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get('Cache-Control') ?? '')?.[1] ?? 3600) * 1000;
@@ -82,7 +110,8 @@ const invalid = () => new AppError('auth.errIdTokenInvalid');
 
 export async function verifyIdToken(
   credential: string,
-  opts: { certsUrl: string; issuers: readonly string[]; audiences: readonly string[] },
+  /** `fromSchool`: the keys come from a school's server, so they are fetched under its limits (`UnsafeAnswer`). */
+  opts: { certsUrl: string; issuers: readonly string[]; audiences: readonly string[]; fromSchool?: boolean },
 ): Promise<IdTokenClaims> {
   const parts = credential.split('.');
   if (parts.length !== 3) throw invalid();
@@ -108,7 +137,7 @@ export async function verifyIdToken(
   if (typeof payload.iat === 'number' && payload.iat - LEEWAY_SECONDS > now) throw invalid();
   if (typeof payload.sub !== 'string' || !payload.sub) throw invalid();
 
-  const key = await fetchKey(opts.certsUrl, header.kid);
+  const key = await fetchKey(opts.certsUrl, header.kid, opts.fromSchool === true);
   if (!key) throw invalid();
   let ok: boolean;
   try {

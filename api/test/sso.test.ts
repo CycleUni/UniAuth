@@ -386,4 +386,107 @@ describe('school sign-in', () => {
     const cb = await get(`/sso/callback?code=abc&state=${state}`, cookieOf(start, '__Secure-ua_sso'));
     expect(cookieOf(cb, '__Secure-ua_sid')).toContain('=');
   });
+
+  // ── a school's sign-in stays inside the school ──
+
+  const put = (over: Record<string, unknown>) => call('PUT', `/admin/schools/${SCHOOL}/sso`, { ...config, ...over }, adminCookie);
+  const refusedFields = async (res: Response) => {
+    expect(res.status).toBe(400);
+    const { error } = await res.json<{ error: { code: string; fields: Record<string, string> } }>();
+    expect(error.code).toBe('common.errValidation');
+    return Object.keys(error.fields);
+  };
+  const storedDomains = (domains: string[]) =>
+    d1.prepare('UPDATE school_sso SET email_domains_json = ? WHERE school_id = ?').bind(JSON.stringify(domains), SCHOOL).run();
+  const FAILED = '/account/login?sso_error=auth.errSchoolSsoFailed';
+
+  it('saves only email domains that are the school’s own, or under one of them', async () => {
+    for (const foreign of ['gmail.com', 'evilssou.edu.tw', 'edu.tw']) {
+      expect(await refusedFields(await put({ emailDomains: ['ssou.edu.tw', foreign] }))).toEqual(['emailDomains']);
+    }
+    expect((await put({ emailDomains: ['ssou.edu.tw', 'cs.ssou.edu.tw'] })).status).toBe(200);
+  });
+
+  it('does not link through a foreign domain that was stored before the rule', async () => {
+    await storedDomains(['ssou.edu.tw', 'oldrule.example']);
+    await seedUser({ email: 'victim@oldrule.example', password: 'right-password' });
+    const { cb } = await signInAt(idp, { sub: 'p-old', email: 'victim@oldrule.example' });
+    expect(cb.headers.get('location')).toBe(FAILED);
+    expect(cookieOf(cb, '__Secure-ua_sid')).toBe('');
+  });
+
+  it('stops linking when the school loses a domain, but keeps the people already linked', async () => {
+    await importSchools(
+      env,
+      [{ name: 'SSO University', email_domain: 'ssou.edu.tw', email_domains: ['ssou-gone.edu.tw'], region: 'TW', code: 'SSOU' }],
+      true,
+    );
+    expect((await put({ emailDomains: ['ssou.edu.tw', 'ssou-gone.edu.tw'] })).status).toBe(200);
+    const linked = { sub: 'p-kept', email: 'kept@ssou-gone.edu.tw' };
+    expect(cookieOf((await signInAt(idp, linked)).cb, '__Secure-ua_sid')).toContain('=');
+    await d1.prepare("DELETE FROM school_domains WHERE domain = 'ssou-gone.edu.tw'").run();
+
+    await seedUser({ email: 'later@ssou-gone.edu.tw', password: 'right-password' });
+    const { cb } = await signInAt(idp, { sub: 'p-later', email: 'later@ssou-gone.edu.tw' });
+    expect(cb.headers.get('location')).toBe(FAILED);
+    expect(cookieOf((await signInAt(idp, linked)).cb, '__Secure-ua_sid')).toContain('=');
+  });
+
+  it('asks for the client secret again when the token endpoint moves to another origin', async () => {
+    const keep = (tokenEndpoint: string) => put({ tokenEndpoint, clientSecret: undefined });
+    for (const moved of ['https://evil.test/token', 'https://idp.school.test:8443/token']) {
+      expect(await refusedFields(await keep(moved))).toEqual(['clientSecret']);
+    }
+    expect((await keep('https://idp.school.test/oauth2/token')).status).toBe(200);
+    expect((await put({ tokenEndpoint: 'https://other.test/token', clientSecret: 'new-secret' })).status).toBe(200);
+    expect((await put({ clientSecret: null })).status).toBe(200);
+    // nothing stored: the endpoint may move freely
+    expect((await keep('https://third.test/token')).status).toBe(200);
+  });
+
+  /** `url` answers with a redirect; a caller that follows it gets the good answer, and the target is recorded. */
+  function redirectAt(url: string) {
+    const real = vi.mocked(fetch).getMockImplementation() as typeof fetch;
+    const followed: string[] = [];
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (input !== url) return real(input, init);
+      if (init?.redirect === 'manual')
+        return Promise.resolve(new Response(null, { status: 302, headers: { Location: 'https://elsewhere.test/x' } }));
+      followed.push('https://elsewhere.test/x');
+      return real(input, init);
+    });
+    return followed;
+  }
+  /** `url` answers as before, padded to more than 256 KB. */
+  function oversizeAt(url: string) {
+    const real = vi.mocked(fetch).getMockImplementation() as typeof fetch;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const res = await real(input, init);
+      return input === url ? Response.json({ ...(await res.json<object>()), pad: 'x'.repeat(256 * 1024) }) : res;
+    });
+  }
+  const useUserinfo = async (sub: string) => {
+    expect((await put({ userinfoEndpoint: 'https://idp.school.test/userinfo' })).status).toBe(200);
+    idp.school.userinfo = { sub, email: `${sub}@ssou.edu.tw` };
+  };
+
+  for (const endpoint of ['token', 'userinfo', 'jwks']) {
+    const url = `https://idp.school.test/${endpoint}`;
+    it(`does not follow a redirect from the school's ${endpoint} endpoint`, async () => {
+      const sub = `redirect-${endpoint}`;
+      await useUserinfo(sub);
+      const followed = redirectAt(url);
+      const { cb } = await signInAt(idp, { sub, email: `${sub}@ssou.edu.tw` });
+      expect(cb.headers.get('location')).toBe(FAILED);
+      expect(followed).toEqual([]);
+    });
+
+    it(`refuses an answer over 256 KB from the school's ${endpoint} endpoint`, async () => {
+      const sub = `big-${endpoint}`;
+      await useUserinfo(sub);
+      oversizeAt(url);
+      const { cb } = await signInAt(idp, { sub, email: `${sub}@ssou.edu.tw` });
+      expect(cb.headers.get('location')).toBe(FAILED);
+    });
+  }
 });
