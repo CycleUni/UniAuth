@@ -153,6 +153,14 @@ import { zhTW as zh } from "../../i18n/zh-TW";
             <button class="secondary" id="school-link" data-t="linkSchoolGo">{zh.linkSchoolGo}</button>
           </form>
         </div>
+        <!-- Shown by home.ts when a link finds the sign-in on another account, which the person has just proven is theirs. -->
+        <div id="merge" class="link-row hidden">
+          <h3 data-t="mergeTitle">{zh.mergeTitle}</h3>
+          <div class="actions">
+            <button type="button" class="secondary" id="merge-go" data-t="mergeGo">{zh.mergeGo}</button>
+            <button type="button" class="secondary" id="merge-skip" data-t="cancel">{zh.cancel}</button>
+          </div>
+        </div>
         <p class="msg" id="method-state" role="status" data-state></p>
         </div>
         <div class="stack group" data-acts>
@@ -190,9 +198,40 @@ import { zhTW as zh } from "../../i18n/zh-TW";
 
       <section class="block" inert id="school" aria-labelledby="school-h">
         <h2 id="school-h" class="section-heading" data-t="schoolSection">{zh.schoolSection}</h2>
-        <div class="panel">
+        <div class="panel" data-acts>
           <div id="school-list" class="schools"></div>
-          <p class="note" id="school-manage"></p>
+          <!-- Not for a school account: the school already says who the person is (home.ts). -->
+          <div id="school-verify" class="group" hidden>
+            <details class="fold">
+              <summary>
+                <span class="fold-text"><span class="fold-title" data-t="verifyByEmail">{zh.verifyByEmail}</span></span>
+                <span class="fold-act button secondary"><span class="when-closed" data-t="verify">{zh.verify}</span><span class="when-open" data-t="close">{zh.close}</span></span>
+              </summary>
+              <form id="school-mail-form" class="stack" novalidate>
+                <Field id="campus" tkey="schoolAddress" type="email" autocomplete="off" required />
+                <button data-t="sendSchoolMail">{zh.sendSchoolMail}</button>
+              </form>
+            </details>
+            <details class="fold" id="student-id-fold">
+              <summary>
+                <span class="fold-text"><span class="fold-title" data-t="verifyByStudentId">{zh.verifyByStudentId}</span></span>
+                <span class="fold-act button secondary"><span class="when-closed" data-t="verify">{zh.verify}</span><span class="when-open" data-t="close">{zh.close}</span></span>
+              </summary>
+              <form id="student-id-form" class="stack" novalidate>
+                <div class="field">
+                  <label for="student-school" data-t="schoolLabel">{zh.schoolLabel}</label>
+                  <select id="student-school" required aria-describedby="student-school-err">
+                    <option value="" data-t="chooseSchool">{zh.chooseSchool}</option>
+                  </select>
+                  <p class="field-error" id="student-school-err" role="alert" hidden></p>
+                </div>
+                <Field id="student-number" tkey="studentNumber" autocomplete="off" maxlength={20} required />
+                <Field id="student-photo" tkey="studentPhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required />
+                <button data-t="submitStudentId">{zh.submitStudentId}</button>
+              </form>
+            </details>
+          </div>
+          <p class="msg" id="school-state" role="status" data-state></p>
         </div>
       </section>
 

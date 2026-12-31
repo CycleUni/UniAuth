@@ -44,6 +44,7 @@ import { completeSignIn } from './signin';
 import { productOfReturn } from './signin-product';
 import { accountAt, checkAtSchool } from './school-password';
 import { schoolDisplayName } from './school-verification';
+import { takenByAnother } from './merge';
 import { refuseStaffAutoLink, staffFacts } from './staff';
 import { readSession, type AuthSession, type SchoolClaims } from './sessions';
 import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, userColumns, type UserRow } from './users';
@@ -671,7 +672,7 @@ export async function finishSchoolSignIn(
     /** The browser's UniAuth session cookie: read for a test sign-in and a link only. */
     sid?: string | undefined;
   },
-): Promise<SsoResult | { test: string } | { link: string }> {
+): Promise<SsoResult | { test: string } | { link: string; mergeToken?: string }> {
   if (!input.state) throw failed();
   const raw = await (await flowStub(env, input.state)).take(); // once: a replayed or expired state finds nothing
   if (!raw) throw failed();
@@ -679,7 +680,7 @@ export async function finishSchoolSignIn(
   // Started in another browser: someone else's authorisation must not sign this browser in (login CSRF).
   if (!input.binding || (await sha256Hex(input.binding)) !== flow.bindingHash) throw failed();
   if (flow.test) return { test: await finishTest(env, flow, flow.test, input) };
-  if (flow.link) return { link: await finishLink(env, flow, flow.link.userId, input) };
+  if (flow.link) return finishLink(env, flow, flow.link.userId, input);
   if (input.error || !input.code) throw failed();
 
   const settings = await loadEnabled(env, flow.schoolId);
@@ -797,7 +798,7 @@ export async function linkSchoolByPassword(env: Env, session: AuthSession, input
   if (answer.is === 'wrong') throw new AppError('auth.errInvalidCredentials');
   const p = profileOf(config, answer.person, typedOf(config, email, account), account);
   const owner = await identityOwner(env, 'sso', p.subject);
-  if (owner && owner.user_id !== user.id) throw new AppError('auth.errIdentityTaken');
+  if (owner && owner.user_id !== user.id) throw await takenByAnother(env, user.id, owner.user_id, 'sso');
   if (owner) return;
   const identity = { provider: 'sso', subject: p.subject, schoolId: p.school.schoolId, email: p.email } as const;
   await addIdentity(env, user, { ...identity, emailVerified: p.emailProven, schoolAccount: account }, p);
@@ -881,35 +882,44 @@ function scrubbed(value: Record<string, unknown>, hidden: string[]): Record<stri
 /**
  * The callback of a link: no account is looked up by address, made or claimed, and no session is made or changed. The address
  * the school gives only goes with the identity, so it need not match the account's or be in the school's domains. Answers what
- * the account page shows: `linked`, `cancelled` or an error code.
+ * the account page shows: `linked`, `cancelled`, `merge` (the school account is another account's: the token for folding it in
+ * comes beside it) or an error code.
  */
 async function finishLink(
   env: Env,
   flow: Flow,
   userId: string,
   input: { code?: string | undefined; error?: string | undefined; sid?: string | undefined },
-): Promise<string> {
+): Promise<{ link: string; mergeToken?: string }> {
   try {
     // Still the person who started it, signed in in this browser.
     if ((await readSession(env, input.sid))?.userId !== userId) throw failed();
-    if (input.error === 'access_denied') return 'cancelled';
+    if (input.error === 'access_denied') return { link: 'cancelled' };
     if (input.error || !input.code) throw failed();
     const user = await requireLinkableUser(env, userId);
     const settings = await loadEnabled(env, flow.schoolId);
     const { config } = settings;
     const person = await readPerson(env, config, await exchange(env, settings, input.code, flow.verifier), flow.nonce);
     const p = profileOf(config, person);
-    const owner = await identityOwner(env, 'sso', p.subject);
-    if (owner && owner.user_id !== user.id) throw new AppError('auth.errIdentityTaken');
+    let owner = await identityOwner(env, 'sso', p.subject);
     if (!owner) {
       const identity = { provider: 'sso', subject: p.subject, schoolId: p.school.schoolId, email: p.email } as const;
-      await addIdentity(env, user, { ...identity, emailVerified: p.emailProven }, p);
+      try {
+        await addIdentity(env, user, { ...identity, emailVerified: p.emailProven }, p);
+      } catch (e) {
+        // Another account's answer was written in between: the same as finding it there.
+        if (!(e instanceof AppError) || e.code !== 'auth.errIdentityTaken') throw e;
+        owner = await identityOwner(env, 'sso', p.subject);
+        if (!owner) throw e;
+      }
     }
-    return 'linked';
+    if (owner && owner.user_id !== user.id) throw await takenByAnother(env, user.id, owner.user_id, 'sso');
+    return { link: 'linked' };
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
     if (e.status >= 500) console.error('school link failed', e.code);
-    return e.code;
+    const mergeToken = e.extra?.mergeToken;
+    return typeof mergeToken === 'string' ? { link: 'merge', mergeToken } : { link: e.code };
   }
 }
 

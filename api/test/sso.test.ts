@@ -692,7 +692,13 @@ describe('school sign-in', () => {
       const id = await person('twice-link@example.com');
       const cookie = await login('twice-link@example.com', 'right-password');
       const taken = await (await link(cookie)).finish({ sub: 'l-taken', email: 'holder@ssou.edu.tw' });
-      expect(taken.location).toBe(answer('auth.errIdentityTaken'));
+      // Theirs and just proven: the merge is offered, its token kept in a cookie of this browser, not in the address.
+      expect(taken.location).toBe(answer('merge'));
+      const held = taken.cb.headers.getSetCookie().find((c) => c.startsWith('__Secure-ua_merge=')) ?? '';
+      expect(held).toContain('Path=/account/api/me/merge');
+      expect(held).toContain('HttpOnly');
+      expect(held).toContain('SameSite=Strict');
+      expect(taken.location).not.toContain(held.split(/[=;]/)[1]);
 
       const [first, again, another] = [await link(cookie), await link(cookie), await link(cookie)];
       const claims = { sub: 'l-3', email: 'twice@ssou.edu.tw' };
@@ -701,6 +707,23 @@ describe('school sign-in', () => {
       expect((await another.finish({ sub: 'l-4', email: 'twice@ssou.edu.tw' })).location).toBe(answer('common.errConflict'));
       expect(await rows(id)).toBe(1);
       expect(mail.filter((m) => m.type === 'security_notice')).toHaveLength(1);
+    });
+
+    it('folds the other account in with the token the callback left in this browser', async () => {
+      captureMail();
+      const holder = await signInAt(idp, { sub: 'l-merge', email: 'merge-holder@ssou.edu.tw' });
+      expect(cookieOf(holder.cb, '__Secure-ua_sid')).toContain('=');
+      const id = await person('merge-keeper@example.com');
+      const cookie = await login('merge-keeper@example.com', 'right-password');
+      const taken = await (await link(cookie)).finish({ sub: 'l-merge', email: 'merge-holder@ssou.edu.tw' });
+      const held = cookieOf(taken.cb, '__Secure-ua_merge');
+      // No token at all, and one that came without a session of the account that asked, merge nothing.
+      expect((await call('POST', '/me/merge', {}, cookie)).status).toBe(400);
+      expect((await call('POST', '/me/merge', {}, `${cookieOf(holder.cb, '__Secure-ua_sid')}; ${held}`)).status).toBe(400);
+      const merged = await call('POST', '/me/merge', {}, `${cookie}; ${held}`);
+      expect(merged.status).toBe(200);
+      expect(merged.headers.getSetCookie().join()).toContain('__Secure-ua_merge=;');
+      expect(await rows(id)).toBe(1);
     });
 
     it('settles two answers that arrive together', async () => {

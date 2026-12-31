@@ -36,3 +36,18 @@ export function heldLink(c: Context<AppEnv>, user: string, provider: string): He
 export function dropLink(c: Context<AppEnv>): void {
   deleteCookie(c, LINK, LINK_COOKIE);
 }
+
+/**
+ * The token of a merge the school's redirect answer offers, until the person agrees (POST /me/merge). It is good for the account that
+ * asked only (services/merge.ts checks), and lasts as long as the token.
+ */
+const MERGE = '__Secure-ua_merge';
+const MERGE_COOKIE = { path: '/account/api/me/merge', httpOnly: true, secure: true, sameSite: 'Strict' } as const;
+
+export const holdMerge = (c: Context<AppEnv>, token: string): void => {
+  setCookie(c, MERGE, token, { ...MERGE_COOKIE, maxAge: 600 });
+};
+export const heldMerge = (c: Context<AppEnv>): string | undefined => getCookie(c, MERGE);
+export const dropMerge = (c: Context<AppEnv>): void => {
+  deleteCookie(c, MERGE, MERGE_COOKIE);
+};

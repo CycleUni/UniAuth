@@ -41,6 +41,15 @@ describe("restrictionView (auth.errAccountRestricted)", () => {
   });
 });
 
+describe("a security lock's way to support", () => {
+  for (const lang of LANGS) {
+    it(`${lang}: the text that says to contact support comes with the mailbox, and still no note or appeal link`, () => {
+      const v = viewFor(lang, { kind: "security_lock", publicNote: "SECRET NOTE", appealUrl: "https://a.example/x" }, supportOf(undefined));
+      expect(v).toEqual({ lines: [translate(lang, "restrictedLock")], appeal: null, contact: { address: "support@cycleuni.com", label: translate(lang, "restrictedSupport") } });
+    });
+  }
+});
+
 describe("error texts added for standing", () => {
   it("every language has the generic restricted text and the staff passkey text", () => {
     for (const lang of LANGS) for (const k of ["errAccountRestricted", "errStaffPasskeyRequired"]) expect(translate(lang, k)).not.toBe(k);
@@ -73,11 +82,11 @@ describe("support contact when a sanction has no appeal URL", () => {
       }
     });
   }
-  it("an https appealUrl takes precedence and no mailbox is added; a lock never gets one", () => {
+  it("an https appealUrl takes precedence and no mailbox is added; a lock has no appeal, so it gets the product's mailbox", () => {
     const v = viewFor("en", { kind: "ban", appealUrl: "https://a.example/appeal?x=1" }, "support@unicou.app");
     expect(v?.appeal?.url).toBe("https://a.example/appeal?x=1");
     expect(v?.contact).toBeNull();
-    expect(viewFor("en", { kind: "security_lock" }, "support@unicou.app")?.contact).toBeNull();
+    expect(viewFor("en", { kind: "security_lock", appealUrl: "https://a.example/appeal" }, "support@unicou.app")).toMatchObject({ appeal: null, contact: { address: "support@unicou.app" } });
   });
   it("no mailbox given means no contact", () => {
     expect(viewFor("en", { kind: "ban" })?.contact).toBeNull();

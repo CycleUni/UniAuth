@@ -11,6 +11,7 @@ import { AppError } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { ipApiLimit, smallBody } from '../middleware/limit';
 import { ipLimit } from '../services/limits';
+import { holdMerge } from '../lib/linkCookie';
 import { setSessionCookie } from '../lib/sessionCookie';
 import { COOKIE_NAME, createSession } from '../services/sessions';
 import { edgeCached } from '../lib/edgeCache';
@@ -85,7 +86,11 @@ export const ssoRoutes = new Hono<AppEnv>()
         sid: getCookie(c, COOKIE_NAME),
       });
       if ('test' in res) return c.redirect(res.test, 302);
-      if ('link' in res) return c.redirect(`/account?link=${encodeURIComponent(`sso:${res.link}`)}`, 302);
+      if ('link' in res) {
+        // Not in the address: the page's own request brings it back (lib/linkCookie.ts).
+        if (res.mergeToken) holdMerge(c, res.mergeToken);
+        return c.redirect(`/account?link=${encodeURIComponent(`sso:${res.link}`)}`, 302);
+      }
       if (res.needsSecondFactor) return await toSecondStep(c, res.user, 'sso', res.returnTo, res.school);
       const sid = await createSession(c.env, res.user.id, ['sso'], { ip, userAgent: c.req.header('User-Agent'), school: res.school });
       setSessionCookie(c, sid);

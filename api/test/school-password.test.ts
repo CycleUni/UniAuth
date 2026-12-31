@@ -612,6 +612,56 @@ describe('elsewhere', () => {
     );
   });
 
+  it('offers to merge the account whose school password was just proven, unless the merge would lose or weaken something', async () => {
+    const who = known();
+    const link = (cookie: string, w = who) => post('/me/identities/sso', { address: w.email, password: SCHOOL_PW }, cookie);
+    const own = async () => {
+      const email = `own${++n}@example.com`;
+      const id = await seedUser({ email, password: OWN_PW });
+      return { id, email, cookie: await login(email, OWN_PW) };
+    };
+    const holder = await own();
+    expect((await link(holder.cookie)).status).toBe(200);
+    const offered = async () => (await (await link(keeper.cookie)).json<{ error: Record<string, unknown> }>()).error;
+
+    // The other account asks for a passkey: the school's password alone does not absorb it (as with a Google token).
+    await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(holder.id).run();
+    const keeper = await own();
+    expect(await codeOf(await link(keeper.cookie))).toBe('auth.errPasskeyNeeded');
+    await d1.prepare('UPDATE users SET passkey_required = 0 WHERE id = ?').bind(holder.id).run();
+
+    // An account with a school account of its own gets no offer: the merge would drop the one just proven.
+    const second = await own();
+    expect((await link(second.cookie, known())).status).toBe(200);
+    const refused = await (await link(second.cookie)).json<{ error: Record<string, unknown> }>();
+    expect(refused.error).toEqual({ code: 'auth.errIdentityTaken' });
+
+    // Another way in, or a staff role: whoever controls the school password must not carry those off for good.
+    expect(await offered()).toEqual({ code: 'auth.errIdentityTaken' });
+    await d1.prepare('UPDATE users SET password_hash = NULL WHERE id = ?').bind(holder.id).run();
+    await d1
+      .prepare("INSERT INTO user_identities (provider, subject, user_id, email_verified, created_at) VALUES ('google', ?, ?, 1, 1)")
+      .bind(`g-${holder.id}`, holder.id)
+      .run();
+    expect(await offered()).toEqual({ code: 'auth.errIdentityTaken' });
+    await d1.prepare("DELETE FROM user_identities WHERE user_id = ? AND provider = 'google'").bind(holder.id).run();
+    await d1
+      .prepare(
+        "INSERT INTO staff_roles (id, user_id, role, scope_type, scope_value, created_at) VALUES (?, ?, 'terms_editor', 'global', '', 1)",
+      )
+      .bind(`r-${holder.id}`, holder.id)
+      .run();
+    expect(await offered()).toEqual({ code: 'auth.errIdentityTaken' });
+    await d1.prepare('DELETE FROM staff_roles WHERE user_id = ?').bind(holder.id).run();
+
+    const taken = await (await link(keeper.cookie)).json<{ error: { code: string; mergeToken: string } }>();
+    expect(taken.error.code).toBe('auth.errIdentityTaken');
+    const res = await call('POST', '/me/merge', { merge_token: taken.error.mergeToken }, keeper.cookie);
+    expect(res.status).toBe(200);
+    expect(await identityOf(keeper.id)).toMatchObject({ subject: `${A}:${who.name}` });
+    expect(await userOf(holder.email)).toBeNull();
+  });
+
   it('does not promise to reset a school password, account or not', async () => {
     const who = known();
     await seedUser({ email: who.email });

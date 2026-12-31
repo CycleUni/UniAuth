@@ -17,6 +17,7 @@ import {
   passkeys,
   runBatch,
   schoolVerifications,
+  staffRoles,
   studentIdRequests,
   userConsents,
   userIdentities,
@@ -44,7 +45,7 @@ const inForce = (s: { liftedAt: AnyColumn; expiresAt: AnyColumn }, at: number): 
   and(isNull(s.liftedAt), or(isNull(s.expiresAt), gt(s.expiresAt, at))) as SQL;
 /** `account_sanctions AS s`, for the raw subqueries over the alias `s` (an alias in a sql template renders its name only). */
 const sanctionsAsS = sql`${accountSanctions} AS ${sql.identifier('s')}`;
-const TOKEN_TTL = 10 * MINUTE;
+export const TOKEN_TTL = 10 * MINUTE;
 export const REQUEST_TTL = HOUR;
 const key = async (token: string) => `merge:${await sha256Hex(token)}`;
 
@@ -53,6 +54,32 @@ export async function issueMergeToken(env: Env, toUserId: string, fromUserId: st
   const token = randomToken();
   await env.UNIAUTH_KV.put(await key(token), JSON.stringify({ toUserId, fromUserId }), { expirationTtl: TOKEN_TTL / 1000 });
   return token;
+}
+
+/**
+ * The identity just proven belongs to `fromUserId`: what to answer the signed-in `toUserId`. It offers the merge (a token for
+ * POST /me/merge) unless the other account asks for a passkey (one provider's proof must not absorb it), or this account already
+ * has a sign-in of this kind (the merge keeps one of a kind, so the one just proven would be dropped).
+ * A school can sign in as any of its accounts (a reset password, a name given to someone else), and a merge cannot be undone: its
+ * proof absorbs only an account that is nothing but that school account, with no other way in and no staff role.
+ */
+export async function takenByAnother(env: Env, toUserId: string, fromUserId: string, provider: string): Promise<AppError> {
+  const i = userIdentities;
+  const other = await createDb(env.UNIAUTH_DB)
+    .select({
+      passkey_required: users.passkeyRequired,
+      have: sql<number>`(EXISTS (SELECT 1 FROM ${i} WHERE ${i.userId} = ${toUserId} AND ${i.provider} = ${provider}))::int`,
+      more: sql<number>`(${users.passwordHash} IS NOT NULL
+        OR EXISTS (SELECT 1 FROM ${i} WHERE ${i.userId} = ${fromUserId} AND ${i.provider} <> ${provider})
+        OR EXISTS (SELECT 1 FROM ${passkeys} WHERE ${passkeys.userId} = ${fromUserId})
+        OR EXISTS (SELECT 1 FROM ${staffRoles} WHERE ${staffRoles.userId} = ${fromUserId}))::int`,
+    })
+    .from(users)
+    .where(eq(users.id, fromUserId))
+    .then(firstRow);
+  if (other?.passkey_required === 1) return new AppError('auth.errPasskeyNeeded');
+  if (other?.have === 1 || (provider === 'sso' && other?.more === 1)) return new AppError('auth.errIdentityTaken');
+  return new AppError('auth.errIdentityTaken', undefined, { mergeToken: await issueMergeToken(env, toUserId, fromUserId) });
 }
 
 const productsOf = async (env: Env, ids: string[]): Promise<string[]> => {

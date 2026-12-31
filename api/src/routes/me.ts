@@ -1,14 +1,21 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import * as z from 'zod';
 import type { AppEnv } from '../env';
 import { audiencesOf, proofBody } from '../lib/providers';
 import { AppError } from '../lib/errors';
-import { dropLink, heldLink } from '../lib/linkCookie';
+import { dropLink, dropMerge, heldLink, heldMerge } from '../lib/linkCookie';
 import { parse } from '../lib/validate';
 import { userLimit } from '../middleware/limit';
 import { requireSession, requireSessionWith } from '../middleware/session';
-import { getSchoolView } from '../services/school-verification';
+import { MAX_IMAGE_BYTES } from '../lib/image';
+import {
+  cancelStudentIdVerification,
+  getSchoolView,
+  startSchoolEmailVerification,
+  submitStudentIdVerification,
+} from '../services/school-verification';
 import { getMergeRequest, requestMerge } from '../services/merge';
 import { giveUpSchoolRole, listOwnSchoolRoles } from '../services/school-staff';
 import { passwordSchema } from '../services/accounts';
@@ -19,6 +26,7 @@ import {
   meColumns,
   profilePatch,
   reauthenticate,
+  requireRecent,
   removePassword,
   requestEmailChange,
   revokeSessionById,
@@ -168,13 +176,56 @@ export const meRoutes = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .post('/me/merge', async (c) => {
-    const { merge_token } = parse(z.object({ merge_token: z.string().min(1).max(256) }), await c.req.json());
-    const res = await requestMerge(c.env, c.get('session'), merge_token);
+    const body = parse(z.object({ merge_token: z.string().min(1).max(256).optional() }), await c.req.json());
+    // Without one in the body: the token a school's redirect answer left in this browser.
+    const token = body.merge_token ?? heldMerge(c);
+    if (!token) throw new AppError('auth.errTokenInvalid');
+    const res = await requestMerge(c.env, c.get('session'), token);
+    dropMerge(c);
     return c.json(res, res.status === 'done' ? 200 : 202);
   })
   .get('/me/merge/:id', async (c) => c.json(await getMergeRequest(c.env, c.get('session').userId, c.req.param('id'))))
   .delete('/me/sessions/:id', async (c) => {
     await revokeSessionById(c.env, c.get('session'), c.req.param('id'));
+    return c.body(null, 204);
+  })
+  // School verification from the account page: the same services and limits as the products' RPCs (docs/06-school-verification.md).
+  .post('/me/school/email', async (c) => {
+    const session = c.get('session');
+    requireRecent(session);
+    const body = parse(z.object({ address: z.email().max(254), locale: z.string().max(16).optional() }), await c.req.json());
+    const res = await startSchoolEmailVerification(c.env, null, { userId: session.userId, eduEmail: body.address, locale: body.locale });
+    return c.json({ status: res.status, eduEmail: res.eduEmail }, res.status === 'sent' ? 202 : 200);
+  })
+  // The photo is the body itself (decoding it out of JSON would cost CPU); the school and the number travel in headers, never the URL.
+  .post(
+    '/me/school/student-id',
+    bodyLimit({
+      maxSize: MAX_IMAGE_BYTES,
+      onError: () => {
+        throw new AppError('school.errImageTooLarge');
+      },
+    }),
+    async (c) => {
+      const session = c.get('session');
+      requireRecent(session);
+      const head = parse(z.object({ schoolId: z.string().min(3).max(40), studentNumber: z.string().max(40) }), {
+        schoolId: c.req.header('X-School-Id'),
+        studentNumber: c.req.header('X-Student-Number'),
+      });
+      await submitStudentIdVerification(c.env, null, {
+        userId: session.userId,
+        ...head,
+        contentType: c.req.header('Content-Type') ?? '',
+        image: await c.req.arrayBuffer(),
+      });
+      return c.json({ status: 'pending' }, 201);
+    },
+  )
+  .delete('/me/school/student-id/:region', async (c) => {
+    const session = c.get('session');
+    requireRecent(session);
+    await cancelStudentIdVerification(c.env, null, { userId: session.userId, regionCode: c.req.param('region') });
     return c.body(null, 204);
   })
   // A school's administrators see and give up their own role here: not every job reaches /admin (docs/07-admin-roles.md).

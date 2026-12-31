@@ -343,7 +343,9 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 - **cron**：只有 `17 3 * * *`，每日執行 outbox 兜底、到期 suspension 結算、清理（§5.2）與學校資料維護（§5.2）。
 - **合併（目前實作）**：`POST /me/merge` 建立 `merge_requests`（1 小時逾時）。UniBooks 與 UniCou 目前沒有共同資料表，所以**第一版最多只有一個產品知道這兩個帳號**：兩個帳號都沒有產品使用紀錄時立即完成（`status:'done'`）；剛好一個產品時發 `account.merged`，等該產品 `ackMerge` 後才提交；兩個以上產品回 409 `common.errConflict`（`fields.merge='cross_product'`）；已有進行中的合併回 409（`fields.merge='pending'`）。`ackMerge(ok=false)` 或逾時 → 請求 `failed`，兩個帳號都保留。**制裁不能靠合併洗掉**：被併走的帳號有生效中的制裁（`is_active=0` 或有未解除、未到期的 `account_sanctions`）時，`POST /me/merge` 直接回 `auth.errAccountDisabled`，什麼都不動；若制裁是在請求等待產品 ack 期間才加上的，提交時把生效中的制裁**複製到留下的帳號**（新列、同種類／理由／備註／到期，留下的帳號 `is_active=0`、`token_version+1`、session 撤銷），已解除或已到期的留在舊帳號當歷史。跨產品合併（需要多個產品兩階段 ack）列 P2 之後，**規劃中（尚未實作）**；`canMerge` 詢問也沒有實作。
 - **合併是原子的**：提交時身分、passkey、同意紀錄、產品使用紀錄的搬移、被併帳號的退役、撤銷其 session，與把請求標為 `done` 在**同一個資料庫 transaction**（`runBatch`）內，任一步失敗則請求仍是 `pending` 可重試。
-- **有 passkey 保護（`passkey_required`）的帳號不能被併入**：連結對方的 Google／Apple 時，或呼叫 `POST /me/merge` 時，來源帳號要求 passkey 都回 409 `auth.errPasskeyNeeded`（只憑一個 Google／Apple token 不足以吸收它）。
+- **有 passkey 保護（`passkey_required`）的帳號不能被併入**：連結對方的 Google／Apple 時，或呼叫 `POST /me/merge` 時，來源帳號要求 passkey 都回 409 `auth.errPasskeyNeeded`（只憑一個 Google／Apple token 或一組學校密碼不足以吸收它）。
+- **何時給 `mergeToken`**（`takenByAnother`，10 分鐘、只能用一次、只給發起的帳號）：帳號頁連結 Google／Apple、以學校密碼連結、或學校轉址回來的連結，剛證明的那個身分屬於另一個帳號時。三條路條件相同：發起者 Email 已確認；對方不要求 passkey；**發起者還沒有同一種登入方式**（否則合併會丟掉剛證明的那一個，這時只回 `auth.errIdentityTaken`，不附 token）。**以學校證明時另有一條**：學校能以自己的任何帳號登入（重設密碼、帳號名改給別人），而合併無法復原，所以對方必須只有這個學校帳號（沒有密碼、其他登入方式、passkey、員工角色），否則一樣不附 token。學校轉址的 token 不進網址，放在 `__Secure-ua_merge` cookie（HttpOnly、`SameSite=Strict`、`Path=/account/api/me/merge`、10 分鐘），回到 `/account?link=sso:merge`。
+- **伺服器不拒絕的情形**：來源帳號是站務或學校管理員（角色直接清掉、不移交）；兩個帳號各有一個校園帳號（只可能經 Google／Apple 的證明走到，留下帳號的保留，另一個刪除）。
 
 ### 5.2 資料保留（每日 cron 清理）
 
@@ -361,6 +363,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 - JSON。路徑一律在 `/account/api` 之下，**沒有 `/v1`**。請求欄位多為 snake_case（`display_name`、`rebind_token`、`challenge_id`、`merge_token`、`current_password`），`PATCH /me` 與 RPC 一樣用 camelCase。
 - **錯誤格式**：`{"error":{"code":"auth.errXxx","fields":{…},…extra}}`。**沒有 `message`**，文字由前端依 `code` 決定；`fields` 只在有欄位錯誤時出現；`extra`（如 `documents`、`mergeToken`、`rebindToken`）直接展開在 `error` 物件內。壞掉的 JSON 回 400 `common.errValidation`、`fields:{_:'invalid_json'}`；找不到路徑回 404 `common.errNotFound`。
+- **唯一不是 JSON 的寫入**：`POST /me/school/student-id` 的本文就是照片（`Content-Type: image/*`）。跨站要送這種型別或自訂標頭都得先過 preflight，而本 API 從不放行。
 - **CSRF**：所有非 `GET`／`HEAD` 的請求，若帶 `Origin` 必須等於 `SITE_ORIGIN`（`https://cycleuni.com`），且 `Sec-Fetch-Site` 不得為 `cross-site`，否則 403 `common.errForbiddenOrigin`；兩個標頭都沒有的請求（curl、測試）放行，因為它們不帶瀏覽器 cookie。
 - 所有回應 `Cache-Control: no-store`，並加 `secureHeaders` 預設標頭。
 - 限流超過一律 429 `common.errThrottled`（見 §7）。
@@ -408,10 +411,13 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
 | `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在。正式環境的站務人員不能用密碼（403 `auth.errSecondFactorRequired`，頁面改去登入頁）：後台的加強驗證讀同一個時間 | — |
 | `POST /me/identities/google｜apple` | `{credential, nonce?}` 連結；屬於另一帳號時回 409 `auth.errIdentityTaken`＋`mergeToken`（對方要 passkey 則 `auth.errPasskeyNeeded`）| ✔ |
-| `POST /me/identities/sso` | 以密碼查核的學校送 `{address, password}` → `{linked:true}`（原地完成，不跳轉）；否則 `{school, hint?}` → `{location}` ＋ `__Secure-ua_sso` cookie：在帳號頁連結校園帳號。同上一列：要有已確認 Email 的帳號；已有校園帳號回 409 `common.errConflict {provider:'already_linked'}`。學校的回應一樣進 `GET /sso/callback`：瀏覽器的 session 須仍是發起的帳號；不登入、不建立帳號、不依 Email 找帳號。學校給的 Email 不必與帳號相同、也不必在該校網域，只記在 identity 上（`email_verified` 只在網域屬於該校或學校標示 `email_verified` 時為 1）。結束回 `/account?link=sso:<linked｜cancelled｜code>`（別人的回 `auth.errIdentityTaken`）。稽核、通知信、員工身分生效與手動連結 Google 相同 | ✔ |
+| `POST /me/identities/sso` | 以密碼查核的學校送 `{address, password}` → `{linked:true}`（原地完成，不跳轉）；否則 `{school, hint?}` → `{location}` ＋ `__Secure-ua_sso` cookie：在帳號頁連結校園帳號。同上一列：要有已確認 Email 的帳號；已有校園帳號回 409 `common.errConflict {provider:'already_linked'}`。學校的回應一樣進 `GET /sso/callback`：瀏覽器的 session 須仍是發起的帳號；不登入、不建立帳號、不依 Email 找帳號。學校給的 Email 不必與帳號相同、也不必在該校網域，只記在 identity 上（`email_verified` 只在網域屬於該校或學校標示 `email_verified` 時為 1）。結束回 `/account?link=sso:<linked｜cancelled｜merge｜code>`（別人的：可合併時 `merge` 並附 cookie，否則 `auth.errIdentityTaken` 或 `auth.errPasskeyNeeded`，見 §5；以密碼查核的同樣回 409＋`mergeToken`）。稽核、通知信、員工身分生效與手動連結 Google 相同 | ✔ |
 | `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）；解除 Google 時一併清掉來自 Google 的頭像 | ✔ |
-| `POST /me/merge` | `{merge_token}` → `{requestId, status:'done'\|'pending'}`（200／202），見 §5 | ✔ |
+| `POST /me/merge` | `{merge_token?}` → `{requestId, status:'done'\|'pending'}`（200／202）；省略時用學校轉址留下的 `__Secure-ua_merge` cookie，兩者皆無回 `auth.errTokenInvalid`。見 §5 | ✔ |
 | `GET /me/merge/{id}` | 查合併請求 `{requestId, status, reason}`；逾時顯示 `failed`／`timeout` | — |
+| `POST /me/school/email` | `{address, locale?}` → `{status:'sent'\|'verified', eduEmail}`（202／200）。與 RPC `startSchoolEmailVerification` 同一服務、同樣限流（06 §4.1）；信裡是**連結**，不是驗證碼，且不帶 `from` | ✔ |
+| `POST /me/school/student-id` | 本文＝照片（JPEG／PNG／WebP／GIF，上限 5 MiB），標頭 `X-School-Id`、`X-Student-Number`（不放網址）→ 201 `{status:'pending'}`。與 `submitStudentIdVerification` 同一服務與檢查（06 §4.4）| ✔ |
+| `DELETE /me/school/student-id/{region}` | 撤回該地區審核中的申請並刪照片（`school.errNoPending`）| ✔ |
 | `PUT /me/password`、`DELETE /me/password` | `{password, current_password?}`／`{current_password?}` 設定／修改／移除密碼（移除須仍有其他登入方式）；其他瀏覽器登出，本機保留 | ✔ |
 | `POST /me/email` | `{email}` 申請改 Email，寄確認信到新信箱；一律 202（地址已有帳號時改寄通知，不透露）| ✔ |
 | `POST /me/passkeys/register/options｜verify`、`DELETE /me/passkeys/{id}` | 最多 10 把；清單在 `/me/overview` 的 `passkeys`，欄位同 §3.5 `listPasskeys`；verify 為 `{challenge_id, response, name?}` → 201 `{id, name}`，省略 `name` 時用提供者名稱 | 註冊／刪除 ✔ |

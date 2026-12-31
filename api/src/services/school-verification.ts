@@ -65,6 +65,10 @@ export function normalizeStudentNumber(value: string): string | null {
   return /^[A-Z0-9-]{4,20}$/.test(n) ? n : null;
 }
 
+/** Who the audit says did it: a product for the person, or the person on the account page. */
+const actedBy = (clientId: string | null) =>
+  clientId === null ? ({ actorKind: 'user' } as const) : ({ actorKind: 'client', clientId } as const);
+
 // ── shapes the products see ──
 
 export interface VerificationView {
@@ -560,7 +564,8 @@ export type StartResult =
  */
 export async function startSchoolEmailVerification(
   env: Env,
-  clientId: string,
+  /** The product asking for the person; null: the person, on the account page. */
+  clientId: string | null,
   input: StartInput,
   onStanding?: (raw: StandingRaw) => void,
 ): Promise<StartResult> {
@@ -606,12 +611,11 @@ export async function startSchoolEmailVerification(
     name: user.display_name,
     lang,
     // `from` only picks the "back to product" link on the page; it carries no authority (the page allowlists it).
-    path: `/account/verify-school-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}&from=${encodeURIComponent(clientId)}`,
+    path: `/account/verify-school-email?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}${clientId ? `&from=${encodeURIComponent(clientId)}` : ''}`,
   });
   await audit(env, {
     actorId: user.id,
-    actorKind: 'client',
-    clientId,
+    ...actedBy(clientId),
     action: 'school.email_requested',
     detail: { schoolId: school.id },
   });
@@ -778,7 +782,7 @@ export interface SubmitInput {
  * the region yet, nothing pending), then the daily cap, then the image itself (size and magic bytes must agree with the declared
  * type); only then is anything written. The product checks its own policy (whether the school allows student IDs) before calling.
  */
-export async function submitStudentIdVerification(env: Env, clientId: string, input: SubmitInput): Promise<StudentIdRequestView> {
+export async function submitStudentIdVerification(env: Env, clientId: string | null, input: SubmitInput): Promise<StudentIdRequestView> {
   const user = await requireUser(env, input.userId);
   const school = activeSchool(await getSchool(env, input.schoolId));
   const studentNumber = normalizeStudentNumber(input.studentNumber);
@@ -830,8 +834,7 @@ export async function submitStudentIdVerification(env: Env, clientId: string, in
   }
   await audit(env, {
     actorId: user.id,
-    actorKind: 'client',
-    clientId,
+    ...actedBy(clientId),
     action: 'school.student_id_submitted',
     targetId: id,
     detail: { regionCode: school.regionCode, schoolId: school.id },
@@ -851,7 +854,7 @@ export async function submitStudentIdVerification(env: Env, clientId: string, in
 
 export async function cancelStudentIdVerification(
   env: Env,
-  clientId: string,
+  clientId: string | null,
   input: { userId: string; regionCode: string },
 ): Promise<void> {
   await requireUser(env, input.userId);
@@ -870,7 +873,7 @@ export async function cancelStudentIdVerification(
     .where(and(eq(sir.id, row.id), eq(sir.status, 'pending')));
   if (writtenRows(res) === 0) throw new AppError('school.errNoPending');
   await deleteRequestImage(env, row.id, row.image_key);
-  await audit(env, { actorId: input.userId, actorKind: 'client', clientId, action: 'school.student_id_cancelled', targetId: row.id });
+  await audit(env, { actorId: input.userId, ...actedBy(clientId), action: 'school.student_id_cancelled', targetId: row.id });
 }
 
 /** After a merge: tell the products what the surviving account's school state is now (they acked before UniAuth moved it). */

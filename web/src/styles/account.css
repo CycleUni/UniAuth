@@ -852,10 +852,14 @@ svg.passkey-icon {
     gap: 0;
   }
 }
-.note {
+#school-verify > .fold + .fold {
   margin-top: var(--space-4);
-  color: var(--muted);
-  font-size: var(--text-sm);
+}
+.school-line button {
+  margin-left: var(--space-2);
+}
+#student-photo {
+  max-width: 100%; /* a file field keeps its own width otherwise, wider than a narrow screen's column */
 }
 .danger-zone {
   border-top-color: var(--danger);

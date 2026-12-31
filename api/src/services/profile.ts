@@ -36,7 +36,7 @@ import { audit, auditStatement } from './audit';
 import { notifyIdentityLinked } from './notices';
 import { AVATAR_VISIBILITIES, STORED_VISIBILITY } from '../lib/avatar';
 import { eventIntent, publishEvent } from './events';
-import { issueMergeToken } from './merge';
+import { takenByAnother } from './merge';
 import { verifyCredential, type Provider } from './idsignin';
 import { assertNotLockedOut, clearFailures, keyLimit, mayNotifyExists, recordFailure, SIGNED_IN } from './limits';
 import { loginWithPasskey, passkeyDraft, passkeysStatement, toPasskey, type Caller } from './passkeys';
@@ -308,18 +308,9 @@ export async function linkProvider(
   const user = await requireLinkableUser(env, session.userId);
   const v = await verifyCredential(provider, credential, nonce, audiences);
   const profile = { ...v, avatarUrl: v.picture };
-  const db = createDb(env.UNIAUTH_DB);
   const owner = await identityOwner(env, provider, v.sub);
-  if (owner && owner.user_id !== user.id) {
-    const other = await db
-      .select({ passkey_required: users.passkeyRequired })
-      .from(users)
-      .where(eq(users.id, owner.user_id))
-      .then(firstRow);
-    if (other?.passkey_required === 1) throw new AppError('auth.errPasskeyNeeded');
-    // The credential just proved the other account too: offer to fold it into this one (POST /me/merge).
-    throw new AppError('auth.errIdentityTaken', undefined, { mergeToken: await issueMergeToken(env, user.id, owner.user_id) });
-  }
+  // The credential just proved the other account too.
+  if (owner && owner.user_id !== user.id) throw await takenByAnother(env, user.id, owner.user_id, provider);
   if (owner) {
     await refreshFromProvider(env, user, profile);
     return identitiesOf(env, user.id);

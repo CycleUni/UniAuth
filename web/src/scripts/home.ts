@@ -2,7 +2,8 @@ import { errorTextOf, fmtTime, followAccount, lang, onLangChange, setLang, t } f
 import { formatAgo, formatDay, joinClauses } from "../i18n/format";
 import { $, busy, leaving as stuck, releaseBusy, show } from "../lib/dom";
 import { confirmDialog } from "../lib/confirm";
-import { ApiError, api, publicConfig, setSessionEndHandler } from "../lib/api";
+import { ApiError, api, setSessionEndHandler, upload } from "../lib/api";
+import { mergeFailureKey, mergeRefusalKey, offerStands } from "../lib/merge-view";
 import { showError } from "../lib/restriction";
 import { goto, setSignedInHint } from "../lib/session";
 import { createCredential, isCancelled, passkeysSupported } from "../lib/passkey";
@@ -259,8 +260,14 @@ function stateBadge(text: string, kind?: "ok" | "bad"): HTMLElement {
   return b;
 }
 
-/** Read-only school section: per region the declared school, the verification (method, dates, state) and the newest student-ID request. */
+/**
+ * The school section: per region the declared school, the verification (method, dates, state) and the newest student-ID request, then
+ * the ways to verify one. A school account needs none: the school already says who the person is.
+ */
 function drawSchools(view: SchoolView | null): void {
+  $("#school-verify").hidden = !view || me.identities.some((i) => i.provider === "sso");
+  // One waiting already: the server takes no second.
+  $("#student-id-fold").hidden = !!view?.studentIdRequests.some((r) => r.status === "pending");
   if (!view) return drawList("#school-list", [], t("schoolLoadFailed"));
   const regions = [...new Set([...view.declared, ...view.verifications, ...view.studentIdRequests].map((x) => x.regionCode))].sort();
   drawList(
@@ -308,7 +315,9 @@ function schoolCard(
   if (req) {
     const text = [other(req.schoolId), t("schoolIdRequestAt", { status: t(REQUEST_KEY[req.status]), time: day(req.createdAt) })];
     if (req.status === "rejected" && req.rejectReason) text.push(t("schoolIdRejected", { reason: req.rejectReason }));
-    card.append(line(t("schoolIdRequest"), stateBadge(t(REQUEST_KEY[req.status]), req.status === "approved" ? "ok" : req.status === "rejected" ? "bad" : undefined), joinClauses(lang, text)));
+    const badge = stateBadge(t(REQUEST_KEY[req.status]), req.status === "approved" ? "ok" : req.status === "rejected" ? "bad" : undefined);
+    const withdraw = req.status === "pending" ? [withdrawButton(region, nameOf(req.schoolId))] : [];
+    card.append(line(t("schoolIdRequest"), badge, joinClauses(lang, text), ...withdraw));
   }
   return card;
 }
@@ -518,7 +527,7 @@ schoolAddress.addEventListener("input", drawSchoolPassword);
 /** Link by the school's password, without leaving the page. */
 async function linkByPassword(address: string): Promise<void> {
   const password = schoolPassword.value;
-  if (await act(schoolLink, () => api("POST", "/me/identities/sso", { address, password }), () => t("schoolLinked"))) schoolPassword.value = "";
+  if (await act(schoolLink, () => linking(() => api("POST", "/me/identities/sso", { address, password })), () => t("schoolLinked"))) schoolPassword.value = "";
 }
 /** The school to go on with after "confirm it's you" took the person away to the sign-in page. */
 const PENDING_SCHOOL = "ua-link-school";
@@ -560,7 +569,7 @@ async function linkReturned(): Promise<void> {
   if (school !== undefined) return schoolReturned(school);
   if (linkAnswer === "ready") {
     reauthReturn = () => here("?link=ready"); // Google's answer is kept for some minutes, so signing in again first does not lose it
-    await act(googleLink, () => api("POST", "/me/identities/google/redirected"));
+    await act(googleLink, () => linking(() => api("POST", "/me/identities/google/redirected")));
     reauthReturn = here;
   } else {
     const line = lineOf(googleLink);
@@ -577,6 +586,10 @@ async function schoolReturned(answer: string): Promise<void> {
     sessionStorage.removeItem(PENDING_SCHOOL);
     if (school) await linkSchool(school);
   } else if (answer === "linked") put(line, t("schoolLinked"), "ok");
+  else if (answer === "merge") {
+    offerMerge();
+    show(line, t("errIdentityTaken"), "error");
+  } else if (answer === "auth.errPasskeyNeeded") show(line, t("errMergePasskey"), "error");
   else if (answer === "cancelled") put(line, t("passkeyCancelled"));
   else show(line, errorTextOf(answer), "error");
   line.scrollIntoView({ block: "center" });
@@ -1004,39 +1017,168 @@ $("#delete").addEventListener("click", async (ev) => {
   });
 });
 
-// The School note names the products inside its sentence; each name links to the product's own site once the server's
-// configuration gives the address (never written into the page), and stays plain text until then.
-let about: Record<string, string> = {};
-function schoolNote(): void {
-  const note = $("#school-manage");
-  note.replaceChildren();
-  for (const part of t("schoolManage").split(/(\{\w+\})/)) {
-    const id = /^\{(unibooks|unicou)\}$/.exec(part)?.[1];
-    if (!id) {
-      if (part) note.append(part);
-      continue;
-    }
-    const name = id === "unibooks" ? "UniBooks" : "UniCou";
-    if (!about[id]) {
-      note.append(name);
-      continue;
-    }
-    const a = document.createElement("a");
-    a.href = about[id]!;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.textContent = name;
-    note.append(a);
+// ── verifying a school here (docs/06-school-verification.md) ──
+
+const mailForm = $<HTMLFormElement>("#school-mail-form");
+mailForm.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (!validateForm(mailForm)) return;
+  const address = $<HTMLInputElement>("#campus").value.trim();
+  let sent = false;
+  void act(
+    submitter(ev),
+    async () => {
+      sent = (await api<{ status: string }>("POST", "/me/school/email", { address, locale: lang })).status === "sent";
+      fold(mailForm);
+    },
+    () => (sent ? t("schoolMailSent", { email: address }) : t("schoolVerified")),
+    true,
+  );
+});
+
+interface ListedSchool extends SchoolNames {
+  id: string;
+  regionCode: string;
+}
+/** Every active school, asked for when the student-ID form is first opened. */
+let listed: ListedSchool[] | undefined;
+const schoolSelect = $<HTMLSelectElement>("#student-school");
+function drawSchoolOptions(): void {
+  const chosen = schoolSelect.value;
+  schoolSelect.replaceChildren(schoolSelect.options[0]!);
+  for (const region of [...new Set((listed ?? []).map((s) => s.regionCode))].sort()) {
+    const group = document.createElement("optgroup");
+    group.label = region;
+    for (const s of listed!.filter((x) => x.regionCode === region)) group.append(new Option(schoolName(s, lang, s.name), s.id));
+    schoolSelect.append(group);
+  }
+  schoolSelect.value = chosen;
+}
+$<HTMLDetailsElement>("#student-id-fold").addEventListener("toggle", async (ev) => {
+  if (!(ev.target as HTMLDetailsElement).open || listed) return;
+  try {
+    listed = (await api<{ schools: ListedSchool[] }>("GET", "/schools")).schools;
+    drawSchoolOptions();
+  } catch (e) {
+    putError(lineOf(schoolSelect), e); // opening the row again asks again
+  }
+});
+onLangChange(drawSchoolOptions);
+
+const studentForm = $<HTMLFormElement>("#student-id-form");
+studentForm.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (!validateForm(studentForm)) return;
+  const file = $<HTMLInputElement>("#student-photo").files![0]!;
+  const number = $<HTMLInputElement>("#student-number").value.trim();
+  void act(
+    submitter(ev),
+    async () => {
+      // What the server would refuse, said before the picture travels (and a number that fits no header never leaves).
+      const refuse = (code: string) => new ApiError(400, { error: { code } });
+      if (!/^[A-Za-z0-9-]{4,20}$/.test(number)) throw refuse("school.errInvalidStudentNumber");
+      if (!$<HTMLInputElement>("#student-photo").accept.split(",").includes(file.type)) throw refuse("school.errImageType");
+      if (file.size > 5 * 1024 * 1024) throw refuse("school.errImageTooLarge");
+      await upload("/me/school/student-id", file, { "X-School-Id": schoolSelect.value, "X-Student-Number": number });
+      fold(studentForm);
+    },
+    () => t("studentIdSent"),
+    true,
+  );
+});
+
+/** Takes a waiting request back; the server deletes the photo. */
+function withdrawButton(region: string, school: string): HTMLButtonElement {
+  return button(
+    t("withdraw"),
+    async (b) => {
+      if (await sure(t("withdrawTitle"), t("withdrawText"), t("withdraw")))
+        await act(b, () => api("DELETE", `/me/school/student-id/${encodeURIComponent(region)}`), () => t("withdrawn"));
+    },
+    "secondary small",
+    `${t("withdraw")} ${school}`,
+  );
+}
+
+// ── merging two accounts (docs/02-rpc-api.md §5): offered when a link finds the sign-in on another account ──
+
+/** A request that waits for a product, kept for this tab so a reload goes on watching it. */
+const MERGE_PENDING = "ua-merge";
+const mergeBox = $("#merge");
+/** From the server's refusal; undefined: the school's redirect answer left it in a cookie. */
+let mergeToken: string | undefined;
+function offerMerge(token?: string): void {
+  mergeToken = token;
+  mergeBox.classList.remove("hidden");
+}
+function closeMerge(): void {
+  mergeBox.classList.add("hidden");
+  mergeToken = undefined;
+}
+const refusal = (status: number, key: string): ApiError => new ApiError(status, { error: { code: `merge.${key}` } });
+/** A refusal of the merge in its own words; anything else as it is. */
+function mergeError(e: unknown): unknown {
+  const key = e instanceof ApiError ? mergeRefusalKey(e.code, e.body.fields) : undefined;
+  return key ? refusal((e as ApiError).status, key) : e;
+}
+/** Run a link: a sign-in that is another account's brings the offer, and says why when there is none. */
+async function linking<T>(link: () => Promise<T>): Promise<T> {
+  closeMerge();
+  try {
+    return await link();
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "auth.errIdentityTaken" && typeof e.body.mergeToken === "string") offerMerge(e.body.mergeToken);
+    if (e instanceof ApiError && e.code === "auth.errPasskeyNeeded") throw mergeError(e);
+    throw e;
   }
 }
-schoolNote();
-onLangChange(schoolNote);
-publicConfig()
-  .then((c) => {
-    about = c.about;
-    schoolNote();
-  })
-  .catch(() => undefined);
+async function watchMerge(id: string): Promise<void> {
+  sessionStorage.setItem(MERGE_PENDING, id);
+  const line = lineOf(mergeBox);
+  for (;;) {
+    settle(shell, () => put(line, t("mergeWorking"), "loading"));
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    let answer: { status: string; reason: string };
+    try {
+      answer = await api("GET", `/me/merge/${encodeURIComponent(id)}`);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 404) continue; // the network, or too many reads: ask again
+      answer = { status: "gone", reason: "" };
+    }
+    if (answer.status === "pending") continue;
+    sessionStorage.removeItem(MERGE_PENDING);
+    if (answer.status === "done") await load(() => put(line, t("mergeDone"), "ok"));
+    else if (answer.status === "failed") settle(shell, () => putError(line, refusal(409, mergeFailureKey(answer.reason))));
+    else put(line, "");
+    return;
+  }
+}
+$("#merge-skip").addEventListener("click", () => {
+  closeMerge();
+  put(lineOf(mergeBox), "");
+});
+$("#merge-go").addEventListener("click", async (ev) => {
+  const pressed = ev.currentTarget as HTMLButtonElement;
+  if (!(await sure(t("mergeTitle"), t("mergeText", { email: me.email }), t("mergeGo")))) return;
+  let answer: { requestId: string; status: "pending" | "done" } | undefined;
+  // Signing in again keeps the school's token (a cookie), so the offer comes back with the page.
+  if (!mergeToken) reauthReturn = () => here("?link=sso%3Amerge");
+  await act(
+    pressed,
+    async () => {
+      try {
+        answer = await api("POST", "/me/merge", mergeToken ? { merge_token: mergeToken } : {});
+      } catch (e) {
+        if (e instanceof ApiError && !offerStands(e.code)) closeMerge();
+        throw mergeError(e);
+      }
+      closeMerge();
+    },
+    () => (answer?.status === "done" ? t("mergeDone") : ""),
+  );
+  reauthReturn = here;
+  if (answer?.status === "pending") void watchMerge(answer.requestId);
+});
 
 // ── school roles: a section only people who have one see ──
 
@@ -1121,3 +1263,5 @@ void listSchoolWays()
 await load();
 void loadRoles();
 await linkReturned();
+const waiting = sessionStorage.getItem(MERGE_PENDING);
+if (waiting && data) void watchMerge(waiting);

@@ -35,7 +35,7 @@ function paint(input: HTMLInputElement, p: Problem | null): void {
 /** Check every field of the form; shows each problem, focuses the first bad field, and says whether the form may be sent. */
 export function validateForm(form: HTMLElement): boolean {
   let first: HTMLInputElement | undefined;
-  for (const input of form.querySelectorAll<HTMLInputElement>("input")) {
+  for (const input of form.querySelectorAll<HTMLInputElement>("input, select")) {
     if (input.type === "hidden" || input.type === "checkbox" || !input.id) continue;
     // One that made way for a school sign-in (lib/school-mode.ts) asks for nothing.
     const p = input.closest?.("[data-away]") ? null : problemOf(input);

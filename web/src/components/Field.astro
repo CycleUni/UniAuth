@@ -5,7 +5,9 @@ import { zhTW as zh, type Key } from "../i18n/zh-TW";
 interface Props {
   id: string;
   tkey: Key;
-  type?: "text" | "email" | "password";
+  type?: "text" | "email" | "password" | "file";
+  /** File types a file field offers. */
+  accept?: string;
   autocomplete?: string;
   required?: boolean;
   minlength?: number;
@@ -13,7 +15,7 @@ interface Props {
   /** Id of the field this one must repeat (the new password typed twice). */
   match?: string;
 }
-const { id, tkey, type = "text", autocomplete, required = false, minlength, maxlength, match } = Astro.props;
+const { id, tkey, type = "text", autocomplete, required = false, minlength, maxlength, match, accept } = Astro.props;
 ---
 
 <div class="field">
@@ -21,6 +23,7 @@ const { id, tkey, type = "text", autocomplete, required = false, minlength, maxl
     {id}
     {type}
     {autocomplete}
+    {accept}
     {required}
     {minlength}
     {maxlength}

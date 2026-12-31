@@ -42,15 +42,28 @@ export const setRequestFailedHandler = (handler: ((body: unknown) => void) | und
 
 // The API answers with JSON the pages do not validate; call sites say what they expect with the type argument.
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  return send<T>(method, path, body);
+}
+
+/** A file as the body itself, with what goes beside it in headers (never the URL, which is logged). */
+export const upload = <T = unknown>(path: string, file: Blob, headers: Record<string, string>): Promise<T> =>
+  send<T>("POST", path, undefined, { file, headers });
+
+interface Upload {
+  file: Blob;
+  headers: Record<string, string>;
+}
+
+async function send<T>(method: string, path: string, body?: unknown, up?: Upload): Promise<T> {
   try {
-    return await request<T>(method, path, body);
+    return await request<T>(method, path, body, up);
   } catch (e) {
     onRequestFailed?.(body);
     throw e;
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, up?: Upload): Promise<T> {
   // A write with no payload still sends an empty JSON object: the API's CSRF guard requires application/json on
   // cookie-authenticated writes, and a bodyless POST/DELETE (sign-out, removing a device) carries no Content-Type
   // for it to accept — the guard refused those, so sign-out silently never cleared the session.
@@ -58,8 +71,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const res = await fetch(API + path, {
     method,
     credentials: "same-origin",
-    headers: payload === undefined ? {} : { "Content-Type": "application/json" },
-    body: payload === undefined ? undefined : JSON.stringify(payload),
+    headers: up ? { ...up.headers, "Content-Type": up.file.type } : payload === undefined ? {} : { "Content-Type": "application/json" },
+    body: up ? up.file : payload === undefined ? undefined : JSON.stringify(payload),
   });
   if (res.status === 204) return null as T;
   const data = await res.json().catch(() => null);

@@ -261,6 +261,7 @@ Google ID token 的 email 必須 `email_verified`、網域在該校 `google_doma
 
 ## 13. 對其他部分的相依
 
+- `web/`：帳號頁的學校區塊可自己驗證（學校信箱、學生證、撤回；`/me/school/*`，[02](02-rpc-api.md) §6.3）。**帳號頁不知道各校的 `allows_student_id_verification`**（§1）：任何啟用中的學校都能送學生證，由審核人員把關。
 - `web/`：託管頁 `/account/verify-school-email`（讀 `id`、`token`，POST 到 `/account/api/school/email/confirm`，顯示成功／已驗證／失效，三語）；`/account/me/school` 的資料來源是 `GET /me/overview` 的 `school`（宣告學校、驗證、申請，附學校名稱）與公開的 `GET /schools?region=`（見 [02](02-rpc-api.md) §6）。管理後台頁（學生證審核列表／詳情／看圖／核准／拒絕、撤銷驗證）移到 `admin/`（[07](07-admin-roles.md) §10）。
 - 產品：UniBooks 改呼叫 §3 的 RPC，移除 `region_verifications`／`student_id_verifications`／`user_schools` 的寫入路徑，保留信任政策表；消費 §8 的事件；`account.merged` 的搬移不再處理這三張表。
 - 部署：建立 R2 bucket、套用 migration `0009`，見 [04-deployment.md](04-deployment.md)。
