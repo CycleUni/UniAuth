@@ -138,6 +138,17 @@ import { zhTW as zh } from "../../i18n/zh-TW";
           <h3 data-t="linkGoogle">{zh.linkGoogle}</h3>
           <div class="social"><button type="button" class="secondary" id="google-link" data-t="continueGoogle">{zh.continueGoogle}</button></div>
         </div>
+        <div id="school-link-wrap" class="link-row hidden">
+          <h3 data-t="linkSchool">{zh.linkSchool}</h3>
+          <!-- home.ts: the address's domain finds the school; the field goes when the account's own address already does. -->
+          <form id="school-link-form" class="inline-field" novalidate>
+            <div class="field">
+              <input id="school-address" type="email" autocomplete="off" required data-tp="schoolAddress" data-tl="schoolAddress" placeholder={zh.schoolAddress} aria-label={zh.schoolAddress} aria-describedby="school-address-err" />
+              <p class="field-error" id="school-address-err" role="alert" hidden></p>
+            </div>
+            <button class="secondary" id="school-link" data-t="linkSchoolGo">{zh.linkSchoolGo}</button>
+          </form>
+        </div>
         <p class="msg" id="method-state" role="status" data-state></p>
         </div>
         <div class="stack group" data-acts>

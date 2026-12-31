@@ -9,8 +9,13 @@ import {
   books,
   call,
   login,
+  captureEvents,
   pkce,
   post,
+  production,
+  putIdentity,
+  putPasskey,
+  putRole,
   registerRedirect,
   seedUser,
   signInProduct,
@@ -81,6 +86,8 @@ describe('school sign-in', () => {
   let adminCookie: string;
   beforeEach(async () => {
     stubTurnstile();
+    // One administrator sets every test up: their minute's budget is not what is tested here.
+    vi.spyOn(env.UNIAUTH_LIMIT_60_PER_MIN, 'limit').mockResolvedValue({ success: true });
     idp = await stubIdp();
     await importSchools(env, [{ name: 'SSO University', email_domain: 'ssou.edu.tw', region: 'TW', code: 'SSOU' }], true);
     adminCookie = await admin();
@@ -491,4 +498,279 @@ describe('school sign-in', () => {
       expect(cb.headers.get('location')).toBe(FAILED);
     });
   }
+
+  it('tells the sign-in page which mailbox domains find each school: approved ones the school still owns', async () => {
+    const domains = async () => (await (await get('/sso/schools')).json<{ schools: { domains: string[] }[] }>()).schools[0]?.domains;
+    expect(await domains()).toEqual(['ssou.edu.tw']);
+    await d1
+      .prepare('UPDATE school_sso SET email_domains_json = ? WHERE school_id = ?')
+      .bind(JSON.stringify(['ssou.edu.tw', 'cs.ssou.edu.tw', 'lost.example']), SCHOOL)
+      .run();
+    expect(await domains()).toEqual(['ssou.edu.tw', 'cs.ssou.edu.tw']);
+  });
+
+  it('clears the cached list when a school sign-in is saved, switched off or deleted, and when domains change', async () => {
+    const on = { ...env, EDGE_CACHE: '1' };
+    const list = async () => {
+      const res = await app.request(`${API}/sso/schools`, {}, on);
+      return [res.headers.get('X-Edge-Cache'), (await res.json<{ schools: { domains: string[] }[] }>()).schools.map((s) => s.domains)];
+    };
+    const save = (body: unknown, method = 'PUT') =>
+      app.request(
+        `${API}/admin/schools/${SCHOOL}/sso`,
+        { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', Cookie: adminCookie } },
+        on,
+      );
+    await app.request(`${API}/sso/schools`, {}, on);
+    expect((await list())[0]).toBe('hit');
+    expect((await save({ ...config, emailDomains: ['cs.ssou.edu.tw'] })).status).toBe(200);
+    expect(await list()).toEqual(['miss', [['cs.ssou.edu.tw']]]);
+    expect((await save({ ...config, enabled: false })).status).toBe(200);
+    expect(await list()).toEqual(['miss', []]);
+    expect((await save(config)).status).toBe(200);
+    expect(await list()).toEqual(['miss', [['ssou.edu.tw']]]);
+    const owns = (extra: string[]) =>
+      importSchools(on, [{ name: 'SSO University', email_domain: 'ssou.edu.tw', email_domains: extra, region: 'TW', code: 'SSOU' }], true);
+    await owns(['ssou-two.edu.tw']);
+    expect((await save({ ...config, emailDomains: ['ssou-two.edu.tw'] })).status).toBe(200);
+    expect(await list()).toEqual(['miss', [['ssou-two.edu.tw']]]);
+    await owns([]);
+    expect(await list()).toEqual(['miss', [[]]]);
+    expect((await save(undefined, 'DELETE')).status).toBeLessThan(300);
+    expect(await list()).toEqual(['miss', []]);
+  });
+
+  it('starts from the pages by POST, with the typed address as a hint only when it is the school’s own', async () => {
+    const start = async (hint?: string) => {
+      const res = await post('/sso/start', { school: SCHOOL, return_to: '/account/me', lang: 'en', ...(hint ? { hint } : {}) });
+      expect(res.status).toBe(200);
+      return { res, location: new URL((await res.json<{ location: string }>()).location) };
+    };
+    const own = await start(' Post@SSOU.edu.tw ');
+    expect(own.location.searchParams.get('login_hint')).toBe('post@ssou.edu.tw');
+    for (const hint of [undefined, 'stu@gmail.com', 'stu@cs.ssou.edu.tw', 'ssou.edu.tw', '@ssou.edu.tw'])
+      expect((await start(hint)).location.searchParams.get('login_hint')).toBeNull();
+
+    const state = own.location.searchParams.get('state');
+    const nonce = own.location.searchParams.get('nonce');
+    idp.school.token = {
+      id_token: await idp.mint({ iss: 'https://idp.school.test', aud: 'uniauth-client', nonce, sub: 'p-post', email: 'post@ssou.edu.tw' }),
+    };
+    const cb = await get(`/sso/callback?code=abc&state=${state}`, cookieOf(own.res, '__Secure-ua_sso'));
+    expect(cb.headers.get('location')).toBe('/account/me');
+
+    await call('PUT', `/admin/schools/${SCHOOL}/sso`, { ...config, scopes: 'profile email' }, adminCookie);
+    expect((await start('stu@ssou.edu.tw')).location.searchParams.get('login_hint')).toBeNull();
+    const foreign = await post('/sso/start', { school: SCHOOL }, undefined, { Origin: 'https://evil.test' });
+    expect(foreign.status).toBe(403);
+    expect(await (await post('/sso/start', { school: 'TW-NOPE' })).json()).toMatchObject({
+      error: { code: 'auth.errSchoolSsoUnavailable' },
+    });
+  });
+
+  describe('linking from the account page', () => {
+    const answer = (code: string) => `/account?link=${encodeURIComponent(`sso:${code}`)}`;
+    const person = (email: string, password = 'right-password') => seedUser({ email, password });
+    const count = async (sql: string, ...values: string[]) =>
+      (
+        await d1
+          .prepare(sql)
+          .bind(...values)
+          .first<{ n: number }>()
+      )?.n ?? -1;
+    const rows = (id: string) => count("SELECT COUNT(*) AS n FROM user_identities WHERE user_id = ? AND provider = 'sso'", id);
+    const startLink = (cookie: string | undefined, on = env) =>
+      app.request(
+        `${API}/me/identities/sso`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ school: SCHOOL, lang: 'en' }),
+          headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+        },
+        on,
+      );
+    /** A started link; `finish` is the school's answer arriving in a browser. */
+    async function link(cookie: string, on = env) {
+      const res = await startLink(cookie, on);
+      expect(res.status).toBe(200);
+      const loc = new URL((await res.json<{ location: string }>()).location);
+      const binding = cookieOf(res, '__Secure-ua_sso');
+      const state = loc.searchParams.get('state') ?? '';
+      expect(loc.searchParams.get('prompt')).toBe('login'); // never whoever this computer was last signed in as at the school
+      const finish = async (claims: Record<string, unknown>, over: { sid?: string | null; binding?: string; query?: string } = {}) => {
+        const nonce = loc.searchParams.get('nonce');
+        idp.school.token = {
+          id_token: await idp.mint({ iss: 'https://idp.school.test', aud: 'uniauth-client', nonce, ...claims }),
+          access_token: 'at',
+        };
+        const cookies = [over.sid === null ? '' : (over.sid ?? cookie), over.binding ?? binding].filter(Boolean).join('; ');
+        const cb = await app.request(
+          `${API}/sso/callback?${over.query ?? 'code=abc'}&state=${state}`,
+          { headers: { Cookie: cookies } },
+          on,
+        );
+        return { cb, location: cb.headers.get('location') };
+      };
+      return { finish, state };
+    }
+
+    it('needs a session, a recent sign-in, a confirmed address, a school that is on and no school account yet', async () => {
+      expect((await startLink(undefined)).status).toBe(401);
+      const id = await person('start-link@example.com');
+      const cookie = await login('start-link@example.com', 'right-password');
+      const code = async () => (await (await startLink(cookie)).json<{ error: { code: string } }>()).error.code;
+      await d1.prepare('UPDATE auth_sessions SET auth_time = 1 WHERE user_id = ?').bind(id).run();
+      expect(await code()).toBe('auth.errRecentSignInRequired');
+      await d1.prepare('UPDATE auth_sessions SET auth_time = ? WHERE user_id = ?').bind(Date.now(), id).run();
+      await d1.prepare('UPDATE users SET email_verified_at = NULL WHERE id = ?').bind(id).run();
+      expect(await code()).toBe('auth.errEmailUnverified');
+      await d1.prepare('UPDATE users SET email_verified_at = 1 WHERE id = ?').bind(id).run();
+      await call('PUT', `/admin/schools/${SCHOOL}/sso`, { ...config, enabled: false }, adminCookie);
+      expect(await code()).toBe('auth.errSchoolSsoUnavailable');
+      await putIdentity(id, 'sso');
+      expect(await code()).toBe('common.errConflict');
+    });
+
+    it('links a school account with another address, tells the owner, and that school account signs in here afterwards', async () => {
+      const mail = captureMail();
+      const id = await person('own-link@gmail.com');
+      const cookie = await login('own-link@gmail.com', 'right-password');
+      const sessions = () => count('SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?', id);
+      const users = () => count('SELECT COUNT(*) AS n FROM users');
+      const before = [await sessions(), await users()];
+
+      const { cb, location } = await (await link(cookie)).finish({ sub: 'l-1', email: 'someone@elsewhere.example' });
+      expect(location).toBe(answer('linked'));
+      expect(cookieOf(cb, '__Secure-ua_sid')).toBe('');
+      expect([await sessions(), await users()]).toEqual(before);
+      expect(
+        await d1.prepare('SELECT school_id, email, email_verified FROM user_identities WHERE user_id = ?').bind(id).first(),
+      ).toMatchObject({ school_id: SCHOOL, email: 'someone@elsewhere.example', email_verified: 0 });
+      expect(mail.filter((m) => m.type === 'security_notice')).toMatchObject([
+        { kind: 'identityLinked', to: 'own-link@gmail.com', detail: SCHOOL, detailKey: 'schoolSignIn' },
+      ]);
+      const logged = await d1
+        .prepare("SELECT detail_json FROM audit_events WHERE actor_id = ? AND action = 'identity.link'")
+        .bind(id)
+        .first<{ detail_json: string }>();
+      expect(JSON.parse(logged?.detail_json ?? '')).toEqual({ provider: 'sso', schoolId: SCHOOL });
+
+      const later = await signInAt(idp, { sub: 'l-1', email: 'someone@elsewhere.example' });
+      const me = await call('GET', '/me', undefined, cookieOf(later.cb, '__Secure-ua_sid'));
+      expect((await me.json<{ id: string }>()).id).toBe(id);
+    });
+
+    it('answers only the browser and the person that started it, once, and never signs in or makes an account', async () => {
+      const id = await person('bound-link@example.com');
+      const cookie = await login('bound-link@example.com', 'right-password');
+      await person('bystander@example.com');
+      const other = await login('bystander@example.com', 'right-password');
+      const users = () => count('SELECT COUNT(*) AS n FROM users');
+      const before = await users();
+      const claims = { sub: 'l-2', email: 'bound@ssou.edu.tw' };
+      for (const sid of [null, other]) {
+        const { cb, location } = await (await link(cookie)).finish(claims, { sid });
+        expect(location).toBe(answer('auth.errSchoolSsoFailed'));
+        expect(cookieOf(cb, '__Secure-ua_sid')).toBe('');
+      }
+      const wrong = await (await link(cookie)).finish(claims, { binding: '__Secure-ua_sso=other' });
+      expect(wrong.location).toBe('/account/login?sso_error=auth.errSchoolSsoFailed');
+      const cancelled = await (await link(cookie)).finish(claims, { query: 'error=access_denied' });
+      expect(cancelled.location).toBe(answer('cancelled'));
+      expect(await rows(id)).toBe(0);
+
+      const once = await link(cookie);
+      expect((await once.finish(claims)).location).toBe(answer('linked'));
+      expect((await once.finish(claims)).location).toBe('/account/login?sso_error=auth.errSchoolSsoFailed');
+      expect(await users()).toBe(before);
+    });
+
+    it('refuses another account’s school identity and a second one, and writes the same one once', async () => {
+      const mail = captureMail();
+      const holder = await signInAt(idp, { sub: 'l-taken', email: 'holder@ssou.edu.tw' });
+      expect(cookieOf(holder.cb, '__Secure-ua_sid')).toContain('=');
+      const id = await person('twice-link@example.com');
+      const cookie = await login('twice-link@example.com', 'right-password');
+      const taken = await (await link(cookie)).finish({ sub: 'l-taken', email: 'holder@ssou.edu.tw' });
+      expect(taken.location).toBe(answer('auth.errIdentityTaken'));
+
+      const [first, again, another] = [await link(cookie), await link(cookie), await link(cookie)];
+      const claims = { sub: 'l-3', email: 'twice@ssou.edu.tw' };
+      expect((await first.finish(claims)).location).toBe(answer('linked'));
+      expect((await again.finish(claims)).location).toBe(answer('linked'));
+      expect((await another.finish({ sub: 'l-4', email: 'twice@ssou.edu.tw' })).location).toBe(answer('common.errConflict'));
+      expect(await rows(id)).toBe(1);
+      expect(mail.filter((m) => m.type === 'security_notice')).toHaveLength(1);
+    });
+
+    it('settles two answers that arrive together', async () => {
+      // Userinfo only: both flows get the same answer, with no nonce to tell them apart.
+      const userinfo = 'https://idp.school.test/userinfo';
+      await call(
+        'PUT',
+        `/admin/schools/${SCHOOL}/sso`,
+        { ...config, jwksUri: null, issuer: null, userinfoEndpoint: userinfo },
+        adminCookie,
+      );
+      const a = await person('race-a@example.com');
+      const b = await person('race-b@example.com');
+      const cookieA = await login('race-a@example.com', 'right-password');
+      const cookieB = await login('race-b@example.com', 'right-password');
+      const flows = [await link(cookieA), await link(cookieA)];
+      idp.school.userinfo = { sub: 'l-race', email: 'race@ssou.edu.tw' };
+      const same = await Promise.all(flows.map((f) => f.finish({})));
+      expect(same.map((r) => r.location)).toEqual([answer('linked'), answer('linked')]);
+      expect(await rows(a)).toBe(1);
+
+      await d1.prepare('DELETE FROM user_identities WHERE user_id = ?').bind(a).run();
+      const two = [await link(cookieA), await link(cookieB)];
+      const both = await Promise.all(two.map((f) => f.finish({})));
+      expect(both.map((r) => r.location).sort()).toEqual([answer('auth.errIdentityTaken'), answer('linked')].sort());
+      expect((await rows(a)) + (await rows(b))).toBe(1);
+    });
+
+    it('still asks for the passkey of an account that requires one', async () => {
+      const id = await person('pk-own-link@example.com');
+      const cookie = await login('pk-own-link@example.com', 'right-password');
+      await putPasskey(id);
+      await d1.prepare('UPDATE users SET passkey_required = 1 WHERE id = ?').bind(id).run();
+      const claims = { sub: 'l-pk', email: 'pk@ssou.edu.tw' };
+      expect((await (await link(cookie)).finish(claims)).location).toBe(answer('linked'));
+      const later = await signInAt(idp, claims);
+      expect(later.cb.headers.get('location')).toContain('second_factor=1');
+      expect(cookieOf(later.cb, '__Secure-ua_sid')).toBe('');
+    });
+
+    it('wakes a staff role in production and ends the sessions a password alone opened', async () => {
+      const id = await person('staff-link@example.com');
+      await d1
+        .prepare("INSERT INTO user_products (user_id, client_id, first_seen_at, last_seen_at) VALUES (?, 'unibooks', 1, 1)")
+        .bind(id)
+        .run();
+      await putRole(id, 'support');
+      const cookie = await login('staff-link@example.com', 'right-password');
+      const versions = () =>
+        d1
+          .prepare('SELECT token_version, standing_version FROM users WHERE id = ?')
+          .bind(id)
+          .first<{ token_version: number; standing_version: number }>();
+      const before = await versions();
+      const events = captureEvents();
+      const started = await link(cookie, production());
+      expect((await started.finish({ sub: 'l-staff', email: 'staff@ssou.edu.tw' })).location).toBe(answer('linked'));
+      const after = await versions();
+      expect(after?.token_version).toBe((before?.token_version ?? 0) + 1);
+      expect(after?.standing_version).toBeGreaterThan(before?.standing_version ?? 0);
+      expect(events.all.length).toBeGreaterThan(0);
+    });
+
+    it('links nothing to an account deactivated on the way', async () => {
+      const id = await person('off-link@example.com');
+      const cookie = await login('off-link@example.com', 'right-password');
+      const started = await link(cookie);
+      await d1.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
+      expect((await started.finish({ sub: 'l-off', email: 'off@ssou.edu.tw' })).location).toBe(answer('auth.errSchoolSsoFailed'));
+      expect(await rows(id)).toBe(0);
+    });
+  });
 });

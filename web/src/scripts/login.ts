@@ -11,6 +11,9 @@ import { leaveIfSignedIn } from "../lib/guest";
 import { fedcmSupported } from "../lib/fedcm";
 import { closeGooglePrompt, googleChooser, googlePrompt } from "../lib/social";
 import { validateForm } from "../lib/validate";
+import { findable, type SsoSchool } from "../lib/school-detect";
+import { listSchools, schoolMode } from "../lib/school-mode";
+import { schoolName } from "../lib/school-view";
 
 const signedOut = leaveIfSignedIn();
 /** The person has started to sign in: Google's chooser no longer comes up over that. */
@@ -150,6 +153,8 @@ $<HTMLAnchorElement>("#reg").href = `/account/register?return=${ret}`;
 $<HTMLAnchorElement>("#forgot").href = `/account/forgot-password?return=${ret}`;
 // A school sign-in of an unconfirmed address is not a failure to retry: a confirmation mail is on its way, and the page says so.
 if (qs.get("sso_error") === "auth.errEmailUnverified") say(() => show(msg, t("ssoConfirmSent")));
+// The school's address matched an account that asks for a passkey: nothing was linked; that is done from the account page.
+else if (qs.get("sso_error") === "auth.errSecondFactorRequired") say(() => show(msg, t("ssoNeedsPasskey"), "error"));
 else if (qs.get("sso_error")) say(() => show(msg, ssoError(qs.get("sso_error")!), "error"));
 
 // A failed third-party script (blocked, offline) must not stop the form, which is wired first below.
@@ -214,20 +219,44 @@ async function resumeSecondStep(): Promise<void> {
 }
 if (secondStepWaiting) void resumeSecondStep();
 
-$("#form").addEventListener("submit", (ev) => {
+// A school address with no password goes to the school's own page (lib/school-mode.ts). Where the list fails, this is the password form.
+const schoolList = listSchools();
+const email = $<HTMLInputElement>("#email");
+const password = $<HTMLInputElement>("#password");
+const submit = $<HTMLButtonElement>("#submit");
+const mode = schoolMode({
+  schools: schoolList,
+  email,
+  password,
+  away: [password.closest<HTMLElement>(".field")!, $("#ts")],
+  gone: [$("#forgot")],
+  submit,
+  submitKey: "signIn",
+  switcher: $<HTMLButtonElement>("#method-switch"),
+  backKey: "usePasswordSignIn",
+  say: $("#method-say"),
+  returnTo: returnTarget(),
+});
+$("#form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
+  if (!password.value && !mode.listed()) await busy(submit, t("working"), mode.ready);
+  const school = mode.school();
+  if (school) {
+    if (validateForm(email.closest<HTMLElement>(".field")!)) void run(() => mode.start(school), submit);
+    return;
+  }
   if (!validateForm($("#form"))) return;
   void run(
     async () =>
       signedIn(
         await api<SignInResult>("POST", "/auth/login", {
-          email: $<HTMLInputElement>("#email").value,
-          password: $<HTMLInputElement>("#password").value,
+          email: email.value,
+          password: password.value,
           turnstile: token(),
           client_id,
         }),
       ),
-    $<HTMLButtonElement>("#submit"),
+    submit,
   );
 });
 
@@ -284,8 +313,8 @@ $("#google").addEventListener("click", () => {
   }, $<HTMLButtonElement>("#google"));
 });
 
-// Schools with their own sign-in come from the server; they join at the end of the list, so nothing above them moves.
-type SsoSchool = { id: string; name: string; buttonLabel?: string; translations?: Record<string, { name?: string }> };
+// A school the address field cannot find (no mailbox domain of its own) keeps a button here, at the end of the list, so nothing
+// above it moves.
 let schools: SsoSchool[] = [];
 const drawSchools = () =>
   $("#schools").replaceChildren(
@@ -293,12 +322,13 @@ const drawSchools = () =>
       const a = document.createElement("a");
       a.className = "button secondary full";
       a.href = `/account/api/sso/start?school=${encodeURIComponent(s.id)}&return_to=${ret}&lang=${encodeURIComponent(lang)}`;
-      a.textContent = s.buttonLabel ?? s.translations?.[lang]?.name ?? s.name;
+      a.textContent = s.buttonLabel ?? schoolName(s, lang, s.name);
       return a;
     }),
   );
 void soft(async () => {
-  schools = (await api<{ schools: SsoSchool[] }>("GET", "/sso/schools")).schools;
+  const all = await schoolList;
+  schools = all.filter((s) => !findable(s, all));
   drawSchools();
 });
 

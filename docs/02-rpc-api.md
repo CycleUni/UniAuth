@@ -371,7 +371,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /health` | `{ok:true}` |
 | `GET /config` | 顯示用設定：`about`（三份 About 網址）、`terms`（各文件目前版本）、`turnstile_site_key`、`google_client_ids`、`apple_services_id`、`apple_enabled` |
 | `POST /school/email/confirm` | 託管頁 `/account/verify-school-email` 在使用者點信件連結後呼叫：`{id, token}` → 200 `{status:'verified'\|'already', userId, regionCode, schoolId, expiresAt, school}`，`school` ＝ `{id, regionCode, code, name, translations:{<lang>:{name}}}`（頁面顯示學校名稱；找不到時 `null`）；無效 400 `auth.errTokenInvalid`。**只接受 POST**（連結被郵件掃描器開啟不會消耗 token）；per IP 限流 |
-| `GET /sso/schools` | 登入頁選校用：已啟用校園 SSO 且學校啟用的清單 `{schools:[{id, name, regionCode, translations, buttonLabel}]}` |
+| `GET /sso/schools` | 已啟用校園 SSO 且學校啟用的清單 `{schools:[{id, name, regionCode, translations, buttonLabel, domains}]}`。`domains` 是已核准、且仍在該校網域內的 `emailDomains`：登入頁、註冊頁與帳號頁在瀏覽器裡用輸入的 Email 網域（完全相同才算）找出學校，不送出地址、也沒有任何「這個地址有沒有帳號」的查詢；同一網域列在兩校時不判斷 |
 
 | `GET /schools?region=` | 啟用中學校的**公開名稱清單** `{version, schools:[{id, regionCode, code, name, translations:{<lang>:{name}}}]}`；不含信箱網域與 SSO；`Cache-Control: public, max-age=300, s-maxage=300`；`region` 不分大小寫，省略＝全部 |
 
@@ -385,7 +385,8 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /auth/register` | `{email, password, display_name, given_name?, family_name?, turnstile}`（有姓或名時 `display_name` 由伺服器重組，送來的值不採用），寄驗證信，一律 202 `{status:'pending'}` |
 | `POST /auth/google` | `{credential, nonce, name?}`（網頁 GIS 回傳；姓、名讀 ID token；Apple 只走下面的轉址登入），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
-| `GET /sso/callback` | 驗 state／nonce／簽章，建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗回 `/account/login?sso_error=<code>`；要 passkey 的帳號不建立 session，改走下面的「轉址登入的第二步」。該校網域外、學校標示 `email_verified` 的新地址：建立**未確認**帳號、寄確認信（信中寫出學校名稱），回 `sso_error=auth.errEmailUnverified`，確認後才能用學校登入；確認前再登入只重寄（受寄信上限）。測試登入的回呼只記錄結果，302 到 `/account/admin/school-sign-in?school=&test=`（[07](07-admin-roles.md) §15） |
+| `POST /sso/start` | 頁面自己用：`{school, return_to?, lang?, hint?}` → `{location}`，cookie、限流同上，跨站請求拒絕；地址不出現在本站網址。`hint` 是輸入的 Email：只有網域屬於該校、且 scopes 含 `openid` 時作為 `login_hint` 送給學校，否則略過；不記錄、不儲存。失敗回 JSON 錯誤。`GET` 版留給別處的連結 |
+| `GET /sso/callback` | 驗 state／nonce／簽章（帳號頁發起的連結見 §6.3），建立或連結 `sso` identity、建立 session，302 回 `return_to`；失敗回 `/account/login?sso_error=<code>`；要 passkey 的帳號不建立 session，改走下面的「轉址登入的第二步」。該校網域外、學校標示 `email_verified` 的新地址：建立**未確認**帳號、寄確認信（信中寫出學校名稱），回 `sso_error=auth.errEmailUnverified`，確認後才能用學校登入；確認前再登入只重寄（受寄信上限）。測試登入的回呼只記錄結果，302 到 `/account/admin/school-sign-in?school=&test=`（[07](07-admin-roles.md) §15） |
 | `GET /auth/{google｜apple}/start?return=&lang=`、`POST /auth/{google｜apple}/callback` | 登入頁按鈕用的整頁轉址登入：state＋nonce 綁 `__Secure-ua_oauth` cookie（10 分鐘）；成功 303 回 `return`，失敗回 `/account/login?return=…&auth_error=<code>`（取消為 `cancelled`）；已連結的帳號不需要第二步（即使開了兩步驟驗證）。只有 Email 相符、尚未連結的帳號若要求 passkey，仍回 `auth_error=auth.errSecondFactorRequired`，不連結也不進第二步 |
 | `GET /auth/google/start?link&lang=` → `/account?link=ready`、`POST /me/identities/google/redirected` | **帳號首頁連結 Google**。start 要有 session，且只接受本站發起（`Sec-Fetch-Site`）；callback 不登入也不連結，只把 ID token 放進 `__Secure-ua_link`（HttpOnly、`SameSite=Strict`、`Path=/account/api/me/identities`、5 分鐘，並記下發起的帳號），回到帳號首頁後由頁面呼叫後者，檢查與 `POST /me/identities/google` 相同。取消或失敗回 `/account?link=<cancelled｜code>` |
 | `POST /auth/second-factor/options` | **轉址登入的第二步**。學校驗證成功但帳號要 passkey 時，callback 只設 `__Secure-ua_2fa`（HttpOnly、`SameSite=Lax`、`Path=/account/api/auth`、5 分鐘，對應 Durable Object 內的單次紀錄）並 303 到 `/account/login?return=…&second_factor=1`（網址不含任何憑證）。登入頁呼叫這支（無參數）換得 `{secondFactor:{challengeId, options}}`，之後同密碼登入：`POST /auth/second-factor/verify`，再前往 `return`。只能領一次；沒有 cookie、過期或用過回 400 `auth.errPasskeyChallenge`。session 與 `auth.login` 稽核都在 verify 通過後才寫，`amr` 為 `[sso, passkey]`，學校資訊照樣帶進 session |
@@ -406,6 +407,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
 | `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在。正式環境的站務人員不能用密碼（403 `auth.errSecondFactorRequired`，頁面改去登入頁）：後台的加強驗證讀同一個時間 | — |
 | `POST /me/identities/google｜apple` | `{credential, nonce?}` 連結；屬於另一帳號時回 409 `auth.errIdentityTaken`＋`mergeToken`（對方要 passkey 則 `auth.errPasskeyNeeded`）| ✔ |
+| `POST /me/identities/sso` | `{school, hint?}` → `{location}` ＋ `__Secure-ua_sso` cookie：在帳號頁連結校園帳號。同上一列：要有已確認 Email 的帳號；已有校園帳號回 409 `common.errConflict {provider:'already_linked'}`。學校的回應一樣進 `GET /sso/callback`：瀏覽器的 session 須仍是發起的帳號；不登入、不建立帳號、不依 Email 找帳號。學校給的 Email 不必與帳號相同、也不必在該校網域，只記在 identity 上（`email_verified` 只在網域屬於該校或學校標示 `email_verified` 時為 1）。結束回 `/account?link=sso:<linked｜cancelled｜code>`（別人的回 `auth.errIdentityTaken`）。稽核、通知信、員工身分生效與手動連結 Google 相同 | ✔ |
 | `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）；解除 Google 時一併清掉來自 Google 的頭像 | ✔ |
 | `POST /me/merge` | `{merge_token}` → `{requestId, status:'done'\|'pending'}`（200／202），見 §5 | ✔ |
 | `GET /me/merge/{id}` | 查合併請求 `{requestId, status, reason}`；逾時顯示 `failed`／`timeout` | — |
@@ -418,7 +420,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /me/overview` | 帳號首頁的全部資料，一次讀完：`{me, passkeys, sessions, products, school}`。`me` 同 `GET /me`，`products` 是用過的產品（`user_products`），`school` 是自己的學校狀態（讀不到時為 null）：`{userId, promptedAt, declared:[{regionCode, schoolId, updatedAt}], verifications:[{id, regionCode, schoolId, method, eduEmail, studentNumber, verifiedAt, lastReverifiedAt, expiresAt, active, live}], studentIdRequests:[每地區最新一筆 {id, regionCode, schoolId, studentNumber, status, rejectReason, createdAt, updatedAt, reviewedAt}], schools:{[schoolId]: {id, regionCode, code, name, translations}}}`（`schools` 是上面提到的每所學校的名稱，頁面不必再查）。信箱與學號是本人自己的資料；失效滿 90 天後會是 `null`（06 §5.1）| — |
 | `DELETE /me` | 軟刪除帳號並發 `account.deleted`，見 §6.5 | ✔ |
 
-> **規劃中（尚未實作）**：`POST /me/avatar`（頭像上傳，R2）；`POST /me/identities/sso`（在帳號中心連結校園 SSO，校園 SSO 目前只能從登入頁進入）。
+> **規劃中（尚未實作）**：`POST /me/avatar`（頭像上傳，R2）。
 
 ### 6.4 管理（員工角色；正式環境**所有員工**的 session 須帶 passkey，否則 `auth.errSecondFactorRequired`）
 
@@ -582,7 +584,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | Passkey（RP ID cycleuni.com，`@simplewebauthn/server`；產品經 Related Origin Requests 使用，見 §3.5，`/.well-known/webauthn` 動態產生）：註冊（最多 10 把，新增時寄通知信）、刪除、`passkey_required` 開關、passkey 直接登入、第二步驗證（密碼／學校 SSO 之後；網頁登入頁回 `{secondFactor:{challengeId,options}}`，轉址登入由 `/auth/second-factor/options` 領取，產品 RPC 仍回 `errSecondFactorRequired` 並導向託管頁；刪掉最後一把會自動關閉）| `passkeyLoginOptions`、`signInWithPasskey`、`listPasskeys`、`passkeyRegistrationOptions`、`verifyPasskeyRegistration`、`renamePasskey`、`deletePasskey` | `/me/passkeys*`、`/me/passkey-required`、`/auth/passkey/options｜verify`、`/auth/second-factor/options｜verify` |
 
-| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號在登入頁完成第二步）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
+| 校園 SSO（OIDC＋PKCE，登入頁 `/sso/schools`、`/sso/start`、`/sso/callback`，帳號頁 `/me/identities/sso`；管理員 `PUT/GET/DELETE /admin/schools/{id}/sso`，密鑰以 AES-GCM 密封；學校與身分別（**不含學號**）經 session → code → `ctx.schoolId／schoolClaims.affiliation`；要 passkey 的帳號在登入頁完成第二步）| `listSsoSchools` | `/sso/*`、`/admin/schools/{id}/sso` |
 | 帳號合併（連結別人的 Google／Apple 時回 409 `errIdentityTaken＋mergeToken`；`POST /me/merge` → 事件 `account.merged{requestId}` → 產品搬資料後 `ackMerge`；第一版最多一個產品知道這兩個帳號，1 小時逾時；提交為單一 D1 batch，原子；passkey 保護的帳號不可被併入 `errPasskeyNeeded`）| `ackMerge` | `/me/merge`、`/me/merge/{id}` |
 
 | 管理 API：使用者查詢與詳情（不含雜湊）、鎖定／解鎖（結束 session、`account.locked` 事件）、clients（唯讀列表）、稽核查詢、設定白名單、條款版本發布與歷史（`terms_versions`，發布會發 `consent.changed`；頁面 `/account/admin-terms`）；正式環境要求管理員的 session 帶 passkey | — | `/admin/users*`、`/admin/clients*`、`/admin/audit`、`/admin/settings*`、`/admin/terms*` |

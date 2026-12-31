@@ -24,6 +24,8 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       </div>
       <TurnstileSlot />
       <button class="full" id="submit" data-t="register">{zh.register}</button>
+      <button type="button" class="link hidden" id="method-switch"></button>
+      <p class="sr-only" id="method-say" role="status"></p>
     </form>
     <Msg />
     <p class="card-foot" id="links"><span data-t="haveAccount">{zh.haveAccount}</span> <a id="login" href="/account/login" data-t="signIn">{zh.signIn}</a></p>

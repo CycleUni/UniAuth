@@ -4,7 +4,8 @@
  * that started it by a cookie and can be consumed once. The person is read from a verified ID token and/or the userinfo
  * endpoint; an existing account is matched by e-mail only for the school's own mailbox domains (`school_domains`). The school's
  * servers are not ours: their redirects are not followed and their answers are bounded. A test sign-in (an administrator's) goes the
- * same way up to reading the person, and changes nothing. The settings themselves: services/sso-settings.ts.
+ * same way up to reading the person, and changes nothing. A link (a signed-in person's, from the account page) goes that way too and
+ * only adds the identity to that account. The settings themselves: services/sso-settings.ts.
  */
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import * as z from 'zod';
@@ -24,11 +25,12 @@ import type { MailLang } from '../mail/types';
 import { confirmationLimits, sendSchoolConfirmation } from './accounts';
 import { audit } from './audit';
 import { notifyIdentityLinked } from './notices';
+import { addIdentity, identityOwner, requireLinkableUser, requireRecent } from './profile';
 import { completeSignIn } from './signin';
 import { productOfReturn } from './signin-product';
 import { schoolDisplayName } from './school-verification';
 import { refuseStaffAutoLink } from './staff';
-import { readSession, type SchoolClaims } from './sessions';
+import { readSession, type AuthSession, type SchoolClaims } from './sessions';
 import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
 
 const FLOW_TTL = 10 * MINUTE;
@@ -89,6 +91,9 @@ export const schoolDomainList = sql<
   string | null
 >`(SELECT string_agg(d.domain, ' ') FROM school_domains d WHERE d.school_id = ${outer(schools.id)})`;
 
+/** The mailbox domains a school's sign-in vouches for: the approved ones that are still the school's own. */
+const vouchedDomains = (approved: readonly string[], owned: readonly string[]) => approved.filter((d) => domainWithin(d, owned));
+
 /** The school's state, its sign-in row and the domains it has now, in one statement. Undefined: no such school. */
 async function loadSchool(env: Env, schoolId: string) {
   const row = await createDb(env.UNIAUTH_DB)
@@ -121,7 +126,7 @@ const settingsOf = async (
   sealed: string | null,
 ): Promise<Settings> => ({
   // Checked again here: a domain saved before the rule, or taken from the school since, stops linking accounts at once.
-  config: { ...config, emailDomains: config.emailDomains.filter((d) => domainWithin(d, school.domains)) },
+  config: { ...config, emailDomains: vouchedDomains(config.emailDomains, school.domains) },
   secret: sealed ? await unseal(env, sealed) : null,
   school: { name: school.name, translations: JSON.parse(school.translations) as Settings['school']['translations'] },
 });
@@ -188,6 +193,8 @@ export function ssoSchoolsStatement(env: Env) {
       translations: schools.translations,
       region_code: schools.regionCode,
       button_label: schoolSso.buttonLabel,
+      email_domains: schoolSso.emailDomainsJson,
+      owned_domains: schoolDomainList,
     })
     .from(schoolSso)
     .innerJoin(schools, eq(schools.id, schoolSso.schoolId))
@@ -195,7 +202,7 @@ export function ssoSchoolsStatement(env: Env) {
     .orderBy(schools.regionCode, schools.code);
 }
 
-/** Schools whose sign-in is on: the sign-in page's buttons. */
+/** Schools whose sign-in is on, with the mailbox domains by which the sign-in page finds them. */
 export async function listSsoSchools(env: Env) {
   return (await ssoSchoolsStatement(env)).map((r) => ({
     id: r.id,
@@ -203,6 +210,7 @@ export async function listSsoSchools(env: Env) {
     regionCode: r.region_code,
     translations: JSON.parse(r.translations) as Record<string, Record<string, string>>,
     buttonLabel: r.button_label,
+    domains: vouchedDomains(JSON.parse(r.email_domains) as string[], r.owned_domains?.split(' ') ?? []),
   }));
 }
 
@@ -218,6 +226,8 @@ interface Flow {
   locale?: MailLang;
   /** A test sign-in: who started it, where its result goes, and the settings it began with. */
   test?: { id: string; userId: string; stamp: string };
+  /** A link from the account page: the account that gets the identity. Such a flow signs nobody in. */
+  link?: { userId: string };
 }
 
 const flowStub = async (env: Env, state: string) =>
@@ -234,7 +244,8 @@ export function safeReturnTo(raw: string | undefined): string {
 async function beginFlow(
   env: Env,
   config: SsoConfig,
-  extra: Pick<Flow, 'returnTo' | 'locale' | 'test'>,
+  extra: Pick<Flow, 'returnTo' | 'locale' | 'test' | 'link'>,
+  hint?: string,
 ): Promise<{ location: string; binding: string }> {
   const state = randomToken();
   const nonce = randomToken(16);
@@ -248,7 +259,15 @@ async function beginFlow(
   u.searchParams.set('redirect_uri', env.SITE_ORIGIN + CALLBACK_PATH);
   u.searchParams.set('scope', config.scopes);
   u.searchParams.set('state', state);
-  if (config.scopes.split(/\s+/).includes('openid')) u.searchParams.set('nonce', nonce);
+  if (config.scopes.split(/\s+/).includes('openid')) {
+    u.searchParams.set('nonce', nonce);
+    // A shared computer may still be signed in at the school as somebody else: ask who it is before that is linked for good.
+    if (extra.link) u.searchParams.set('prompt', 'login');
+    // Only an address of this school's own domains goes to its server; it is neither kept nor logged.
+    const address = hint === undefined ? '' : normalizeEmail(hint);
+    if (config.emailDomains.includes(address.slice(address.lastIndexOf('@') + 1)) && address.indexOf('@') > 0)
+      u.searchParams.set('login_hint', address);
+  }
   u.searchParams.set('code_challenge', await s256(verifier));
   u.searchParams.set('code_challenge_method', 'S256');
   return { location: u.toString(), binding };
@@ -256,12 +275,37 @@ async function beginFlow(
 
 export async function startSchoolSignIn(
   env: Env,
-  input: { schoolId: string; returnTo?: string | undefined; locale?: MailLang | undefined },
+  input: { schoolId: string; returnTo?: string | undefined; locale?: MailLang | undefined; hint?: string | undefined },
 ): Promise<{ location: string; binding: string }> {
-  const { config } = await loadEnabled(env, input.schoolId);
+  const config = await startConfig(env, input.schoolId);
+  const extra = { returnTo: safeReturnTo(input.returnTo), ...(input.locale ? { locale: input.locale } : {}) };
+  return beginFlow(env, config, extra, input.hint);
+}
+
+/** The enabled settings a sign-in may start with. */
+async function startConfig(env: Env, schoolId: string): Promise<SsoConfig> {
+  const { config } = await loadEnabled(env, schoolId);
   // Only the browser opens this one, but a row from before the rule must not send it anywhere.
   if (!isSafeEndpoint(config.authorizationEndpoint, env.SITE_ORIGIN)) throw failed();
-  return beginFlow(env, config, { returnTo: safeReturnTo(input.returnTo), ...(input.locale ? { locale: input.locale } : {}) });
+  return config;
+}
+
+/** The signed-in person adds their school account: the same rules as linking Google (services/profile.ts `linkProvider`). */
+export async function startSchoolLink(
+  env: Env,
+  session: AuthSession,
+  input: { schoolId: string; hint?: string | undefined },
+): Promise<{ location: string; binding: string }> {
+  requireRecent(session);
+  const user = await requireLinkableUser(env, session.userId);
+  const have = await createDb(env.UNIAUTH_DB)
+    .select({ x: sql`1` })
+    .from(userIdentities)
+    .where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, 'sso')))
+    .then(firstRow);
+  if (have) throw new AppError('common.errConflict', { provider: 'already_linked' });
+  const config = await startConfig(env, input.schoolId);
+  return beginFlow(env, config, { returnTo: '/account', link: { userId: user.id } }, input.hint);
 }
 
 export async function startSchoolTest(
@@ -508,7 +552,10 @@ async function resolveAccount(env: Env, p: SchoolProfile, asking: Asking): Promi
   return { user: (await findById(env, id)) as UserRow, created: true };
 }
 
-/** `verified` 0 marks the identity of an account nobody has confirmed: the cleanup does not count it (services/invites.ts). */
+/**
+ * `verified` 0: nobody has proven the address. On an account nobody has confirmed, such an identity does not keep it from the
+ * cleanup (services/invites.ts).
+ */
 const link = (env: Env, userId: string, p: SchoolProfile, verified = true) =>
   createDb(env.UNIAUTH_DB)
     .insert(userIdentities)
@@ -541,10 +588,10 @@ export async function finishSchoolSignIn(
     ip?: string | undefined;
     /** Accept-Language of the callback, used only when the starting page named no language. */
     locale?: MailLang | undefined;
-    /** The browser's UniAuth session cookie: read for a test sign-in only. */
+    /** The browser's UniAuth session cookie: read for a test sign-in and a link only. */
     sid?: string | undefined;
   },
-): Promise<SsoResult | { test: string }> {
+): Promise<SsoResult | { test: string } | { link: string }> {
   if (!input.state) throw failed();
   const raw = await (await flowStub(env, input.state)).take(); // once: a replayed or expired state finds nothing
   if (!raw) throw failed();
@@ -552,6 +599,7 @@ export async function finishSchoolSignIn(
   // Started in another browser: someone else's authorisation must not sign this browser in (login CSRF).
   if (!input.binding || (await sha256Hex(input.binding)) !== flow.bindingHash) throw failed();
   if (flow.test) return { test: await finishTest(env, flow, flow.test, input) };
+  if (flow.link) return { link: await finishLink(env, flow, flow.link.userId, input) };
   if (input.error || !input.code) throw failed();
 
   const settings = await loadEnabled(env, flow.schoolId);
@@ -574,6 +622,43 @@ function exchange(env: Env, { config, secret }: Settings, code: string, verifier
   });
   if (secret) body.set('client_secret', secret); // client_secret_post
   return post(env, config.tokenEndpoint, body);
+}
+
+// ── link from the account page ──
+
+/**
+ * The callback of a link: no account is looked up by address, made or claimed, and no session is made or changed. The address
+ * the school gives only goes with the identity, so it need not match the account's or be in the school's domains. Answers what
+ * the account page shows: `linked`, `cancelled` or an error code.
+ */
+async function finishLink(
+  env: Env,
+  flow: Flow,
+  userId: string,
+  input: { code?: string | undefined; error?: string | undefined; sid?: string | undefined },
+): Promise<string> {
+  try {
+    // Still the person who started it, signed in in this browser.
+    if ((await readSession(env, input.sid))?.userId !== userId) throw failed();
+    if (input.error === 'access_denied') return 'cancelled';
+    if (input.error || !input.code) throw failed();
+    const user = await requireLinkableUser(env, userId);
+    const settings = await loadEnabled(env, flow.schoolId);
+    const { config } = settings;
+    const person = await readPerson(env, config, await exchange(env, settings, input.code, flow.verifier), flow.nonce);
+    const p = profileOf(config, person);
+    const owner = await identityOwner(env, 'sso', p.subject);
+    if (owner && owner.user_id !== user.id) throw new AppError('auth.errIdentityTaken');
+    if (!owner) {
+      const identity = { provider: 'sso', subject: p.subject, schoolId: p.school.schoolId, email: p.email } as const;
+      await addIdentity(env, user, { ...identity, emailVerified: p.emailProven }, p);
+    }
+    return 'linked';
+  } catch (e) {
+    if (!(e instanceof AppError)) throw e;
+    if (e.status >= 500) console.error('school link failed', e.code);
+    return e.code;
+  }
 }
 
 // ── test sign-in ──

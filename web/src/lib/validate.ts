@@ -37,7 +37,8 @@ export function validateForm(form: HTMLElement): boolean {
   let first: HTMLInputElement | undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>("input")) {
     if (input.type === "hidden" || input.type === "checkbox" || !input.id) continue;
-    const p = problemOf(input);
+    // One that made way for a school sign-in (lib/school-mode.ts) asks for nothing.
+    const p = input.closest?.("[data-away]") ? null : problemOf(input);
     paint(input, p);
     if (p && !first) first = input;
     if (!input.dataset.validating) {

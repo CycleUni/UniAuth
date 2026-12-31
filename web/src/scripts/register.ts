@@ -7,6 +7,8 @@ import { applyProduct, clientOfReturn, productOfReturn } from "../lib/products";
 import { showSent } from "../lib/sent";
 import { startTurnstile } from "../lib/turnstile";
 import { leaveIfSignedIn } from "../lib/guest";
+import { listSchools, schoolMode } from "../lib/school-mode";
+import { safeReturn } from "../lib/return-target";
 
 leaveIfSignedIn();
 
@@ -25,8 +27,38 @@ drawContext();
 onLangChange(drawContext);
 // Wired before the Turnstile script loads, so an early or failed load never falls back to a plain form submit.
 const token = startTurnstile($("#ts"));
-$("#form").addEventListener("submit", (ev) => {
+// A school address goes to the school's sign-in, which makes the account itself (lib/school-mode.ts).
+const email = $<HTMLInputElement>("#email");
+const password = $<HTMLInputElement>("#password");
+const submit = $<HTMLButtonElement>("#submit");
+const mode = schoolMode({
+  schools: listSchools(),
+  email,
+  password,
+  away: [password.closest<HTMLElement>(".field")!, $("#password-again").closest<HTMLElement>(".field")!, $("#ts")],
+  submit,
+  submitKey: "register",
+  switcher: $<HTMLButtonElement>("#method-switch"),
+  backKey: "usePasswordRegister",
+  say: $("#method-say"),
+  returnTo: safeReturn(ret, location.origin),
+});
+$("#form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
+  if (!password.value && !mode.listed()) await busy(submit, t("working"), mode.ready);
+  const school = mode.school();
+  if (school) {
+    if (!validateForm(email.closest<HTMLElement>(".field")!)) return;
+    void busy(submit, t("working"), async () => {
+      try {
+        stale(msg);
+        await mode.start(school);
+      } catch (e) {
+        show(msg, errorText(e), "error");
+      }
+    });
+    return;
+  }
   if (!validateForm($("#form"))) return;
   // The same request again is the resend: the server answers alike for every address and sends a fresh link (docs/00 §9).
   // The password typed twice is only compared on the page (validateForm); one goes out.

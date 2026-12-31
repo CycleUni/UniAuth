@@ -16,6 +16,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
       <Field id="password" tkey="password" type="password" autocomplete="current-password" required />
       <TurnstileSlot />
       <button class="full" id="submit" data-t="signIn">{zh.signIn}</button>
+      <p class="sr-only" id="method-say" role="status"></p>
     </form>
     <div id="second-step" class="result" hidden>
       <p class="lead" data-t="secondStepText">{zh.secondStepText}</p>
@@ -29,6 +30,7 @@ import { zhTW as zh } from "../../i18n/zh-TW";
     <Msg />
     <div class="links" id="links">
       <a id="forgot" href="/account/forgot-password" data-t="forgot">{zh.forgot}</a>
+      <button type="button" class="link hidden" id="method-switch"></button>
     </div>
     <div class="or" id="or" role="separator"><span data-t="or">{zh.or}</span></div>
     <SocialButtons />

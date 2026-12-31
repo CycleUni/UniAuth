@@ -15,6 +15,8 @@ import { readShape, writeShape } from "../lib/shape";
 import { validateForm } from "../lib/validate";
 import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
 import { JOB_KEY, type SchoolJob } from "../lib/school-invite";
+import { findable, findSchool, schoolAnswer, type SsoSchool } from "../lib/school-detect";
+import { listSchools } from "../lib/school-mode";
 
 const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
 
@@ -469,15 +471,68 @@ googleLink.addEventListener("click", () =>
   }),
 );
 // Back with the browser's button, from its cache: the button works again.
-addEventListener("pageshow", (ev) => ev.persisted && releaseBusy());
+addEventListener("pageshow", (ev) => {
+  if (!ev.persisted) return;
+  releaseBusy();
+  reauthReturn = here;
+});
+
+/** Schools whose sign-in is on; undefined until asked. A list that does not come offers no link and breaks nothing. */
+let ssoSchools: SsoSchool[] | undefined;
+const schoolLink = $<HTMLButtonElement>("#school-link");
+const schoolAddress = $<HTMLInputElement>("#school-address");
+/** The school the account's own address is at: no address to type then. */
+const ownSchool = (): SsoSchool | undefined => findSchool(me.email, ssoSchools ?? []);
+/** The way to link a school account, while none is linked and some address can find a school. */
+function drawSchoolLink(): void {
+  const all = ssoSchools;
+  if (!all || !data) return;
+  const offer = all.some((s) => findable(s, all)) && !me.identities.some((i) => i.provider === "sso");
+  $("#school-link-wrap").classList.toggle("hidden", !offer);
+  const own = ownSchool();
+  schoolAddress.closest(".field")!.classList.toggle("hidden", !!own);
+  if (own) {
+    delete schoolLink.dataset.t;
+    schoolLink.textContent = t("linkSchoolNamed", { school: schoolName(own, lang, own.name) });
+  } else schoolLink.textContent = t((schoolLink.dataset.t = "linkSchoolGo"));
+}
+/** The school to go on with after "confirm it's you" took the person away to the sign-in page. */
+const PENDING_SCHOOL = "ua-link-school";
+/** Off to the school's page; its answer comes back to this page: `linkReturned`. */
+async function linkSchool(school: string, hint?: string): Promise<void> {
+  reauthReturn = () => {
+    sessionStorage.setItem(PENDING_SCHOOL, school); // not in the address: nobody else's link can start this
+    return here("?link=sso%3Aagain");
+  };
+  await act(schoolLink, async () => {
+    const { location: there } = await api<{ location: string }>("POST", "/me/identities/sso", { school, hint });
+    location.assign(there);
+    await stuck();
+  });
+  reauthReturn = here;
+}
+$("#school-link-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  let school = ownSchool();
+  let hint = me.email;
+  if (!school) {
+    if (!validateForm($("#school-link-form"))) return;
+    hint = schoolAddress.value.trim();
+    school = findSchool(hint, ssoSchools ?? []);
+  }
+  if (school) void linkSchool(school.id, hint);
+  else settle(shell, () => putError(lineOf(schoolLink), new ApiError(400, { error: { code: "auth.errSchoolSsoUnavailable" } })));
+});
 const linkAnswer = new URLSearchParams(location.search).get("link");
 if (linkAnswer) {
   history.replaceState(null, "", location.pathname + location.hash); // reloading must not do it again
   location.replace("#methods"); // the answer shows where the linking began
 }
-/** What Google answered, once the page stands. */
+/** What Google or the school answered, once the page stands. */
 async function linkReturned(): Promise<void> {
   if (!linkAnswer || !data) return;
+  const school = schoolAnswer(linkAnswer);
+  if (school !== undefined) return schoolReturned(school);
   if (linkAnswer === "ready") {
     reauthReturn = () => here("?link=ready"); // Google's answer is kept for some minutes, so signing in again first does not lose it
     await act(googleLink, () => api("POST", "/me/identities/google/redirected"));
@@ -488,6 +543,18 @@ async function linkReturned(): Promise<void> {
     else show(line, errorTextOf(linkAnswer), "error");
   }
   lineOf(googleLink).scrollIntoView({ block: "center" });
+}
+
+async function schoolReturned(answer: string): Promise<void> {
+  const line = lineOf(schoolLink);
+  if (answer === "again") {
+    const school = sessionStorage.getItem(PENDING_SCHOOL);
+    sessionStorage.removeItem(PENDING_SCHOOL);
+    if (school) await linkSchool(school);
+  } else if (answer === "linked") put(line, t("schoolLinked"), "ok");
+  else if (answer === "cancelled") put(line, t("passkeyCancelled"));
+  else show(line, errorTextOf(answer), "error");
+  line.scrollIntoView({ block: "center" });
 }
 
 /** Everything the server's answer decides, in the language of the page. Safe to call again: what did not change stays as it is. */
@@ -522,7 +589,7 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
     "#method-list",
     me.identities.map((i) => {
       // A school sign-in shows the school's name (never its internal id); the generic word when the name is not known here.
-      const known = i.provider === "sso" && i.schoolId ? school?.schools[i.schoolId] : undefined;
+      const known = i.provider === "sso" && i.schoolId ? (school?.schools[i.schoolId] ?? ssoSchools?.find((s) => s.id === i.schoolId)) : undefined;
       const name = i.provider === "sso" ? (known ? schoolName(known, lang, t("ssoAccount")) : t("ssoAccount")) : (PROVIDERS[i.provider] ?? i.provider);
       const remove = () =>
         button(
@@ -574,6 +641,7 @@ function draw({ passkeys, sessions, school, products }: Overview): void {
     t("productsEmpty"),
   );
   drawGoogle();
+  drawSchoolLink();
 }
 
 // ---------- Loading: placeholders in the shape of the page, then the data in their place ----------
@@ -583,7 +651,7 @@ const LISTS: Record<string, number> = { "method-list": 1, "passkey-list": 1, "de
 /** Values whose height depends on how they wrap. */
 const VALUES = ["who-name", "address", "email-now", "password-now"];
 /** Parts that not every account has. */
-const PARTS = ["account-menu", "picture-setting", "google-link-wrap", "required-hint"];
+const PARTS = ["account-menu", "picture-setting", "google-link-wrap", "school-link-wrap", "required-hint"];
 const byId = (id: string) => $(`#${id}`);
 const isShown = (el: HTMLElement) => !el.hidden && !el.classList.contains("hidden");
 
@@ -1015,6 +1083,15 @@ onLangChange(() => {
 
 // The page stands with its placeholders since the first paint; this gives them the sizes this browser saw last time.
 drawPlaceholders();
+// The schools are asked for beside the page's data, which they never hold up.
+void listSchools()
+  .catch((): SsoSchool[] => [])
+  .then((schools) => {
+    ssoSchools = schools;
+    if (!data) return;
+    settle(shell, () => draw(data!));
+    remember();
+  });
 await load();
 void loadRoles();
 await linkReturned();

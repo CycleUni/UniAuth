@@ -98,6 +98,11 @@ html.for-product .auth-head:has(.kicker) h1,
   gap: 0 var(--space-5);
   margin-top: var(--space-2);
 }
+.links button.link {
+  padding-inline: 0;
+  font-size: var(--text-base);
+  font-weight: 400;
+}
 .links a {
   display: inline-flex;
   align-items: center;
@@ -648,6 +653,17 @@ html.no-form-yet .auth-card .msg:empty::before {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
+}
+#school-link-form {
+  flex: 1 1 16rem;
+  justify-content: flex-end;
+  align-items: flex-start;
+  max-width: 24rem;
+}
+/* Alone, the button names the school: it may wrap */
+#school-link-form > .hidden + button {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 #google-link {
   min-width: 240px;

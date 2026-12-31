@@ -40,6 +40,9 @@ import {
 } from '../services/passkeys';
 import { announceSession, clearSessionCookie } from '../lib/sessionCookie';
 import { COOKIE_NAME } from '../services/sessions';
+import { ipLimit } from '../services/limits';
+import { startSchoolLink } from '../services/sso';
+import { linkStartBody, setBindingCookie } from './sso';
 
 const credential = z.object({ credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() });
 export const meRoutes = new Hono<AppEnv>()
@@ -73,6 +76,14 @@ export const meRoutes = new Hono<AppEnv>()
     const account = await getOverview(c.env, session);
     const school = await getSchoolView(c.env, session.userId).catch(() => null);
     return c.json({ ...account, school });
+  })
+  // Before '/:provider', which would take it. The school's answer comes back through /sso/callback (routes/sso.ts).
+  .post('/me/identities/sso', async (c) => {
+    await ipLimit(c.env, c.req.header('CF-Connecting-IP'));
+    const body = parse(linkStartBody, await c.req.json());
+    const { location, binding } = await startSchoolLink(c.env, c.get('session'), { schoolId: body.school, hint: body.hint });
+    setBindingCookie(c, binding);
+    return c.json({ location });
   })
   .post('/me/identities/:provider', async (c) => {
     const provider = parse(z.enum(['google', 'apple']), c.req.param('provider'));

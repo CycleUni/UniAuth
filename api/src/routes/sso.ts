@@ -1,6 +1,7 @@
 /**
- * /sso/* — sign in with the school's account. `start` and `callback` are browser navigations, so a failure is a redirect to
- * the sign-in page with `sso_error=<code>`, not a JSON body.
+ * /sso/* — sign in with the school's account. `GET start` and `callback` are browser navigations, so a failure is a redirect to
+ * the sign-in page with `sso_error=<code>`, not a JSON body. `POST start` is the pages' own: the typed address stays out of URLs.
+ * A link from the account page (started at POST /me/identities/sso) comes back through the same callback, to `/account?link=`.
  */
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -8,7 +9,7 @@ import * as z from 'zod';
 import type { AppEnv } from '../env';
 import { AppError } from '../lib/errors';
 import { parse } from '../lib/validate';
-import { ipApiLimit } from '../middleware/limit';
+import { ipApiLimit, smallBody } from '../middleware/limit';
 import { ipLimit } from '../services/limits';
 import { setSessionCookie } from '../lib/sessionCookie';
 import { COOKIE_NAME, createSession } from '../services/sessions';
@@ -24,11 +25,13 @@ export const setBindingCookie = (c: Context<AppEnv>, binding: string) => {
   setCookie(c, BINDING, binding, { ...BINDING_COOKIE, maxAge: 600 });
 };
 
-const startQuery = z.object({
-  school: z.string().min(3).max(40),
+/** What a start names: the school, and the typed address as a hint for the school's own page. */
+export const linkStartBody = z.object({ school: z.string().min(3).max(40), hint: z.string().max(254).optional() });
+const startQuery = linkStartBody.omit({ hint: true }).extend({
   return_to: z.string().max(500).optional(),
   lang: z.string().max(16).optional(),
 });
+const startBody = startQuery.extend({ hint: linkStartBody.shape.hint });
 const callbackQuery = z.object({
   state: z.string().max(200).optional(),
   code: z.string().max(4000).optional(),
@@ -55,6 +58,18 @@ export const ssoRoutes = new Hono<AppEnv>()
       return c.redirect(toLogin(e.code), 302);
     }
   })
+  .post('/sso/start', ipApiLimit, smallBody, async (c) => {
+    await ipLimit(c.env, c.req.header('CF-Connecting-IP'));
+    const body = parse(startBody, await c.req.json());
+    const { location, binding } = await startSchoolSignIn(c.env, {
+      schoolId: body.school,
+      returnTo: body.return_to,
+      hint: body.hint,
+      ...(body.lang ? { locale: pickMailLang(body.lang) } : {}),
+    });
+    setBindingCookie(c, binding);
+    return c.json({ location });
+  })
   .get('/sso/callback', async (c) => {
     const binding = getCookie(c, BINDING);
     deleteCookie(c, BINDING, BINDING_COOKIE);
@@ -70,6 +85,7 @@ export const ssoRoutes = new Hono<AppEnv>()
         sid: getCookie(c, COOKIE_NAME),
       });
       if ('test' in res) return c.redirect(res.test, 302);
+      if ('link' in res) return c.redirect(`/account?link=${encodeURIComponent(`sso:${res.link}`)}`, 302);
       if (res.needsSecondFactor) return await toSecondStep(c, res.user, 'sso', res.returnTo, res.school);
       const sid = await createSession(c.env, res.user.id, ['sso'], { ip, userAgent: c.req.header('User-Agent'), school: res.school });
       setSessionCookie(c, sid);

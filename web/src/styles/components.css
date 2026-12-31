@@ -504,6 +504,16 @@ button[aria-busy="true"]::after,
   gap: var(--space-2);
 }
 /* A field and its button on one line (find a person, then Search) */
+/* The password's place while the form goes to a school (lib/school-mode.ts): kept, so the button stays where it is */
+[data-away] {
+  visibility: hidden;
+}
+/* A school's name can be long */
+#submit,
+#school-link,
+#method-switch {
+  overflow-wrap: anywhere;
+}
 .inline-field {
   display: flex;
   gap: var(--space-2);

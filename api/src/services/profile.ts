@@ -298,8 +298,7 @@ export async function linkProvider(
   audiences: readonly string[],
 ): Promise<Identity[]> {
   requireRecent(session);
-  const user = await requireLiveUser(env, session.userId);
-  if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
+  const user = await requireLinkableUser(env, session.userId);
   const v = await verifyCredential(provider, credential, nonce, audiences);
   const profile = { ...v, avatarUrl: v.picture };
   const db = createDb(env.UNIAUTH_DB);
@@ -318,33 +317,80 @@ export async function linkProvider(
     await refreshFromProvider(env, user, profile);
     return identitiesOf(env, user.id);
   }
+  await addIdentity(env, user, { provider, subject: v.sub, email: v.email, emailVerified: v.emailVerified }, profile);
+  return identitiesOf(env, user.id);
+}
+
+/** Who may get a new sign-in method: a live account whose address is confirmed. */
+export async function requireLinkableUser(env: Env, userId: string): Promise<UserRow> {
+  const user = await requireLiveUser(env, userId);
+  if (user.email_verified_at === null) throw new AppError('auth.errEmailUnverified');
+  return user;
+}
+
+export interface NewIdentity {
+  provider: Provider | 'sso';
+  subject: string;
+  /** A school identity's school. */
+  schoolId?: string | undefined;
+  email: string | null;
+  emailVerified: boolean;
+}
+
+/**
+ * Add a proven identity to a signed-in account, with everything that goes with it: what a Google, Apple or school link does once
+ * the provider's answer is checked. The caller has looked that nobody else holds it; two answers at the same time are settled here.
+ */
+export async function addIdentity(
+  env: Env,
+  user: UserRow,
+  identity: NewIdentity,
+  profile: Parameters<typeof refreshFromProvider>[2],
+): Promise<void> {
+  const { provider, subject, schoolId } = identity;
+  const db = createDb(env.UNIAUTH_DB);
   const have = await db
-    .select({ x: sql`1` })
+    .select({ subject: userIdentities.subject })
     .from(userIdentities)
     .where(and(eq(userIdentities.userId, user.id), eq(userIdentities.provider, provider)))
     .then(firstRow);
+  if (have?.subject === subject) return; // the other answer got here first
   if (have) throw new AppError('common.errConflict', { provider: 'already_linked' });
   const at = now();
   // As with a first passkey (services/passkeys.ts): it may wake a staff member's powers, so the products are told.
   const staffIntent = (await holdsStaffRole(env, user.id)) ? eventIntent(env, passkeyDraft(user.id)) : null;
-  await runBatch(db, [
-    db.insert(userIdentities).values({
-      provider,
-      subject: v.sub,
-      userId: user.id,
-      email: v.email,
-      emailVerified: v.emailVerified ? 1 : 0,
-      createdAt: at,
-      lastUsedAt: at,
-    }),
-    endPasswordSessionsStatement(env, user.id, at, 'first_method'),
-    ...(staffIntent?.statements ?? []),
-  ]);
+  try {
+    await runBatch(db, [
+      db.insert(userIdentities).values({
+        provider,
+        subject,
+        userId: user.id,
+        schoolId: schoolId ?? null,
+        email: identity.email,
+        emailVerified: identity.emailVerified ? 1 : 0,
+        createdAt: at,
+        lastUsedAt: at,
+      }),
+      endPasswordSessionsStatement(env, user.id, at, 'first_method'),
+      ...(staffIntent?.statements ?? []),
+    ]);
+  } catch (e) {
+    if (!isUnique(e)) throw e;
+    // Somebody else's answer was written in between; nothing of this batch stayed.
+    const owner = await identityOwner(env, provider, subject);
+    if (owner?.user_id === user.id) return;
+    if (owner) throw new AppError('auth.errIdentityTaken');
+    throw new AppError('common.errConflict', { provider: 'already_linked' });
+  }
   if (staffIntent) await publishEvent(env, passkeyDraft(user.id), { intent: staffIntent });
   const refreshed = await refreshFromProvider(env, user, profile);
-  await audit(env, { actorId: user.id, actorKind: 'user', action: 'identity.link', detail: { provider } });
-  await notifyIdentityLinked(env, refreshed, provider === 'google' ? 'Google' : 'Apple');
-  return identitiesOf(env, user.id);
+  await audit(env, {
+    actorId: user.id,
+    actorKind: 'user',
+    action: 'identity.link',
+    detail: { provider, ...(schoolId ? { schoolId } : {}) },
+  });
+  await notifyIdentityLinked(env, refreshed, schoolId ? { schoolId } : provider === 'google' ? 'Google' : 'Apple');
 }
 
 /** Google serves profile pictures from googleusercontent.com (lh3.…). */
@@ -546,7 +592,7 @@ async function proveOwner(env: Env, user: UserRow, proof: OwnerProof, audiences:
   if (owner?.user_id !== user.id) throw new AppError('auth.errInvalidCredentials');
 }
 
-const identityOwner = async (env: Env, provider: Provider, subject: string) =>
+export const identityOwner = async (env: Env, provider: Provider | 'sso', subject: string) =>
   await createDb(env.UNIAUTH_DB)
     .select({ user_id: userIdentities.userId })
     .from(userIdentities)

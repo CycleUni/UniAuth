@@ -104,7 +104,7 @@ UniCou  Worker ──binding AUTH──┘        ├─ RPC：WorkerEntrypoint�
 - **搬到 UniAuth**：`school_sso`（OIDC 設定、`client_secret_sealed`）、`sso_flows`、`sso_handoffs` 的邏輯；`user_identities` 的 `sso` provider；登入頁的學校選擇與 Email 網域比對。UniCou §22.20 的流程改由 UniAuth 的 `/account` 執行，產品只收 authorization code。
 - **留在產品**：學校的課表節次（UniCou `schools.periods_json`）、選課名冊與同步（`school_roster_sources／syncs`，屬課程資料）、UniBooks 的交易信任政策（`requires_verification` 等，見下表）。學校信箱驗證與學生證驗證已搬到 UniAuth（[06-school-verification.md](06-school-verification.md)）。
 - **學校主檔**：已決定合併為 UniAuth 持有的共用主檔（§5.3），SSO 設定以 `school_id` 掛在主檔上；登入結果帶回 `school_claims`（學校、學號、身分別，若 IdP 提供）。
-- **密碼登入的定位改變**：UniCou 原本把帳密當作「校園 SSO 的暫代」，校園 SSO 到位後改為一般登入方式之一（已決定長期保留）；`POST /me/identities/sso` 的「以帳密暫代 SSO」邏輯移除，`sso` identity 改為真正的 IdP `sub`。
+- **密碼登入的定位改變**：UniCou 原本把帳密當作「校園 SSO 的暫代」，校園 SSO 到位後改為一般登入方式之一（已決定長期保留）；`POST /me/identities/sso` 的「以帳密暫代 SSO」邏輯移除，`sso` identity 改為真正的 IdP `sub`。登入頁與註冊頁依輸入的 Email 網域自己找出學校（密碼只在本站欄位、學校密碼只在學校頁面輸入）；已登入的人也可在帳號頁連結校園帳號（[02](02-rpc-api.md) §6.3）。
 - **管理**：校園 SSO 設定頁在 UniAuth 管理後台：學校管理員可改自己學校的，影響信任對象的欄位要平台管理員核准（[07](07-admin-roles.md) §15），`client_secret` 以 UniAuth 自己的密鑰加密保存。
 - **待驗證**：各校 IdP 的 `redirect_uri` 要登記為 `https://cycleuni.com/account/api/sso/callback`；現有 UniCou 的校方登記若已送出需改。
 
