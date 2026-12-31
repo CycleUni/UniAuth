@@ -630,14 +630,25 @@ async function productAccount(env: Env, userId: string): Promise<UserRow> {
   return user;
 }
 
-/** RPC `getAuthState`: the account and its linked Google / Apple / school identities, for the product's "how I sign in" page. */
+/**
+ * RPC `getAuthState`: the account and its linked Google / Apple / school identities, for the product's "how I sign in" page.
+ * `schoolPassword`: a school account whose password `reauthProof` accepts from a person with no password here.
+ */
 export async function authStateForProduct(
   env: Env,
   userId: string,
-): Promise<{ user: AuthUser; identities: { provider: string; email: string | null; createdAt: number }[] }> {
+): Promise<{ user: AuthUser; identities: { provider: string; email: string | null; createdAt: number; schoolPassword?: true }[] }> {
   const user = await productAccount(env, userId);
   const identities = await identitiesOf(env, userId);
-  return { user: toAuthUser(user), identities: identities.map((i) => ({ provider: i.provider, email: i.email, createdAt: i.createdAt })) };
+  return {
+    user: toAuthUser(user),
+    identities: identities.map((i) => ({
+      provider: i.provider,
+      email: i.email,
+      createdAt: i.createdAt,
+      ...(i.schoolPassword ? { schoolPassword: true as const } : {}),
+    })),
+  };
 }
 
 type ReauthProof = OwnerProof | { type: 'passkey'; challengeId: string; response: AuthenticationResponseJSON; origin: string };

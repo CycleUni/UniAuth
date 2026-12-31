@@ -580,6 +580,17 @@ describe('elsewhere', () => {
     expect(await books().reauthProof({ userId: who.id, proof: { type: 'password', password: SCHOOL_PW } })).toMatchObject({ ok: true });
   });
 
+  it('tells a product which school account can confirm by its password, and answers its reauthProof with the school’s errors', async () => {
+    const who = await signedIn();
+    expect(await books().getAuthState({ userId: who.id })).toMatchObject({
+      ok: true,
+      data: { user: { hasPassword: false }, identities: [{ provider: 'sso', schoolPassword: true }] },
+    });
+    const proof = { type: 'password', password: SCHOOL_PW } as const;
+    school = () => new Response('boom', { status: 500 });
+    expect(await books().reauthProof({ userId: who.id, proof })).toMatchObject({ ok: false, code: 'auth.errSchoolUnreachable' });
+  });
+
   it('limits the confirmation as sign-in', async () => {
     const who = await signedIn();
     asked = [];

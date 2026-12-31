@@ -35,4 +35,4 @@ Turnstile、限流、鎖定 → 一次查詢（帳號、員工事實、該網域
 - 忘記密碼：依網域回報 `schoolPassword: true`，頁面說明學校密碼要在學校改；寄出的信說明這是設定本站密碼，不改學校密碼。
 - 確認身分（reauth）：沒有本站密碼、有學校 identity 的人，同一個密碼欄位問學校，且學校回的 subject 必須是已連結的那個。登入時送出的帳號記在 `user_identities.school_account`。
 - 帳號頁連結：位址＋學校密碼，原地完成。
-- 產品 RPC `signInWithPassword`、`reauthProof` 走同一段程式。
+- 產品 RPC `signInWithPassword`、`reauthProof` 走同一段程式。`getAuthState` 在這種學校身分上回 `schoolPassword: true`，產品依此顯示密碼欄位。`reauthProof` 的錯誤與登入相同：`auth.errInvalidCredentials`、`auth.errSchoolUnreachable`、`common.errThrottled`。
