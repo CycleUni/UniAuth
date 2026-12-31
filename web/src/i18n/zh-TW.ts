@@ -268,6 +268,7 @@ export const zhTW = {
   ssoAccount: "校園帳號",
   linkSchool: "連結校園帳號",
   schoolAddress: "學校 Email",
+  schoolPassword: "學校密碼",
   linkSchoolGo: "連結",
   linkSchoolNamed: "連結{school}",
   schoolLinked: "已連結校園帳號。",

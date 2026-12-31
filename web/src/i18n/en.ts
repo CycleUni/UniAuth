@@ -266,6 +266,7 @@ export const en: Record<Key, string> = {
   ssoAccount: "School account",
   linkSchool: "Link a school account",
   schoolAddress: "School email",
+  schoolPassword: "School password",
   linkSchoolGo: "Link",
   linkSchoolNamed: "Link {school}",
   schoolLinked: "School account linked.",

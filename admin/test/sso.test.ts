@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DICTS as STRICT, translate } from "../src/i18n";
 import { bodyOf, differences, fieldError, offersOwn, ssoCalls, valuesOf, type Draft, type Live, type SsoView } from "../src/lib/sso-form";
-import { PRESETS, presetById, presetIssuer, presetOf } from "../src/lib/sso-presets";
+import { PRESETS, presetById, presetForPassword, presetIssuer, presetOf } from "../src/lib/sso-presets";
 import { problemText, testNodes, type Make, type TestResult } from "../src/lib/sso-test";
 
 const DICTS: { en: Record<string, string> } = STRICT;
@@ -22,6 +22,8 @@ describe("providers", () => {
     expect(presetOf("https://sso.school.edu", true)).toEqual({ id: "oidc", tenant: "" });
     expect(presetOf(null, true)).toEqual({ id: "custom", tenant: "" });
     expect(presetOf(null, false)).toEqual({ id: "google", tenant: "" });
+    // A password is never on its way to a provider nobody chose.
+    expect(PRESETS.map((p) => presetForPassword(p.id))).toEqual(["oidc", "oidc", "oidc", "custom"]);
   });
 });
 

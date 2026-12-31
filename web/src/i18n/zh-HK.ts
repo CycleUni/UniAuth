@@ -270,6 +270,7 @@ export const zhHK: Record<Key, string> = {
   ssoAccount: "校園帳戶",
   linkSchool: "連結校園帳戶",
   schoolAddress: "校園電郵",
+  schoolPassword: "校園密碼",
   linkSchoolGo: "連結",
   linkSchoolNamed: "連結{school}",
   schoolLinked: "已連結校園帳戶。",

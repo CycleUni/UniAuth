@@ -4,7 +4,7 @@ import { ApiError, api, errorText } from "../lib/api";
 import { begin, viewSchool } from "../lib/shell";
 import { allSchools, type SchoolInfo } from "../lib/schoolinfo";
 import { CLAIMS, ENDPOINTS, PASSWORD_FIELDS, defaultClaims, bodyOf, differences, fieldError, offersOwn, ssoCalls, valuesOf, type Difference, type PasswordValues, type SsoView, type Values, type Way } from "../lib/sso-form";
-import { presetById, presetIssuer, presetOf } from "../lib/sso-presets";
+import { PRESETS, presetById, presetForPassword, presetIssuer, presetOf } from "../lib/sso-presets";
 import { testNodes, type TestResult } from "../lib/sso-test";
 
 // A test sign-in comes back as ?test=; its result can be read once, so the address loses it at once and the page keeps the answer.
@@ -74,7 +74,17 @@ function drawWay(): void {
   const service = input("bind").value === "service";
   $("#o-pattern-wrap").hidden = service;
   $("#o-bindDn-wrap").hidden = !service;
+  // A pattern that is a DN already names the entry: nothing is searched for (api/src/lib/school-password-settings.ts isDnPattern).
+  for (const node of form.querySelectorAll<HTMLElement>("[data-search]")) node.hidden = !service && (!input("pattern").value || input("pattern").value.includes("="));
   $("#o-clientSecret-wrap").hidden = (chosen === "http" && input("auth").value === "none") || (chosen === "ldap" && !service);
+  for (const p of PRESETS) {
+    const option = provider.querySelector<HTMLOptionElement>(`option[value="${p.id}"]`)!;
+    option.hidden = option.disabled = chosen === "oauth" && !!p.pageOnly;
+  }
+  if (chosen === "oauth" && presetForPassword(provider.value) !== provider.value) {
+    provider.value = presetForPassword(provider.value);
+    changeProvider();
+  }
   const name = $("#o-secret-name");
   name.dataset.t = chosen === "http" ? "ssoServerSecret" : chosen === "ldap" ? "ssoBindPassword" : "schoolSsoSecret";
   name.textContent = t(name.dataset.t);
@@ -94,7 +104,7 @@ function drawProvider(): void {
 
 function fill(): void {
   const v = valuesOf(view);
-  const hasEndpoints = !!v.authorizationEndpoint;
+  const hasEndpoints = !!v.tokenEndpoint;
   const chosen = presetOf(v.issuer || null, hasEndpoints);
   provider.value = chosen.id;
   input("tenant").value = chosen.tenant;
@@ -103,6 +113,7 @@ function fill(): void {
   for (const f of PASSWORD_FIELDS) input(f.id).value = v.pw[f.id];
   drawProvider();
   drawWay();
+  // After the two above, which empty the endpoints of a provider they turn away from.
   for (const e of ENDPOINTS) input(e.id).value = v[e.id];
   input("scopes").value = v.scopes;
   input("clientId").value = v.clientId;
@@ -259,7 +270,7 @@ form.addEventListener("submit", async (ev) => {
   const preset = presetById(provider.value);
   const chosen = way.value as Way;
   const provided = chosen === "redirect" || chosen === "oauth";
-  if (provided && preset.issuer !== null && (values().issuer.trim() !== discovered || !input("authorizationEndpoint").value)) {
+  if (provided && preset.issuer !== null && (values().issuer.trim() !== discovered || !input(chosen === "oauth" ? "tokenEndpoint" : "authorizationEndpoint").value)) {
     if (!(await discover())) return;
   }
   const required =
@@ -293,6 +304,8 @@ approve.addEventListener("click", async () => {
       try {
         render(await api<SsoView>(...calls.approve(draft)));
       } catch (e) {
+        const bad = e instanceof ApiError ? fieldError(e.body.fields as Record<string, string> | undefined) : undefined;
+        if (bad) return show(draftMsg, t(bad.key), "error");
         if (await changedMeanwhile(e)) return;
         throw e;
       }
@@ -355,7 +368,7 @@ testButton.addEventListener("click", async () => {
   );
 });
 
-provider.addEventListener("change", () => {
+function changeProvider(): void {
   drawProvider();
   // The endpoints of another provider are not this one's.
   if (presetById(provider.value).issuer !== null) {
@@ -364,7 +377,8 @@ provider.addEventListener("change", () => {
     discovered = "";
     if (provider.value === "google") void discover();
   }
-});
+}
+provider.addEventListener("change", changeProvider);
 discoverButton.addEventListener("click", () => void discover());
 
 way.addEventListener("change", () => {
@@ -377,6 +391,7 @@ way.addEventListener("change", () => {
   drawWay();
 });
 for (const id of ["auth", "bind"]) input(id).addEventListener("change", drawWay);
+input("pattern").addEventListener("input", drawWay);
 
 const redirect = input("redirect");
 redirect.value = `${location.origin}/account/api/sso/callback`;

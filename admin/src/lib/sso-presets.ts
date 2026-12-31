@@ -6,16 +6,21 @@ export interface Preset {
   key: string;
   /** The issuer; "{tenant}" is replaced by what the school enters. "": the school enters the issuer. null: no discovery. */
   issuer: string | null;
+  /** Signs people in on its own page only: not offered where we ask with a password. */
+  pageOnly?: true;
 }
 
 export const PRESETS: Preset[] = [
-  { id: "google", key: "ssoProviderGoogle", issuer: "https://accounts.google.com" },
-  { id: "entra", key: "ssoProviderEntra", issuer: "https://login.microsoftonline.com/{tenant}/v2.0" },
+  { id: "google", key: "ssoProviderGoogle", issuer: "https://accounts.google.com", pageOnly: true },
+  { id: "entra", key: "ssoProviderEntra", issuer: "https://login.microsoftonline.com/{tenant}/v2.0", pageOnly: true },
   { id: "oidc", key: "ssoProviderOidc", issuer: "" },
   { id: "custom", key: "ssoProviderCustom", issuer: null },
 ];
 
 export const presetById = (id: string): Preset => PRESETS.find((p) => p.id === id) ?? PRESETS[PRESETS.length - 1]!;
+
+/** The preset to go on with when passwords are asked with: never one whose own page is the only way, or its server would get them. */
+export const presetForPassword = (id: string): string => (presetById(id).pageOnly ? "oidc" : id);
 
 /** The issuer a preset stands for; "" while the tenant it needs is missing, undefined when the school types the issuer itself. */
 export function presetIssuer(preset: Preset, tenant: string): string | undefined {
