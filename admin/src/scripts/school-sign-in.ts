@@ -3,7 +3,7 @@ import { $, act, ask, el, failNote, say, show, table, type Column } from "../lib
 import { ApiError, api, errorText } from "../lib/api";
 import { begin, viewSchool } from "../lib/shell";
 import { allSchools, type SchoolInfo } from "../lib/schoolinfo";
-import { CLAIMS, ENDPOINTS, bodyOf, differences, fieldError, offersOwn, ssoCalls, valuesOf, type Difference, type SsoView, type Values } from "../lib/sso-form";
+import { CLAIMS, ENDPOINTS, PASSWORD_FIELDS, defaultClaims, bodyOf, differences, fieldError, offersOwn, ssoCalls, valuesOf, type Difference, type PasswordValues, type SsoView, type Values, type Way } from "../lib/sso-form";
 import { presetById, presetIssuer, presetOf } from "../lib/sso-presets";
 import { testNodes, type TestResult } from "../lib/sso-test";
 
@@ -32,6 +32,7 @@ const discoverButton = $<HTMLButtonElement>("#o-discover");
 const provider = $<HTMLSelectElement>("#o-provider");
 const input = (id: string) => $<HTMLInputElement>(`#o-${id}`);
 const endpoints = $<HTMLDetailsElement>("#o-endpoints");
+const way = $<HTMLSelectElement>("#o-way");
 
 let view: SsoView;
 let record: SchoolInfo | undefined;
@@ -47,6 +48,8 @@ let clean = "";
 function values(): Values {
   const preset = presetById(provider.value);
   return {
+    way: way.value as Way,
+    pw: Object.fromEntries(PASSWORD_FIELDS.map((f) => [f.id, input(f.id).value])) as PasswordValues,
     issuer: presetIssuer(preset, input("tenant").value) ?? input("issuer").value,
     authorizationEndpoint: input("authorizationEndpoint").value,
     tokenEndpoint: input("tokenEndpoint").value,
@@ -62,6 +65,23 @@ function values(): Values {
   };
 }
 const snapshot = () => JSON.stringify(bodyOf(values(), offersOwn(view)));
+
+/** Only the fields of the chosen way, and within it those its own choices ask for. */
+function drawWay(): void {
+  const chosen = way.value as Way;
+  for (const node of form.querySelectorAll<HTMLElement>("[data-ways]")) node.hidden = !node.dataset.ways!.split(" ").includes(chosen);
+  $("#o-headerName-wrap").hidden = input("auth").value !== "header";
+  const service = input("bind").value === "service";
+  $("#o-pattern-wrap").hidden = service;
+  $("#o-bindDn-wrap").hidden = !service;
+  $("#o-clientSecret-wrap").hidden = (chosen === "http" && input("auth").value === "none") || (chosen === "ldap" && !service);
+  const name = $("#o-secret-name");
+  name.dataset.t = chosen === "http" ? "ssoServerSecret" : chosen === "ldap" ? "ssoBindPassword" : "schoolSsoSecret";
+  name.textContent = t(name.dataset.t);
+}
+
+/** A test of a password way takes an account: offered when the saved settings (the draft, else the live ones) are one. */
+const testsPassword = (): boolean => (view.draft ?? view.sso)?.way === "password";
 
 /** Which fields the chosen provider asks for. Custom shows everything; the others keep the endpoints folded. */
 function drawProvider(): void {
@@ -79,7 +99,10 @@ function fill(): void {
   provider.value = chosen.id;
   input("tenant").value = chosen.tenant;
   input("issuer").value = v.issuer;
+  way.value = v.way;
+  for (const f of PASSWORD_FIELDS) input(f.id).value = v.pw[f.id];
   drawProvider();
+  drawWay();
   for (const e of ENDPOINTS) input(e.id).value = v[e.id];
   input("scopes").value = v.scopes;
   input("clientId").value = v.clientId;
@@ -105,6 +128,7 @@ function fill(): void {
   input("enabled").checked = v.enabled;
   discovered = hasEndpoints ? (presetIssuer(presetById(chosen.id), chosen.tenant) ?? v.issuer) : "";
   testButton.hidden = !view.sso && !view.draft;
+  $("#o-tester").hidden = testButton.hidden || !testsPassword();
   remove.hidden = !view.canApprove || (!view.sso && !view.draft);
   // With a change waiting, approving it is the usual way; saving the form replaces it.
   save.classList.toggle("secondary", !!view.draft && view.canApprove);
@@ -233,10 +257,13 @@ form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   if (save.disabled) return;
   const preset = presetById(provider.value);
-  if (preset.issuer !== null && (values().issuer.trim() !== discovered || !input("authorizationEndpoint").value)) {
+  const chosen = way.value as Way;
+  const provided = chosen === "redirect" || chosen === "oauth";
+  if (provided && preset.issuer !== null && (values().issuer.trim() !== discovered || !input("authorizationEndpoint").value)) {
     if (!(await discover())) return;
   }
-  const required = [...ENDPOINTS.slice(0, 2).map((e) => e.id), "clientId"];
+  const required =
+    chosen === "redirect" ? [...ENDPOINTS.slice(0, 2).map((e) => e.id), "clientId"] : chosen === "oauth" ? ["tokenEndpoint", "clientId"] : chosen === "http" ? ["url"] : ["host"];
   const missing = required.find((f) => !input(f).value.trim());
   if (missing) return refuse(missing, t("ssoRequired"));
   if (view.canApprove && view.draft && !(await ask(t("save"), t("ssoSaveOverDraft"), t("save")))) return;
@@ -307,11 +334,21 @@ remove.addEventListener("click", async () => {
 testButton.addEventListener("click", async () => {
   if (snapshot() !== clean && !(await ask(t("ssoTest"), t("ssoTestUnsaved"), t("ssoTest")))) return;
   show(msg, "");
+  const account = input("testAccount").value.trim();
+  const password = input("testPassword").value;
+  if (testsPassword() && (!account || !password)) return refuse(account ? "testPassword" : "testAccount", t("ssoRequired"));
   await act(
     testButton,
     async () => {
-      const { location: there } = await api<{ location: string }>(...calls.test);
-      location.assign(there);
+      if (!testsPassword()) {
+        const { location: there } = await api<{ location: string }>(...calls.test);
+        return location.assign(there);
+      }
+      input("testPassword").value = "";
+      result = (await api<{ result: TestResult }>(...calls.testPassword(account, password))).result;
+      resultError = undefined;
+      drawResult();
+      $("#result-title").focus();
     },
     (text) => show(msg, text, "error"),
     [save],
@@ -330,6 +367,17 @@ provider.addEventListener("change", () => {
 });
 discoverButton.addEventListener("click", () => void discover());
 
+way.addEventListener("change", () => {
+  // Settings never saved: the claim names usual for this way, and its own choice of what is sent as the account.
+  if (!view.sso && !view.draft) {
+    const names = defaultClaims(way.value as Way);
+    for (const c of CLAIMS) $<HTMLInputElement>(`#o-claim-${c.id}`).value = names[c.id] ?? "";
+    input("account").value = way.value === "ldap" ? "local" : "address";
+  }
+  drawWay();
+});
+for (const id of ["auth", "bind"]) input(id).addEventListener("change", drawWay);
+
 const redirect = input("redirect");
 redirect.value = `${location.origin}/account/api/sso/callback`;
 $("#o-copy").addEventListener("click", async () => {
@@ -345,6 +393,7 @@ onLangChange(() => {
   if (!view) return;
   drawDraft();
   drawResult();
+  drawWay();
   show(msg, "");
 });
 

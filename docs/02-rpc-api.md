@@ -56,6 +56,7 @@ type Result<T> = Ok<T> | Err;
 | 401 | `common.errUnauthorized`、`auth.errInvalidCredentials`、`auth.errSessionExpired`、`auth.errRecentSignInRequired`、`auth.errIdTokenInvalid`、`auth.errSchoolSsoFailed`、`auth.errPasskeyFailed` |
 | 403 | `common.errForbidden`、`common.errForbiddenOrigin`、`auth.errAccountDisabled`、`auth.errAccountRestricted`（有制裁在生效；`extra:{kind,reasonCode,publicNote,expiresAt,appealUrl}`，安全鎖定的 `publicNote` 恆為 null，網頁登入回應同形）、`auth.errConsentRequired`、`auth.errSecondFactorRequired`、`auth.errEmailUnverified` |
 | 404 | `common.errNotFound`、`auth.errSchoolSsoUnavailable` |
+| 503 | `auth.errSchoolUnreachable`（學校系統沒有回應，[18](18-school-password.md)） |
 | 409 | `common.errConflict`、`auth.errGoogleAccountMismatch`、`auth.errAppleAccountMismatch`、`auth.errIdentityTaken`、`auth.errLastSignInMethod`、`auth.errPasskeyLimit`、`auth.errPasskeyNeeded`、`auth.errStaffPasskeyRequired`（正式環境員工不能移除最後一種密碼以外的登入方式）、`auth.errPasswordNotSet`、`users.errEmailTaken`、`users.errUsernameTaken`、`users.errUsernameReserved` |
 | 429 | `common.errThrottled`、`users.errUsernameCooldown` |
 | 500／503 | `common.errInternal`／`common.errUnavailable`、`auth.errProviderNotConfigured` |
@@ -94,10 +95,10 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `ping()` → `{client, env}` | 連線檢查，回傳這個 binding 解析出的產品身分；不檢查 `is_active` |
 | `exchangeCode({code, codeVerifier, redirectUri})` → `Result<ExchangeResult>` | 網頁與原生 App 的 SSO 主路徑（§4.1）。code 單次、60 秒、綁 `client_id`、`redirectUri` 與 PKCE；任何不符一律 `auth.errInvalidCode`。成功時 upsert `user_products`；帳號被鎖回 `auth.errAccountDisabled` |
 | `signInWithIdToken({provider:'google'\|'apple', credential, nonce?, name?, givenName?, familyName?, clientIp?})` → `Result<ExchangeResult>` | 原生 App：產品後端轉送 ID token。依 `clients.google_audiences／apple_audiences` 驗 `aud`（**沒有 `platform` 欄位**，平台由 audience 清單涵蓋）；規則：已綁→登入；未綁→以已驗證 Email 對應並連結；否則建立。該帳號已有另一個 Google／Apple 時回 409 `auth.errGoogleAccountMismatch／errAppleAccountMismatch`，`extra = {rebindToken, email(遮罩), methods}`。姓、名只補空欄位，`displayName` 由姓名組成，`name` 只在兩者都沒有時使用；Google 的 `picture` 有變就更新 `avatarUrl`（[01](01-schema.md) §2.1） |
-| `signInWithPassword({email, password, turnstileToken, clientIp?})` → `Result<ExchangeResult>` | 原生 App 的密碼登入（網頁走託管頁）。順序：Turnstile（缺 token 即失敗，`auth.errTurnstileFailed`）→ IP 限流 → 每地址限流 → 失敗鎖定 → 驗密碼；錯誤一律 `auth.errInvalidCredentials`（防列舉）。帳號要求 passkey 時回 `auth.errSecondFactorRequired`，產品改導向託管頁 |
+| `signInWithPassword({email, password, turnstileToken, clientIp?})` → `Result<ExchangeResult>` | 原生 App 的密碼登入（網頁走託管頁）。順序：Turnstile（缺 token 即失敗，`auth.errTurnstileFailed`）→ IP 限流 → 每地址限流 → 失敗鎖定 → 驗密碼（本站密碼，或以網域判斷出以密碼查核的學校時問學校系統，[18](18-school-password.md)；後者 `ctx.amr=['sso']`，學校沒回應回 `auth.errSchoolUnreachable`）；錯誤一律 `auth.errInvalidCredentials`（防列舉）。帳號要求 passkey 時回 `auth.errSecondFactorRequired`，產品改導向託管頁 |
 | `rebind({rebindToken, proof, clientIp?})` → `Result<ExchangeResult>` | 換綁 Google／Apple；`proof` 為 `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`（帳號現有登入方式的證明）。沒有 `platform` 欄位 |
 | `register({email, password, displayName, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 原生 App 註冊（**統一開放**）。寄驗證信由 UniAuth 負責；無論地址是否已有帳號都回同樣結果。這裡沒有姓、名，所以 `displayName` 原樣存下，直到帳號有姓或名 |
-| `requestPasswordReset({email, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 忘記密碼；一律同樣結果（防列舉） |
+| `requestPasswordReset({email, turnstileToken, clientIp?, locale?})` → `{status:'pending'}` | 忘記密碼；一律同樣結果（防列舉）。位址網域屬以密碼查核的學校時多回 `schoolPassword: true`（不論有無帳號）：學校密碼要在學校改 |
 | `changePassword({userId, currentPassword, newPassword, locale?})` → `{status:'changed'}` | 產品內改密碼（產品已確認自己的 session 是近期登入，UniAuth 不再檢查）：驗證目前密碼（沒有密碼回 `auth.errPasswordNotSet`）、設新密碼、`token_version +1`、撤銷該使用者所有 UniAuth session |
 
 `exchangeCode`、`signInWith*`、`rebind` 成功時都會 upsert `user_products`，並回 `isNewToProduct` 與 `consentsRequired`（缺哪份條款）。
@@ -113,7 +114,7 @@ interface ExchangeResult { user: AuthUser; ctx: AuthContext; isNewToProduct: boo
 | `setInitialUsername({userId, username})` → `Result<{username, profileVersion}>` | 使用者在產品內**第一次**輸入使用者名稱：只在帳號還沒有 username 時有效（之後要改或清除只能在帳號中心，受冷卻期限制）。規則同 `PUT /me/username`：`^@` 與大小寫先正規化，格式 `[a-z0-9_]{3,20}` 否則 `common.errValidation`；保留字 `users.errUsernameReserved`；已被占用 `users.errUsernameTaken`；已經有 username → `common.errConflict`；使用者不存在或已刪除 → `common.errNotFound`。稽核 `account.username_changed`（`actorKind='client'`、`client_id`＝呼叫的 binding）。不發事件；另一個產品在下一次 `getStanding`／`checkSession` 的 `user.username` 看到 |
 | `setLocale({userId, locale})` → `Result<SetLocaleResult>`（`{locale, profileVersion}`）| 使用者在產品內選了語言：寫入 `users.locale`（**一句 UPDATE**，同時把 `updated_at` 設為現在，即 `profileVersion`）。`locale` 只能是 `zh-TW`／`zh-HK`／`en`，否則 `common.errValidation`；使用者不存在或已刪除 → `common.errNotFound`；產品被停用 → `common.errForbidden`。稽核 `account.locale_changed`（`actorKind='client'`、`client_id`＝呼叫的 binding、`detail={locale}`，不含個資）。**不發事件、不動 `standing_version`**（語言不屬於 standing）：另一個產品在下一次 `getStanding`／`checkSession` 的 `user.locale`（`profileVersion` 變大）看到新值，見 [11](11-standing-sync.md) §7 |
 | `getAuthState({userId})` → `Result<{user, identities:[{provider, email, createdAt}]}>` | 產品的「我的登入方式」頁：帳號（`user.hasPassword` 看有沒有密碼）與已連結的 Google／Apple／學校身分，依連結時間排序。不存在或已刪除 → `common.errNotFound`；停用 → `auth.errAccountDisabled` |
-| `reauthProof({userId, proof})` → `Result<{user}>` | 產品內敏感操作前重新證明：`proof` 與 `POST /me/reauth` 相同（`{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`），另可用這個帳號自己的通行密鑰 `{type:'passkey', challengeId, response, origin}`（選項取自 `passkeyLoginOptions`）。ID token 以**本產品**的 audiences 驗證，且必須是這個帳號已連結的身分。密碼錯或別人的 token → `auth.errInvalidCredentials`（密碼錯計入登入鎖定）；token 無效 → `auth.errIdTokenInvalid`；別人的通行密鑰 → `auth.errPasskeyFailed`；`passkey_required` 的帳號只用密碼 → `auth.errSecondFactorRequired`（同登入；已連結的 Google／Apple 可以）；不存在或已刪除 → `common.errNotFound`；有制裁生效 → `auth.errAccountRestricted`；停用 → `auth.errAccountDisabled`。成功時寫稽核 `account.reauth`。**不連結、不建立任何東西，也不改 UniAuth 自己 session 的 `auth_time`**：新的時間由產品記在自己的 session |
+| `reauthProof({userId, proof})` → `Result<{user}>` | 產品內敏感操作前重新證明：`proof` 與 `POST /me/reauth` 相同（`{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`），另可用這個帳號自己的通行密鑰 `{type:'passkey', challengeId, response, origin}`（選項取自 `passkeyLoginOptions`）。ID token 以**本產品**的 audiences 驗證，且必須是這個帳號已連結的身分。密碼錯或別人的 token → `auth.errInvalidCredentials`（密碼錯計入登入鎖定）；token 無效 → `auth.errIdTokenInvalid`；別人的通行密鑰 → `auth.errPasskeyFailed`；`passkey_required` 的帳號只用密碼 → `auth.errSecondFactorRequired`（同登入；已連結的 Google／Apple 可以）；沒有本站密碼、連結了以密碼查核的學校帳號者，`password` 就是學校密碼，且學校回的必須是同一個身分；不存在或已刪除 → `common.errNotFound`；有制裁生效 → `auth.errAccountRestricted`；停用 → `auth.errAccountDisabled`。成功時寫稽核 `account.reauth`。**不連結、不建立任何東西，也不改 UniAuth 自己 session 的 `auth_time`**：新的時間由產品記在自己的 session |
 
 **失敗策略（fail-open 有上限）**：`checkSession` 因 UniAuth 故障而丟例外時，產品最多沿用「上次成功檢查」`CHECK_GRACE`（建議 6 小時）；超過才拒絕 refresh。產品在 refresh 資料列記 `auth_checked_at`。這是產品端的責任，UniAuth 沒有對應程式。
 
@@ -371,7 +372,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /health` | `{ok:true}` |
 | `GET /config` | 顯示用設定：`about`（三份 About 網址）、`terms`（各文件目前版本）、`turnstile_site_key`、`google_client_ids`、`apple_services_id`、`apple_enabled` |
 | `POST /school/email/confirm` | 託管頁 `/account/verify-school-email` 在使用者點信件連結後呼叫：`{id, token}` → 200 `{status:'verified'\|'already', userId, regionCode, schoolId, expiresAt, school}`，`school` ＝ `{id, regionCode, code, name, translations:{<lang>:{name}}}`（頁面顯示學校名稱；找不到時 `null`）；無效 400 `auth.errTokenInvalid`。**只接受 POST**（連結被郵件掃描器開啟不會消耗 token）；per IP 限流 |
-| `GET /sso/schools` | 已啟用校園 SSO 且學校啟用的清單 `{schools:[{id, name, regionCode, translations, buttonLabel, domains}]}`。`domains` 是已核准、且仍在該校網域內的 `emailDomains`：登入頁、註冊頁與帳號頁在瀏覽器裡用輸入的 Email 網域（完全相同才算）找出學校，不送出地址、也沒有任何「這個地址有沒有帳號」的查詢；同一網域列在兩校時不判斷 |
+| `GET /sso/schools` | 已啟用校園 SSO 且學校啟用的清單 `{schools:[{id, name, regionCode, translations, buttonLabel, domains}]}`。`domains` 是已核准、且仍在該校網域內的 `emailDomains`：登入頁、註冊頁與帳號頁在瀏覽器裡用輸入的 Email 網域（完全相同才算）找出學校，不送出地址、也沒有任何「這個地址有沒有帳號」的查詢；同一網域列在兩校時不判斷。只列跳轉的學校；另有以密碼查核的學校時多回 `password: true` |
 
 | `GET /schools?region=` | 啟用中學校的**公開名稱清單** `{version, schools:[{id, regionCode, code, name, translations:{<lang>:{name}}}]}`；不含信箱網域與 SSO；`Cache-Control: public, max-age=300, s-maxage=300`；`region` 不分大小寫，省略＝全部 |
 
@@ -381,7 +382,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 
 | 方法 路徑 | 說明 |
 | --- | --- |
-| `POST /auth/login` | `{email, password, turnstile, client_id?}`（`client_id`：登入後要去的產品，只寫進 `auth.login` 稽核；不認得的值忽略。`/auth/google`、`/auth/passkey/verify`、`/auth/second-factor/verify` 相同；整頁轉址與學校登入從 `return` 讀出）；錯誤一律 `auth.errInvalidCredentials`。成功回 `{user}` 並設 `ua_sid`；帳號要 passkey 時不設 cookie，回 `{secondFactor:{challengeId, options}}` |
+| `POST /auth/login` | `{email, password, turnstile, client_id?}`（`client_id`：登入後要去的產品，只寫進 `auth.login` 稽核；不認得的值忽略。`/auth/google`、`/auth/passkey/verify`、`/auth/second-factor/verify` 相同；整頁轉址與學校登入從 `return` 讀出）；錯誤一律 `auth.errInvalidCredentials`；以密碼查核的學校用同一個請求（[18](18-school-password.md)），另有 `auth.errSchoolUnreachable`，學校帳號的次數用完回 429，帳號規則的錯誤同學校跳轉登入。成功回 `{user}` 並設 `ua_sid`；帳號要 passkey 時不設 cookie，回 `{secondFactor:{challengeId, options}}` |
 | `POST /auth/register` | `{email, password, display_name, given_name?, family_name?, turnstile}`（有姓或名時 `display_name` 由伺服器重組，送來的值不採用），寄驗證信，一律 202 `{status:'pending'}` |
 | `POST /auth/google` | `{credential, nonce, name?}`（網頁 GIS 回傳；姓、名讀 ID token；Apple 只走下面的轉址登入），邏輯同 `signInWithIdToken`，回應同 `/auth/login` |
 | `GET /sso/start?school=&return_to=` → 302 | 以 PKCE＋nonce 導向學校 IdP，設 `__Secure-ua_sso` 綁定 cookie（10 分鐘）；失敗回 302 到 `/account/login?sso_error=<code>` |
@@ -393,7 +394,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `POST /auth/passkey/options`、`POST /auth/passkey/verify` | discoverable credential 登入；verify 為 `{challenge_id, response}`，challenge 10 分鐘內有效（登入頁讓它在 Email 欄位的建議裡等候，9 分鐘換新） |
 | `POST /auth/second-factor/verify` | `passkey_required` 的第二道驗證 `{challenge_id, response}`；challenge 來自登入回應（或 `/auth/second-factor/options`）的 `secondFactor`，2 分鐘內有效，一個 challenge 只能試一次 |
 | `POST /auth/logout`、`POST /auth/logout-all` | 清 `ua_sid`；`logout-all`（需登入）另 `token_version +1` 並撤銷全部 session |
-| `POST /auth/password/forgot`、`POST /auth/password/reset` | forgot `{email, turnstile}` 一律 202 `{status:'pending'}`（防列舉）；reset `{id, token, password}` → 204，成功後 `token_version +1`、撤銷全部 `auth_sessions` |
+| `POST /auth/password/forgot`、`POST /auth/password/reset` | forgot `{email, turnstile}` 一律 202 `{status:'pending'}`（防列舉；網域屬以密碼查核的學校時多回 `schoolPassword: true`）；reset `{id, token, password}` → 204，成功後 `token_version +1`、撤銷全部 `auth_sessions` |
 | `POST /auth/email/verify` | `{id, token, password, locale?}`，消耗 `verify_email` token → 204。密碼由**開啟連結的人**在頁面上設定；註冊時填的密碼不會生效（註冊的人可能不是信箱主人），只開啟連結不會確認任何事 |
 | `POST /auth/email/change` | `{id, token}`，確認改 Email（連結寄到新信箱）→ 204；完成後全部重新登入 |
 | `POST /authorize` | 需登入。確認授權並核發 code（§4.1）→ `{redirect}` |
@@ -407,7 +408,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `PUT /me/username` | `{username\|null}` 設定或更換；`users.errUsernameTaken／Reserved／Cooldown` | — |
 | `POST /me/reauth` | `{type:'password', password}` 或 `{type:'google'\|'apple', credential, nonce?}`；成功 → 204，session 的 `auth_time` 更新為現在。正式環境的站務人員不能用密碼（403 `auth.errSecondFactorRequired`，頁面改去登入頁）：後台的加強驗證讀同一個時間 | — |
 | `POST /me/identities/google｜apple` | `{credential, nonce?}` 連結；屬於另一帳號時回 409 `auth.errIdentityTaken`＋`mergeToken`（對方要 passkey 則 `auth.errPasskeyNeeded`）| ✔ |
-| `POST /me/identities/sso` | `{school, hint?}` → `{location}` ＋ `__Secure-ua_sso` cookie：在帳號頁連結校園帳號。同上一列：要有已確認 Email 的帳號；已有校園帳號回 409 `common.errConflict {provider:'already_linked'}`。學校的回應一樣進 `GET /sso/callback`：瀏覽器的 session 須仍是發起的帳號；不登入、不建立帳號、不依 Email 找帳號。學校給的 Email 不必與帳號相同、也不必在該校網域，只記在 identity 上（`email_verified` 只在網域屬於該校或學校標示 `email_verified` 時為 1）。結束回 `/account?link=sso:<linked｜cancelled｜code>`（別人的回 `auth.errIdentityTaken`）。稽核、通知信、員工身分生效與手動連結 Google 相同 | ✔ |
+| `POST /me/identities/sso` | 以密碼查核的學校送 `{address, password}` → `{linked:true}`（原地完成，不跳轉）；否則 `{school, hint?}` → `{location}` ＋ `__Secure-ua_sso` cookie：在帳號頁連結校園帳號。同上一列：要有已確認 Email 的帳號；已有校園帳號回 409 `common.errConflict {provider:'already_linked'}`。學校的回應一樣進 `GET /sso/callback`：瀏覽器的 session 須仍是發起的帳號；不登入、不建立帳號、不依 Email 找帳號。學校給的 Email 不必與帳號相同、也不必在該校網域，只記在 identity 上（`email_verified` 只在網域屬於該校或學校標示 `email_verified` 時為 1）。結束回 `/account?link=sso:<linked｜cancelled｜code>`（別人的回 `auth.errIdentityTaken`）。稽核、通知信、員工身分生效與手動連結 Google 相同 | ✔ |
 | `DELETE /me/identities/{provider}` | 不可移除最後一種方式（`auth.errLastSignInMethod`）；解除 Google 時一併清掉來自 Google 的頭像 | ✔ |
 | `POST /me/merge` | `{merge_token}` → `{requestId, status:'done'\|'pending'}`（200／202），見 §5 | ✔ |
 | `GET /me/merge/{id}` | 查合併請求 `{requestId, status, reason}`；逾時顯示 `failed`／`timeout` | — |
@@ -473,7 +474,7 @@ type AuthEventMessage = AuthEvent & { eventId: string; at: number; v: number }; 
 | `GET /me/school-roles` | 需登入。`{roles:[{id, role, createdAt, school}]}` |
 | `DELETE /me/school-roles/{grantId}` | 需最近登入。→ 204；409 `admin.errLastSchoolOwner`（07 §14） |
 
-**學校登入設定**（權限與規則見 [07](07-admin-roles.md) §15）：`GET /admin/schools/{id}/sso` → `{sso, draft, canApprove}`（`draft`＝信任欄位＋`hasSecret, version, createdAt, createdBy:{id,name}`；沒有設定的學校是 `sso: null`）。`PUT` 同輸入、同回應；`POST …/sso/draft/approve {version}`；`DELETE …/sso/draft` → 204。`POST …/sso/discover {issuer}` → `{authorizationEndpoint, tokenEndpoint, userinfoEndpoint, jwksUri, scopes}`（每人每小時 20 次）。`POST …/sso/test` → `{location, testId}` 與綁定 cookie；`GET …/sso/test/{testId}` → `{claims, mapped, problem}` 一次（`problem`：錯誤碼、`changed` 或 null）。
+**學校登入設定**（權限與規則見 [07](07-admin-roles.md) §15）：`GET /admin/schools/{id}/sso` → `{sso, draft, canApprove}`（`draft`＝信任欄位＋`hasSecret, version, createdAt, createdBy:{id,name}`；沒有設定的學校是 `sso: null`）。`PUT` 同輸入、同回應；`POST …/sso/draft/approve {version}`；`DELETE …/sso/draft` → 204。`POST …/sso/discover {issuer}` → `{authorizationEndpoint, tokenEndpoint, userinfoEndpoint, jwksUri, scopes}`（每人每小時 20 次）。`way` 是 `password` 時的 `password` 欄位見 [18](18-school-password.md)，以 `POST …/sso/test {account, password}` 直接回 `{result}`（每人每小時 20 次，`problem` 另有 `anyPassword`）；跳轉的 `POST …/sso/test` → `{location, testId}` 與綁定 cookie；`GET …/sso/test/{testId}` → `{claims, mapped, problem}` 一次（`problem`：錯誤碼、`changed` 或 null）。
 
 ### 6.5 刪除帳號的跨產品阻擋
 

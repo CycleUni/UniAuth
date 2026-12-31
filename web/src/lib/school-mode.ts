@@ -1,12 +1,15 @@
 // The sign-in and registration forms' school way (docs/05 §10): a school address with no password typed turns the main button into
-// "go to the school". The password and its extras make way but keep their room, so the button does not move while somebody types.
+// "go to the school". The password and its extras fold away (the button moves up), but never from under the focus. A school that
+// checks passwords (docs/18) is not in the list: its addresses keep the password form.
 import { lang, onLangChange, t } from "../i18n/runtime";
 import { api } from "./api";
 import { leaving } from "./dom";
 import { findSchool, schoolOfForm, within, type Choice, type SsoSchool } from "./school-detect";
 import { schoolName } from "./school-view";
 
-export const listSchools = async (): Promise<SsoSchool[]> => (await api<{ schools: SsoSchool[] }>("GET", "/sso/schools")).schools;
+/** The schools with a sign-in page of their own; `password`: there are schools checked by password, which are not listed. */
+export const listSchoolWays = () => api<{ schools: SsoSchool[]; password?: boolean }>("GET", "/sso/schools");
+export const listSchools = async (): Promise<SsoSchool[]> => (await listSchoolWays()).schools;
 
 /** How long Enter waits for a list that is still on its way. */
 const PATIENCE = 1500;
@@ -15,9 +18,9 @@ export function schoolMode(o: {
   schools: Promise<SsoSchool[]>;
   email: HTMLInputElement;
   password: HTMLInputElement;
-  /** Make way for the school but keep their room. */
+  /** Fold away while the form goes to a school. */
   away: HTMLElement[];
-  /** Go altogether (nothing below them moves). */
+  /** Hidden with them: what has no place of its own in the form. */
   gone?: HTMLElement[];
   submit: HTMLButtonElement;
   submitKey: string;

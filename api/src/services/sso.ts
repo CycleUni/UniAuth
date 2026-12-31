@@ -7,9 +7,21 @@
  * same way up to reading the person, and changes nothing. A link (a signed-in person's, from the account page) goes that way too and
  * only adds the identity to that account. The settings themselves: services/sso-settings.ts.
  */
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import * as z from 'zod';
-import { createDb, firstRow, outer, runBatch, schools, schoolSso, schoolSsoDrafts, type Statement, userIdentities, users } from '../db';
+import {
+  createDb,
+  firstRow,
+  outer,
+  runBatch,
+  schoolDomains,
+  schools,
+  schoolSso,
+  schoolSsoDrafts,
+  type Statement,
+  userIdentities,
+  users,
+} from '../db';
 import type { Env } from '../env';
 import { randomToken, sha256Hex } from '../lib/crypto';
 import { AppError } from '../lib/errors';
@@ -17,6 +29,7 @@ import { uuidv7 } from '../lib/ids';
 import { flag, isSafeEndpoint, readSchoolJson, schoolFetch, UnsafeAnswer, verifyIdToken } from '../lib/oidc';
 import { nameColumns } from '../lib/names';
 import { s256 } from '../lib/pkce';
+import { passwordSettings, type PasswordSettings } from '../lib/school-password-settings';
 import { isCurrentSeal, seal, unseal } from '../lib/seal';
 import { MINUTE, now } from '../lib/time';
 import { normalizeEmail } from '../lib/validate';
@@ -24,14 +37,16 @@ import { resolveUnclaimedMailLang } from '../mail/locales';
 import type { MailLang } from '../mail/types';
 import { confirmationLimits, sendSchoolConfirmation } from './accounts';
 import { audit } from './audit';
+import { keyLimit, windowCap } from './limits';
 import { notifyIdentityLinked } from './notices';
 import { addIdentity, identityOwner, requireLinkableUser, requireRecent } from './profile';
 import { completeSignIn } from './signin';
 import { productOfReturn } from './signin-product';
+import { accountAt, checkAtSchool } from './school-password';
 import { schoolDisplayName } from './school-verification';
-import { refuseStaffAutoLink } from './staff';
+import { refuseStaffAutoLink, staffFacts } from './staff';
 import { readSession, type AuthSession, type SchoolClaims } from './sessions';
-import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, type UserRow } from './users';
+import { claimUnverifiedAccount, findById, findLiveByEmail, refreshFromProvider, userColumns, type UserRow } from './users';
 
 const FLOW_TTL = 10 * MINUTE;
 const PROVIDER_TIMEOUT_MS = 8000;
@@ -62,6 +77,9 @@ export interface SsoConfig {
   scopes: string;
   claims: ClaimMap;
   emailDomains: string[];
+  /** 'redirect': the school's own sign-in page. 'password': our form, checked at the school as `password` says. */
+  way: 'redirect' | 'password';
+  password: PasswordSettings | null;
 }
 
 export type SsoRow = typeof schoolSso.$inferSelect;
@@ -80,6 +98,8 @@ export const toConfig = (r: SsoRow): SsoConfig => ({
   scopes: r.scopes,
   claims: claimMap.parse(JSON.parse(r.claimsJson)),
   emailDomains: JSON.parse(r.emailDomainsJson) as string[],
+  way: r.way,
+  password: r.passwordJson ? passwordSettings.parse(JSON.parse(r.passwordJson)) : null,
 });
 
 /** Equal to one of `allowed`, or under one of them on a dot boundary. */
@@ -92,7 +112,7 @@ export const schoolDomainList = sql<
 >`(SELECT string_agg(d.domain, ' ') FROM school_domains d WHERE d.school_id = ${outer(schools.id)})`;
 
 /** The mailbox domains a school's sign-in vouches for: the approved ones that are still the school's own. */
-const vouchedDomains = (approved: readonly string[], owned: readonly string[]) => approved.filter((d) => domainWithin(d, owned));
+export const vouchedDomains = (approved: readonly string[], owned: readonly string[]) => approved.filter((d) => domainWithin(d, owned));
 
 /** The school's state, its sign-in row and the domains it has now, in one statement. Undefined: no such school. */
 async function loadSchool(env: Env, schoolId: string) {
@@ -112,14 +132,14 @@ async function loadSchool(env: Env, schoolId: string) {
 }
 
 /** What a sign-in runs with: live settings, or for a test the draft when there is one. */
-interface Settings {
+export interface Settings {
   config: SsoConfig;
   secret: string | null;
   /** The school's name, for mail to somebody it vouches for. */
   school: { name: string; translations: Record<string, { name?: string }> };
 }
 
-const settingsOf = async (
+export const settingsOf = async (
   env: Env,
   school: { name: string; translations: string; domains: string[] },
   config: SsoConfig,
@@ -134,24 +154,45 @@ const settingsOf = async (
 async function loadEnabled(env: Env, schoolId: string): Promise<Settings> {
   const school = await loadSchool(env, schoolId);
   const row = school?.sso;
-  if (!row || row.enabled !== 1 || school.is_active !== 1) throw new AppError('auth.errSchoolSsoUnavailable');
+  // Only the redirect way has a page to send people to.
+  if (!row || row.enabled !== 1 || row.way !== 'redirect' || school.is_active !== 1) throw new AppError('auth.errSchoolSsoUnavailable');
   return settingsOf(env, school, toConfig(row), row.clientSecretSealed);
 }
 
 /** The trust fields of a draft as stored; `keepSecret`: it has no secret of its own and uses the approved one. */
 export interface DraftSettings extends Pick<
   SsoConfig,
-  'issuer' | 'authorizationEndpoint' | 'tokenEndpoint' | 'userinfoEndpoint' | 'jwksUri' | 'scopes' | 'claims' | 'emailDomains' | 'clientId'
+  | 'issuer'
+  | 'authorizationEndpoint'
+  | 'tokenEndpoint'
+  | 'userinfoEndpoint'
+  | 'jwksUri'
+  | 'scopes'
+  | 'claims'
+  | 'emailDomains'
+  | 'clientId'
+  | 'way'
+  | 'password'
 > {
   keepSecret: boolean;
 }
 
-export const originOf = (url: string) => new URL(url).origin;
+const originOf = (url: string) => (URL.canParse(url) ? new URL(url).origin : '');
 
-/** The secret a draft goes with: its own, or the approved one while its token endpoint stays on the origin that one was entered for. */
+/** Where the stored secret is sent, and so the only place it was entered for; null: these settings send none. */
+export function secretHome({ way, password, tokenEndpoint }: Pick<SsoConfig, 'way' | 'password' | 'tokenEndpoint'>): string | null {
+  if (way === 'password' && password?.kind === 'http') return password.auth === 'none' ? null : `http ${originOf(password.url)}`;
+  if (way === 'password' && password?.kind === 'ldap') return password.bind === 'service' ? `ldap ${password.host}:${password.port}` : null;
+  return `token ${originOf(tokenEndpoint)}`;
+}
+
+/** The settings of a stored draft; one saved before there were two ways is the redirect way's. */
+export const parseDraft = (json: string) => ({ way: 'redirect', password: null, ...(JSON.parse(json) as object) }) as DraftSettings;
+
+/** The secret a draft goes with: its own, or the approved one while it still goes where that one was entered for. */
 export function draftSecret(draft: DraftSettings, sealed: string | null, live: SsoRow | null): string | null {
   if (!draft.keepSecret) return sealed;
-  return live && originOf(live.tokenEndpoint) === originOf(draft.tokenEndpoint) ? live.clientSecretSealed : null;
+  return live && secretHome(toConfig(live)) === secretHome(draft) ? live.clientSecretSealed : null;
 }
 
 /** For a test sign-in: the draft, else the live settings, enabled or not. `stamp` changes with either of them. */
@@ -174,7 +215,7 @@ async function loadForTest(env: Env, schoolId: string): Promise<Settings & { sta
   const stamp = `${row.sso?.updatedAt ?? 0}:${row.draft?.version ?? 0}`;
   let settings: Settings;
   if (row.draft) {
-    const { keepSecret, ...trust } = JSON.parse(row.draft.settingsJson) as DraftSettings;
+    const { keepSecret, ...trust } = parseDraft(row.draft.settingsJson);
     const config: SsoConfig = { ...trust, schoolId, enabled: false, buttonLabel: null, hasSecret: false };
     const sealed = draftSecret({ ...trust, keepSecret }, row.draft.clientSecretSealed, row.sso);
     settings = await settingsOf(env, school, config, sealed);
@@ -193,6 +234,7 @@ export function ssoSchoolsStatement(env: Env) {
       translations: schools.translations,
       region_code: schools.regionCode,
       button_label: schoolSso.buttonLabel,
+      way: schoolSso.way,
       email_domains: schoolSso.emailDomainsJson,
       owned_domains: schoolDomainList,
     })
@@ -202,16 +244,23 @@ export function ssoSchoolsStatement(env: Env) {
     .orderBy(schools.regionCode, schools.code);
 }
 
-/** Schools whose sign-in is on, with the mailbox domains by which the sign-in page finds them. */
+/**
+ * Schools whose sign-in page we send people to, with the mailbox domains by which the sign-in page finds them. A school checked by
+ * password is not listed (its people sign in like anybody else); `password` only says that there is one, for the account page.
+ */
 export async function listSsoSchools(env: Env) {
-  return (await ssoSchoolsStatement(env)).map((r) => ({
-    id: r.id,
-    name: r.name,
-    regionCode: r.region_code,
-    translations: JSON.parse(r.translations) as Record<string, Record<string, string>>,
-    buttonLabel: r.button_label,
-    domains: vouchedDomains(JSON.parse(r.email_domains) as string[], r.owned_domains?.split(' ') ?? []),
-  }));
+  const rows = await ssoSchoolsStatement(env);
+  const schoolsListed = rows
+    .filter((r) => r.way === 'redirect')
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      regionCode: r.region_code,
+      translations: JSON.parse(r.translations) as Record<string, Record<string, string>>,
+      buttonLabel: r.button_label,
+      domains: vouchedDomains(JSON.parse(r.email_domains) as string[], r.owned_domains?.split(' ') ?? []),
+    }));
+  return rows.some((r) => r.way === 'password') ? { schools: schoolsListed, password: true as const } : { schools: schoolsListed };
 }
 
 // ── start / callback ──
@@ -314,6 +363,7 @@ export async function startSchoolTest(
   userId: string,
 ): Promise<{ location: string; binding: string; testId: string }> {
   const { config, stamp, draft } = await loadForTest(env, schoolId);
+  if (config.way !== 'redirect') throw new AppError('common.errValidation', { way: 'needs an account and password' });
   if (!isSafeEndpoint(config.authorizationEndpoint, env.SITE_ORIGIN))
     throw new AppError('common.errValidation', { authorizationEndpoint: 'not allowed' });
   const testId = randomToken(16);
@@ -360,8 +410,16 @@ export function claimAt(obj: Record<string, unknown>, path: string): unknown {
 const asText = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : typeof v === 'number' ? String(v) : null;
 
-/** Who signed in: the verified ID token's claims merged with the userinfo answer. An ID token is never trusted unverified. */
-async function readPerson(env: Env, config: SsoConfig, tokens: Record<string, unknown>, nonce: string): Promise<Record<string, unknown>> {
+/**
+ * Who signed in: the verified ID token's claims merged with the userinfo answer. An ID token is never trusted unverified.
+ * `nonce` undefined: `grant_type=password`, which has no authorization request to carry one.
+ */
+export async function readPerson(
+  env: Env,
+  config: SsoConfig,
+  tokens: Record<string, unknown>,
+  nonce: string | undefined,
+): Promise<Record<string, unknown>> {
   let person: Record<string, unknown> = {};
   let verified = false;
   if (typeof tokens.id_token === 'string' && config.jwksUri && config.issuer) {
@@ -375,7 +433,7 @@ async function readPerson(env: Env, config: SsoConfig, tokens: Record<string, un
     } catch (e) {
       throw e instanceof AppError && e.code === 'common.errUnavailable' ? e : failed();
     }
-    if (person.nonce !== nonce) throw failed();
+    if (nonce !== undefined && person.nonce !== nonce) throw failed();
     verified = true;
   }
   if (config.userinfoEndpoint && typeof tokens.access_token === 'string') {
@@ -416,12 +474,29 @@ interface SchoolProfile {
   /** Somebody checked that the person reads this mailbox: the school (its own domain, or it says `email_verified`). */
   emailProven: boolean;
   school: SchoolClaims;
+  /** The account name a password was checked with, kept with the identity. */
+  account?: string | undefined;
 }
 
-function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolProfile {
+/**
+ * What a person typed stands in for what a password way's school did not say; what the school does say always wins. The typed
+ * address counts because its domain is one the school's settings vouch for, else nobody's password would have been sent there.
+ */
+interface Typed {
+  email: string;
+  /** `http` and `ldap` answers need not name anybody: then it is the account the password belongs to. */
+  subject?: string | undefined;
+}
+
+const typedOf = (config: SsoConfig, email: string, account: string): Typed => ({
+  email,
+  ...(config.password?.kind === 'oauth' ? {} : { subject: account }),
+});
+
+function profileOf(config: SsoConfig, person: Record<string, unknown>, typed?: Typed, account?: string): SchoolProfile {
   const { claims } = config;
-  const sub = asText(claimAt(person, claims.subject));
-  const rawEmail = asText(claimAt(person, claims.email));
+  const sub = asText(claimAt(person, claims.subject)) ?? typed?.subject;
+  const rawEmail = asText(claimAt(person, claims.email)) ?? typed?.email;
   if (!sub || !rawEmail?.includes('@')) throw new AppError('auth.errSchoolSsoNoEmail');
   const email = normalizeEmail(rawEmail);
   const linkByEmail = config.emailDomains.includes(email.slice(email.lastIndexOf('@') + 1));
@@ -440,6 +515,7 @@ function profileOf(config: SsoConfig, person: Record<string, unknown>): SchoolPr
       schoolId: config.schoolId,
       affiliation: claims.affiliation ? (asText(claimAt(person, claims.affiliation))?.slice(0, 40) ?? undefined) : undefined,
     },
+    account,
   };
 }
 
@@ -487,7 +563,10 @@ async function resolveAccount(env: Env, p: SchoolProfile, asking: Asking): Promi
       await confirmationLimits(env, user.email, asking.ip);
       return askToConfirm(env, { id: user.id, email: user.email, displayName: user.display_name, locale: user.locale }, p, asking);
     }
-    await db.update(userIdentities).set({ lastUsedAt: at }).where(ssoSubject);
+    await db
+      .update(userIdentities)
+      .set({ lastUsedAt: at, ...(p.account ? { schoolAccount: p.account } : {}) })
+      .where(ssoSubject);
     // Accounts made before the name parts were read get them now; a value already there stays.
     return { user: await refreshFromProvider(env, user, p), created: false };
   }
@@ -568,6 +647,7 @@ const link = (env: Env, userId: string, p: SchoolProfile, verified = true) =>
       emailVerified: verified ? 1 : 0,
       createdAt: now(),
       lastUsedAt: now(),
+      schoolAccount: p.account ?? null,
     });
 
 export interface SsoResult {
@@ -624,6 +704,178 @@ function exchange(env: Env, { config, secret }: Settings, code: string, verifier
   return post(env, config.tokenEndpoint, body);
 }
 
+// ── by the school's password, in our own form (docs/18-school-password.md) ──
+
+/** A school whose passwords are checked for the addresses of the typed domain. */
+export interface PasswordSchool {
+  config: SsoConfig;
+  secret: () => Promise<string | null>;
+  school: Settings['school'];
+}
+
+function passwordSchool(env: Env, row: { name: string; translations: string; domains: readonly string[]; sso: SsoRow }): PasswordSchool {
+  const config = toConfig(row.sso);
+  const sealed = row.sso.clientSecretSealed;
+  return {
+    config: { ...config, emailDomains: vouchedDomains(config.emailDomains, row.domains) },
+    secret: async () => (sealed ? unseal(env, sealed) : null),
+    school: { name: row.name, translations: JSON.parse(row.translations) as Settings['school']['translations'] },
+  };
+}
+
+const passwordWay = and(eq(schoolSso.enabled, 1), eq(schoolSso.way, 'password'));
+
+/**
+ * The account of a typed address, with its staff facts, and the school that checks passwords for its domain: ONE statement, the
+ * same whether there is an account or not. The school is found by the domain alone, exactly, and only a domain the approved
+ * settings name is one a password is sent for.
+ */
+export async function readPasswordAccount(env: Env, email: string) {
+  const domain = email.slice(email.lastIndexOf('@') + 1);
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({
+      ...userColumns,
+      staff: staffFacts,
+      school_name: schools.name,
+      school_translations: schools.translations,
+      school_domains: schoolDomainList,
+      school_sso: schoolSso,
+    })
+    .from(sql`(SELECT 1) AS one`)
+    .leftJoin(users, and(eq(users.email, email), isNull(users.deletedAt)))
+    .leftJoin(schoolDomains, eq(schoolDomains.domain, domain))
+    .leftJoin(schools, and(eq(schools.id, schoolDomains.schoolId), eq(schools.isActive, 1)))
+    .leftJoin(schoolSso, and(eq(schoolSso.schoolId, schools.id), passwordWay))
+    .then(firstRow);
+  const { school_name, school_translations, school_domains, school_sso, ...user } = row as NonNullable<typeof row>;
+  const school =
+    school_sso && school_name !== null && school_translations !== null
+      ? passwordSchool(env, {
+          name: school_name,
+          translations: school_translations,
+          domains: school_domains?.split(' ') ?? [],
+          sso: school_sso,
+        })
+      : undefined;
+  return {
+    user: user.id === null ? undefined : (user as unknown as UserRow & { staff: Record<keyof typeof staffFacts, number> }),
+    school: school?.config.emailDomains.includes(domain) ? school : undefined,
+  };
+}
+
+/** Whether passwords for this address's domain are a school's: says nothing about the address itself. */
+export const passwordSchoolFor = async (env: Env, email: string) => (await readPasswordAccount(env, email)).school;
+
+/**
+ * Ask the school about a typed address and password; right: the account, by the same rules as the redirect sign-in. Null: the
+ * school says the password is wrong. No session is made here.
+ */
+export async function signInAtSchool(
+  env: Env,
+  { config, secret, school }: PasswordSchool,
+  input: { email: string; password: string; ip?: string | undefined; locale?: MailLang | undefined },
+): Promise<{ user: UserRow; school: SchoolClaims } | null> {
+  const account = accountAt(config, input.email);
+  const answer = await checkAtSchool(env, config, secret, account, input.password);
+  if (answer.is === 'wrong') return null;
+  const profile = profileOf(config, answer.person, typedOf(config, input.email, account), account);
+  const { user } = await resolveAccount(env, profile, { school, locale: input.locale, ip: input.ip });
+  return { user, school: profile.school };
+}
+
+/** The signed-in person adds their school account by its password: as `finishLink`, without leaving the page. */
+export async function linkSchoolByPassword(env: Env, session: AuthSession, input: { address: string; password: string }): Promise<void> {
+  requireRecent(session);
+  const user = await requireLinkableUser(env, session.userId);
+  await keyLimit(env, `school-link:${user.id}`);
+  const email = normalizeEmail(input.address);
+  const found = await passwordSchoolFor(env, email);
+  if (!found) throw new AppError('auth.errSchoolSsoUnavailable');
+  const { config, secret } = found;
+  const account = accountAt(config, email);
+  const answer = await checkAtSchool(env, config, secret, account, input.password);
+  if (answer.is === 'wrong') throw new AppError('auth.errInvalidCredentials');
+  const p = profileOf(config, answer.person, typedOf(config, email, account), account);
+  const owner = await identityOwner(env, 'sso', p.subject);
+  if (owner && owner.user_id !== user.id) throw new AppError('auth.errIdentityTaken');
+  if (owner) return;
+  const identity = { provider: 'sso', subject: p.subject, schoolId: p.school.schoolId, email: p.email } as const;
+  await addIdentity(env, user, { ...identity, emailVerified: p.emailProven, schoolAccount: account }, p);
+}
+
+/**
+ * "Confirm it's you" by the school's password, for a person with no password here: asked of the school of their linked school
+ * account, and right only when the school names that same account. False: no such school account, or a wrong password.
+ */
+export async function proveAtSchool(env: Env, userId: string, password: string): Promise<boolean> {
+  const i = userIdentities;
+  const row = await createDb(env.UNIAUTH_DB)
+    .select({
+      subject: i.subject,
+      email: i.email,
+      account: i.schoolAccount,
+      name: schools.name,
+      translations: schools.translations,
+      domains: schoolDomainList,
+      sso: schoolSso,
+    })
+    .from(i)
+    .innerJoin(schools, and(eq(schools.id, i.schoolId), eq(schools.isActive, 1)))
+    .innerJoin(schoolSso, and(eq(schoolSso.schoolId, schools.id), passwordWay))
+    .where(and(eq(i.userId, userId), eq(i.provider, 'sso')))
+    .then(firstRow);
+  if (!row?.email) return false;
+  const { config, secret } = passwordSchool(env, { ...row, domains: row.domains?.split(' ') ?? [] });
+  const account = row.account ?? accountAt(config, row.email);
+  const answer = await checkAtSchool(env, config, secret, account, password);
+  if (answer.is === 'wrong') return false;
+  return profileOf(config, answer.person, typedOf(config, row.email, account)).subject === row.subject;
+}
+
+/** A test of a password way: the administrator's own account and password, used once and kept nowhere. Changes nothing. */
+export async function testSchoolPassword(
+  env: Env,
+  schoolId: string,
+  userId: string,
+  input: { account: string; password: string },
+): Promise<SsoTestResult> {
+  const { config, secret, draft } = await loadForTest(env, schoolId);
+  if (config.way !== 'password') throw new AppError('common.errValidation', { way: 'not a password way' });
+  await windowCap(env, `sso-test:${userId}`, PASSWORD_TESTS_PER_HOUR, 3600);
+  await audit(env, { actorId: userId, actorKind: 'admin', action: 'admin.school_sso_tested', schoolId, detail: { schoolId, draft } });
+  const account = accountAt(config, input.account);
+  const email = input.account.includes('@') ? normalizeEmail(input.account) : `${account}@${config.emailDomains[0] ?? ''}`;
+  const typed = typedOf(config, email, account);
+  const result: SsoTestResult = { claims: {}, mapped: null, problem: null };
+  const ask = (password: string) => checkAtSchool(env, config, () => Promise.resolve(secret), account, password);
+  try {
+    const answer = await ask(input.password);
+    if (answer.is === 'wrong') throw new AppError('auth.errInvalidCredentials');
+    // A school that sends the password or our secret back does not get them shown.
+    const person = scrubbed(answer.person, [input.password, ...(secret ? [secret] : [])]);
+    result.mapped = mappedOf(config, person, typed);
+    result.claims = shownClaims(person, TEST_MAX_BYTES - 100 - bytes(result.mapped));
+    if (!profileOf(config, person, typed).emailProven) throw failed();
+    // Settings that take any answer for "right" would open every account: a password nobody has must be refused.
+    if ((await ask(randomToken())).is === 'right') result.problem = 'anyPassword';
+  } catch (e) {
+    if (!(e instanceof AppError)) throw e;
+    result.problem = e.code;
+  }
+  return result;
+}
+
+/** `value` without any text that holds one of `hidden`. */
+function scrubbed(value: Record<string, unknown>, hidden: string[]): Record<string, unknown> {
+  const clean = (v: unknown): unknown => {
+    if (typeof v === 'string') return hidden.some((h) => v.includes(h)) ? undefined : v;
+    if (Array.isArray(v)) return v.map(clean);
+    if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)]));
+    return v;
+  };
+  return clean(value) as Record<string, unknown>;
+}
+
 // ── link from the account page ──
 
 /**
@@ -663,6 +915,7 @@ async function finishLink(
 
 // ── test sign-in ──
 
+const PASSWORD_TESTS_PER_HOUR = 20;
 const TEST_TTL = 10 * MINUTE;
 const TEST_MAX_BYTES = 4096;
 
@@ -704,11 +957,11 @@ function shownClaims(person: Record<string, unknown>, budget: number): SsoTestRe
   return Object.fromEntries(out);
 }
 
-function mappedOf(config: SsoConfig, person: Record<string, unknown>): NonNullable<SsoTestResult['mapped']> {
+function mappedOf(config: SsoConfig, person: Record<string, unknown>, typed?: Typed): NonNullable<SsoTestResult['mapped']> {
   const at = (name: string | undefined, max: number) => (name ? (asText(claimAt(person, name))?.slice(0, max) ?? null) : null);
-  const email = at(config.claims.email, 254)?.toLowerCase() ?? null;
+  const email = at(config.claims.email, 254)?.toLowerCase() ?? typed?.email ?? null;
   return {
-    subject: at(config.claims.subject, 100),
+    subject: at(config.claims.subject, 100) ?? typed?.subject ?? null,
     email,
     name: at(config.claims.name, 100),
     affiliation: at(config.claims.affiliation, 40),

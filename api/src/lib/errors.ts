@@ -44,6 +44,8 @@ export const ERROR_CODES = {
   'auth.errSchoolSsoFailed': 401,
   'auth.errSchoolSsoNoEmail': 400,
   'auth.errSchoolSsoUnavailable': 404,
+  /** The system a school's password is checked at does not answer (or is set up wrongly): not a wrong password. */
+  'auth.errSchoolUnreachable': 503,
   'auth.errPasskeyChallenge': 400,
   'auth.errPasskeyFailed': 401,
   'auth.errPasskeyLimit': 409,

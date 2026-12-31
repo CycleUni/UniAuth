@@ -11,6 +11,7 @@ import { pickMailLang, resolveMailLang, resolveUnclaimedMailLang } from '../mail
 import type { MailLang, MailMessage } from '../mail/types';
 import { audit } from './audit';
 import { clearFailures, ipLimit, keyLimit, mailBreaker, mailCap, mailIpCap, mayNotifyExists, preChallengeLimit } from './limits';
+import { passwordSchoolFor } from './sso';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import { claimUnverifiedAccount, createUser, findById, findLiveByEmail, invalidateAllSessions } from './users';
 
@@ -179,7 +180,10 @@ export async function verifyEmail(
   await audit(env, { actorId: spent.userId, actorKind: 'user', action: 'account.email_verified' });
 }
 
-/** Always completes silently, so the response cannot be used to find out which addresses have accounts. */
+/**
+ * Always completes silently, so the response cannot be used to find out which addresses have accounts. `schoolPassword`: the
+ * address's school checks passwords (by the domain alone), so the page and the mail say where that one is changed.
+ */
 export async function requestPasswordReset(
   env: Env,
   input: {
@@ -189,7 +193,7 @@ export async function requestPasswordReset(
     locale?: string | undefined;
     acceptLanguage?: string | undefined;
   },
-): Promise<void> {
+): Promise<{ schoolPassword?: true }> {
   const email = normalizeEmail(input.email);
   await preChallengeLimit(env, input.ip);
   if (!(await verifyTurnstile(env, input.turnstileToken, input.ip))) throw new AppError('auth.errTurnstileFailed');
@@ -199,8 +203,9 @@ export async function requestPasswordReset(
   await mailCap(env, email);
   await mailBreaker(env);
 
+  const school = (await passwordSchoolFor(env, email)) ? ({ schoolPassword: true } as const) : {};
   const user = await findLiveByEmail(env, email);
-  if (!user || user.is_active !== 1) return;
+  if (!user || user.is_active !== 1) return school;
   const { id, token } = await issueToken(env, 'reset_password', user.id);
   await send(env, {
     type: 'account_link',
@@ -211,7 +216,9 @@ export async function requestPasswordReset(
     // page language is the fallback that also gets stored when the reset link claims the account.
     lang: user.email_verified_at ? resolveMailLang(input, user.locale) : resolveUnclaimedMailLang(input, user.locale),
     path: `/account/reset-password?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
+    ...school,
   });
+  return school;
 }
 
 /**

@@ -123,3 +123,37 @@ describe("a test sign-in's result", () => {
     for (const [file, text] of Object.entries(sources)) expect([file, /\.(inner|outer)HTML\b|insertAdjacentHTML|set:html/.test(text)]).toEqual([file, false]);
   });
 });
+
+describe("the password way", () => {
+  const stored: Live = {
+    ...trust,
+    enabled: true,
+    buttonLabel: null,
+    way: "password",
+    password: { kind: "ldap", host: "ldap.school.edu", port: 636, bind: "pattern", pattern: "uid={account},dc=a", account: "local" },
+  };
+
+  it("sends only what its way uses", () => {
+    const v = valuesOf({ sso: stored, draft: null, canApprove: false });
+    expect(v.way).toBe("ldap");
+    const body = bodyOf({ ...v, clientSecret: "" }, false);
+    expect(body).toMatchObject({
+      way: "password",
+      password: { kind: "ldap", host: "ldap.school.edu", pattern: "uid={account},dc=a" },
+      authorizationEndpoint: "",
+      tokenEndpoint: "",
+      clientId: "",
+      issuer: null,
+    });
+    expect(bodyOf({ ...v, way: "redirect" }, false)).toMatchObject({ way: "redirect", password: null, tokenEndpoint: trust.tokenEndpoint });
+    expect(bodyOf({ ...v, way: "oauth" }, false)).toMatchObject({ way: "password", password: { kind: "oauth" }, authorizationEndpoint: "", tokenEndpoint: trust.tokenEndpoint });
+  });
+  it("shows a change of way, and marks the address fields the server refuses", () => {
+    const rows = differences(trust, stored);
+    expect(rows.map((r) => r.key)).toContain("ssoWay");
+    for (const field of ["url", "host"]) expect(fieldError({ [field]: "not allowed" })).toEqual({ field, key: "ssoAddressRefused" });
+  });
+  it("tests with an account and a password of the administrator's own", () => {
+    expect(ssoCalls("tku").testPassword("me@a.edu", "pw")).toEqual(["POST", "/admin/schools/tku/sso/test", { account: "me@a.edu", password: "pw" }]);
+  });
+});

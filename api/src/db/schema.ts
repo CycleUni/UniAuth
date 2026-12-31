@@ -76,6 +76,8 @@ export const userIdentities = pgTable(
     emailVerified: integer('email_verified').notNull().default(0),
     createdAt: ms('created_at').notNull(),
     lastUsedAt: ms('last_used_at'),
+    /** A school identity: the account name last checked at the school by password. */
+    schoolAccount: text('school_account'),
   },
   (t) => [primaryKey({ columns: [t.provider, t.subject] }), uniqueIndex('ux_identity_user_provider').on(t.userId, t.provider)],
 );
@@ -232,6 +234,11 @@ export const schoolSso = pgTable('school_sso', {
   emailDomainsJson: text('email_domains_json').notNull().default('[]'),
   updatedAt: ms('updated_at').notNull(),
   updatedBy: text('updated_by'),
+  /** 'redirect' (the school's own sign-in page) or 'password' (our form, `passwordJson`). */
+  way: text('way', { enum: ['redirect', 'password'] })
+    .notNull()
+    .default('redirect'),
+  passwordJson: text('password_json'),
 });
 
 export const schoolSsoDrafts = pgTable('school_sso_drafts', {

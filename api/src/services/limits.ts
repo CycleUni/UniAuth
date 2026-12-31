@@ -213,6 +213,15 @@ export async function recordFailure(env: Env, email: string, from: string | unde
   await env.UNIAUTH_KV.put(failKey(email), JSON.stringify(next), { expirationTtl: FAIL_WINDOW / 1000 });
 }
 
+/**
+ * A sign-in a school did not answer: not a wrong password, so it locks nobody out from where they are, but it counts toward the
+ * account's total. Else an outage of the school would be a time to guess the account's own password without end.
+ */
+export async function recordUnanswered(env: Env, email: string): Promise<void> {
+  const { total, by } = await readFailures(env, email);
+  await env.UNIAUTH_KV.put(failKey(email), JSON.stringify({ total: total + 1, by }), { expirationTtl: FAIL_WINDOW / 1000 });
+}
+
 export async function clearFailures(env: Env, email: string): Promise<void> {
   await env.UNIAUTH_KV.delete(failKey(email));
 }

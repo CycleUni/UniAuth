@@ -24,6 +24,7 @@ import {
 import type { Env } from '../env';
 import { hashPassword, verifyPassword } from '../lib/crypto';
 import { staffSignInEnforced } from '../lib/environment';
+import type { Amr } from '../rpc/types';
 import { AppError } from '../lib/errors';
 import { displayNameFrom } from '../lib/names';
 import { DAY, MINUTE, now } from '../lib/time';
@@ -43,6 +44,7 @@ import { refuseIfRestricted } from './sanctions';
 import type { AuthSession } from './sessions';
 import { deleteStudentIdObjects, schoolPurgeStatements, studentIdKeysOf } from './school-review';
 import { isProduct } from './standing';
+import { proveAtSchool } from './sso';
 import { endPasswordSessionsStatement, holdsStaffRole, needsSecondStep, productsWithRoles, staffPurgeStatements } from './staff';
 import { consumeToken, issueToken, voidTokens } from './tokens';
 import {
@@ -103,6 +105,8 @@ export interface Identity {
   schoolId: string | null;
   createdAt: number;
   lastUsedAt: number | null;
+  /** `GET /me/overview` only: a school account whose password this site can check. */
+  schoolPassword?: boolean;
 }
 
 const identitiesStatement = (env: Env, userId: string) =>
@@ -113,6 +117,9 @@ const identitiesStatement = (env: Env, userId: string) =>
       schoolId: userIdentities.schoolId,
       createdAt: userIdentities.createdAt,
       lastUsedAt: userIdentities.lastUsedAt,
+      // A school account whose password this site can check: the account page asks for it where it asks for a password.
+      schoolPassword: sql<boolean>`EXISTS (SELECT 1 FROM school_sso s JOIN schools c ON c.id = s.school_id
+        WHERE s.school_id = ${outer(userIdentities.schoolId)} AND s.enabled = 1 AND s.way = 'password' AND c.is_active = 1)`,
     })
     .from(userIdentities)
     .where(eq(userIdentities.userId, userId))
@@ -335,6 +342,8 @@ export interface NewIdentity {
   schoolId?: string | undefined;
   email: string | null;
   emailVerified: boolean;
+  /** A school identity checked by password: the account name it was checked with. */
+  schoolAccount?: string | undefined;
 }
 
 /**
@@ -368,6 +377,7 @@ export async function addIdentity(
         schoolId: schoolId ?? null,
         email: identity.email,
         emailVerified: identity.emailVerified ? 1 : 0,
+        schoolAccount: identity.schoolAccount ?? null,
         createdAt: at,
         lastUsedAt: at,
       }),
@@ -580,16 +590,32 @@ type OwnerProof = { type: 'password'; password: string } | { type: Provider; cre
 
 /**
  * The password (same lockout as sign-in) or a Google / Apple ID token of an identity already linked to this account. A token of
- * another account, or of none, is refused as wrong credentials; nothing is linked or created.
+ * another account, or of none, is refused as wrong credentials; nothing is linked or created. A person with no password here but a
+ * school account whose password can be checked proves it with that one. Answers what the proof counts as at sign-in.
  */
-async function proveOwner(env: Env, user: UserRow, proof: OwnerProof, audiences: Record<Provider, readonly string[]>): Promise<void> {
+async function proveOwner(env: Env, user: UserRow, proof: OwnerProof, audiences: Record<Provider, readonly string[]>): Promise<Amr> {
   if (proof.type === 'password') {
-    await verifyOwnPassword(env, user, proof.password);
-    return;
+    if (user.password_hash) {
+      await verifyOwnPassword(env, user, proof.password);
+      return 'pwd';
+    }
+    await verifySchoolPassword(env, user, proof.password);
+    return 'sso';
   }
   const v = await verifyCredential(proof.type, proof.credential, proof.nonce, audiences[proof.type]);
   const owner = await identityOwner(env, proof.type, v.sub);
   if (owner?.user_id !== user.id) throw new AppError('auth.errInvalidCredentials');
+  return proof.type;
+}
+
+/** `verifyOwnPassword` asked of the school: the same place in the failure counter. */
+async function verifySchoolPassword(env: Env, user: UserRow, password: string): Promise<void> {
+  const failures = await assertNotLockedOut(env, user.email, SIGNED_IN);
+  if (!(await proveAtSchool(env, user.id, password))) {
+    await recordFailure(env, user.email, SIGNED_IN);
+    throw new AppError('auth.errInvalidCredentials');
+  }
+  if (failures > 0) await clearFailures(env, user.email);
 }
 
 export const identityOwner = async (env: Env, provider: Provider | 'sso', subject: string) =>
@@ -640,20 +666,20 @@ export async function reauthForProduct(
 ): Promise<{ user: AuthUser }> {
   const user = await productUser(env, userId);
   await refuseIfRestricted(env, user);
+  let method: Amr | 'passkey' = 'passkey';
   if (proof.type === 'passkey') {
     await loginWithPasskey(env, proof, { ...caller, origin: proof.origin }, user.id);
   } else {
-    await proveOwner(env, user, proof, audiences);
+    method = await proveOwner(env, user, proof, audiences);
     // A first factor alone does not confirm an account that requires a passkey.
-    if (await needsSecondStep(env, user, proof.type === 'password' ? 'pwd' : proof.type))
-      throw new AppError('auth.errSecondFactorRequired');
+    if (await needsSecondStep(env, user, method)) throw new AppError('auth.errSecondFactorRequired');
   }
   await audit(env, {
     actorId: user.id,
     actorKind: 'user',
     clientId: caller.clientId,
     action: 'account.reauth',
-    detail: { method: proof.type === 'password' ? 'pwd' : proof.type },
+    detail: { method },
   });
   return { user: toAuthUser(user) };
 }

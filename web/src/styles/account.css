@@ -98,7 +98,9 @@ html.for-product .auth-head:has(.kicker) h1,
   gap: 0 var(--space-5);
   margin-top: var(--space-2);
 }
-.links button.link {
+.links button.link,
+.auth-card form > button.link {
+  align-self: flex-start;
   padding-inline: 0;
   font-size: var(--text-base);
   font-weight: 400;
@@ -659,6 +661,17 @@ html.no-form-yet .auth-card .msg:empty::before {
   justify-content: flex-end;
   align-items: flex-start;
   max-width: 24rem;
+}
+/* With a school password to give (home.ts), the address takes a line of its own and the button sits beside the password */
+#school-link-form {
+  flex-wrap: wrap;
+}
+#school-link-form > .field {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+#school-link-form > .field:has(+ .field:not([data-away])) {
+  flex-basis: 100%;
 }
 /* Alone, the button names the school: it may wrap */
 #school-link-form > .hidden + button {

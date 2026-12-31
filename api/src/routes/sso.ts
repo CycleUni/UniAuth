@@ -41,7 +41,7 @@ const callbackQuery = z.object({
 const toLogin = (error: string) => `/account/login?sso_error=${encodeURIComponent(error)}`;
 
 export const ssoRoutes = new Hono<AppEnv>()
-  .get('/sso/schools', ipApiLimit, (c) => edgeCached(c, 'sso/schools', async () => c.json({ schools: await listSsoSchools(c.env) })))
+  .get('/sso/schools', ipApiLimit, (c) => edgeCached(c, 'sso/schools', async () => c.json(await listSsoSchools(c.env))))
   .get('/sso/start', async (c) => {
     try {
       await ipLimit(c.env, c.req.header('CF-Connecting-IP'));

@@ -122,6 +122,7 @@ CREATE TABLE user_identities (
   email_verified INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0,1)),
   created_at INTEGER NOT NULL,
   last_used_at INTEGER,
+  school_account TEXT,                          -- 以密碼查核的學校：當初送給學校的帳號（migration 0019）
   PRIMARY KEY (provider, subject)
 );
 CREATE UNIQUE INDEX ux_identity_user_provider ON user_identities (user_id, provider);
@@ -293,7 +294,9 @@ CREATE TABLE school_sso (
   claims_json            TEXT NOT NULL DEFAULT '{}',   -- IdP claim → 學號、身分別等
   email_domains_json     TEXT NOT NULL DEFAULT '[]',
   updated_at             INTEGER NOT NULL,
-  updated_by             TEXT
+  updated_by             TEXT,
+  way                    TEXT NOT NULL DEFAULT 'redirect',  -- 'redirect' 或 'password'（migration 0019，18）
+  password_json          TEXT                    -- 查核密碼的方式與欄位
 );
 ```
 

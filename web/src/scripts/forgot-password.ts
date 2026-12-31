@@ -20,11 +20,12 @@ $("#form").addEventListener("submit", (ev) => {
   const email = $<HTMLInputElement>("#email").value.trim();
   // The answer is the same whether the address has an account, so the text says "if" (no account is revealed).
   // The page language is only a fallback: the recipient's stored preference decides the mail language server-side.
-  const send = () => api("POST", "/auth/password/forgot", { email, turnstile: token(), locale: lang });
+  const send = () => api<{ schoolPassword?: boolean }>("POST", "/auth/password/forgot", { email, turnstile: token(), locale: lang });
   void busy($<HTMLButtonElement>("#submit"), t("working"), async () => {
     try {
       stale(msg);
-      await send();
+      const { schoolPassword } = await send();
+      $("#sent-school").hidden = !schoolPassword;
       showSent({ textKey: "forgotSent", email, resend: send, renew: token.renew });
     } catch (e) {
       show(msg, errorText(e), "error");

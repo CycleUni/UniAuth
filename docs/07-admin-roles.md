@@ -254,6 +254,8 @@ checkStaff({ userId, permission, regionCode?, schoolId? }) → Result<{ allowed:
 
 ## 15. 學校的登入設定
 
+以密碼查核的學校（`way: password`，[18](18-school-password.md)）同一套草稿、核准與密鑰規則；測試改用管理員自己的帳密。
+
 - **兩類欄位**。信任欄位：issuer、四個端點、scopes、claims、信箱網域、client ID。自有欄位：按鈕文字、開關、新密鑰（token 端點與 client ID 不變時）。
 - **global 授權**存檔即生效（等於已核准），同一交易丟掉該校草稿。
 - **學校授權**：自有欄位立即生效；任何信任欄位有異動，整組信任設定（含有給的新密鑰）寫成草稿（版本號變大），現行設定不動；信任欄位改回與現行相同就丟掉草稿。沒有核准過設定時 `enabled: true` 回 409 `admin.errSsoNotApproved`，按鈕文字要等核准後再存（草稿不收自有欄位）。

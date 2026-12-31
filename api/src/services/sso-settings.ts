@@ -10,17 +10,21 @@ import { createDb, firstRow, rawStatement, runBatch, schools, schoolSso, schoolS
 import type { Env } from '../env';
 import { edgePurge, PURGE_SSO } from '../lib/edgeCache';
 import { AppError } from '../lib/errors';
+import { encodeFilter } from '../lib/ldap';
 import { isSafeEndpoint, readSchoolJson, schoolFetch } from '../lib/oidc';
-import { seal } from '../lib/seal';
+import { isDnPattern, passwordSettings, type PasswordSettings } from '../lib/school-password-settings';
+import { seal, unseal } from '../lib/seal';
 import { now } from '../lib/time';
 import { audit, auditStatement } from './audit';
 import { windowCap } from './limits';
+import { takesAnyPassword } from './school-password';
 import {
   claimMap,
   domainWithin,
   draftSecret,
-  originOf,
+  parseDraft,
   schoolDomainList,
+  secretHome,
   toConfig,
   type DraftSettings,
   type SsoConfig,
@@ -39,12 +43,15 @@ const domain = z
 export const ssoInput = z.object({
   enabled: z.boolean(),
   buttonLabel: z.string().trim().min(1).max(40).nullable().optional(),
+  way: z.enum(['redirect', 'password']).default('redirect'),
+  password: passwordSettings.nullable().default(null),
   issuer: url.nullable().optional(),
-  authorizationEndpoint: url,
-  tokenEndpoint: url,
+  /** '' for a way that has no use for it; which ones a way needs: `checkTrust`. */
+  authorizationEndpoint: url.or(z.literal('')).default(''),
+  tokenEndpoint: url.or(z.literal('')).default(''),
   userinfoEndpoint: url.nullable().optional(),
   jwksUri: url.nullable().optional(),
-  clientId: z.string().min(1).max(300),
+  clientId: z.string().max(300).default(''),
   /** Write-only: left out keeps the stored one, `null` clears it. */
   clientSecret: z.string().min(1).max(500).nullable().optional(),
   scopes: z.string().min(1).max(200).default('openid email profile'),
@@ -53,7 +60,10 @@ export const ssoInput = z.object({
 });
 type Input = z.infer<typeof ssoInput>;
 
+const DEFAULT_SCOPES = 'openid email profile';
 const TRUST = [
+  'way',
+  'password',
   'issuer',
   'authorizationEndpoint',
   'tokenEndpoint',
@@ -67,38 +77,102 @@ const TRUST = [
 type Trust = Omit<DraftSettings, 'keepSecret'>;
 const ENDPOINTS = ['authorizationEndpoint', 'tokenEndpoint', 'userinfoEndpoint', 'jwksUri'] as const;
 
-const trustOf = (v: Input | SsoConfig): Trust => ({
-  issuer: v.issuer ?? null,
-  authorizationEndpoint: v.authorizationEndpoint,
-  tokenEndpoint: v.tokenEndpoint,
-  userinfoEndpoint: v.userinfoEndpoint ?? null,
-  jwksUri: v.jwksUri ?? null,
-  clientId: v.clientId,
-  scopes: v.scopes,
-  claims: v.claims,
-  emailDomains: v.emailDomains,
-});
+/** The trust fields, with those the chosen way has no use for emptied. */
+function trustOf(v: Input | SsoConfig): Trust {
+  const password = v.way === 'password' ? v.password : null;
+  // The redirect way and `grant_type=password` speak to the school's provider; the others have only their own fields.
+  const provider = !password || password.kind === 'oauth';
+  return {
+    way: v.way,
+    password,
+    issuer: provider ? (v.issuer ?? null) : null,
+    authorizationEndpoint: password ? '' : v.authorizationEndpoint,
+    tokenEndpoint: provider ? v.tokenEndpoint : '',
+    userinfoEndpoint: provider ? (v.userinfoEndpoint ?? null) : null,
+    jwksUri: provider ? (v.jwksUri ?? null) : null,
+    clientId: provider ? v.clientId : '',
+    scopes: provider ? v.scopes : DEFAULT_SCOPES,
+    claims: v.claims,
+    emailDomains: v.emailDomains,
+  };
+}
 
 /** The names of the trust fields that differ; without `before`, of those that are set. The order of domains says nothing. */
 function changedFields(before: Trust | null, after: Trust): string[] {
   const text = (v: unknown) => JSON.stringify(Array.isArray(v) ? [...(v as string[])].sort() : v);
-  return TRUST.filter((f) => (before ? text(before[f]) !== text(after[f]) : after[f] !== null));
+  const set = (f: (typeof TRUST)[number]) => after[f] !== null && after[f] !== '' && after[f] !== 'redirect';
+  return TRUST.filter((f) => (before ? text(before[f]) !== text(after[f]) : set(f)));
+}
+
+const refused = (field: string, why = 'not allowed') => new AppError('common.errValidation', { [field]: why });
+const required = (field: string) => refused(field, 'required');
+
+/** A host name as `isSafeEndpoint` allows one, and nothing more (no port, path or user in it). */
+const isSafeHost = (host: string, siteOrigin: string) =>
+  isSafeEndpoint(`https://${host}`, siteOrigin) && new URL(`https://${host}`).hostname === host;
+
+function isFilter(filter: string): boolean {
+  if (!filter.includes('{account}')) return false;
+  try {
+    encodeFilter(filter.replaceAll('{account}', 'a'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The fields of a password way of its own (`oauth` uses the provider's, checked with the endpoints). */
+function checkPassword(env: Env, p: PasswordSettings): void {
+  if (p.kind === 'http') {
+    if (!isSafeEndpoint(p.url, env.SITE_ORIGIN)) throw refused('url');
+    if (p.auth === 'header' && !p.headerName) throw required('headerName');
+    if (p.accountField === p.passwordField) throw refused('passwordField');
+    if (p.accountField in p.extra || p.passwordField in p.extra) throw refused('extra');
+    if (!p.successField !== !p.successValue) throw required(p.successField ? 'successValue' : 'successField');
+    return;
+  }
+  if (p.kind !== 'ldap') return;
+  if (!isSafeHost(p.host, env.SITE_ORIGIN)) throw refused('host');
+  if (p.bind === 'pattern' && !p.pattern?.includes('{account}')) throw required('pattern');
+  if (p.bind === 'service' && !p.bindDn) throw required('bindDn');
+  if (p.bind === 'service' && !p.baseDn) throw required('baseDn');
+  // The filter is used when an entry is searched for.
+  if (p.baseDn && (p.bind === 'service' || !isDnPattern(p.pattern ?? '')) && !isFilter(p.filter)) throw refused('filter');
 }
 
 /** Everything saving the trust fields must satisfy, asked again when a draft is approved. */
 function checkTrust(env: Env, t: Trust, domains: string[], enabled: boolean): void {
   if (!t.emailDomains.every((d) => domainWithin(d, domains)))
     throw new AppError('common.errValidation', { emailDomains: 'not a domain of this school' });
+  if (t.way === 'password' && !t.password) throw required('way');
+  const oauth = t.password?.kind === 'oauth';
+  if (t.way === 'redirect' && !t.authorizationEndpoint) throw required('authorizationEndpoint');
+  if (t.way === 'redirect' || oauth) {
+    if (!t.tokenEndpoint) throw required('tokenEndpoint');
+    if (!t.clientId) throw required('clientId');
+  }
+  if (t.password) checkPassword(env, t.password);
   for (const f of ENDPOINTS) {
     const address = t[f];
-    if (address !== null && !isSafeEndpoint(address, env.SITE_ORIGIN)) throw new AppError('common.errValidation', { [f]: 'not allowed' });
+    if (address && !isSafeEndpoint(address, env.SITE_ORIGIN)) throw refused(f);
   }
   if (enabled) checkCanEnable(t);
   if (t.jwksUri && !t.issuer) throw new AppError('common.errValidation', { issuer: 'required with jwksUri' });
 }
 
-function checkCanEnable(t: Pick<Trust, 'jwksUri' | 'userinfoEndpoint'>): void {
-  if (!t.jwksUri && !t.userinfoEndpoint) throw new AppError('common.errValidation', { jwksUri: 'needs jwksUri or userinfoEndpoint' });
+function checkCanEnable(t: Pick<Trust, 'way' | 'password' | 'jwksUri' | 'userinfoEndpoint' | 'emailDomains'>): void {
+  // A password is only ever sent for an address of these domains.
+  if (t.way === 'password' && t.emailDomains.length === 0) throw required('emailDomains');
+  if ((t.way === 'redirect' || t.password?.kind === 'oauth') && !t.jwksUri && !t.userinfoEndpoint)
+    throw new AppError('common.errValidation', { jwksUri: 'needs jwksUri or userinfoEndpoint' });
+}
+
+/** Refuses to put a password way in use that takes any password: nobody would notice, and every account of the school would be open. */
+async function checkRefuses(env: Env, schoolId: string, t: Trust, sealed: string | null): Promise<void> {
+  if (t.way !== 'password') return;
+  const config: SsoConfig = { ...t, schoolId, enabled: false, buttonLabel: null, hasSecret: sealed !== null };
+  const secret = sealed ? await unseal(env, sealed).catch(() => null) : null;
+  if (await takesAnyPassword(env, config, secret)) throw refused('way', 'takes any password');
 }
 
 const secretNeeded = () =>
@@ -122,7 +196,7 @@ async function load(env: Env, schoolId: string): Promise<Loaded & { school: stri
   return { ...row, school: row.domains?.split(' ') ?? [] };
 }
 
-const settingsOfDraft = (row: NonNullable<Loaded['draft']>) => JSON.parse(row.settingsJson) as DraftSettings;
+const settingsOfDraft = (row: NonNullable<Loaded['draft']>) => parseDraft(row.settingsJson);
 
 function toView(row: Loaded, canApprove: boolean) {
   let draft = null;
@@ -179,20 +253,24 @@ type Current = Awaited<ReturnType<typeof load>>;
 /** A platform administrator's save: live, and approved by itself; an open draft goes. */
 async function saveLive(env: Env, schoolId: string, { sso: live, draft, school }: Current, input: Input, adminId: string) {
   const trust = trustOf(input);
-  // The stored secret was entered for one server: a token endpoint on another origin does not get it unasked.
-  if (input.clientSecret === undefined && live?.clientSecretSealed && originOf(input.tokenEndpoint) !== originOf(live.tokenEndpoint))
+  const home = secretHome(trust);
+  // The stored secret was entered for one server: another one does not get it unasked.
+  if (input.clientSecret === undefined && live?.clientSecretSealed && home !== null && home !== secretHome(toConfig(live)))
     throw secretNeeded();
   checkTrust(env, trust, school, input.enabled);
   const secret =
-    input.clientSecret === undefined
-      ? (live?.clientSecretSealed ?? null)
-      : input.clientSecret === null
-        ? null
+    home === null || input.clientSecret === null
+      ? null
+      : input.clientSecret === undefined
+        ? (live?.clientSecretSealed ?? null)
         : await seal(env, input.clientSecret);
+  if (input.enabled) await checkRefuses(env, schoolId, trust, secret);
   const stamp = nextStamp(live);
   const row = {
     enabled: input.enabled ? 1 : 0,
     buttonLabel: input.buttonLabel ?? null,
+    way: trust.way,
+    passwordJson: trust.password && JSON.stringify(trust.password),
     issuer: trust.issuer,
     authorizationEndpoint: trust.authorizationEndpoint,
     tokenEndpoint: trust.tokenEndpoint,
@@ -256,6 +334,7 @@ async function saveBySchool(env: Env, schoolId: string, { sso: live, draft, scho
   const ownFields: string[] = [];
   if (live && approved) {
     if (input.enabled) checkCanEnable(approved);
+    if (input.enabled && live.enabled !== 1) await checkRefuses(env, schoolId, approved, live.clientSecretSealed);
     if (input.enabled !== (live.enabled === 1)) {
       own.enabled = input.enabled ? 1 : 0;
       ownFields.push('enabled');
@@ -272,16 +351,17 @@ async function saveBySchool(env: Env, schoolId: string, { sso: live, draft, scho
 
   if (drafting) {
     checkTrust(env, trust, school, live?.enabled === 1);
+    const home = secretHome(trust);
     const before = draft && settingsOfDraft(draft);
     let sealed: string | null = null;
     let keepSecret = false;
-    if (typeof input.clientSecret === 'string') sealed = await seal(env, input.clientSecret);
+    if (home === null) sealed = null;
+    else if (typeof input.clientSecret === 'string') sealed = await seal(env, input.clientSecret);
     else if (input.clientSecret === undefined) {
-      // The draft's own secret stays while its token endpoint does; else the approved one, on its origin only.
-      if (draft?.clientSecretSealed && before && originOf(before.tokenEndpoint) === originOf(trust.tokenEndpoint))
-        sealed = draft.clientSecretSealed;
+      // The draft's own secret stays while its destination does; else the approved one, to where it went.
+      if (draft?.clientSecretSealed && before && secretHome(before) === home) sealed = draft.clientSecretSealed;
       else if (live?.clientSecretSealed) {
-        if (originOf(live.tokenEndpoint) !== originOf(trust.tokenEndpoint)) throw secretNeeded();
+        if (secretHome(toConfig(live)) !== home) throw secretNeeded();
         keepSecret = true;
       }
     }
@@ -327,13 +407,17 @@ export async function approveSsoDraft(env: Env, schoolId: string, version: numbe
   const settings = settingsOfDraft(draft);
   const { keepSecret, ...trust } = settings;
   checkTrust(env, trust, school, live?.enabled === 1);
-  if (keepSecret && live?.clientSecretSealed && originOf(live.tokenEndpoint) !== originOf(trust.tokenEndpoint)) throw secretNeeded();
-  const secret = draftSecret(settings, draft.clientSecretSealed, live);
+  const home = secretHome(trust);
+  if (keepSecret && live?.clientSecretSealed && home !== null && secretHome(toConfig(live)) !== home) throw secretNeeded();
+  const secret = home === null ? null : draftSecret(settings, draft.clientSecretSealed, live);
+  if (live?.enabled === 1) await checkRefuses(env, schoolId, trust, secret);
   const stamp = nextStamp(live);
   const db = createDb(env.UNIAUTH_DB);
   const o = schoolSsoDrafts;
   const shown = sql`EXISTS (SELECT 1 FROM school_sso_drafts WHERE school_id = ${schoolId} AND version = ${version}::bigint)`;
   const row = {
+    way: trust.way,
+    passwordJson: trust.password && JSON.stringify(trust.password),
     issuer: trust.issuer,
     authorizationEndpoint: trust.authorizationEndpoint,
     tokenEndpoint: trust.tokenEndpoint,
@@ -360,10 +444,10 @@ export async function approveSsoDraft(env: Env, schoolId: string, version: numbe
         : rawStatement(
             db,
             sql`INSERT INTO school_sso (school_id, issuer, authorization_endpoint, token_endpoint, userinfo_endpoint, jwks_uri,
-                  client_id, client_secret_sealed, scopes, claims_json, email_domains_json, updated_at, updated_by)
+                  client_id, client_secret_sealed, scopes, claims_json, email_domains_json, updated_at, updated_by, way, password_json)
                 SELECT ${schoolId}, ${row.issuer}, ${row.authorizationEndpoint}, ${row.tokenEndpoint}, ${row.userinfoEndpoint},
                   ${row.jwksUri}, ${row.clientId}, ${row.clientSecretSealed}, ${row.scopes}, ${row.claimsJson}, ${row.emailDomainsJson},
-                  ${stamp}::bigint, ${adminId} WHERE ${shown}
+                  ${stamp}::bigint, ${adminId}, ${row.way}, ${row.passwordJson} WHERE ${shown}
                 ON CONFLICT (school_id) DO NOTHING`,
           ),
       db.delete(o).where(and(eq(o.schoolId, schoolId), eq(o.version, version), sql`${liveStamp(schoolId)} = ${stamp}::bigint`)),
@@ -432,7 +516,6 @@ const DISCOVERIES_PER_HOUR = 20;
  */
 export async function discoverSso(env: Env, issuer: string, userId: string) {
   await windowCap(env, `sso-discover:${userId}`, DISCOVERIES_PER_HOUR, 3600);
-  const refused = (field: string, why: string) => new AppError('common.errValidation', { [field]: why });
   if (!isSafeEndpoint(issuer, env.SITE_ORIGIN) || /[?#]/.test(issuer)) throw refused('issuer', 'not allowed');
   let doc: Record<string, unknown> | null;
   try {

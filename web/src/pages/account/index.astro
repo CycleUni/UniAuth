@@ -146,6 +146,10 @@ import { zhTW as zh } from "../../i18n/zh-TW";
               <input id="school-address" type="email" autocomplete="off" required data-tp="schoolAddress" data-tl="schoolAddress" placeholder={zh.schoolAddress} aria-label={zh.schoolAddress} aria-describedby="school-address-err" />
               <p class="field-error" id="school-address-err" role="alert" hidden></p>
             </div>
+            <div class="field" data-away>
+              <input id="school-password" type="password" autocomplete="off" maxlength="256" required data-tp="password" data-tl="password" placeholder={zh.password} aria-label={zh.password} aria-describedby="school-password-err" />
+              <p class="field-error" id="school-password-err" role="alert" hidden></p>
+            </div>
             <button class="secondary" id="school-link" data-t="linkSchoolGo">{zh.linkSchoolGo}</button>
           </form>
         </div>

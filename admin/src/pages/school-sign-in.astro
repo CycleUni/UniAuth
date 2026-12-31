@@ -1,7 +1,7 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import { zh } from "../i18n";
-import { CLAIMS, ENDPOINTS } from "../lib/sso-form";
+import { CLAIMS, ENDPOINTS, WAYS } from "../lib/sso-form";
 import { PRESETS } from "../lib/sso-presets";
 ---
 
@@ -26,6 +26,13 @@ import { PRESETS } from "../lib/sso-presets";
     </section>
     <form id="sso" class="stack" novalidate hidden>
       <div class="field">
+        <label for="o-way" data-t="ssoWay">{zh.ssoWay}</label>
+        <select id="o-way">
+          {WAYS.map((w) => <option value={w.id} data-t={w.key}>{zh[w.key]}</option>)}
+        </select>
+      </div>
+      <div class="stack" data-ways="redirect oauth">
+      <div class="field">
         <label for="o-provider" data-t="ssoProvider">{zh.ssoProvider}</label>
         <select id="o-provider">
           {PRESETS.map((p) => <option value={p.id} data-t={p.key}>{zh[p.key]}</option>)}
@@ -46,7 +53,7 @@ import { PRESETS } from "../lib/sso-presets";
         <summary data-t="ssoEndpoints">{zh.ssoEndpoints}</summary>
         <div class="stack fold-body">
           {ENDPOINTS.map((e) => (
-            <div class="field">
+            <div class="field" data-ways={e.id === "authorizationEndpoint" ? "redirect" : undefined}>
               <label for={`o-${e.id}`} data-t={e.key}>{zh[e.key]}</label>
               <input id={`o-${e.id}`} type="text" inputmode="url" class="mono" maxlength="500" autocomplete="off" spellcheck="false" />
             </div>
@@ -57,27 +64,116 @@ import { PRESETS } from "../lib/sso-presets";
           </div>
         </div>
       </details>
-      <div class="field">
+      </div>
+      <div class="stack" data-ways="http">
+        <div class="field">
+          <label for="o-url" data-t="ssoUrl">{zh.ssoUrl}</label>
+          <input id="o-url" type="text" inputmode="url" class="mono" maxlength="500" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-format" data-t="ssoFormat">{zh.ssoFormat}</label>
+          <select id="o-format"><option value="json">JSON</option><option value="form">Form</option></select>
+        </div>
+        <div class="field">
+          <label for="o-accountField" data-t="ssoAccountField">{zh.ssoAccountField}</label>
+          <input id="o-accountField" type="text" class="mono" maxlength="60" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-passwordField" data-t="ssoPasswordField">{zh.ssoPasswordField}</label>
+          <input id="o-passwordField" type="text" class="mono" maxlength="60" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-extra" data-t="ssoExtra">{zh.ssoExtra}</label>
+          <textarea id="o-extra" class="mono" rows="2" spellcheck="false" placeholder="name=value"></textarea>
+        </div>
+        <div class="field">
+          <label for="o-auth" data-t="ssoServerAuth">{zh.ssoServerAuth}</label>
+          <select id="o-auth">
+            <option value="none" data-t="ssoAuthNone">{zh.ssoAuthNone}</option>
+            <option value="bearer">Bearer</option>
+            <option value="header" data-t="ssoAuthHeader">{zh.ssoAuthHeader}</option>
+          </select>
+        </div>
+        <div class="field" id="o-headerName-wrap">
+          <label for="o-headerName" data-t="ssoHeaderName">{zh.ssoHeaderName}</label>
+          <input id="o-headerName" type="text" class="mono" maxlength="60" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-successField" data-t="ssoSuccessField">{zh.ssoSuccessField}</label>
+          <input id="o-successField" type="text" class="mono" maxlength="100" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-successValue" data-t="ssoSuccessValue">{zh.ssoSuccessValue}</label>
+          <input id="o-successValue" type="text" class="mono" maxlength="100" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-wrongStatuses" data-t="ssoWrongStatuses">{zh.ssoWrongStatuses}</label>
+          <input id="o-wrongStatuses" type="text" inputmode="numeric" class="mono" maxlength="60" autocomplete="off" />
+        </div>
+      </div>
+      <div class="stack" data-ways="ldap">
+        <div class="field">
+          <label for="o-host" data-t="ssoHost">{zh.ssoHost}</label>
+          <input id="o-host" type="text" class="mono" maxlength="253" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-port" data-t="ssoPort">{zh.ssoPort}</label>
+          <input id="o-port" type="text" inputmode="numeric" class="mono" maxlength="5" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="o-bind" data-t="ssoBind">{zh.ssoBind}</label>
+          <select id="o-bind">
+            <option value="pattern" data-t="ssoBindPattern">{zh.ssoBindPattern}</option>
+            <option value="service" data-t="ssoBindService">{zh.ssoBindService}</option>
+          </select>
+        </div>
+        <div class="field" id="o-pattern-wrap">
+          <label for="o-pattern" data-t="ssoPattern">{zh.ssoPattern}</label>
+          <input id="o-pattern" type="text" class="mono" maxlength="300" autocomplete="off" spellcheck="false" placeholder="uid={account},ou=people,dc=school,dc=edu" />
+        </div>
+        <div class="field" id="o-bindDn-wrap">
+          <label for="o-bindDn" data-t="ssoBindDn">{zh.ssoBindDn}</label>
+          <input id="o-bindDn" type="text" class="mono" maxlength="300" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-baseDn" data-t="ssoBaseDn">{zh.ssoBaseDn}</label>
+          <input id="o-baseDn" type="text" class="mono" maxlength="300" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-filter" data-t="ssoFilter">{zh.ssoFilter}</label>
+          <input id="o-filter" type="text" class="mono" maxlength="300" autocomplete="off" spellcheck="false" />
+        </div>
+      </div>
+      <div class="field" data-ways="http oauth ldap">
+        <label for="o-account" data-t="ssoSentAccount">{zh.ssoSentAccount}</label>
+        <select id="o-account">
+          <option value="address" data-t="ssoAccountAddress">{zh.ssoAccountAddress}</option>
+          <option value="local" data-t="ssoAccountLocal">{zh.ssoAccountLocal}</option>
+        </select>
+      </div>
+      <div class="field" data-ways="redirect">
         <label for="o-redirect" data-t="ssoRedirect">{zh.ssoRedirect}</label>
         <div class="inline-field">
           <input id="o-redirect" type="text" class="mono" readonly />
           <button id="o-copy" type="button" class="secondary" data-t="ssoCopy">{zh.ssoCopy}</button>
         </div>
       </div>
-      <div class="field">
+      <div class="field" data-ways="redirect oauth">
         <label for="o-clientId" data-t="ssoClientId">{zh.ssoClientId}</label>
         <input id="o-clientId" type="text" class="mono" maxlength="300" autocomplete="off" spellcheck="false" />
       </div>
-      <div class="field">
-        <label for="o-clientSecret"><span data-t="schoolSsoSecret">{zh.schoolSsoSecret}</span> <span id="o-saved" class="badge ok" data-t="ssoSecretSaved" hidden>{zh.ssoSecretSaved}</span></label>
+      <div class="field" id="o-clientSecret-wrap">
+        <label for="o-clientSecret"><span id="o-secret-name" data-t="schoolSsoSecret">{zh.schoolSsoSecret}</span> <span id="o-saved" class="badge ok" data-t="ssoSecretSaved" hidden>{zh.ssoSecretSaved}</span></label>
         <input id="o-clientSecret" type="password" maxlength="500" autocomplete="new-password" />
       </div>
       <fieldset id="o-emailDomains" class="checks">
         <legend data-t="schoolDomains">{zh.schoolDomains}</legend>
       </fieldset>
-      <div class="field" id="o-buttonLabel-wrap">
-        <label for="o-buttonLabel" data-t="schoolSsoButton">{zh.schoolSsoButton}</label>
-        <input id="o-buttonLabel" type="text" maxlength="40" autocomplete="off" />
+      <div class="stack" data-ways="redirect">
+        <div class="field" id="o-buttonLabel-wrap">
+          <label for="o-buttonLabel" data-t="schoolSsoButton">{zh.schoolSsoButton}</label>
+          <input id="o-buttonLabel" type="text" maxlength="40" autocomplete="off" />
+        </div>
       </div>
       <details class="fold" id="o-claims">
         <summary data-t="ssoClaims">{zh.ssoClaims}</summary>
@@ -91,6 +187,16 @@ import { PRESETS } from "../lib/sso-presets";
         </div>
       </details>
       <label class="check" id="o-enabled-wrap"><input id="o-enabled" type="checkbox" role="switch" /> <span data-t="schoolSsoEnabled">{zh.schoolSsoEnabled}</span></label>
+      <div class="stack" id="o-tester" hidden>
+        <div class="field">
+          <label for="o-testAccount" data-t="ssoTestAccount">{zh.ssoTestAccount}</label>
+          <input id="o-testAccount" type="text" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="o-testPassword" data-t="ssoTestPassword">{zh.ssoTestPassword}</label>
+          <input id="o-testPassword" type="password" maxlength="256" autocomplete="new-password" />
+        </div>
+      </div>
       <p id="sso-msg" class="msg" role="alert"></p>
       <div class="actions">
         <button id="save" type="submit" data-t="save">{zh.save}</button>

@@ -216,6 +216,7 @@ export function buildMail(msg: MailMessage, env: MailEnv): RenderedMail | null {
         '',
         { button: t(lang, `${msg.kind}.button`), url: `${origin}${msg.path}` },
         '',
+        ...(msg.schoolPassword && msg.kind === 'passwordReset' ? [t(lang, 'passwordReset.school'), ''] : []),
         words('ignore'),
       ]);
     }

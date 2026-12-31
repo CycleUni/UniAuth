@@ -16,6 +16,7 @@ export type Make = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string
 export function problemText(r: TestResult, w: Words): string | null {
   if (r.problem === null) return null;
   if (r.problem === "changed") return w.t("ssoTestChanged");
+  if (r.problem === "anyPassword") return w.t("ssoTestAnyPassword");
   // The one way a person who was read is still refused: an address nobody vouches for.
   if (r.problem === "auth.errSchoolSsoFailed" && r.mapped?.email && !r.mapped.inDomains) return w.t("ssoTestUnproven");
   return w.errorText(r.problem);

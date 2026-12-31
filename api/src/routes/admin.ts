@@ -28,7 +28,7 @@ import {
   rejectStudentIdRequest,
   revokeSchoolVerification,
 } from '../services/school-review';
-import { startSchoolTest, takeSchoolTest } from '../services/sso';
+import { startSchoolTest, takeSchoolTest, testSchoolPassword } from '../services/sso';
 import { approveSsoDraft, deleteSso, deleteSsoDraft, discoverSso, getSsoView, putSso, ssoInput } from '../services/sso-settings';
 import { setBindingCookie } from './sso';
 import {
@@ -92,6 +92,7 @@ function mayImpose(c: Context<AppEnv>, kind: SanctionKind): void {
 /** `{ reason }` for an action that must say why (lock, lift, reject, revoke): trimmed, 1 to `max` characters. */
 const reasonBody = (max: number) => z.object({ reason: z.string().trim().min(1).max(max) });
 
+const passwordTest = z.object({ account: z.string().min(1).max(254).optional(), password: z.string().min(1).max(256).optional() });
 export const adminRoutes = new Hono<AppEnv>()
   .use('/admin/*', requireStaff, adminLimit)
   // Who am I and what may I do: the admin app draws only what is allowed (the server checks every route again).
@@ -237,8 +238,14 @@ export const adminRoutes = new Hono<AppEnv>()
     const { issuer } = parse(z.object({ issuer: z.string().max(500) }), await c.req.json());
     return c.json(await discoverSso(c.env, issuer, c.get('session').userId));
   })
-  // A sign-in that signs nobody in: the school's answer is kept for its starter (services/sso.ts finishTest).
+  // A sign-in that signs nobody in: the school's answer is kept for its starter (services/sso.ts finishTest). A password way
+  // is tested here and now, with the account and password the administrator typed (testSchoolPassword).
   .post('/admin/schools/:id/sso/test', need('schools.sso', ['school']), recent, async (c) => {
+    const body = parse(passwordTest, await c.req.json().catch(() => ({})));
+    if (body.password !== undefined) {
+      const input = { account: body.account ?? '', password: body.password };
+      return c.json({ result: await testSchoolPassword(c.env, schoolInReach(c), c.get('session').userId, input) });
+    }
     const { location, binding, testId } = await startSchoolTest(c.env, schoolInReach(c), c.get('session').userId);
     setBindingCookie(c, binding);
     return c.json({ location, testId });

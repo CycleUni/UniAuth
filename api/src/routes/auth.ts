@@ -91,7 +91,7 @@ async function startSession(
 ) {
   // A first factor that a passkey must follow (needsSecondStep) is not signed in by its first factor: the page gets a challenge to answer instead.
   if (!extra.includes('passkey') && (await needsSecondStep(c.env, user, amr))) {
-    return c.json({ secondFactor: await beginSecondFactor(c.env, user, amr) });
+    return c.json({ secondFactor: await beginSecondFactor(c.env, user, amr, school) });
   }
   // The sign-in's own writes (last login, audit) and the session row go in one statement: all or nothing.
   const { sid, statement } = await sessionStatement(c.env, user.id, [amr, ...extra], {
@@ -109,7 +109,7 @@ export const authRoutes = new Hono<AppEnv>()
   .post('/auth/login', async (c) => {
     const body = parse(loginBody, await c.req.json());
     const pending: Statement[] = [];
-    const user = await passwordSignIn(c.env, {
+    const { user, amr, school } = await passwordSignIn(c.env, {
       email: body.email,
       password: body.password,
       turnstileToken: body.turnstile,
@@ -117,8 +117,9 @@ export const authRoutes = new Hono<AppEnv>()
       clientId: body.client_id,
       deferSecondFactor: true,
       pending,
+      locale: localeOf(c),
     });
-    return startSession(c, user, 'pwd', [], pending);
+    return startSession(c, user, amr, [], pending, school);
   })
   .post('/auth/google', async (c) => {
     const body = parse(credentialBody, await c.req.json());
@@ -165,14 +166,14 @@ export const authRoutes = new Hono<AppEnv>()
   })
   .post('/auth/password/forgot', async (c) => {
     const body = parse(forgotBody, await c.req.json());
-    await requestPasswordReset(c.env, {
+    const school = await requestPasswordReset(c.env, {
       email: body.email,
       turnstileToken: body.turnstile,
       ip: ipOf(c),
       locale: body.locale,
       acceptLanguage: c.req.header('Accept-Language'),
     });
-    return c.json({ status: 'pending' }, 202);
+    return c.json({ status: 'pending', ...school }, 202);
   })
   .post('/auth/password/reset', ipApiLimit, async (c) => {
     await resetPassword(c.env, parse(resetBody, await c.req.json()));

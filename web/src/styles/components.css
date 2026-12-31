@@ -504,9 +504,10 @@ button[aria-busy="true"]::after,
   gap: var(--space-2);
 }
 /* A field and its button on one line (find a person, then Search) */
-/* The password's place while the form goes to a school (lib/school-mode.ts): kept, so the button stays where it is */
+/* What asks for nothing at the moment: the password while the form goes to a school (lib/school-mode.ts), a school password
+   nobody is asked for (the account page) */
 [data-away] {
-  visibility: hidden;
+  display: none !important; /* over `#ts.reserved` and the fields' own display */
 }
 /* A school's name can be long */
 #submit,

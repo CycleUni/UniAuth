@@ -41,10 +41,12 @@ import {
 import { announceSession, clearSessionCookie } from '../lib/sessionCookie';
 import { COOKIE_NAME } from '../services/sessions';
 import { ipLimit } from '../services/limits';
-import { startSchoolLink } from '../services/sso';
+import { linkSchoolByPassword, startSchoolLink } from '../services/sso';
 import { linkStartBody, setBindingCookie } from './sso';
 
 const credential = z.object({ credential: z.string().min(1).max(8192), nonce: z.string().max(256).optional() });
+const schoolPasswordLink = z.object({ address: z.string().min(3).max(254), password: z.string().min(1).max(256) });
+
 export const meRoutes = new Hono<AppEnv>()
   // Before the '/me/*' middleware: it brings its own, whose session read answers the whole request.
   .get(
@@ -77,10 +79,16 @@ export const meRoutes = new Hono<AppEnv>()
     const school = await getSchoolView(c.env, session.userId).catch(() => null);
     return c.json({ ...account, school });
   })
-  // Before '/:provider', which would take it. The school's answer comes back through /sso/callback (routes/sso.ts).
+  // Before '/:provider', which would take it. The school's answer comes back through /sso/callback (routes/sso.ts); a school that
+  // checks passwords is asked here and now, with the address and the school's password.
   .post('/me/identities/sso', async (c) => {
     await ipLimit(c.env, c.req.header('CF-Connecting-IP'));
-    const body = parse(linkStartBody, await c.req.json());
+    const input = await c.req.json<Record<string, unknown> | null>();
+    if (input?.password !== undefined) {
+      await linkSchoolByPassword(c.env, c.get('session'), parse(schoolPasswordLink, input));
+      return c.json({ linked: true });
+    }
+    const body = parse(linkStartBody, input);
     const { location, binding } = await startSchoolLink(c.env, c.get('session'), { schoolId: body.school, hint: body.hint });
     setBindingCookie(c, binding);
     return c.json({ location });

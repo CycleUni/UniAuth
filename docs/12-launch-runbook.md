@@ -210,6 +210,15 @@
 
 **回復**：舊版 UniCou 仍讀 `role`／`admin_scope`，所以先回滾 UniCou（再視需要回滾 UniAuth）；第 6 步確定不回滾了才做。
 
+## 5.2 升級：以學校密碼登入
+
+沒有新的環境變數或 secret；部署時照常先 migrate（`0019_school_password.sql`）。要開某一校時（[18](18-school-password.md)）：
+
+1. [ ] 請學校提供 HTTPS 位址、`password` grant 或 LDAPS（636，憑證須由公開 CA 簽發），並放行來自 Cloudflare 的連線（來源 IP 不固定，不能以 IP 白名單）。
+2. [ ] 確認學校的帳號鎖定門檻高於 15 分鐘 5 次，並告知每校每分鐘上限 120 次。
+3. [ ] 隱私權聲明先補上 [13](13-privacy-text-gaps.md) §4.2。
+4. [ ] 後台以自己的帳密「測試」通過後再啟用。
+
 ## 6. 監控與警報
 
 > 目前 repo **沒有**任何自動警報設定（沒有 Workers Observability 告警、Queues 告警、通知規則的 IaC）**（未驗證其他地方是否已設）**。`observability.enabled` 只有日誌，`head_sampling_rate=1`。下表「現況」欄標明哪些是手動。上線當天由專人輪流看。

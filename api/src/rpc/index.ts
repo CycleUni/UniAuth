@@ -232,14 +232,14 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     return this.run(async () => {
       const i = parse(passwordInput, input);
       const pending: Statement[] = [];
-      const row = await passwordSignIn(this.env, {
+      const { user, amr } = await passwordSignIn(this.env, {
         ...i,
         ip: i.clientIp,
         clientId: this.clientId,
         email: normalizeEmail(i.email),
         pending,
       });
-      return this.productResult(row, 'pwd', pending);
+      return this.productResult(user, amr, pending);
     });
   }
 
@@ -534,11 +534,11 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
     });
   }
 
-  requestPasswordReset(input: unknown): Promise<Result<{ status: 'pending' }>> {
+  requestPasswordReset(input: unknown): Promise<Result<{ status: 'pending'; schoolPassword?: true }>> {
     return this.run(async () => {
       const i = parse(forgotInput, input);
-      await requestPasswordReset(this.env, { ...i, ip: i.clientIp });
-      return { status: 'pending' as const };
+      const school = await requestPasswordReset(this.env, { ...i, ip: i.clientIp });
+      return { status: 'pending' as const, ...school };
     });
   }
 
@@ -747,7 +747,7 @@ abstract class ClientRpc extends WorkerEntrypoint<Env> {
   listSsoSchools() {
     return this.guarded(async () => {
       const { rows } = await readWithClient(this.env, this.clientId, [ssoSchoolsStatement(this.env)]);
-      return rows[0].map((s) => ({ id: s.id, buttonLabel: s.button_label }));
+      return rows[0].filter((s) => s.way === 'redirect').map((s) => ({ id: s.id, buttonLabel: s.button_label }));
     });
   }
 

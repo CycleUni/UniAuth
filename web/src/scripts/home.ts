@@ -16,7 +16,7 @@ import { validateForm } from "../lib/validate";
 import { maskEmail, schoolName, type SchoolNames } from "../lib/school-view";
 import { JOB_KEY, type SchoolJob } from "../lib/school-invite";
 import { findable, findSchool, schoolAnswer, type SsoSchool } from "../lib/school-detect";
-import { listSchools } from "../lib/school-mode";
+import { listSchoolWays } from "../lib/school-mode";
 
 const PROVIDERS: Record<string, string> = { google: "Google", apple: "Apple" };
 
@@ -36,7 +36,8 @@ interface Me {
   avatarVisibility: string;
   passkeyRequired: boolean;
   hasPassword: boolean;
-  identities: { provider: string; schoolId?: string; email?: string | null }[];
+  /** `schoolPassword`: a school account whose password this site can check. */
+  identities: { provider: string; schoolId?: string; email?: string | null; schoolPassword?: boolean }[];
 }
 
 // Shape: api/src/services/passkeys.ts (listPasskeys).
@@ -135,7 +136,8 @@ async function withReauth(fn: () => Promise<unknown>): Promise<boolean> {
     return true;
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "auth.errRecentSignInRequired") throw e;
-    if (!me.hasPassword) {
+    // Without a password here, a school account checked by password confirms with that one, in the same field.
+    if (!me.hasPassword && !me.identities.some((i) => i.schoolPassword)) {
       goto(`/account/login?reauth=1&return=${encodeURIComponent(reauthReturn())}`);
       return false;
     }
@@ -479,7 +481,10 @@ addEventListener("pageshow", (ev) => {
 
 /** Schools whose sign-in is on; undefined until asked. A list that does not come offers no link and breaks nothing. */
 let ssoSchools: SsoSchool[] | undefined;
+/** Some school checks passwords: an address no school's page is found for may link by its password, right here. */
+let passwordSchools = false;
 const schoolLink = $<HTMLButtonElement>("#school-link");
+const schoolPassword = $<HTMLInputElement>("#school-password");
 const schoolAddress = $<HTMLInputElement>("#school-address");
 /** The school the account's own address is at: no address to type then. */
 const ownSchool = (): SsoSchool | undefined => findSchool(me.email, ssoSchools ?? []);
@@ -487,14 +492,33 @@ const ownSchool = (): SsoSchool | undefined => findSchool(me.email, ssoSchools ?
 function drawSchoolLink(): void {
   const all = ssoSchools;
   if (!all || !data) return;
-  const offer = all.some((s) => findable(s, all)) && !me.identities.some((i) => i.provider === "sso");
+  const redirects = all.some((s) => findable(s, all));
+  const offer = (redirects || passwordSchools) && !me.identities.some((i) => i.provider === "sso");
   $("#school-link-wrap").classList.toggle("hidden", !offer);
   const own = ownSchool();
   schoolAddress.closest(".field")!.classList.toggle("hidden", !!own);
+  drawSchoolPassword();
   if (own) {
     delete schoolLink.dataset.t;
     schoolLink.textContent = t("linkSchoolNamed", { school: schoolName(own, lang, own.name) });
   } else schoolLink.textContent = t((schoolLink.dataset.t = "linkSchoolGo"));
+}
+/**
+ * The password field: for a whole address no school's page is found for (and from the start where no school has a page). Away, it
+ * asks for nothing (lib/validate.ts).
+ */
+function drawSchoolPassword(): void {
+  const typed = schoolAddress.value.trim();
+  const wanted = passwordSchools && !ownSchool() && !findSchool(typed, ssoSchools ?? []) && (!(ssoSchools ?? []).some((s) => findable(s, ssoSchools!)) || /@[^@]+\.[^@]+$/.test(typed));
+  const field = schoolPassword.closest<HTMLElement>(".field")!;
+  if (!wanted && field.contains(document.activeElement)) return;
+  field.toggleAttribute("data-away", !wanted);
+}
+schoolAddress.addEventListener("input", drawSchoolPassword);
+/** Link by the school's password, without leaving the page. */
+async function linkByPassword(address: string): Promise<void> {
+  const password = schoolPassword.value;
+  if (await act(schoolLink, () => api("POST", "/me/identities/sso", { address, password }), () => t("schoolLinked"))) schoolPassword.value = "";
 }
 /** The school to go on with after "confirm it's you" took the person away to the sign-in page. */
 const PENDING_SCHOOL = "ua-link-school";
@@ -521,6 +545,7 @@ $("#school-link-form").addEventListener("submit", (ev) => {
     school = findSchool(hint, ssoSchools ?? []);
   }
   if (school) void linkSchool(school.id, hint);
+  else if (passwordSchools && schoolPassword.value) void linkByPassword(hint);
   else settle(shell, () => putError(lineOf(schoolLink), new ApiError(400, { error: { code: "auth.errSchoolSsoUnavailable" } })));
 });
 const linkAnswer = new URLSearchParams(location.search).get("link");
@@ -1084,10 +1109,11 @@ onLangChange(() => {
 // The page stands with its placeholders since the first paint; this gives them the sizes this browser saw last time.
 drawPlaceholders();
 // The schools are asked for beside the page's data, which they never hold up.
-void listSchools()
-  .catch((): SsoSchool[] => [])
-  .then((schools) => {
+void listSchoolWays()
+  .catch(() => ({ schools: [] as SsoSchool[], password: false }))
+  .then(({ schools, password }) => {
     ssoSchools = schools;
+    passwordSchools = password === true;
     if (!data) return;
     settle(shell, () => draw(data!));
     remember();

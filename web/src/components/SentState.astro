@@ -7,6 +7,8 @@ import { zhTW as zh } from "../i18n/zh-TW";
 <div id="sent" class="result" hidden>
   <p id="sent-text" class="lead"></p>
   <p class="hint" data-t="mailHint">{zh.mailHint}</p>
+  <!-- Forgot password, for a domain whose school checks passwords: that password is not changed here. -->
+  <p class="hint" id="sent-school" data-t="forgotSchool" hidden>{zh.forgotSchool}</p>
   <div class="actions even">
     <button type="button" class="secondary" id="resend" data-t="resend">{zh.resend}</button>
     <a class="button" id="back" href="/account/login" data-t="backToSignIn">{zh.backToSignIn}</a>
